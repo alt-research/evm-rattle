@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="evm-rattle: a checked diamond">
+  <rect width="128" height="128" rx="28" fill="#141a33"/>
+  <g stroke="#33407a" stroke-width="2" fill="none">
+    <path d="M14 40 H34 M14 64 H26 M14 88 H34 M94 40 H114 M102 64 H114 M94 88 H114"/>
+  </g>
+  <g fill="#4d5fb3">
+    <circle cx="14" cy="40" r="3"/><circle cx="14" cy="64" r="3"/><circle cx="14" cy="88" r="3"/>
+    <circle cx="114" cy="40" r="3"/><circle cx="114" cy="64" r="3"/><circle cx="114" cy="88" r="3"/>
+  </g>
+  <path d="M64 14 L96 66 L64 114 L32 66 Z" fill="#24305f" stroke="#8fa2ff" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M32 66 L64 52 L96 66 L64 82 Z" fill="#2f3d78" stroke="#8fa2ff" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M49 65 L60 77 L81 53" fill="none" stroke="#5fe3a1" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

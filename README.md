@@ -1,22 +1,294 @@
-# evm-rattle
+<p align="center">
+  <img src="docs/logo.svg" width="112" alt="" />
+</p>
 
-The Ethereum Virtual Machine, written in [Rattle](https://github.com/anthropics/rattle) and proved against a
-specification that follows Ethereum's
-[execution-specs](https://github.com/ethereum/execution-specs) for the Osaka fork.
+<h1 align="center">evm-rattle</h1>
 
-Work in progress: it can't run a contract yet. These parts are written and proved:
+<p align="center">
+  <strong>The Ethereum Virtual Machine in Rattle, with each opcode proved to do what its specification says</strong>
+</p>
+
+<p align="center">
+  <a href="#formal-verification"><img src="https://img.shields.io/badge/opcodes_proved-143_of_149-brightgreen.svg" alt="Opcodes proved: 143 of 149"></a>
+  <a href="#testing"><img src="https://img.shields.io/badge/same_as_execution--specs-81%2C000_contracts-627eea.svg?logo=ethereum&logoColor=white" alt="Same result as execution-specs on 81,000 contracts"></a>
+  <a href="#security"><img src="https://img.shields.io/badge/status-research%2C_unaudited-orange.svg" alt="Status: research, unaudited"></a>
+  <a href="#licence"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="#opcodes"><img src="https://img.shields.io/badge/fork-Osaka-627eea.svg?logo=ethereum&logoColor=white" alt="Fork: Osaka"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/proofs_on-x86--64_Linux-555.svg?logo=linux&logoColor=white" alt="Proofs on x86-64 Linux"></a>
+  <img src="https://img.shields.io/badge/dependencies-none-555.svg" alt="Dependencies: none">
+  <img src="https://img.shields.io/badge/axioms_added-none-555.svg" alt="Axioms added: none">
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> &middot;
+  <a href="#opcodes">Opcodes</a> &middot;
+  <a href="#formal-verification">Verification</a> &middot;
+  <a href="#testing">Testing</a> &middot;
+  <a href="#design">Design</a> &middot;
+  <a href="#related-work">Related work</a> &middot;
+  <a href="#security">Security</a> &middot;
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
+evm-rattle is an Ethereum Virtual Machine written in
+[Rattle](https://github.com/anthropics/rattle), a Rust-like language whose
+compiler checks proofs about the programs it builds. Its proofs go beyond
+memory safety: for every input, an opcode leaves exactly the stack, memory,
+gas, storage, logs and refund that a short specification says. That
+specification follows Ethereum's own
+[execution-specs](https://github.com/ethereum/execution-specs) for the Osaka
+fork, function by function.
+
+> [!WARNING]
+> **This is an experiment, and not finished.** It runs contracts that don't
+> call or create others. `CALL`, `CREATE` and their four variants, precompiled
+> contracts and whole transactions are still to come. Nobody has audited it,
+> and Rattle is itself a research preview with known holes.
+
+## Highlights
+
+- 🧮 **Proved to be right, not only safe.** 143 of the 149 opcodes, the table
+  that picks one by its byte, and the loop that runs a contract.
+- 📖 **A specification you can read.** 900 lines. Comments name the functions in
+  execution-specs that they follow, and the EIPs.
+- ⚖️ **Compared with Ethereum's own.** 81,000 random contracts give the same
+  result here and in execution-specs.
+- 🔐 **Keccak-256 included,** proved from the permutation up.
+- ⏪ **Undo without copies.** execution-specs copies the state before each call.
+  Here a list of changes does the same job, and a proof says that nobody can
+  tell the difference.
+- 🧱 **Nothing to trust on the side.** No dependencies, no `unsafe`, no assembly,
+  no added axioms, and no part left unproved.
+
+## What is proved, and what is tested
+
+| Claim | Basis |
+|---|---|
+| ✅ Each opcode here does what our specification says, gas included, for every input | **Proved** |
+| ✅ A run of a contract is that many steps of the specification, one after another | **Proved** |
+| ✅ No step panics or runs forever | **Proved** |
+| ✅ The programs have no undefined behaviour, down to the executable | **Proved** |
+| 🧪 Our specification says what Ethereum does | **Tested** against execution-specs, and read beside it |
+| ❌ A whole run always ends | Not proved yet. Each opcode that goes on costs gas, so it should |
+| ⏳ Calls, creations, precompiled contracts, transactions | Not here yet |
+
+[SOUNDNESS.md](SOUNDNESS.md) says what each of these is worth.
+
+### Is it proved against the EIPs?
+
+No, and it can't be. The EIPs are prose and execution-specs is Python, so a proof
+has nothing to hold on to there. The proofs are about our own specification, which
+follows both. If it has the same mistake as the code, the proof is happy.
+
+That happened. Our first version charged `EXTCODECOPY` 3 gas too much, in the code
+and in the specification, and the proof passed. Only the comparison with
+execution-specs showed it: 44 of the first 500 random contracts used more gas here
+than there. The authors of [eita](https://github.com/valeryz/eita-evm) met this too.
+Their proofs held, and the mistakes were in their specification.
+
+## Quick start
+
+You need x86-64 Linux, [Bazel](https://bazel.build) 9.3.1, and Rattle beside this
+repository:
+
+```sh
+git clone https://github.com/anthropics/rattle
+git -C rattle checkout 3237c1496
+git clone https://github.com/jiayaoqijia/evm-rattle
+```
+
+Build Rattle's compiler first, as
+[its README](https://github.com/anthropics/rattle/blob/main/rattle/README.md#bootstrapping)
+says. That takes hours, but only once. Then build and prove everything here:
+
+```sh
+cd evm-rattle
+bazel build //...
+```
+
+It should end with `INFO: Build completed successfully` and exit status 0.
+Anything else means that a proof is missing. We use a machine with 8 cores and
+32 GB of memory, and allow Bazel 24 GB (`--local_resources=memory=24000`). The
+first build also proves Rattle's standard library, and took 13 minutes there.
+
+Now run a contract. This one returns the factorial of its input, here 20:
+
+```console
+$ bazel-bin/examples/run/run 60015f355b8015610017578091029060019003610004565b505f5260205ff3 \
+    0000000000000000000000000000000000000000000000000000000000000014
+ended, 1124 gas used, 0 logs, output 0x00000000000000000000000000000000000000000000000021c3677c82b40000
+```
+
+## Opcodes
+
+| Opcodes | Proved |
+|---|:---:|
+| `ADD` `MUL` `SUB` `DIV` `SDIV` `MOD` `SMOD` `ADDMOD` `MULMOD` `EXP` `SIGNEXTEND` | ✅ |
+| `LT` `GT` `SLT` `SGT` `EQ` `ISZERO` `AND` `OR` `XOR` `NOT` `BYTE` `SHL` `SHR` `SAR` `CLZ` | ✅ |
+| `KECCAK256` | ✅ |
+| `ADDRESS` `ORIGIN` `CALLER` `CALLVALUE` `CALLDATALOAD` `CALLDATASIZE` `CALLDATACOPY` `CODESIZE` `CODECOPY` `GASPRICE` `RETURNDATASIZE` `RETURNDATACOPY` | ✅ |
+| `BALANCE` `SELFBALANCE` `EXTCODESIZE` `EXTCODECOPY` `EXTCODEHASH` | ✅ |
+| `BLOCKHASH` `COINBASE` `TIMESTAMP` `NUMBER` `PREVRANDAO` `GASLIMIT` `CHAINID` `BASEFEE` `BLOBHASH` `BLOBBASEFEE` | ✅ |
+| `POP` `MLOAD` `MSTORE` `MSTORE8` `MSIZE` `MCOPY` `PC` `GAS` `JUMP` `JUMPI` `JUMPDEST` | ✅ |
+| `SLOAD` `SSTORE` `TLOAD` `TSTORE` | ✅ |
+| `PUSH0` to `PUSH32`, `DUP1` to `DUP16`, `SWAP1` to `SWAP16` | ✅ |
+| `LOG0` to `LOG4` | ✅ |
+| `STOP` `RETURN` `REVERT` `SELFDESTRUCT`, and every byte that is no opcode | ✅ |
+| `CALL` `CALLCODE` `DELEGATECALL` `STATICCALL` `CREATE` `CREATE2` | ⏳ |
+
+## Formal verification
+
+The specification is a set of plain functions in
+[AnTT](https://github.com/anthropics/rattle/tree/main/antt), the proof assistant
+that Rattle uses. This is all of `SLOAD`:
+
+```antt
+-- EELS: sload. EIP-2929
+load_slot f w = pop f λ key f.
+    then (pay (cond (is_warm_slot w f.address key) 100 2100) f) λ f.
+    then (push (storage w f.address key) f) λ f. some (f, touch_slot f.address key w)
+```
+
+The code promises the same in its contract, and Rattle refuses to build it
+unless the promise is proved:
+
+```rust
+pub fn load_slot(&mut self, world: &mut World) -> Option<()>
+    ensures { specs.after result (self.new, world.new) ≡ specs.shared.load_slot self.old world.old }
+    ensures kept { result ≡ None → world.new ≡ world.old }
+```
+
+```mermaid
+flowchart LR
+  eels["execution-specs<br/>Ethereum's own, in Python"]
+  spec["<b>Specification</b><br/>specs/*.antt"]
+  code["<b>Code</b><br/>src/*.rt"]
+  exe["x86-64 executable"]
+  eels -- "read side by side,<br/>81,000 contracts compared" --> spec
+  spec <== "proved equal,<br/>for every input" ==> code
+  code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
+```
+
+Most goals need nobody's help. Rattle's tactics close them, and the rest took
+about 2,600 lines of lemmas, for 2,900 lines of code and 900 of specification.
+
+To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
+a jump without its condition, a wrong rotation and a wrong padding byte in
+Keccak, a warm slot that survives a revert, an original value that outlives a
+creation, and a loop that stops early. Rattle refused each one.
+
+## Testing
+
+[`tests/frames`](tests/frames) makes random contracts with jumps, loops, storage,
+logs and accounts, and runs them in execution-specs. Then it runs them here, and
+compares the gas, the output, storage, logs, the refund, balances, the sets of
+warm accounts and slots, and the accounts to delete.
+
+| Test | What it compares | Result |
+|---|---|---|
+| [`tests/frames`](tests/frames) | whole contracts, with execution-specs | 81,000 contracts, 0 differ |
+| [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
+| [`keccak`](keccak) | digests, with known answers | 6 passed, 0 failed |
+
+[CONTRIBUTING.md](CONTRIBUTING.md#testing) says how to run them. The official
+tests of whole transactions need calls, so they come later. There is no CI, to
+save its cost. Run the build yourself before you rely on a commit.
+
+## Design
+
+An opcode is one step from a frame and a world to the next ones:
+
+```mermaid
+flowchart TB
+  op["byte at pc"] --> table{"opcode table"}
+  table -- "139 opcodes" --> step["pay gas, pop, work, push"]
+  step -- "goes on" --> op
+  step -- "error" --> halt["Halts<br/>all gas is lost"]
+  table -- "STOP, RETURN, REVERT,<br/>SELFDESTRUCT" --> ends["Ends<br/>with an output"]
+  table -- "CALL and CREATE" --> leaves["Leaves<br/>not here yet"]
+```
 
 | Crate | What it is |
 |---|---|
 | [`word/`](word) | 256-bit words and their arithmetic |
-| [`code/`](code) | A contract's code and its jump destinations |
+| [`code/`](code) | A contract's code and where it may jump |
 | [`memory/`](memory) | A frame's memory and gas |
-| [`tables/`](tables) | Hash tables that a clause sees as functions |
+| [`tables/`](tables) | Hash tables that a proof sees as functions, and the list of changes that undoes them |
 | [`keccak/`](keccak) | Keccak-256 |
 | [`world/`](world) | Accounts, storage, logs and refunds, with checkpoints to return to |
-| [`evm/`](evm) | The stack, and the opcodes that concern only their own frame |
+| [`evm/`](evm) | The stack, the opcodes, the table and the loop |
+| [`examples/run`](examples/run) | The program of the quick start |
 
-## License
+```mermaid
+flowchart BT
+  word --> tables & memory & code
+  keccak --> world
+  tables --> world
+  code --> world
+  memory --> evm
+  world --> evm
+  evm --> run["examples/run"]
+  evm --> frames["tests/frames"]
+```
 
-Copyright (C) 2026 the evm-rattle authors. This is free software under the
-[GNU General Public License, version 3](LICENSE), and comes with no warranty.
+In each crate, `src/` has the code with its contracts, `specs/` what it has to
+do, and `proofs/` why it does. To judge the claims here you only need `specs/`
+and the contracts.
+
+### Skills for coding agents
+
+[`skills/`](skills) has two skills, in the common `SKILL.md` format:
+
+| Skill | For |
+|---|---|
+| [`evm-rattle`](skills/evm-rattle/SKILL.md) | Running contracts from your own Rattle program |
+| [`evm-rattle-dev`](skills/evm-rattle-dev/SKILL.md) | Adding or changing an opcode here, proving it and testing it |
+
+In Claude Code, install both with:
+
+```text
+/plugin marketplace add jiayaoqijia/evm-rattle
+/plugin install evm-rattle@evm-rattle
+```
+
+For other agents, copy the two folders to where yours looks for skills.
+
+## Related work
+
+Many have formalised the EVM, and this project learned from them. We read their
+sources and papers but did not rebuild their proofs.
+
+| Project | What it is |
+|---|---|
+| [KEVM](https://github.com/runtimeverification/evm-semantics), [evm-dafny](https://github.com/Consensys/evm-dafny), [eth-isabelle](https://github.com/pirapira/eth-isabelle), [EVMYulLean](https://github.com/NethermindEth/EVMYulLean) | Executable models of the whole EVM, to prove contracts with |
+| [Verifereum](https://github.com/verifereum/verifereum), [Jaune](https://github.com/skbaek/jaune) | Models in HOL4 and Lean that pass the official tests |
+| [rocq-of-rust](https://github.com/formal-land/rocq-of-rust) | Instructions of revm, proved equal to versions in Rocq |
+| [evm-asm](https://github.com/Verified-zkEVM/evm-asm), [eita](https://github.com/valeryz/eita-evm) | Opcodes as proved machine code, from Lean |
+| [evm-interpreter-verified](https://github.com/yihuang/evm-interpreter-verified) | An interpreter in EVM bytecode, proved in Lean for most opcodes without calls, but not for their gas |
+| [rattlesnake](https://github.com/BastianMIllan/rattlesnake) | Not an EVM but Solana's virtual machine, also in Rattle, proved from start to end and compared with Agave |
+
+We found no finished EVM that is proved, as a whole, to follow a specification
+written apart from it, and this isn't one yet either. As far as we could find in
+December 2026, it is the first EVM written in Rattle.
+
+## Security
+
+Don't use this for anything that matters. It is unfinished and unaudited, and the
+proofs rest on a compiler and a proof assistant that are both new. The hash
+tables use a hash with a fixed seed, so someone who picks the keys can make them
+slow. Please report vulnerabilities in private, as [SECURITY.md](SECURITY.md)
+says.
+
+## Have a question?
+
+Please open a GitHub issue for bugs, questions and ideas.
+
+## Licence
+
+[GNU General Public License, version 3](LICENSE). If you pass on a program that
+contains these crates, you have to pass on its whole source code too, under the
+same licence. That doesn't apply to programs that you only run yourself.
+[THIRD_PARTY.md](THIRD_PARTY.md) names what this follows.

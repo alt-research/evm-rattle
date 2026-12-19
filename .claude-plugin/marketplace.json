@@ -1,0 +1,12 @@
+{
+  "name": "evm-rattle",
+  "description": "Skills for the evm-rattle crates",
+  "owner": { "name": "jiayaoqijia", "url": "https://github.com/jiayaoqijia" },
+  "plugins": [
+    {
+      "name": "evm-rattle",
+      "source": "./",
+      "description": "Skills for the evm-rattle crates: run Ethereum contracts from a Rattle program, or add and prove an opcode"
+    }
+  ]
+}

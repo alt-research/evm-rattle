@@ -204,6 +204,7 @@ impl Frame {
             (n : ℕ)
             × (specs.running.with_state result self.new world.new ≡ specs.running.steps n env.now self.old world.old)
         }
+        ensures finished { result ≢ specs.running.going }
     {
         loop {
             match self.step(env, world) {

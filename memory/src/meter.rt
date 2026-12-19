@@ -1,0 +1,140 @@
+//! A frame's gas, and the memory that it has bought
+
+use crate::Memory;
+use std::marker::Model;
+use word::U256;
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian };
+ghost { from Rattle.word.specs.Reading use found, padded };
+
+#[derive(Drop)]
+pub struct Meter {
+    gas: u64,
+    /// What the memory has cost so far
+    spent: u64,
+    /// The gas that the frame started with
+    limit: u64,
+    memory: Memory,
+    ghost paid: { (spent ≡ specs.cost (length memory / 32)) × (gas + spent ≤ limit) },
+}
+
+impl Model for Meter {
+    ghost Value = { specs.Meter };
+    ghost Meter = { λ gas spent limit memory. record { gas = gas; memory = memory } };
+}
+
+/// What memory costs in all if an access ends there, or nothing from 2^64 on
+fn cost_to(end: u64) -> Option<u64>
+    ensures {
+        result ≡ cond (ltb (specs.cost (specs.words end)) (2 ^ 64)) (Some (specs.cost (specs.words end))) None
+    }
+{
+    let words = (end as u128 + 31) / 32;
+    let cost = 3 * words + words * words / 512;
+    if cost < 1 << 64 { Some(cost as u64) } else { None }
+}
+
+impl Meter {
+    pub fn new(gas: u64) -> Meter
+        ensures { result ≡ record { gas = gas; memory = [] } }
+    {
+        Meter { gas, spent: 0, limit: gas, memory: Memory::new() }
+    }
+
+    #[inline]
+    pub fn gas(&self) -> u64
+        ensures { result ≡ self.now.gas }
+    {
+        self.gas
+    }
+
+    #[inline]
+    pub fn memory(&self) -> &Memory
+        ensures { result.now ≡ self.now.memory }
+    {
+        &self.memory
+    }
+
+    #[inline]
+    pub fn pay(&mut self, cost: u64) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.pay cost self.old }
+    {
+        if self.gas < cost {
+            return None;
+        }
+        self.gas -= cost;
+        Some(())
+    }
+
+    /// Pays for an access to memory and makes room for it. Returns where it starts and its size. One of no
+    /// bytes starts at 0.
+    #[inline]
+    pub fn reach(&mut self, start: U256, size: U256) -> Option<(usize, usize)>
+        ensures { specs.after result self.new ≡ specs.reach start size self.old }
+        ensures place { (at : _) → result ≡ Some at → specs.IsPlace start size at self.new.memory }
+        ensures small { (at : _) → result ≡ Some at → at.1 < 2 ^ 43 }
+    {
+        let have = self.memory.size() as u64;
+        if size.is_zero() {
+            return Some((0, 0));
+        }
+        let start = start.to_u64()?;
+        let size = size.to_u64()?;
+        let end = start.checked_add(size)?;
+        if end > have {
+            self.grow(end)?;
+        }
+        Some((start as usize, size as usize))
+    }
+
+    #[inline]
+    pub fn write_word(&mut self, start: usize, word: U256)
+        requires { start + 32 ≤ length self.old.memory }
+        ensures { self.new ≡ record self.old { memory = specs.written self.old.memory start (big_endian 32 word) } }
+    {
+        self.memory.write_word(start, word);
+    }
+
+    #[inline]
+    pub fn write_byte(&mut self, start: usize, byte: u8)
+        requires { start + 1 ≤ length self.old.memory }
+        ensures { self.new ≡ record self.old { memory = specs.written self.old.memory start [ byte ] } }
+    {
+        self.memory.write_byte(start, byte);
+    }
+
+    /// Writes `size` bytes from a place in `source` on, with zeros for those past its end.
+    #[inline]
+    pub fn write(&mut self, start: usize, source: &[u8], from: U256, size: usize)
+        requires { start + size ≤ length self.old.memory }
+        ensures { self.new ≡ record self.old { memory = specs.written self.old.memory start (padded source.now from size) } }
+    {
+        self.memory.write(start, source, from, size);
+    }
+
+    /// Copies within the memory.
+    #[inline]
+    pub fn copy(&mut self, to: usize, from: usize, size: usize)
+        requires { (to + size ≤ length self.old.memory) × (from + size ≤ length self.old.memory) }
+        ensures { self.new ≡ record self.old { memory = specs.written self.old.memory to (found self.old.memory from size) } }
+    {
+        self.memory.copy(to, from, size);
+    }
+
+    fn grow(&mut self, end: u64) -> Option<()>
+        requires { length self.old.memory < end }
+        ensures { specs.after result self.new ≡ specs.reach 0 end self.old }
+        ensures near { result ≡ Some tt → end < 2 ^ 43 }
+    {
+        let spent = self.spent;
+        let cost = cost_to(end)?;
+        let more = cost - spent;
+        if self.gas < more {
+            return None;
+        }
+        self.gas -= more;
+        self.spent = cost;
+        self.memory.grow(end);
+        Some(())
+    }
+}

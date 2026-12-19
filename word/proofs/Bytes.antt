@@ -6,6 +6,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 use Rattle.word.crate.needs as needs
 from Rattle.word.specs use number
+from Rattle.word.specs.Lemmas.Bytes use of_both
 from native.Bits use eq_of_test_bit-eq, test_bit-div-two-pow, test_bit-mod-two-pow
 from native.List use drop, length, length-append, take, drop-drop, drop-append, take-add, take_left, drop_left, length-take_of_le, take-append-drop
 from native.Nat use div-div-eq-div-mul, pow-add
@@ -52,13 +53,6 @@ groups a b c d p q r =
       (lowest_group 16 b (c + 2 ^ 64 * d) q ∙ ap (λ it. it ++ big_endian 8 b) (lowest_group 8 c d r))
 
 -- ---- Reading
-
-pub of_both : (xs ys : List ℕ) → of_big_endian (xs ++ ys) ≡ of_big_endian xs * 256 ^ length ys + of_big_endian ys
-of_both [] ys = omega only
-of_both (x ∷ xs) ys =
-    let place : 256 ^ length (xs ++ ys) ≡ 256 ^ length xs * 256 ^ length ys =
-      ap (λ it. 256 ^ it) (length-append xs ys) ∙ pow-add 256 (length xs) (length ys) in
-    omega only (of_both xs ys, ap (λ it. x * it) place)
 
 four_groups : (bytes : List ℕ) (at : ℕ)
     → take 32 (drop at bytes)

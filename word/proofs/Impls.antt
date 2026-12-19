@@ -1,0 +1,25 @@
+-- Words as keys: `==` is equality, and equal words have equal hashes.
+
+from Prim.Native.Nat use ℕ
+use Rattle.core.specs.Traits.Cmp as cmp
+from Rattle.core.specs.Traits.Hash use State
+from Rattle.word.specs.Keys use hash_of, is_same
+from native.Bool use eqb-eq-true_iff
+from std.Bool use true
+from std.Path use ap, ◌≡◌
+
+pub keys-impl-PartialEq-for-U256-laws : cmp.IsPartialEquivalence is_same
+keys-impl-PartialEq-for-U256-laws = record {
+  symm = λ x y. grind;
+  trans = λ x y z first second. grind only (first, second);
+}
+
+pub keys-impl-Eq-for-U256-laws : cmp.IsEquivalence is_same
+keys-impl-Eq-for-U256-laws = record {
+  refl = λ x. grind;
+  symm = λ x y. grind;
+  congr = λ x y z first. grind only (first);
+}
+
+pub keys-impl-Hash-for-U256-respects_eq : (x y : ℕ) → is_same x y ≡ true → (state : State) → hash_of x state ≡ hash_of y state
+keys-impl-Hash-for-U256-respects_eq x y same state = ap (λ it. hash_of it state) ((eqb-eq-true_iff x y).0 same)

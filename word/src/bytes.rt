@@ -4,6 +4,7 @@ use crate::U256;
 use core::slice::{chunk_at_mut, copy_chunk_at};
 
 ghost { from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian };
+ghost { from Rattle.word.specs.Reading use padded };
 
 impl U256 {
     /// The word whose bytes start at `at`
@@ -18,6 +19,29 @@ impl U256 {
             w1: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at + 16)),
             w0: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at + 24)),
         }
+    }
+
+    /// This place, or the end if it is past it
+    #[inline]
+    pub fn within(&self, end: usize) -> usize
+        ensures { result ≡ min self.now end }
+    {
+        self.saturating_u64().min(end as u64) as usize
+    }
+
+    /// The 32 bytes from a place on, with zeros for those past the end
+    #[inline]
+    pub fn read_padded(bytes: &[u8], start: U256) -> U256
+        ensures { result ≡ of_big_endian (padded bytes.now start 32) }
+    {
+        let start = start.within(bytes.len());
+        if bytes.len() - start >= 32 {
+            return U256::read(bytes, start);
+        }
+        let mut whole = [0u8; 32];
+        let some = &bytes[start..];
+        whole[..some.len()].copy_from_slice(some);
+        U256::read(&whole, 0)
     }
 
     /// Writes the word's bytes from `at` on.

@@ -1,0 +1,9 @@
+//! The EVM
+#![targets("x86_64-linux")]
+#![total]
+
+mod arithmetic;
+mod control;
+mod copying;
+mod frame;
+mod stack;

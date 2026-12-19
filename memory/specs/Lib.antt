@@ -1,0 +1,65 @@
+-- A frame's memory: bytes that grow 32 at a time, and what that growth costs
+
+pub mod Lemmas
+
+from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb
+from native.List use drop, length, replicate, take
+from std.Bool use cond
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- How many words of 32 bytes hold this many bytes. EELS: `utils/numeric.py` (ceil32), divided by 32
+abbrev pub words : (bytes : ℕ) → ℕ
+words bytes = (bytes + 31) / 32
+
+-- EELS: `vm/gas.py` (calculate_memory_gas_cost). Yellow paper: equation 326
+abbrev pub cost : (words : ℕ) → ℕ
+cost words = 3 * words + words * words / 512
+
+-- Where an access ends. One of no bytes reaches nowhere, wherever it starts.
+abbrev pub end : (start size : ℕ) → ℕ
+end start size = cond (eqb size 0) 0 (start + size)
+
+-- The size after an access that ends there
+abbrev pub size_after : (size end : ℕ) → ℕ
+size_after size end = max size (32 * words end)
+
+-- EELS: `vm/gas.py` (calculate_gas_extend_memory)
+abbrev pub growth_cost : (size end : ℕ) → ℕ
+growth_cost size end = cost (size_after size end / 32) - cost (size / 32)
+
+abbrev pub grown : List ℕ → (end : ℕ) → List ℕ
+grown bytes end = bytes ++ replicate (size_after (length bytes) end - length bytes) 0
+
+-- EELS: `vm/memory.py` (memory_write)
+abbrev pub written : List ℕ → (start : ℕ) → (new : List ℕ) → List ℕ
+written bytes start new = take start bytes ++ new ++ drop (start + length new) bytes
+
+-- ---- Gas and memory together
+
+pub record Meter : Type 0 where
+  pub gas : ℕ
+  pub memory : List ℕ
+
+-- A function that may stop the frame gives nothing when it does. This is what it leaves otherwise.
+abbrev pub after : {A B : Type 0} → Option A → B → Option B
+after none _ = none
+after (some _) left = some left
+
+-- EELS: `vm/gas.py` (charge_gas)
+abbrev pub pay : (cost : ℕ) → Meter → Option Meter
+pay cost meter = cond (leb cost meter.gas) (some (record meter { gas = meter.gas - cost })) none
+
+-- Pays for the memory that an access needs, and adds it.
+abbrev pub reach : (start size : ℕ) → Meter → Option Meter
+reach start size meter =
+    let growth = growth_cost (length meter.memory) (end start size) in
+    cond (leb growth meter.gas)
+      (some (record { gas = meter.gas - growth; memory = grown meter.memory (end start size) })) none
+
+-- Where code finds an access in memory that is large enough for it
+abbrev pub IsPlace : (start size : ℕ) → ℕ × ℕ → List ℕ → Type 0
+IsPlace start size at memory =
+    (at.1 ≡ size) × (0 < size → at.0 ≡ start) × (size ≡ 0 → at.0 ≡ 0) × (at.0 + at.1 ≤ length memory)

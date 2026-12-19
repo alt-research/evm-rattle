@@ -1,0 +1,116 @@
+//! The stack, jumps, memory, and what a frame knows of itself
+
+use crate::frame::Frame;
+use word::U256;
+
+impl Frame {
+    #[inline]
+    pub fn drop_top(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.drop_top self.old }
+    {
+        self.meter.pay(2)?;
+        self.stack.pop()?;
+        Some(())
+    }
+
+    #[inline]
+    pub fn push_zero(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.push_zero self.old }
+    {
+        self.meter.pay(2)?;
+        self.stack.push(U256::from_u64(0))
+    }
+
+    #[inline]
+    pub fn push_bytes(&mut self, size: usize) -> Option<()>
+        requires { (self.old.pc ≤ length self.old.code) × (0 < size) × (size ≤ 32) }
+        ensures { specs.after result self.new ≡ specs.op.push_bytes size self.old }
+    {
+        self.meter.pay(3)?;
+        self.stack.push(self.code.push_data(self.pc, size))?;
+        self.pc += size;
+        Some(())
+    }
+
+    #[inline]
+    pub fn dup(&mut self, n: usize) -> Option<()>
+        requires { 0 < n }
+        ensures { specs.after result self.new ≡ specs.op.dup n self.old }
+    {
+        self.meter.pay(3)?;
+        self.stack.dup(n)
+    }
+
+    #[inline]
+    pub fn swap(&mut self, n: usize) -> Option<()>
+        requires { 0 < n }
+        ensures { specs.after result self.new ≡ specs.op.swap n self.old }
+    {
+        self.meter.pay(3)?;
+        self.stack.swap(n)
+    }
+
+    #[inline]
+    pub fn known(&mut self, cost: u64, word: U256) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.known cost word self.old }
+    {
+        self.meter.pay(cost)?;
+        self.stack.push(word)
+    }
+
+    #[inline]
+    pub fn place(&mut self) -> Option<()>
+        requires { 0 < self.old.pc }
+        ensures { specs.after result self.new ≡ specs.op.place self.old }
+    {
+        self.known(2, U256::from_u64((self.pc - 1) as u64))
+    }
+
+    #[inline]
+    pub fn gas_left(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.gas_left self.old }
+    {
+        self.meter.pay(2)?;
+        self.stack.push(U256::from_u64(self.meter.gas()))
+    }
+
+    #[inline]
+    pub fn jump_to(&mut self, place: U256) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.jump_to place self.old }
+    {
+        if !self.code.is_jumpdest(place) {
+            return None;
+        }
+        self.pc = place.to_u64()? as usize;
+        Some(())
+    }
+
+    #[inline]
+    pub fn jump(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.jump self.old }
+    {
+        self.meter.pay(8)?;
+        let place = self.stack.pop()?;
+        self.jump_to(place)
+    }
+
+    #[inline]
+    pub fn jump_if(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.jump_if self.old }
+    {
+        self.meter.pay(10)?;
+        let place = self.stack.pop()?;
+        let condition = self.stack.pop()?;
+        if condition.is_zero() {
+            return Some(());
+        }
+        self.jump_to(place)
+    }
+
+    #[inline]
+    pub fn jumpdest(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.jumpdest self.old }
+    {
+        self.meter.pay(1)
+    }
+}

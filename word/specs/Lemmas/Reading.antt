@@ -1,0 +1,38 @@
+-- Reading from a list of bytes, also past its end
+
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.word.specs.Reading use found, padded
+from native.List use drop, drop_of_length-le, length, length-append, length-drop, length-replicate, length-take, length-take_of_le, replicate, take, take_of_length-le
+from native.Nat use min-eq_left, min-eq_right
+from std.List use List, [], append-nil, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- A place past the end may be taken for the end.
+pub drop-within : (bytes : List ℕ) (start : ℕ) → drop (min start (length bytes)) bytes ≡ drop start bytes
+drop-within bytes start =
+    let cases : (start ≤ length bytes) ⊎ (length bytes ≤ start) = omega only in
+    elim cases [
+      | inl inside ↦ ap (λ n. drop n bytes) (min-eq_left inside)
+      | inr past ↦ ap (λ n. drop n bytes) (min-eq_right past) ∙ drop_of_length-le bytes {i = length bytes} (omega only) ∙ sym (drop_of_length-le bytes past)
+    ]
+
+pub no_more : (bytes : List ℕ) (n : ℕ) → n ≡ 0 → bytes ++ replicate n 0 ≡ bytes
+unfolding replicate
+no_more bytes n is = ap (λ it. bytes ++ replicate it 0) is ∙ append-nil bytes
+
+pub padded-size : (bytes : List ℕ) (start size : ℕ) → length (padded bytes start size) ≡ size
+padded-size bytes start size =
+    omega only (length-append (found bytes start size) (replicate (size - length (found bytes start size)) 0),
+      length-replicate {A = ℕ} (size - length (found bytes start size)) 0, length-take size (drop start bytes))
+
+-- Nothing is added if all the bytes are there
+pub padded-enough : (bytes : List ℕ) (start size : ℕ) → size ≤ length (drop start bytes) → padded bytes start size ≡ found bytes start size
+padded-enough bytes start size enough =
+    no_more (found bytes start size) _ (omega only (length-take_of_le size (drop start bytes) enough))
+
+-- And otherwise all that there is comes first
+pub padded-few : (bytes : List ℕ) (start size : ℕ) → length (drop start bytes) ≤ size
+    → padded bytes start size ≡ drop start bytes ++ replicate (size - length (drop start bytes)) 0
+padded-few bytes start size few =
+    ap (λ it. it ++ replicate (size - length it) 0) (take_of_length-le (drop start bytes) few)

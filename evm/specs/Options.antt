@@ -1,0 +1,9 @@
+-- A step that may stop the frame gives nothing when it does.
+
+-- What a function leaves behind, if it didn't stop the frame
+pub from Rattle.memory.specs use after
+from std.Option use Option, none, some
+
+abbrev pub then : {A B : Type 0} → Option A → (A → Option B) → Option B
+then none _ = none
+then (some a) next = next a

@@ -1,0 +1,25 @@
+-- Writing no bytes changes nothing, wherever it starts.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.memory.specs use IsPlace, written
+from native.List use drop, length, length-eq-zero_iff, take, take-append-drop
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub written-nothing : (memory : List ℕ) (start : ℕ) (new : List ℕ) → length new ≡ 0 → written memory start new ≡ memory
+written-nothing memory start new none_new =
+    ap (written memory start) ((length-eq-zero_iff new).0 none_new)
+    ∙ ap (λ front. front ++ drop (start + 0) memory) (append-nil (take start memory))
+    ∙ ap (λ n. take start memory ++ drop n memory) {x = start + 0} {y = start} (omega only)
+    ∙ take-append-drop start memory
+
+pub written-place : (start size : ℕ) (at : ℕ × ℕ) (reached memory new : List ℕ)
+    → IsPlace start size at reached → length new ≡ size → written memory at.0 new ≡ written memory start new
+written-place start size at reached memory new place is =
+    let cases : (size ≡ 0) ⊎ (0 < size) = omega only in
+    elim cases [
+      | inl none_new ↦
+          written-nothing memory at.0 new (is ∙ none_new) ∙ sym (written-nothing memory start new (is ∙ none_new))
+      | inr some ↦ ap (λ n. written memory n new) (place.1 some)
+    ]

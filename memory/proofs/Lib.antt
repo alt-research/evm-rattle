@@ -1,0 +1,269 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Traits.Clone use exact_copies
+from Rattle.core.specs.Traits.Clone use Equal
+use Rattle.memory.crate.needs as needs
+from Rattle.memory.specs use Meter, cost, end, growth_cost, reach, grown, size_after, words, written
+from Rattle.word.specs.Reading use found, padded
+from native.Bool use eqb, leb, ltb
+from native.List use
+    drop, drop-take, drop_of_length-le, elements, length, length-append, length-drop, length-replicate, length-take,
+    length-take_of_le, lengths, replicate, set,
+    set-eq-take-append-cons-drop, take, take-take, take_of_length-le
+from native.Nat use min-eq_left, mul-le-mul
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc)
+
+-- ---- What memory costs
+
+pub cost_grows : (a b : ℕ) → a ≤ b → cost a ≤ cost b
+cost_grows a b less = omega only (less, mul-le-mul less less)
+
+-- So much memory costs 2^64 gas or more.
+pub cost_of_much : (w : ℕ) → 2 ^ 38 ≤ w → 2 ^ 64 ≤ cost w
+cost_of_much w much =
+    let square : 2 ^ 38 * 2 ^ 38 ≤ w * w = mul-le-mul much much in
+    omega only (square)
+
+pub unaffordable : (gas size last : ℕ)
+    → 2 ^ 64 ≤ cost (words last)
+    → gas + cost (size / 32) < 2 ^ 64
+    → gas < growth_cost size last
+unaffordable gas size last much paid =
+    let more : words last ≤ size_after size last / 32 = omega only in
+    omega only (cost_grows (words last) (size_after size last / 32) more, much, paid)
+
+-- A frame can't pay for an access that ends too far away.
+pub stops : (meter : Meter) (start size : ℕ)
+    → 2 ^ 64 ≤ cost (words (end start size))
+    → meter.gas + cost (length meter.memory / 32) < 2 ^ 64
+    → reach start size meter ≡ none
+stops meter start size much paid =
+    let short : meter.gas < growth_cost (length meter.memory) (end start size) =
+      unaffordable meter.gas (length meter.memory) (end start size) much paid in
+    grind only (short)
+
+pub far_away : (last : ℕ) → 2 ^ 43 ≤ last → 2 ^ 64 ≤ cost (words last)
+far_away last far = cost_of_much (words last) (omega only (far))
+
+-- The meter's invariant, as the goals below use it
+bounded : (gas spent limit size : ℕ) → (spent ≡ cost (size / 32)) × (gas + spent ≤ limit) → limit < 2 ^ 64 → gas + cost (size / 32) < 2 ^ 64
+bounded gas spent limit size paid small = omega only (paid.0, paid.1, small)
+
+-- A number that has no `u64` is far away, and so is a sum that has none.
+too_large : (n : ℕ) (result : Option ℕ) → result ≡ cond (ltb n (2 ^ 64)) (some n) none → result ≡ none → 2 ^ 64 ≤ n
+too_large n result is nothing = grind only (is, nothing)
+
+pub meter-impl-Meter-reach-returns-in_err-start {𝓁} : needs.meter-impl-Meter-reach-returns-in_err-start-goal {𝓁}
+meter-impl-Meter-reach-returns-in_err-start known =
+    let self = known.fields_of-self in
+    let start = known.args.start in
+    let size = known.args.size in
+    let some_bytes : 0 < size = grind only (known.is_zero.ensures.value, known.if-is_zero.is) in
+    let far : 2 ^ 64 ≤ start = too_large start _ known.to_u64-start.ensures.value known.in_err-start.is in
+    let last : end start size ≡ start + size = grind only (some_bytes) in
+    let paid = bounded self.gas self.spent self.limit (length self.memory) known.invariant_of-self.paid known.ranges-fields_of-self.self-limit in
+    sym (stops known.args.self.old start size (far_away _ (omega only (last, far))) (subst (λ (it : Meter). it.gas + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))
+
+pub meter-impl-Meter-reach-returns-in_err-size {𝓁} : needs.meter-impl-Meter-reach-returns-in_err-size-goal {𝓁}
+meter-impl-Meter-reach-returns-in_err-size known =
+    let self = known.fields_of-self in
+    let start = known.args.start in
+    let size = known.args.size in
+    let some_bytes : 0 < size = grind only (known.is_zero.ensures.value, known.if-is_zero.is) in
+    let far : 2 ^ 64 ≤ size = too_large size _ known.to_u64-size.ensures.value known.in_err-size.is in
+    let last : end start size ≡ start + size = grind only (some_bytes) in
+    let paid = bounded self.gas self.spent self.limit (length self.memory) known.invariant_of-self.paid known.ranges-fields_of-self.self-limit in
+    sym (stops known.args.self.old start size (far_away _ (omega only (last, far))) (subst (λ (it : Meter). it.gas + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))
+
+pub meter-impl-Meter-reach-returns-in_err-end {𝓁} : needs.meter-impl-Meter-reach-returns-in_err-end-goal {𝓁}
+meter-impl-Meter-reach-returns-in_err-end known =
+    let self = known.fields_of-self in
+    let start = known.args.start in
+    let size = known.args.size in
+    let some_bytes : 0 < size = grind only (known.is_zero.ensures.value, known.if-is_zero.is) in
+    let far : 2 ^ 64 ≤ start + size =
+      grind only (known.checked_add-end.ensures.value, known.in_err-end.is, known.to_u64-start.ensures.value, known.in_ok-start.is,
+        known.to_u64-size.ensures.value, known.in_ok-size.is) in
+    let last : end start size ≡ start + size = grind only (some_bytes) in
+    let paid = bounded self.gas self.spent self.limit (length self.memory) known.invariant_of-self.paid known.ranges-fields_of-self.self-limit in
+    sym (stops known.args.self.old start size (far_away _ (omega only (last, far))) (subst (λ (it : Meter). it.gas + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))
+
+pub near : (last : ℕ) → cost (words last) < 2 ^ 64 → last < 2 ^ 43
+near last less =
+    let cases : (last < 2 ^ 43) ⊎ (2 ^ 43 ≤ last) = omega only in
+    elim cases [ inl is ↦ is | inr far ↦ absurd (omega only (far_away last far, less)) ]
+
+pub meter-impl-Meter-grow-returns-clause-near {𝓁} : needs.meter-impl-Meter-grow-returns-clause-near-goal {𝓁}
+meter-impl-Meter-grow-returns-clause-near known _ =
+    near known.args.end (grind only (known.cost_to-cost.ensures.value, known.in_ok-cost.is))
+
+-- Memory that was paid for isn't large.
+pub paid_size : (size : ℕ) → cost (size / 32) < 2 ^ 64 → size < 2 ^ 43
+paid_size size less =
+    let cases : (size / 32 < 2 ^ 38) ⊎ (2 ^ 38 ≤ size / 32) = omega only in
+    elim cases [ inl is ↦ omega only (is) | inr far ↦ absurd (omega only (cost_of_much (size / 32) far, less)) ]
+
+pub meter-impl-Meter-reach-returns-clause-small {𝓁} : needs.meter-impl-Meter-reach-returns-clause-small-goal {𝓁}
+meter-impl-Meter-reach-returns-clause-small known at is =
+    let size : known.in_ok-size.field-0 ≡ at.1 = ap (λ (it : ℕ × ℕ). it.1) (some-injective _ _ is) in
+    let last : known.in_ok-start.field-0 + known.in_ok-size.field-0 ≡ known.in_ok-end.field-0 =
+      grind only (known.checked_add-end.ensures.value, known.in_ok-end.is) in
+    elim known.if-end-have.branch [
+      | inl way ↦ omega only (size, last, way.grow.ensures.near way.in_ok-grow.is)
+      | inr way ↦
+          let paid = known.invariant_of-self.paid in
+          let less = paid_size (length known.fields_of-self.memory)
+            (omega only (paid.0, paid.1, known.ranges-fields_of-self.self-limit)) in
+          omega only (size, last, less, way.if-end-have.is, known.have.is, known.size.ensures.value)
+    ]
+
+pub meter-impl-Meter-grow-grow-requires {𝓁} : needs.meter-impl-Meter-grow-grow-requires-goal {𝓁}
+meter-impl-Meter-grow-grow-requires known =
+    let less : cost (words known.args.end) < 2 ^ 64 = grind only (known.cost_to-cost.ensures.value, known.in_ok-cost.is) in
+    omega only (near known.args.end less)
+
+-- ---- Bytes
+
+no_zeros : (bytes : List ℕ) (n : ℕ) → n ≡ 0 → bytes ≡ bytes ++ replicate n 0
+unfolding replicate
+no_zeros bytes n is = sym (append-nil bytes) ∙ ap (λ it. bytes ++ replicate it 0) (sym is)
+
+pub impl-Memory-grow-returns {𝓁} : needs.impl-Memory-grow-returns-goal {𝓁}
+impl-Memory-grow-returns known =
+    let self = known.fields_of-self in
+    let bytes = self.bytes in
+    let last = known.args.end in
+    let changed : known.args.self.new ≡ known.if-end-len.self-bytes = known.end-self in
+    let same : known.args.self.old ≡ bytes = self.is in
+    let size : known.len.result ≡ length bytes = known.len.ensures.value in
+    changed
+    ∙ elim known.if-end-len.branch [
+        | inl way ↦
+            let more : length bytes < last = omega only (way.if-end-len.is, size, known.end.is) in
+            let after_is : size_after (length bytes) last ≡ (known.end.result + 31) / 32 * 32 = omega only (more, known.end.is) in
+            let all : take ((known.end.result + 31) / 32 * 32) bytes ≡ bytes = take_of_length-le bytes (omega only (more, known.end.is)) in
+            way.self-bytes-is ∙ way.resize_with_copies.ensures.value
+            ∙ ap₂ (λ kept n. kept ++ replicate (n - length bytes) 0) all (sym after_is)
+        | inr way ↦
+            let none_more : size_after (length bytes) last - length bytes ≡ 0 =
+              omega only (way.if-end-len.is, size, known.end.is, known.invariant_of-self.whole) in
+            way.self-bytes-is ∙ no_zeros bytes _ none_more
+      ]
+    ∙ ap (λ it. grown it last) (sym same)
+
+pub impl-Memory-write_byte-returns {𝓁} : needs.impl-Memory-write_byte-returns-goal {𝓁}
+impl-Memory-write_byte-returns known =
+    let start = known.args.start in
+    let old = known.args.self.old in
+    let was : known.deref_mut.result.old ≡ old = known.deref_mut.ensures.before ∙ sym known.fields_of-self.is in
+    let inside : start < length old = omega only (known.requires) in
+    let next : suc start ≡ start + 1 = omega only in
+    known.end-self ∙ sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it start known.args.byte) was
+    ∙ set-eq-take-append-cons-drop old start known.args.byte inside
+    ∙ ap (λ n. take start old ++ known.args.byte ∷ drop n old) next
+    ∙ sym (append_assoc (take start old) [ known.args.byte ] (drop (start + 1) old))
+
+range_found : (start size : ℕ) (bytes : List ℕ) → drop start (take (start + size) bytes) ≡ found bytes start size
+range_found start size bytes =
+    let left : start + size - start ≡ size = omega only in
+    drop-take start (start + size) bytes ∙ ap (λ n. take n (drop start bytes)) left
+
+pub impl-Memory-read-returns {𝓁} : needs.impl-Memory-read-returns-goal {𝓁}
+impl-Memory-read-returns known =
+    known.index.ensures.value ∙ range_found known.args.start known.args.size known.deref.result.now
+    ∙ ap (λ it. found it known.args.start known.args.size) (known.deref.ensures.value ∙ sym known.fields_of-self.is)
+
+-- What the code copies, and how many zeros it adds
+copied_is : (source : List ℕ) (from size start count : ℕ)
+    → (start ≡ from) ⊎ ((length source ≤ from) × (start ≡ length source))
+    → (count ≡ length (drop start source)) × (count < size) ⊎ ((count ≡ size) × (size ≤ length (drop start source)))
+    → (take count (drop start source) ≡ found source from size) × (count ≡ length (found source from size))
+copied_is source from size start count place many =
+    let same : drop start source ≡ drop from source = elim place [
+      | inl is ↦ ap (λ n. drop n source) is
+      | inr (past, is) ↦ drop_of_length-le source (omega only (is)) ∙ sym (drop_of_length-le source past)
+    ] in
+    let all : take count (drop start source) ≡ take size (drop start source) = elim many [
+      | inl (is, less) ↦ take_of_length-le (drop start source) (omega only (is)) ∙ sym (take_of_length-le (drop start source) (omega only (is, less)))
+      | inr (is, _) ↦ ap (λ n. take n (drop start source)) is
+    ] in
+    let first : take count (drop start source) ≡ found source from size = all ∙ ap (take size) same in
+    let fits : count ≤ length (drop start source) = elim many [ inl (is, _) ↦ omega only (is) | inr (is, less) ↦ omega only (is, less) ] in
+    (first, sym (length-take_of_le count (drop start source) fits) ∙ ap length first)
+
+padded_size : (source : List ℕ) (from size : ℕ) → length (padded source from size) ≡ size
+padded_size source from size =
+    omega only (length-append (found source from size) (replicate (size - length (found source from size)) 0),
+      length-replicate {A = ℕ} (size - length (found source from size)) 0, length-take size (drop from source))
+
+pub impl-Memory-write-returns {𝓁} : needs.impl-Memory-write-returns-goal {𝓁}
+impl-Memory-write-returns known =
+    let old = known.args.self.old in
+    let start = known.args.start in
+    let size = known.args.size in
+    let source = known.args.source.now in
+    let from = known.args.from in
+    let first = known.after-match-to_u64.from in
+    let count = known.if-len-size.count in
+    let place : (first ≡ from) ⊎ ((length source ≤ from) × (first ≡ length source)) =
+      elim known.after-match-to_u64.branch [
+        | inl way ↦
+            let is : way.in-Some.field-0 ≡ from = grind only (known.to_u64.ensures.value, way.in-Some.is) in
+            inl (way.from-is ∙ way.from.is ∙ is)
+        | inr way ↦
+            let past : length source ≤ from = elim way.not-in-Some.branch [
+              | inl none_there ↦
+                  let far = too_large from _ known.to_u64.ensures.value none_there.in-None.is in
+                  omega only (far, known.ranges.source-length, known.wide_words.address_space)
+              | inr larger ↦
+                  let is : larger.in-Some.field-0 ≡ from = grind only (known.to_u64.ensures.value, larger.in-Some.is) in
+                  omega only (is, larger.if-to_u64-len.is, larger.len.ensures.value)
+            ] in
+            inr (past, way.from-is ∙ way.len-from.ensures.value)
+      ] in
+    let rest : known.index-found.result.now ≡ drop first source = known.index-found.ensures.value in
+    let many : (count ≡ length (drop first source)) × (count < size) ⊎ ((count ≡ size) × (size ≤ length (drop first source))) =
+      let size_is : known.len-2.result ≡ length (drop first source) = known.len-2.ensures.value ∙ ap length rest in
+      elim known.if-len-size.branch [
+        | inl way ↦
+            let is : count ≡ length (drop first source) = way.count-is ∙ way.len-count.ensures.value ∙ ap length rest in
+            inl (is, omega only (is, size_is, way.if-len-size.is))
+        | inr way ↦ inr (way.count-is, omega only (size_is, way.if-len-size.is))
+      ] in
+    let is = copied_is source from size first count place many in
+    let was : known.deref_mut.result.old ≡ old = known.deref_mut.ensures.before ∙ sym known.fields_of-self.is in
+    let front : known.split_at_mut-copied.result.0.new ≡ found source from size =
+      known.end-copied ∙ known.copy_from_slice.ensures.value ∙ known.index.ensures.value ∙ ap (take count) rest ∙ is.0 in
+    let back : known.split_at_mut-copied.result.1.new ≡ replicate (size - length (found source from size)) 0 =
+      let left : length known.split_at_mut-copied.result.1.old ≡ size - length (found source from size) =
+        omega only (ap length known.split_at_mut-copied.ensures.rest, length-drop count known.index-room.result.old,
+          ap length known.index-room.ensures.value.0, ap length (range_found start size known.deref_mut.result.old),
+          length-take size (drop start known.deref_mut.result.old), length-drop start known.deref_mut.result.old,
+          ap length was, known.requires, is.1) in
+      known.end-zeros ∙ exact_copies Equal (replicate (length known.split_at_mut-copied.result.1.old) 0) known.borrow-fill.new known.fill.ensures.value (λ _ _ e. e) ∙ ap (λ n. replicate n 0) left in
+    let room : known.index-room.result.new ≡ padded source from size =
+      known.end-room ∙ known.split_at_mut-copied.ensures.writes_back ∙ ap₂ ◌++◌ front back in
+    known.end-self ∙ sym known.deref_mut.ensures.after ∙ known.index-room.ensures.value.1
+    ∙ ap (λ front. front ++ known.index-room.result.new ++ drop (start + size) known.deref_mut.result.old)
+      (take-take start (start + size) known.deref_mut.result.old
+        ∙ ap (λ n. take n known.deref_mut.result.old) (min-eq_left (omega only)))
+    ∙ ap₂ (λ bytes new. take start bytes ++ new ++ drop (start + size) bytes) was room
+    ∙ ap (λ n. take start old ++ padded source from size ++ drop (start + n) old) (sym (padded_size source from size))
+
+pub meter-impl-Meter-grow-returns-in_err-cost {𝓁} : needs.meter-impl-Meter-grow-returns-in_err-cost-goal {𝓁}
+meter-impl-Meter-grow-returns-in_err-cost known =
+    let self = known.fields_of-self in
+    let last = known.args.end in
+    let much : 2 ^ 64 ≤ cost (words last) = grind only (known.cost_to-cost.ensures.value, known.in_err-cost.is) in
+    let same : end 0 last ≡ last = grind only in
+    let paid = bounded self.gas self.spent self.limit (length self.memory) known.invariant_of-self.paid known.ranges-fields_of-self.self-limit in
+    sym (stops known.args.self.old 0 last (subst (λ it. 2 ^ 64 ≤ cost (words it)) (sym same) much) (subst (λ (it : Meter). it.gas + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))

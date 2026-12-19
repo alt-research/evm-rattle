@@ -1,0 +1,12 @@
+-- Reading past the end of some bytes gives zeros. EELS: `vm/memory.py` (buffer_read)
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.List use drop, length, replicate, take
+from std.List use List, ◌++◌
+
+abbrev pub found : List ℕ → (start size : ℕ) → List ℕ
+found bytes start size = take size (drop start bytes)
+
+abbrev pub padded : List ℕ → (start size : ℕ) → List ℕ
+padded bytes start size =
+    found bytes start size ++ replicate (size - length (found bytes start size)) 0

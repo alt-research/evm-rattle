@@ -1,0 +1,265 @@
+//! Arithmetic, comparisons and bits
+
+use crate::frame::Frame;
+use word::U256;
+
+impl Frame {
+    #[inline]
+    pub fn add(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.add self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(a.add(b))
+    }
+
+    #[inline]
+    pub fn mul(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 5 specs.word.mul self.old }
+    {
+        self.meter.pay(5)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(a.mul(b))
+    }
+
+    #[inline]
+    pub fn sub(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.sub self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(a.sub(b))
+    }
+
+    #[inline]
+    pub fn div(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 5 specs.word.div self.old }
+    {
+        self.meter.pay(5)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(a.div(b))
+    }
+
+    #[inline]
+    pub fn sdiv(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 5 specs.word.sdiv self.old }
+    {
+        self.meter.pay(5)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(a.sdiv(b))
+    }
+
+    #[inline]
+    pub fn rem(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 5 specs.word.rem self.old }
+    {
+        self.meter.pay(5)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(a.rem(b))
+    }
+
+    #[inline]
+    pub fn smod(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 5 specs.word.smod self.old }
+    {
+        self.meter.pay(5)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(a.smod(b))
+    }
+
+    #[inline]
+    pub fn add_mod(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.ternary 8 specs.word.add_mod self.old }
+    {
+        self.meter.pay(8)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        let c = self.stack.pop()?;
+        self.stack.push(a.add_mod(b, c))
+    }
+
+    #[inline]
+    pub fn mul_mod(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.ternary 8 specs.word.mul_mod self.old }
+    {
+        self.meter.pay(8)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        let c = self.stack.pop()?;
+        self.stack.push(a.mul_mod(b, c))
+    }
+
+    #[inline]
+    pub fn exp(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.exp self.old }
+    {
+        let base = self.stack.pop()?;
+        let exponent = self.stack.pop()?;
+        self.meter.pay(10 + 50 * exponent.byte_length() as u64)?;
+        self.stack.push(base.exp(exponent))
+    }
+
+    #[inline]
+    pub fn sign_extend(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 5 specs.word.sign_extend self.old }
+    {
+        self.meter.pay(5)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(b.sign_extend(a))
+    }
+
+    #[inline]
+    pub fn lt(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.lt self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(U256::from_bool(a.is_below(b)))
+    }
+
+    #[inline]
+    pub fn gt(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.gt self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(U256::from_bool(b.is_below(a)))
+    }
+
+    #[inline]
+    pub fn slt(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.slt self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(U256::from_bool(a.is_below_signed(b)))
+    }
+
+    #[inline]
+    pub fn sgt(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.sgt self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(U256::from_bool(b.is_below_signed(a)))
+    }
+
+    #[inline]
+    pub fn eq(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.eq self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(U256::from_bool(a.is(&b)))
+    }
+
+    #[inline]
+    pub fn is_zero(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.unary 3 specs.word.is_zero self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        self.stack.push(U256::from_bool(a.is_zero()))
+    }
+
+    #[inline]
+    pub fn and(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 bit_and self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(a.and(b))
+    }
+
+    #[inline]
+    pub fn or(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 bit_or self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(a.or(b))
+    }
+
+    #[inline]
+    pub fn xor(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 bit_xor self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(a.xor(b))
+    }
+
+    #[inline]
+    pub fn not(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.unary 3 specs.word.not self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        self.stack.push(a.not())
+    }
+
+    #[inline]
+    pub fn byte(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.byte self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(b.byte(a))
+    }
+
+    #[inline]
+    pub fn shl(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.shl self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(b.shl(a))
+    }
+
+    #[inline]
+    pub fn shr(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.shr self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(b.shr(a))
+    }
+
+    #[inline]
+    pub fn sar(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.sar self.old }
+    {
+        self.meter.pay(3)?;
+        let a = self.stack.pop()?;
+        let b = self.stack.pop()?;
+        self.stack.push(b.sar(a))
+    }
+
+    #[inline]
+    pub fn clz(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.unary 5 specs.word.clz self.old }
+    {
+        self.meter.pay(5)?;
+        let a = self.stack.pop()?;
+        self.stack.push(a.clz())
+    }
+}

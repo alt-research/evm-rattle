@@ -1,0 +1,47 @@
+-- What a running contract has, and the small steps that opcodes are made of. EELS: `vm/__init__.py` (Evm, Message)
+--
+-- A step that stops the frame with an error gives `none`. Such a frame loses its gas, and all that it did is undone,
+-- so nothing can tell in which order a step checks its gas, its stack and the rest. EELS adds up all that an opcode
+-- costs and charges it at once. Here it is charged in parts, which comes to the same.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+use Rattle.evm.specs.Stack as stack
+use Rattle.memory.specs as memory
+from Rattle.evm.specs.Options use then
+from Rattle.memory.specs use Meter
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+pub record Frame : Type 0 where
+  pub code : List ℕ
+  pub input : List ℕ
+  -- The account that runs: its storage, balance and name. EELS: `message.current_target`
+  pub address : ℕ
+  pub caller : ℕ
+  pub value : ℕ
+  pub is_static : Bool
+  -- What the last call from here gave back. EELS: `return_data`
+  pub returned : List ℕ
+  pub pc : ℕ
+  -- The gas that is left, and the memory
+  pub meter : Meter
+  pub stack : List ℕ
+
+-- EELS: `vm/gas.py` (charge_gas)
+abbrev pub pay : (cost : ℕ) → Frame → Option Frame
+pay cost f = then (memory.pay cost f.meter) λ meter. some (record f { meter = meter })
+
+-- Pays for the memory that an access needs, and adds it. EELS: `vm/gas.py` (calculate_gas_extend_memory)
+abbrev pub reach : (start size : ℕ) → Frame → Option Frame
+reach start size f = then (memory.reach start size f.meter) λ meter. some (record f { meter = meter })
+
+abbrev pub push : (word : ℕ) → Frame → Option Frame
+push word f = then (stack.push word f.stack) λ it. some (record f { stack = it })
+
+-- Goes on with the word at the top of the stack, and without it on the stack
+abbrev pub pop : Frame → (ℕ → Frame → Option Frame) → Option Frame
+pop f next = elim f.stack [ [] ↦ none | top ∷ rest ↦ next top (record f { stack = rest }) ]
+
+abbrev pub with_memory : List ℕ → Frame → Frame
+with_memory new f = record f { meter = record (f.meter) { memory = new } }

@@ -1,0 +1,28 @@
+-- The stack, from the top down. EELS: `vm/stack.py`, `vm/instructions/stack.py`
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.evm.specs.Options use then
+from native.Bool use ltb
+from native.List use get_elem?, length, set
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What `pop` gives and leaves
+abbrev pub Pops : List ℕ → Option ℕ → List ℕ → Type 0
+Pops [] result _ = result ≡ none
+Pops (top ∷ rest) result new = (result ≡ some top) × (new ≡ rest)
+
+-- EELS: `vm/stack.py` (push)
+abbrev pub push : ℕ → List ℕ → Option (List ℕ)
+push word stack = cond (ltb (length stack) 1024) (some (word ∷ stack)) none
+
+-- DUPn copies the nth word, counted from 1. EELS: `vm/instructions/stack.py` (dup_n), where it is counted from 0
+abbrev pub dup : (n : ℕ) → List ℕ → Option (List ℕ)
+dup n stack = then (get_elem? stack (n - 1)) λ word. push word stack
+
+-- SWAPn swaps the top with the nth word below it. EELS: `vm/instructions/stack.py` (swap_n)
+abbrev pub swap : (n : ℕ) → List ℕ → Option (List ℕ)
+swap n stack =
+    then (get_elem? stack 0) λ top. then (get_elem? stack n) λ below. some (set (set stack 0 below) n top)

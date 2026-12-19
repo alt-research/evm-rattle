@@ -1,0 +1,66 @@
+-- Lists of bytes, and the numbers that they spell with the highest byte first
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.List use get_elem?, length, length-append, take, drop
+from native.Nat use div-eq_of_lt, mul-add-div_right, mul-le-mul_right, pow-add, pow-le-pow_right, pow-suc, pow-zero
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- Each element is below 256. It is what the facts about a `&[u8]` say.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes all = (index item : ℕ) → get_elem? all index ≡ some item → item < 2 ^ 8
+
+pub bytes-head : (x : ℕ) (xs : List ℕ) → AreBytes (x ∷ xs) → x < 256
+bytes-head x _ each = each 0 x refl
+
+pub bytes-tail : (x : ℕ) (xs : List ℕ) → AreBytes (x ∷ xs) → AreBytes xs
+bytes-tail _ _ each index item is = each (suc index) item is
+
+pub bytes-drop : (n : ℕ) (xs : List ℕ) → AreBytes xs → AreBytes (drop n xs)
+bytes-drop zero _ each = each
+bytes-drop (suc _) [] each = each
+bytes-drop (suc n) (x ∷ xs) each = bytes-drop n xs (bytes-tail x xs each)
+
+pub bytes-front : (xs ys : List ℕ) → AreBytes (xs ++ ys) → AreBytes xs
+bytes-front [] _ _ zero item is = absurd (none-ne-some item is)
+bytes-front [] _ _ (suc _) item is = absurd (none-ne-some item is)
+bytes-front (x ∷ xs) ys each zero item is = each zero item is
+bytes-front (x ∷ xs) ys each (suc index) item is = bytes-front xs ys (bytes-tail x (xs ++ ys) each) index item is
+
+pub bytes-back : (xs ys : List ℕ) → AreBytes (xs ++ ys) → AreBytes ys
+bytes-back [] _ each = each
+bytes-back (x ∷ xs) ys each = bytes-back xs ys (bytes-tail x (xs ++ ys) each)
+
+power_above : (n : ℕ) → 0 < 256 ^ n
+power_above n = omega only (pow-zero 256, pow-le-pow_right {n = 256} (omega only) {i = 0} {j = n} (omega only))
+
+-- Eight bits are one byte.
+pub bits_of_bytes : (n : ℕ) → 2 ^ (8 * n) ≡ 256 ^ n
+bits_of_bytes zero = ap (λ it. 2 ^ it) {x = 8 * 0} {y = 0} (omega only) ∙ pow-zero 2 ∙ sym (pow-zero 256)
+bits_of_bytes (suc n) =
+    ap (λ it. 2 ^ it) {x = 8 * suc n} {y = 8 * n + 8} (omega only)
+    ∙ pow-add 2 (8 * n) 8 ∙ ap (λ it. it * 256) (bits_of_bytes n) ∙ sym (pow-suc 256 n)
+
+pub number_below : (xs : List ℕ) → AreBytes xs → of_big_endian xs < 256 ^ length xs
+number_below [] _ = omega only
+number_below (x ∷ xs) each =
+    let power : 256 ^ suc (length xs) ≡ 256 ^ length xs * 256 = pow-suc 256 (length xs) in
+    let high : (x + 1) * 256 ^ length xs ≤ 256 * 256 ^ length xs =
+      mul-le-mul_right (256 ^ length xs) (omega only (bytes-head x xs each)) in
+    omega only (number_below xs (bytes-tail x xs each), high, power)
+
+pub of_both : (xs ys : List ℕ) → of_big_endian (xs ++ ys) ≡ of_big_endian xs * 256 ^ length ys + of_big_endian ys
+of_both [] ys = omega only
+of_both (x ∷ xs) ys =
+    let place : 256 ^ length (xs ++ ys) ≡ 256 ^ length xs * 256 ^ length ys =
+      ap (λ it. 256 ^ it) (length-append xs ys) ∙ pow-add 256 (length xs) (length ys) in
+    omega only (of_both xs ys, ap (λ it. x * it) place)
+
+-- Dividing by a power of 256 leaves the first bytes.
+pub number_front : (xs ys : List ℕ) → AreBytes ys → of_big_endian (xs ++ ys) / 256 ^ length ys ≡ of_big_endian xs
+number_front xs ys each =
+    let some : 0 < 256 ^ length ys = power_above (length ys) in
+    ap (λ it. it / 256 ^ length ys) (of_both xs ys) ∙ mul-add-div_right some (of_big_endian xs) (of_big_endian ys)
+    ∙ ap (λ it. of_big_endian xs + it) (div-eq_of_lt (number_below ys each)) ∙ omega only

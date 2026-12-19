@@ -1,0 +1,27 @@
+//! Words as the keys of hash maps
+
+use crate::U256;
+use core::hash::{Hash, Hasher};
+
+impl PartialEq for U256 {
+    ghost eq = { specs.is_same };
+
+    #[inline]
+    fn eq(&self, other: &U256) -> bool {
+        self.is(other)
+    }
+}
+
+impl Eq for U256 {}
+
+impl Hash for U256 {
+    ghost hash = { specs.hash_of };
+
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.w0);
+        state.write_u64(self.w1);
+        state.write_u64(self.w2);
+        state.write_u64(self.w3);
+    }
+}

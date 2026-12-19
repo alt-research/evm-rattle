@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.code.crate.given use find_jumps-given
+from Rattle.code.specs use jumpdests
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub find_jumps {𝓁} : find_jumps-given {𝓁, _}
+find_jumps = record {
+  loop-byte = λ now. now.jumps ++ jumpdests now.skip now.byte-iterator ≡ jumpdests 0 now.code.now;
+}

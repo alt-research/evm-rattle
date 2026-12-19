@@ -1,0 +1,55 @@
+//! Hash tables with words as keys. A clause sees one as a function from keys to what they hold.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod grid;
+
+pub use grid::Grid;
+use std::collections::HashMap;
+use std::marker::Model;
+use word::U256;
+
+/// A table that holds at most one value for each word
+#[derive(Drop)]
+pub struct Table<V> {
+    map: HashMap<U256, V>,
+}
+
+impl<V> Model for Table<V> {
+    ghost Value = { ℕ → Option V };
+    ghost Table = { λ map. specs.held map };
+}
+
+impl<V> Table<V> {
+    pub fn new() -> Table<V>
+        ensures { result ≡ specs.nothing }
+    {
+        Table { map: HashMap::new() }
+    }
+
+    #[inline]
+    pub fn get(&self, key: U256) -> Option<&V>
+        ensures { specs.seen result ≡ self.now key }
+    {
+        self.map.get(&key)
+    }
+
+    /// Returns what the key held.
+    #[inline]
+    pub fn insert(&mut self, key: U256, value: V) -> Option<V>
+        ensures old { result ≡ self.old key }
+        ensures new { self.new ≡ specs.update self.old key (Some value) }
+    {
+        self.map.insert(key, value)
+    }
+
+    /// Returns what the key held.
+    #[inline]
+    pub fn remove(&mut self, key: U256) -> Option<V>
+        ensures old { result ≡ self.old key }
+        ensures new { self.new ≡ specs.update self.old key None }
+    {
+        self.map.remove(&key)
+    }
+}

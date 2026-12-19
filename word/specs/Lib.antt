@@ -2,6 +2,13 @@
 --
 -- In AnTT `a - b` stops at 0 and `a / 0` is 0, so the cases where that matters are written out.
 
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+pub mod Keys
+pub from Keys use *
+pub mod Reading
+pub from Reading use *
+
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from native.Bool use eqb, leb, ltb
 from std.Bool use Bool, cond, false, true

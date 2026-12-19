@@ -1,0 +1,74 @@
+//! The stack of words
+
+use std::marker::Model;
+use word::U256;
+
+/// Up to 1024 words. A clause sees them from the top down.
+#[derive(Drop)]
+pub struct Stack {
+    items: Vec<U256>,
+}
+
+impl Model for Stack {
+    ghost Value = { List ℕ };
+    ghost Stack = { λ items. reverse items };
+}
+
+ghost { from std.List use reverse };
+
+impl Stack {
+    pub fn new() -> Stack
+        ensures { result ≡ [] }
+    {
+        Stack { items: Vec::with_capacity(1024) }
+    }
+
+    #[inline]
+    pub fn pop(&mut self) -> Option<U256>
+        ensures { specs.stack.Pops self.old result self.new }
+    {
+        self.items.pop()
+    }
+
+    #[inline]
+    pub fn push(&mut self, word: U256) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.stack.push word self.old }
+    {
+        if self.items.len() >= 1024 {
+            return None;
+        }
+        self.items.push(word);
+        Some(())
+    }
+
+    /// Pushes a copy of the nth word from the top, counted from 1.
+    #[inline]
+    pub fn dup(&mut self, n: usize) -> Option<()>
+        requires { 0 < n }
+        ensures { specs.after result self.new ≡ specs.stack.dup n self.old }
+    {
+        let len = self.items.len();
+        if n > len {
+            return None;
+        }
+        let word = self.items[len - n];
+        self.push(word)
+    }
+
+    /// Swaps the top with the nth word below it.
+    #[inline]
+    pub fn swap(&mut self, n: usize) -> Option<()>
+        requires { 0 < n }
+        ensures { specs.after result self.new ≡ specs.stack.swap n self.old }
+    {
+        let len = self.items.len();
+        if n >= len {
+            return None;
+        }
+        let top = self.items[len - 1];
+        let below = self.items[len - 1 - n];
+        self.items[len - 1] = below;
+        self.items[len - 1 - n] = top;
+        Some(())
+    }
+}

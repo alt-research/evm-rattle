@@ -1,0 +1,88 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Copying ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.evm.crate.needs as needs
+from Rattle.memory.specs use written
+from Rattle.memory.specs.Lemmas.Writing use written-place, written-nothing
+from Rattle.word.specs.Lemmas.Reading use padded-enough, padded-size
+from Rattle.word.specs.Reading use found, padded
+from native.Bool use leb, ltb
+from native.List use drop, length, length-drop, length-take
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+below : (a b : ℕ) (is : Bool) → is ≡ ltb a b → is ≡ true → a < b
+below a b is same holds = grind only (same, holds)
+
+not_below : (a b : ℕ) (is : Bool) → is ≡ ltb a b → is ≡ false → b ≤ a
+not_below a b is same not_so = grind only (same, not_so)
+
+pub copying-impl-Frame-copy_padded-returns {𝓁} : needs.copying-impl-Frame-copy_padded-returns-goal {𝓁}
+copying-impl-Frame-copy_padded-returns known =
+    let at = known.in_ok-at.field-0 in
+    let size = known.in_ok-size.field-0 in
+    let from_place = known.in_ok-from.field-0 in
+    let source = known.args.source.now in
+    let place = known.reach-at.ensures.place at known.in_ok-at.is in
+    let same = written-place known.in_ok-to.field-0 size at known.borrow-reach.new.memory known.borrow-reach.new.memory
+      (padded source from_place size) place (padded-size source from_place size) in
+    let size_is : at.1 ≡ size = place.0 in
+    grind_qf
+
+pub copying-impl-Frame-copy_input-returns {𝓁} : needs.copying-impl-Frame-copy_input-returns-goal {𝓁}
+copying-impl-Frame-copy_input-returns known =
+    let at = known.in_ok-at.field-0 in
+    let size = known.in_ok-size.field-0 in
+    let from_place = known.in_ok-from.field-0 in
+    let source = known.fields_of-self.input in
+    let place = known.reach-at.ensures.place at known.in_ok-at.is in
+    let same = written-place known.in_ok-to.field-0 size at known.borrow-reach.new.memory known.borrow-reach.new.memory
+      (padded source from_place size) place (padded-size source from_place size) in
+    let size_is : at.1 ≡ size = place.0 in
+    grind_qf
+
+pub copying-impl-Frame-copy_returned-returns {𝓁} : needs.copying-impl-Frame-copy_returned-returns-goal {𝓁}
+copying-impl-Frame-copy_returned-returns known =
+    let at = known.in_ok-at.field-0 in
+    let size = known.in_ok-size.field-0 in
+    let from_place = known.in_ok-from.field-0 in
+    let source = known.fields_of-self.returned in
+    let place = known.reach-at.ensures.place at known.in_ok-at.is in
+    let same = written-place known.in_ok-to.field-0 size at known.borrow-reach.new.memory known.borrow-reach.new.memory
+      (padded source from_place size) place (padded-size source from_place size) in
+    let size_is : at.1 ≡ size = place.0 in
+    let start_is : known.start.result ≡ from_place = grind only (known.start.is, known.to_u64.ensures.value, known.in_ok-to_u64.is) in
+    let inside : from_place + size ≤ length source =
+      omega only (size_is, start_is, known.if-at-have.is, known.if-start-have.is, known.len-have.ensures.value) in
+    let all_there : padded source from_place size ≡ found source from_place size =
+      padded-enough source from_place size (omega only (inside, length-drop from_place source)) in
+    let reads : leb (from_place + size) (length source) ≡ true = grind only (inside) in
+    grind_qf
+
+-- A copy of no bytes changes nothing, wherever it starts.
+pub copying-impl-Frame-copy_within-returns {𝓁} : needs.copying-impl-Frame-copy_within-returns-goal {𝓁}
+copying-impl-Frame-copy_within-returns known =
+    let at = known.in_ok-at.field-0 in
+    let size = known.in_ok-size.field-0 in
+    let to = known.in_ok-to.field-0 in
+    let from_place = known.in_ok-from.field-0 in
+    let place = known.reach-at.ensures.place at known.in_ok-at.is in
+    let size_is : at.1 ≡ size = place.0 in
+    let later_is : known.if-is_below.later ≡ max to from_place = elim known.if-is_below.branch [
+      | inl way ↦ way.later-is ∙ omega only (below to from_place _ known.is_below.ensures.value way.if-is_below.is)
+      | inr way ↦ way.later-is ∙ omega only (not_below to from_place _ known.is_below.ensures.value way.if-is_below.is)
+    ] in
+    elim known.if-at-gt0.branch [
+      | inl way ↦
+          let to_is : way.to.result ≡ to = grind only (way.to.is, way.to_u64.ensures.value, way.in_ok-to_u64.is) in
+          let from_is : way.from.result ≡ from_place = grind only (way.from.is, way.to_u64-then-at-gt0.ensures.value, way.in_ok-to_u64-2.is) in
+          grind_qf
+      | inr way ↦
+          let memory = known.borrow-reach.new.memory in
+          let nothing : written memory to (found memory from_place size) ≡ memory =
+            written-nothing memory to (found memory from_place size)
+              (omega only (length-take size (drop from_place memory), size_is, way.if-at-gt0.is)) in
+          grind_qf
+    ]

@@ -1,0 +1,112 @@
+//! A frame's memory
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod meter;
+
+pub use meter::Meter;
+
+use std::marker::Model;
+use word::U256;
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian };
+ghost { from Rattle.word.specs.Reading use found, padded };
+
+/// Its size is always a multiple of 32.
+#[derive(Drop)]
+pub struct Memory {
+    bytes: Vec<u8>,
+    ghost whole: { length bytes % 32 ≡ 0 },
+}
+
+impl Model for Memory {
+    ghost Value = { List ℕ };
+    ghost Memory = { λ bytes. bytes };
+}
+
+impl Memory {
+    pub fn new() -> Memory
+        ensures { result ≡ [] }
+    {
+        Memory { bytes: Vec::new() }
+    }
+
+    #[inline]
+    pub fn size(&self) -> usize
+        ensures { result ≡ length self.now }
+        ensures whole { length self.now % 32 ≡ 0 }
+    {
+        self.bytes.len()
+    }
+
+    /// Adds zeros until an access that ends there fits.
+    #[inline]
+    pub fn grow(&mut self, end: u64)
+        requires { end < 2 ^ 63 }
+        ensures { self.new ≡ specs.grown self.old end }
+    {
+        let end = end as usize;
+        if end > self.bytes.len() {
+            self.bytes.resize_with_copies((end + 31) / 32 * 32, 0);
+        }
+    }
+
+    #[inline]
+    pub fn read_word(&self, start: usize) -> U256
+        requires { start + 32 ≤ length self.now }
+        ensures { result ≡ of_big_endian (found self.now start 32) }
+    {
+        U256::read(&self.bytes, start)
+    }
+
+    #[inline]
+    pub fn write_word(&mut self, start: usize, word: U256)
+        requires { start + 32 ≤ length self.old }
+        ensures { self.new ≡ specs.written self.old start (big_endian 32 word) }
+    {
+        word.write(&mut self.bytes, start);
+    }
+
+    #[inline]
+    pub fn write_byte(&mut self, start: usize, byte: u8)
+        requires { start + 1 ≤ length self.old }
+        ensures { self.new ≡ specs.written self.old start [ byte ] }
+    {
+        self.bytes[start] = byte;
+    }
+
+    #[inline]
+    pub fn read(&self, start: usize, size: usize) -> &[u8]
+        requires { start + size ≤ length self.now }
+        ensures { result.now ≡ found self.now start size }
+    {
+        &self.bytes[start..start + size]
+    }
+
+    /// Writes `size` bytes of `source` from `from` on, with zeros for those past its end.
+    pub fn write(&mut self, start: usize, source: &[u8], from: U256, size: usize)
+        requires { start + size ≤ length self.old }
+        ensures { self.new ≡ specs.written self.old start (padded source.now from size) }
+    {
+        let from = match from.to_u64() {
+            Some(from) if from as usize <= source.len() => from as usize,
+            _ => source.len(),
+        };
+        let found = &source[from..];
+        let count = if found.len() < size { found.len() } else { size };
+        let room = &mut self.bytes[start..start + size];
+        let (copied, zeros) = room.split_at_mut(count);
+        copied.copy_from_slice(&found[..count]);
+        zeros.fill(0);
+    }
+
+    /// Copies `size` bytes. The two places may overlap.
+    #[inline]
+    pub fn copy(&mut self, to: usize, from: usize, size: usize)
+        requires { (to + size ≤ length self.old) × (from + size ≤ length self.old) }
+        ensures { self.new ≡ specs.written self.old to (found self.old from size) }
+    {
+        self.bytes.copy_within(from..from + size, to);
+    }
+}

@@ -1,0 +1,44 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Padded ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+use Rattle.word.crate.needs as needs
+from Rattle.word.specs.Lemmas.Reading use drop-within, padded-enough, padded-few, padded-size
+from Rattle.word.specs.Reading use padded
+from native.List use drop, drop-replicate, length, length-drop, length-replicate, replicate, take, take_of_length-le
+from std.List use List, ◌++◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub bytes-impl-U256-read_padded-returns-then-len-ge32 {𝓁} : needs.bytes-impl-U256-read_padded-returns-then-len-ge32-goal {𝓁}
+bytes-impl-U256-read_padded-returns-then-len-ge32 known =
+    let bytes = known.args.bytes.now in
+    let start = known.args.start in
+    let at = known.within-start.result in
+    let same : drop at bytes ≡ drop start bytes =
+      ap (λ n. drop n bytes) (known.within-start.ensures.value ∙ ap (min start) known.len.ensures.value) ∙ drop-within bytes start in
+    let enough : 32 ≤ length (drop start bytes) =
+      omega only (ap length same, length-drop at bytes, known.if-len-ge32.is, known.len-2.ensures.value) in
+    known.read.ensures.value ∙ ap (λ it. of_big_endian (take 32 it)) same
+    ∙ ap of_big_endian (sym (padded-enough bytes start 32 enough))
+
+pub bytes-impl-U256-read_padded-returns {𝓁} : needs.bytes-impl-U256-read_padded-returns-goal {𝓁}
+bytes-impl-U256-read_padded-returns known =
+    let bytes = known.args.bytes.now in
+    let start = known.args.start in
+    let at = known.within-start.result in
+    let same : drop at bytes ≡ drop start bytes =
+      ap (λ n. drop n bytes) (known.within-start.ensures.value ∙ ap (min start) known.len.ensures.value) ∙ drop-within bytes start in
+    let rest = drop start bytes in
+    let some_is : known.index-some.result.now ≡ rest = known.index-some.ensures.value ∙ same in
+    let few : length rest ≤ 32 =
+      omega only (ap length same, length-drop at bytes, known.if-len-ge32.is, known.len-2.ensures.value) in
+    let count : 32 - known.len-3.result ≡ 32 - length rest = ap (λ n. 32 - n) (known.len-3.ensures.value ∙ ap length some_is) in
+    let whole : known.borrow-index.new ≡ padded bytes start 32 =
+      known.index.ensures.value.1
+      ∙ ap₂ ◌++◌ (known.copy_from_slice.ensures.value ∙ some_is)
+          (drop-replicate {A = ℕ} known.len-3.result 32 0 ∙ ap (λ n. replicate n 0) count)
+      ∙ sym (padded-few bytes start 32 few) in
+    let full : length (padded bytes start 32) ≤ 32 = omega only (padded-size bytes start 32) in
+    known.read-2.ensures.value
+    ∙ ap of_big_endian (ap (take 32) whole ∙ take_of_length-le (padded bytes start 32) full)

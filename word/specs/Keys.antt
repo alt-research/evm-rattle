@@ -1,0 +1,15 @@
+-- Words as the keys of hash maps. Nothing but speed depends on the hash.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Traits.Hash use State, unsigned
+from native.Bool use eqb
+from std.Bool use Bool
+
+abbrev pub is_same : ℕ → ℕ → Bool
+is_same x y = eqb x y
+
+-- The four digits, the lowest first
+abbrev pub hash_of : ℕ → State → State
+hash_of n state =
+    unsigned 8 (n / 2 ^ 192) (unsigned 8 (n / 2 ^ 128 % 2 ^ 64) (unsigned 8 (n / 2 ^ 64 % 2 ^ 64)
+      (unsigned 8 (n % 2 ^ 64) state)))

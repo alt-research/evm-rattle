@@ -1,0 +1,151 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Stack ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.evm.crate.needs as needs
+from Rattle.evm.specs.Options use then
+from Rattle.evm.specs.Stack use Pops, dup, push, swap
+from native.List use get_elem?, get_elem?-eq-none, length, length-append, length-reverse, length-set, set, take, take_left
+from std.List use List, [], reverse, reverse-append, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lists from the other end
+
+at_end : (xs : List ℕ) (x : ℕ) → get_elem? (xs ++ [ x ]) (length xs) ≡ some x
+at_end [] _ = refl
+at_end (_ ∷ xs) x = at_end xs x
+
+before_end : (xs : List ℕ) (x i : ℕ) → i < length xs → get_elem? (xs ++ [ x ]) i ≡ get_elem? xs i
+before_end [] _ _ inside = absurd (omega only (inside))
+before_end (_ ∷ _) _ zero _ = refl
+before_end (_ ∷ xs) x (suc i) inside = before_end xs x i (omega only (inside))
+
+set_end : (xs : List ℕ) (x v : ℕ) → set (xs ++ [ x ]) (length xs) v ≡ xs ++ [ v ]
+set_end [] _ _ = refl
+set_end (first ∷ xs) x v = ap (λ it. first ∷ it) (set_end xs x v)
+
+set_before : (xs : List ℕ) (x i v : ℕ) → i < length xs → set (xs ++ [ x ]) i v ≡ set xs i v ++ [ x ]
+set_before [] _ _ _ inside = absurd (omega only (inside))
+set_before (_ ∷ _) _ zero _ _ = refl
+set_before (first ∷ xs) x (suc i) v inside = ap (λ it. first ∷ it) (set_before xs x i v (omega only (inside)))
+
+-- The place in the reversed list of what is at `i` when `j` places come after it
+pub at_reversed : (xs : List ℕ) (i j : ℕ) → i + j + 1 ≡ length xs → get_elem? (reverse xs) j ≡ get_elem? xs i
+at_reversed [] i j is = absurd (omega only (is))
+at_reversed (x ∷ xs) zero j is =
+    let last : j ≡ length (reverse xs) = omega only (is, length-reverse xs) in
+    ap₂ get_elem? (reverse-cons x xs) last ∙ at_end (reverse xs) x
+at_reversed (x ∷ xs) (suc i) j is =
+    ap (λ it. get_elem? it j) (reverse-cons x xs)
+    ∙ before_end (reverse xs) x j (omega only (is, length-reverse xs))
+    ∙ at_reversed xs i j (omega only (is))
+
+pub set_reversed : (xs : List ℕ) (i j v : ℕ) → i + j + 1 ≡ length xs → reverse (set xs i v) ≡ set (reverse xs) j v
+set_reversed [] i j _ is = absurd (omega only (is))
+set_reversed (x ∷ xs) zero j v is =
+    let last : length (reverse xs) ≡ j = omega only (is, length-reverse xs) in
+    reverse-cons v xs ∙ sym (set_end (reverse xs) x v) ∙ ap₂ (λ it at. set it at v) (sym (reverse-cons x xs)) last
+set_reversed (x ∷ xs) (suc i) j v is =
+    reverse-cons x (set xs i v) ∙ ap (λ it. it ++ [ x ]) (set_reversed xs i j v (omega only (is)))
+    ∙ sym (set_before (reverse xs) x j v (omega only (is, length-reverse xs)))
+    ∙ ap (λ it. set it j v) (sym (reverse-cons x xs))
+
+reversed_end : (xs : List ℕ) (x : ℕ) → reverse (xs ++ [ x ]) ≡ x ∷ reverse xs
+reversed_end xs x = reverse-append xs [ x ]
+
+pops : (stack : List ℕ)
+    → let xs = reverse stack in Pops stack (get_elem? xs (length xs - 1)) (reverse (take (length xs - 1) xs))
+pops [] = refl
+pops (top ∷ rest) =
+    let xs = reverse rest in
+    let ends : reverse (top ∷ rest) ≡ xs ++ [ top ] = reverse-cons top rest in
+    let last : length (reverse (top ∷ rest)) - 1 ≡ length xs =
+      omega only (ap length ends, length-append xs [ top ]) in
+    (ap₂ get_elem? ends last ∙ at_end xs top,
+      ap reverse (ap₂ take last ends ∙ take_left xs [ top ]) ∙ reverse-reverse rest)
+
+pub stack-impl-Stack-pop-returns {𝓁} : needs.stack-impl-Stack-pop-returns-goal {𝓁}
+stack-impl-Stack-pop-returns known =
+    let xs = known.fields_of-self.items in
+    let back : reverse (reverse xs) ≡ xs = reverse-reverse xs in
+    let all = subst (λ it. Pops (reverse xs) (get_elem? it (length it - 1)) (reverse (take (length it - 1) it))) back (pops (reverse xs)) in
+    let was : known.args.self.old ≡ reverse xs = known.fields_of-self.is in
+    let is : known.args.self.new ≡ reverse known.borrow-pop.new = known.end-self in
+    subst (λ it. Pops it known.pop.result known.args.self.new) (sym was)
+      (subst (λ it. Pops (reverse xs) it known.args.self.new) (sym known.pop.ensures.last)
+        (subst (Pops (reverse xs) _) (ap reverse (sym known.pop.ensures.rest) ∙ sym is) all))
+
+pub stack-impl-Stack-push-returns {𝓁} : needs.stack-impl-Stack-push-returns-goal {𝓁}
+stack-impl-Stack-push-returns known =
+    let xs = known.fields_of-self.items in
+    let word = known.args.word in
+    let was : known.args.self.old ≡ reverse xs = known.fields_of-self.is in
+    let is : known.args.self.new ≡ word ∷ reverse xs =
+      known.end-self ∙ ap reverse known.push.ensures.value ∙ reversed_end xs word in
+    let room : length (reverse xs) < 1024 =
+      omega only (known.if-len-ge1024.is, known.len.ensures.value, length-reverse xs) in
+    let pushed : push word (reverse xs) ≡ some (word ∷ reverse xs) = grind only (room) in
+    ap some is ∙ sym pushed ∙ ap (push word) (sym was)
+
+-- A word that is found `j` places below the top
+from_top : (xs : List ℕ) (stack : List ℕ) (i j : ℕ) (word : ℕ)
+    → stack ≡ reverse xs → i + j + 1 ≡ length xs → get_elem? xs i ≡ some word → get_elem? stack j ≡ some word
+from_top xs stack i j word is place found = ap (λ it. get_elem? it j) is ∙ at_reversed xs i j place ∙ found
+
+too_deep : (xs : List ℕ) (stack : List ℕ) (j : ℕ) → stack ≡ reverse xs → length xs ≤ j → get_elem? stack j ≡ none
+too_deep xs stack j is past = get_elem?-eq-none stack (omega only (ap length is, length-reverse xs, past))
+
+pub stack-impl-Stack-dup-returns-then-n-len {𝓁} : needs.stack-impl-Stack-dup-returns-then-n-len-goal {𝓁}
+stack-impl-Stack-dup-returns-then-n-len known =
+    let xs = known.fields_of-self.items in
+    let nothing = too_deep xs known.args.self.old (known.args.n - 1) known.fields_of-self.is
+      (omega only (known.if-n-len.is, known.len-len.ensures.value)) in
+    ap (λ it. then it λ word. push word known.args.self.old) (sym nothing)
+
+pub stack-impl-Stack-dup-returns {𝓁} : needs.stack-impl-Stack-dup-returns-goal {𝓁}
+stack-impl-Stack-dup-returns known =
+    let xs = known.fields_of-self.items in
+    let found = from_top xs known.args.self.old (known.len-len.result - known.args.n) (known.args.n - 1) known.element-value.value
+      known.fields_of-self.is (omega only (known.if-n-len.is, known.len-len.ensures.value, known.requires))
+      (ap (λ it. get_elem? it (known.len-len.result - known.args.n)) (sym known.deref-word.ensures.value) ∙ known.element-value.is) in
+    known.push.ensures.value ∙ ap (λ it. then it λ word. push word known.args.self.old) (sym found)
+
+no_swap : (stack : List ℕ) (n : ℕ) → get_elem? stack n ≡ none → none ≡ swap n stack
+no_swap [] _ _ = refl
+no_swap (top ∷ rest) n nothing =
+    ap (λ it. then it λ below. some (set (set (top ∷ rest) 0 below) n top)) (sym nothing)
+
+pub stack-impl-Stack-swap-returns-then-n-len {𝓁} : needs.stack-impl-Stack-swap-returns-then-n-len-goal {𝓁}
+stack-impl-Stack-swap-returns-then-n-len known =
+    let xs = known.fields_of-self.items in
+    let stack = known.args.self.old in
+    let nothing = too_deep xs stack known.args.n known.fields_of-self.is
+      (omega only (known.if-n-len.is, known.len-len.ensures.value)) in
+    no_swap stack known.args.n nothing
+
+pub stack-impl-Stack-swap-returns {𝓁} : needs.stack-impl-Stack-swap-returns-goal {𝓁}
+stack-impl-Stack-swap-returns known =
+    let xs = known.fields_of-self.items in
+    let stack = known.args.self.old in
+    let n = known.args.n in
+    let len = known.len-len.result in
+    let a = known.element-value.value in
+    let b = known.element-value-2.value in
+    let size : len ≡ length xs = known.len-len.ensures.value in
+    let top = from_top xs stack (len - 1) 0 a known.fields_of-self.is (omega only (known.if-n-len.is, size))
+      (ap (λ it. get_elem? it (len - 1)) (sym known.deref-top.ensures.value) ∙ known.element-value.is) in
+    let below = from_top xs stack (len - 1 - n) n b known.fields_of-self.is (omega only (known.if-n-len.is, size))
+      (ap (λ it. get_elem? it (len - 1 - n)) (sym known.deref-below.ensures.value) ∙ known.element-value-2.is) in
+    let once : known.borrow-deref_mut.new ≡ set xs (len - 1) b =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it (len - 1) b) known.deref_mut.ensures.before in
+    let twice : known.borrow-deref_mut-2.new ≡ set (set xs (len - 1) b) (len - 1 - n) a =
+      sym known.deref_mut-2.ensures.after ∙ known.end-value-2
+      ∙ ap (λ it. set it (len - 1 - n) a) (known.deref_mut-2.ensures.before ∙ once) in
+    let first : reverse (set xs (len - 1) b) ≡ set stack 0 b =
+      set_reversed xs (len - 1) 0 b (omega only (known.if-n-len.is, size)) ∙ ap (λ it. set it 0 b) (sym known.fields_of-self.is) in
+    let last : known.args.self.new ≡ set (set stack 0 b) n a =
+      known.end-self ∙ ap reverse twice
+      ∙ set_reversed (set xs (len - 1) b) (len - 1 - n) n a (omega only (known.if-n-len.is, size, length-set xs (len - 1) b))
+      ∙ ap (λ it. set it n a) first in
+    ap some last ∙ sym (ap₂ (λ x y. then x λ top. then y λ below. some (set (set stack 0 below) n top)) top below)

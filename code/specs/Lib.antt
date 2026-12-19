@@ -1,0 +1,30 @@
+-- A contract's code. EELS: `vm/runtime.py` (get_valid_jump_destinations), `vm/instructions/stack.py` (push_n)
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.word.specs.Reading use padded
+from native.Bool use eqb, leb, ltb
+from native.List use get_or
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+-- How many bytes of data follow this instruction: n for PUSHn, and none for any other.
+abbrev pub data_size : ℕ → ℕ
+data_size byte = cond (leb 0x60 byte && leb byte 0x7f) (byte - 0x5f) 0
+
+-- Which places hold a JUMPDEST that isn't data. `skip` bytes of data are still to come.
+abbrev pub jumpdests : (skip : ℕ) → List ℕ → List Bool
+jumpdests _ [] = []
+jumpdests zero (byte ∷ rest) = eqb byte 0x5b ∷ jumpdests (data_size byte) rest
+jumpdests (suc skip) (byte ∷ rest) = false ∷ jumpdests skip rest
+
+abbrev pub is_jumpdest : List ℕ → ℕ → Bool
+is_jumpdest code place = get_or (jumpdests 0 code) place false
+
+-- The byte at a place, or STOP past the end
+abbrev pub byte_at : List ℕ → ℕ → ℕ
+byte_at code place = get_or code place 0
+
+-- The number that the `size` bytes from a place on spell. Bytes past the end are zeros.
+abbrev pub push_data : List ℕ → (place size : ℕ) → ℕ
+push_data code place size = of_big_endian (padded code place size)

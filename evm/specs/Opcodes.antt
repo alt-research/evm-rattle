@@ -1,0 +1,125 @@
+-- The opcodes that concern only their own frame. A frame's `pc` is already past the opcode when one of these runs.
+--
+-- Each names what states it: the function in EELS's `vm/instructions`, and the EIP that added or changed it. The rest
+-- are from the yellow paper's appendix H. The gas that they cost is in EELS's `vm/gas.py` (GasCosts).
+
+from Prim.Native.Nat use max, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.code.specs use is_jumpdest, push_data
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.evm.specs.Frames use Frame, pay, pop, push, reach, with_memory
+from Rattle.evm.specs.Options use then
+use Rattle.evm.specs.Stack as stack
+from Rattle.memory.specs use words, written
+use Rattle.word.specs as word
+from Rattle.word.specs.Reading use found, padded
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- Arithmetic, comparisons and bits. EELS: arithmetic.py, comparison.py, bitwise.py
+
+abbrev pub unary : (cost : ℕ) → (ℕ → ℕ) → Frame → Option Frame
+unary cost op f = then (pay cost f) λ f. pop f λ a f. push (op a) f
+
+abbrev pub binary : (cost : ℕ) → (ℕ → ℕ → ℕ) → Frame → Option Frame
+binary cost op f = then (pay cost f) λ f. pop f λ a f. pop f λ b f. push (op a b) f
+
+abbrev pub ternary : (cost : ℕ) → (ℕ → ℕ → ℕ → ℕ) → Frame → Option Frame
+ternary cost op f = then (pay cost f) λ f. pop f λ a f. pop f λ b f. pop f λ c f. push (op a b c) f
+
+-- EELS: exp. EIP-160
+abbrev pub exp : Frame → Option Frame
+exp f = pop f λ base f. pop f λ exponent f.
+    then (pay (10 + 50 * word.byte_length exponent) f) λ f. push (word.exp base exponent) f
+
+-- ---- The stack. EELS: stack.py
+
+abbrev pub drop_top : Frame → Option Frame
+drop_top f = then (pay 2 f) λ f. pop f λ _ f. some f
+
+-- PUSH0. EIP-3855
+abbrev pub push_zero : Frame → Option Frame
+push_zero f = then (pay 2 f) (push 0)
+
+-- EELS: push_n
+abbrev pub push_bytes : (size : ℕ) → Frame → Option Frame
+push_bytes size f =
+    then (pay 3 f) λ f. then (push (push_data f.code f.pc size) f) λ f. some (record f { pc = f.pc + size })
+
+abbrev pub dup : (n : ℕ) → Frame → Option Frame
+dup n f = then (pay 3 f) λ f. then (stack.dup n f.stack) λ it. some (record f { stack = it })
+
+abbrev pub swap : (n : ℕ) → Frame → Option Frame
+swap n f = then (pay 3 f) λ f. then (stack.swap n f.stack) λ it. some (record f { stack = it })
+
+-- ---- What the frame knows of itself. EELS: environment.py, control_flow.py, memory.py (msize)
+
+-- Pushes a word that is at hand.
+abbrev pub known : (cost word : ℕ) → Frame → Option Frame
+known cost word f = then (pay cost f) (push word)
+
+-- The PC opcode gives its own place.
+abbrev pub place : Frame → Option Frame
+place f = known 2 (f.pc - 1) f
+
+-- GAS gives what is left after its own cost.
+abbrev pub gas_left : Frame → Option Frame
+gas_left f = then (pay 2 f) λ f. push f.meter.gas f
+
+-- ---- Jumps. EELS: control_flow.py
+
+abbrev pub jump_to : (place : ℕ) → Frame → Option Frame
+jump_to place f = cond (is_jumpdest f.code place) (some (record f { pc = place })) none
+
+abbrev pub jump : Frame → Option Frame
+jump f = then (pay 8 f) λ f. pop f jump_to
+
+abbrev pub jump_if : Frame → Option Frame
+jump_if f = then (pay 10 f) λ f. pop f λ place f. pop f λ condition f.
+    cond (eqb condition 0) (some f) (jump_to place f)
+
+abbrev pub jumpdest : Frame → Option Frame
+jumpdest f = pay 1 f
+
+-- ---- Memory. EELS: memory.py
+
+abbrev pub load : Frame → Option Frame
+load f = then (pay 3 f) λ f. pop f λ start f. then (reach start 32 f) λ f.
+    push (of_big_endian (found f.meter.memory start 32)) f
+
+abbrev pub store : Frame → Option Frame
+store f = then (pay 3 f) λ f. pop f λ start f. pop f λ word f. then (reach start 32 f) λ f.
+    some (with_memory (written f.meter.memory start (big_endian 32 word)) f)
+
+abbrev pub store_byte : Frame → Option Frame
+store_byte f = then (pay 3 f) λ f. pop f λ start f. pop f λ word f. then (reach start 1 f) λ f.
+    some (with_memory (written f.meter.memory start [ word % 256 ]) f)
+
+-- What copying costs: 3 for each word, and 3 at first
+abbrev pub copy_cost : (size : ℕ) → ℕ
+copy_cost size = 3 + 3 * words size
+
+-- EELS: mcopy. EIP-5656. Both ranges have to fit, so the one that ends later decides how far memory grows.
+abbrev pub copy_within : Frame → Option Frame
+copy_within f = pop f λ to f. pop f λ from_place f. pop f λ size f.
+    then (reach (max to from_place) size f) λ f. then (pay (copy_cost size) f) λ f.
+    some (with_memory (written f.meter.memory to (found f.meter.memory from_place size)) f)
+
+-- CALLDATACOPY, CODECOPY and the last part of EXTCODECOPY. Bytes past the source's end are zeros.
+abbrev pub copy_padded : (source : List ℕ) → Frame → Option Frame
+copy_padded source f = pop f λ to f. pop f λ from_place f. pop f λ size f.
+    then (reach to size f) λ f. then (pay (copy_cost size) f) λ f.
+    some (with_memory (written f.meter.memory to (padded source from_place size)) f)
+
+-- EELS: environment.py (returndatacopy). EIP-211. Reading past the end stops the frame, even for no bytes.
+abbrev pub copy_returned : Frame → Option Frame
+copy_returned f = pop f λ to f. pop f λ from_place f. pop f λ size f.
+    then (reach to size f) λ f. then (pay (copy_cost size) f) λ f.
+    cond (leb (from_place + size) (length f.returned))
+      (some (with_memory (written f.meter.memory to (found f.returned from_place size)) f)) none
+
+-- EELS: environment.py (calldataload)
+abbrev pub input_word : Frame → Option Frame
+input_word f = then (pay 3 f) λ f. pop f λ start f. push (of_big_endian (padded f.input start 32)) f

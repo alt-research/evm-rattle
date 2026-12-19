@@ -1,0 +1,110 @@
+//! A contract's code, with what the interpreter looks up in it.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use std::marker::Model;
+use word::U256;
+
+ghost { from native.List use replicate };
+
+/// How many zeros follow the code, so that 32 bytes can be read from anywhere in it
+const ZEROS: usize = 32;
+
+#[derive(Drop)]
+pub struct Code {
+    bytes: Vec<u8>,
+    len: usize,
+    jumps: Vec<bool>,
+    ghost padded: {
+        (len ≤ length bytes) × (bytes ≡ take len bytes ++ replicate 32 0)
+        × (jumps ≡ specs.jumpdests 0 (take len bytes))
+    },
+}
+
+impl Model for Code {
+    ghost Value = { List ℕ };
+    ghost Code = { λ bytes len jumps. take len bytes };
+}
+
+/// Which places hold a JUMPDEST that isn't data
+fn find_jumps(code: &[u8]) -> Vec<bool>
+    ensures { result ≡ specs.jumpdests 0 code.now }
+{
+    let mut jumps = Vec::with_capacity(code.len());
+    let mut skip = 0;
+    for &byte in code {
+        if skip > 0 {
+            jumps.push(false);
+            skip -= 1;
+        } else {
+            jumps.push(byte == 0x5b);
+            if 0x60 <= byte && byte <= 0x7f {
+                skip = byte - 0x5f;
+            }
+        }
+    }
+    jumps
+}
+
+impl Code {
+    pub fn new(bytes: Vec<u8>) -> Code
+        ensures { result ≡ bytes }
+    {
+        let len = bytes.len();
+        let jumps = find_jumps(&bytes);
+        let mut bytes = bytes;
+        bytes.resize_with_copies(len + ZEROS, 0);
+        Code { bytes, len, jumps }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+        ensures small { result < 2 ^ 63 }
+    {
+        self.len
+    }
+
+    /// The code itself
+    #[inline]
+    pub fn bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+    {
+        &self.bytes[..self.len]
+    }
+
+    /// The byte at a place, or STOP at the end
+    #[inline]
+    pub fn byte_at(&self, place: usize) -> u8
+        requires { place ≤ length self.now }
+        ensures { result ≡ specs.byte_at self.now place }
+    {
+        self.bytes[place]
+    }
+
+    #[inline]
+    pub fn is_jumpdest(&self, place: U256) -> bool
+        ensures { result ≡ specs.is_jumpdest self.now place }
+        ensures inside { result ≡ true → place < 2 ^ 63 }
+    {
+        match place.to_u64() {
+            Some(place) => {
+                let place = place as usize;
+                place < self.jumps.len() && self.jumps[place]
+            }
+            None => false,
+        }
+    }
+
+    /// The data of a PUSH, with zeros for bytes past the end
+    #[inline]
+    pub fn push_data(&self, place: usize, size: usize) -> U256
+        requires { place ≤ length self.now }
+        requires size { 0 < size × size ≤ 32 }
+        ensures { result ≡ specs.push_data self.now place size }
+        ensures inside { place < 2 ^ 63 }
+    {
+        U256::read(&self.bytes, place).shift_right(256 - 8 * size as u32)
+    }
+}

@@ -1,0 +1,155 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.code.crate.needs as needs
+from Rattle.code.specs use byte_at, data_size, is_jumpdest, jumpdests, push_data
+from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.word.specs.Reading use padded
+from Rattle.word.specs.Lemmas.Bytes use AreBytes, bits_of_bytes, bytes-drop, bytes-front, number_front
+from native.Bool use eqb, leb, ltb
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_or, length, lengths, replicate, take, drop, length-append, take_of_length-le, take_left, get_or-append, get_or-append_right, get_or-replicate, length-drop, length-replicate, length-take, drop-append, drop-append_of_le, get_or-eq_default, take-append, take-append-drop, take-replicate, take-take
+from native.Nat use min-eq_left
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub jumpdests-data : (skip byte : ℕ) (rest : List ℕ)
+    → 0 < skip → jumpdests skip (byte ∷ rest) ≡ false ∷ jumpdests (skip - 1) rest
+jumpdests-data zero _ _ more = absurd (omega only more)
+jumpdests-data (suc skip) _ rest _ =
+    let less : skip ≡ suc skip - 1 = omega only in ap (λ it. false ∷ jumpdests it rest) less
+
+pub jumpdests-code : (skip byte : ℕ) (rest : List ℕ)
+    → skip ≤ 0 → jumpdests skip (byte ∷ rest) ≡ eqb byte 0x5b ∷ jumpdests (data_size byte) rest
+jumpdests-code zero _ _ _ = refl
+jumpdests-code (suc skip) _ _ none_left = absurd (omega only none_left)
+
+pub jumpdests-length : (skip : ℕ) (code : List ℕ) → length (jumpdests skip code) ≡ length code
+jumpdests-length _ [] = refl
+jumpdests-length zero (_ ∷ rest) = ap suc (jumpdests-length _ rest)
+jumpdests-length (suc skip) (_ ∷ rest) = ap suc (jumpdests-length skip rest)
+
+pub jumpdests-nil : (skip : ℕ) → jumpdests skip [] ≡ []
+jumpdests-nil zero = refl
+jumpdests-nil (suc _) = refl
+
+pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc, jumpdests-data, jumpdests-code,
+  jumpdests-length, jumpdests-nil)
+
+-- ---- The zeros after the code
+
+pub resized : (bytes : List ℕ) (len : ℕ)
+    → len ≡ length bytes → take (len + 32) bytes ++ replicate (len + 32 - length bytes) 0 ≡ bytes ++ replicate 32 0
+resized bytes len is =
+    let all : take (len + 32) bytes ≡ bytes = take_of_length-le bytes (omega only is) in
+    let rest : len + 32 - length bytes ≡ 32 = omega only is in
+    ap₂ (λ a n. a ++ replicate n 0) all rest
+
+pub front : (bytes more : List ℕ) (len : ℕ) → len ≡ length bytes → take len (bytes ++ more) ≡ bytes
+front bytes more len is = ap (λ n. take n (bytes ++ more)) is ∙ take_left bytes more
+
+pub impl-Code-new-invariant_of-result {𝓁} : needs.impl-Code-new-invariant_of-result-goal {𝓁}
+impl-Code-new-invariant_of-result known =
+    let bytes = known.args.bytes in
+    let len = known.len-len.result in
+    let same : len ≡ length bytes = known.len-len.ensures.value in
+    let grown : known.borrow-resize_with_copies.new ≡ bytes ++ replicate 32 0 =
+      known.resize_with_copies.ensures.value ∙ resized bytes len same in
+    let first : take len known.borrow-resize_with_copies.new ≡ bytes =
+      ap (take len) grown ∙ front bytes (replicate 32 0) len same in
+    record { padded = (omega only (ap length grown ∙ length-append bytes _, same),
+      grown ∙ ap (λ it. it ++ replicate 32 0) (sym first),
+      known.find_jumps-jumps.ensures.value ∙ ap (jumpdests 0) (known.deref.ensures.value ∙ sym first)) }
+
+pub impl-Code-new-returns {𝓁} : needs.impl-Code-new-returns-goal {𝓁}
+impl-Code-new-returns known =
+    let same : known.len-len.result ≡ length known.args.bytes = known.len-len.ensures.value in
+    ap (take known.len-len.result)
+      (known.resize_with_copies.ensures.value ∙ resized known.args.bytes known.len-len.result same)
+    ∙ front known.args.bytes (replicate 32 0) known.len-len.result same
+
+-- ---- Reading the code and the zeros after it
+
+pub at_end : (code : List ℕ) (place : ℕ) → place ≤ length code → get_or (code ++ replicate 32 0) place 0 ≡ byte_at code place
+at_end code place inside =
+    let cases : (place < length code) ⊎ (length code ≤ place) = omega only inside in
+    elim cases [
+      | inl before ↦ get_or-append code (replicate 32 0) 0 place before
+      | inr after ↦
+          get_or-append_right code (replicate 32 0) 0 place after
+          ∙ get_or-replicate 0 0 32 (omega only inside)
+          ∙ sym (get_or-eq_default code 0 after)
+    ]
+
+pub impl-Code-byte_at-returns {𝓁} : needs.impl-Code-byte_at-returns-goal {𝓁}
+impl-Code-byte_at-returns known =
+    let self = known.fields_of-self in
+    let padded = known.invariant_of-self.padded in
+    let code = take self.len self.bytes in
+    let is : known.args.self.now ≡ code = known.fields_of-self.is in
+    let inside : known.args.place ≤ length code = subst (λ it. known.args.place ≤ length it) is known.requires in
+    let found : get_elem? (code ++ replicate 32 0) known.args.place ≡ some known.element-value.value =
+      ap (λ it. get_elem? it known.args.place) (sym padded.1) ∙ ap (λ it. get_elem? it known.args.place) (sym known.deref.ensures.value)
+      ∙ known.element-value.is in
+    let within : known.args.place < length (code ++ replicate 32 0) =
+      omega only (length-append code (replicate 32 0), length-replicate {A = ℕ} 32 0, inside) in
+    some-injective _ _ (sym found ∙ get_elem?-eq-get_or (code ++ replicate 32 0) 0 within)
+    ∙ at_end code known.args.place inside ∙ ap (λ it. byte_at it known.args.place) (sym is)
+
+-- The bytes from a place on, read from the code with its zeros
+pub found_padded : (code : List ℕ) (place size : ℕ) → place ≤ length code → size ≤ 32
+    → take size (drop place (code ++ replicate 32 0)) ≡ padded code place size
+found_padded code place size inside few =
+    let rest = drop place code in
+    let missing : 32 - 0 ≡ 32 = omega only in
+    let left : min (size - length rest) 32 ≡ size - length (take size rest) = omega only (length-take size rest, few) in
+    ap (take size) (drop-append_of_le place code (replicate 32 0) inside)
+    ∙ take-append size rest (replicate 32 0)
+    ∙ ap (λ it. take size rest ++ it) (take-replicate (size - length rest) 32 0 ∙ ap (λ it. replicate it 0) left)
+
+-- Shifting a word right leaves the number of its first bytes.
+pub first_bytes : (bytes : List ℕ) (size by : ℕ)
+    → AreBytes bytes
+    → length bytes ≡ 32
+    → size ≤ 32
+    → by ≡ 256 - 8 * size
+    → of_big_endian bytes / 2 ^ by ≡ of_big_endian (take size bytes)
+first_bytes bytes size by each whole few is =
+    let rest = drop size bytes in
+    let left : length rest ≡ 32 - size = length-drop size bytes ∙ ap (λ it. it - size) whole in
+    let power : 2 ^ by ≡ 256 ^ length rest =
+      ap (λ it. 2 ^ it) {y = 8 * (32 - size)} (omega only (is, few)) ∙ bits_of_bytes (32 - size) ∙ ap (λ it. 256 ^ it) (sym left) in
+    let parts = take-append-drop size bytes in
+    ap (λ it. of_big_endian bytes / it) power
+    ∙ ap (λ it. of_big_endian it / 256 ^ length rest) (sym parts)
+    ∙ number_front (take size bytes) rest (bytes-drop size bytes each)
+
+pub impl-Code-push_data-returns {𝓁} : needs.impl-Code-push_data-returns-goal {𝓁}
+impl-Code-push_data-returns known =
+    let self = known.fields_of-self in
+    let place = known.args.place in
+    let size = known.args.size in
+    let code = take self.len self.bytes in
+    let all = code ++ replicate 32 0 in
+    let is : known.args.self.now ≡ code = known.fields_of-self.is in
+    let inside : place ≤ length code = subst (λ it. place ≤ length it) is known.requires.unnamed-1 in
+    let stored : known.deref.result.now ≡ all = known.deref.ensures.value ∙ known.invariant_of-self.padded.1 in
+    let each : AreBytes all = subst AreBytes stored known.deref.range-items in
+    let found = take 32 (drop place all) in
+    let found_is : drop place all ≡ found ++ drop 32 (drop place all) = sym (take-append-drop 32 (drop place all)) in
+    let each_found : AreBytes found =
+      bytes-front found (drop 32 (drop place all)) (subst AreBytes found_is (bytes-drop place all each)) in
+    let whole : length found ≡ 32 =
+      omega only (length-take 32 (drop place all), length-drop place all, length-append code (replicate 32 0),
+        length-replicate {A = ℕ} 32 0, inside) in
+    let shorter : take size found ≡ take size (drop place all) =
+      take-take size 32 (drop place all) ∙ ap (λ it. take it (drop place all)) (min-eq_left known.requires.size.1) in
+    known.shift_right.ensures.value
+    ∙ ap (λ it. it / 2 ^ (256 - 8 * size)) (known.read.ensures.value ∙ ap (λ it. of_big_endian (take 32 (drop place it))) stored)
+    ∙ first_bytes found size (256 - 8 * size) each_found whole known.requires.size.1 refl
+    ∙ ap of_big_endian (shorter ∙ found_padded code place size inside known.requires.size.1)
+    ∙ ap (λ it. push_data it place size) (sym is)

@@ -1,0 +1,71 @@
+//! Tables with two keys: an account's row, and a place in it
+
+use crate::Table;
+use std::collections::HashMap;
+use std::marker::Model;
+use word::U256;
+
+/// Holds at most one value for each pair of words. A whole row can be taken out at once.
+#[derive(Drop)]
+pub struct Grid<V> {
+    rows: HashMap<U256, Table<V>>,
+}
+
+impl<V> Model for Grid<V> {
+    ghost Value = { ℕ → ℕ → Option V };
+    ghost Grid = { λ rows. specs.grid (specs.held rows) };
+}
+
+impl<V> Grid<V> {
+    pub fn new() -> Grid<V>
+        ensures { result ≡ specs.empty_grid }
+    {
+        Grid { rows: HashMap::new() }
+    }
+
+    #[inline]
+    pub fn get(&self, row: U256, key: U256) -> Option<&V>
+        ensures { specs.seen result ≡ self.now row key }
+    {
+        self.rows.get(&row)?.get(key)
+    }
+
+    /// Returns what was there.
+    #[inline]
+    pub fn insert(&mut self, row: U256, key: U256, value: V) -> Option<V>
+    where
+        V: Drop,
+        ensures old { result ≡ self.old row key }
+        ensures new { self.new ≡ specs.put self.old row key (Some value) }
+    {
+        self.rows.entry(row).or_insert(Table::new()).insert(key, value)
+    }
+
+    /// Returns what was there.
+    #[inline]
+    pub fn remove(&mut self, row: U256, key: U256) -> Option<V>
+        ensures old { result ≡ self.old row key }
+        ensures new { self.new ≡ specs.put self.old row key None }
+    {
+        self.rows.get_mut(&row)?.remove(key)
+    }
+
+    /// Takes a row out, and leaves nothing in it.
+    #[inline]
+    pub fn take(&mut self, row: U256) -> Option<Table<V>>
+        ensures old { specs.row result ≡ self.old row }
+        ensures new { self.new ≡ specs.update self.old row specs.nothing }
+    {
+        self.rows.remove(&row)
+    }
+
+    /// Replaces a row.
+    #[inline]
+    pub fn give(&mut self, row: U256, table: Table<V>)
+    where
+        V: Drop,
+        ensures { self.new ≡ specs.update self.old row table }
+    {
+        self.rows.insert(row, table);
+    }
+}

@@ -1,0 +1,35 @@
+//! A running contract
+
+use crate::stack::Stack;
+use code::Code;
+use memory::Meter;
+use std::marker::Model;
+use std::rc::Rc;
+use word::U256;
+
+#[derive(Drop)]
+pub struct Frame {
+    pub code: Rc<Code>,
+    pub input: Vec<u8>,
+    /// The account that runs
+    pub address: U256,
+    pub caller: U256,
+    pub value: U256,
+    pub is_static: bool,
+    /// What the last call from here gave back
+    pub returned: Vec<u8>,
+    pub pc: usize,
+    pub meter: Meter,
+    pub stack: Stack,
+}
+
+impl Model for Frame {
+    ghost Value = { specs.Frame };
+    ghost Frame = {
+        λ code input address caller value is_static returned pc meter stack.
+        record {
+            code = code; input = input; address = address; caller = caller; value = value; is_static = is_static;
+            returned = returned; pc = pc; meter = meter; stack = stack
+        }
+    };
+}

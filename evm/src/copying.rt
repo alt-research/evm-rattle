@@ -1,0 +1,130 @@
+//! Opcodes that read and write memory
+
+use crate::frame::Frame;
+use std::rc::Rc;
+use word::U256;
+
+/// What copying costs: 3 for each word, and 3 at first
+#[inline]
+fn copy_cost(size: usize) -> u64
+    requires { size < 2 ^ 43 }
+    ensures { result ≡ specs.op.copy_cost size }
+{
+    3 + 3 * (size as u64).div_ceil(32)
+}
+
+impl Frame {
+    #[inline]
+    pub fn load(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.load self.old }
+    {
+        self.meter.pay(3)?;
+        let start = self.stack.pop()?;
+        let at = self.meter.reach(start, U256::from_u64(32))?;
+        self.stack.push(self.meter.memory().read_word(at.0))
+    }
+
+    #[inline]
+    pub fn store(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.store self.old }
+    {
+        self.meter.pay(3)?;
+        let start = self.stack.pop()?;
+        let word = self.stack.pop()?;
+        let at = self.meter.reach(start, U256::from_u64(32))?;
+        self.meter.write_word(at.0, word);
+        Some(())
+    }
+
+    #[inline]
+    pub fn store_byte(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.store_byte self.old }
+    {
+        self.meter.pay(3)?;
+        let start = self.stack.pop()?;
+        let word = self.stack.pop()?;
+        let at = self.meter.reach(start, U256::from_u64(1))?;
+        self.meter.write_byte(at.0, word.low_byte());
+        Some(())
+    }
+
+    #[inline]
+    pub fn copy_within(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.copy_within self.old }
+    {
+        let to = self.stack.pop()?;
+        let from = self.stack.pop()?;
+        let size = self.stack.pop()?;
+        let later = if to.is_below(from) { from } else { to };
+        let at = self.meter.reach(later, size)?;
+        self.meter.pay(copy_cost(at.1))?;
+        if at.1 > 0 {
+            let to = to.to_u64()? as usize;
+            let from = from.to_u64()? as usize;
+            self.meter.copy(to, from, at.1);
+        }
+        Some(())
+    }
+
+    /// CODECOPY and EXTCODECOPY, once it has paid for the account
+    #[inline]
+    pub fn copy_padded(&mut self, source: &[u8]) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.copy_padded source.now self.old }
+    {
+        let to = self.stack.pop()?;
+        let from = self.stack.pop()?;
+        let size = self.stack.pop()?;
+        let at = self.meter.reach(to, size)?;
+        self.meter.pay(copy_cost(at.1))?;
+        self.meter.write(at.0, source, from, at.1);
+        Some(())
+    }
+
+    #[inline]
+    pub fn copy_code(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.copy_padded self.old.code self.old }
+    {
+        let code = self.code.clone();
+        self.copy_padded(code.bytes())
+    }
+
+    #[inline]
+    pub fn copy_input(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.copy_padded self.old.input self.old }
+    {
+        let to = self.stack.pop()?;
+        let from = self.stack.pop()?;
+        let size = self.stack.pop()?;
+        let at = self.meter.reach(to, size)?;
+        self.meter.pay(copy_cost(at.1))?;
+        self.meter.write(at.0, &self.input, from, at.1);
+        Some(())
+    }
+
+    #[inline]
+    pub fn copy_returned(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.copy_returned self.old }
+    {
+        let to = self.stack.pop()?;
+        let from = self.stack.pop()?;
+        let size = self.stack.pop()?;
+        let at = self.meter.reach(to, size)?;
+        self.meter.pay(copy_cost(at.1))?;
+        let have = self.returned.len();
+        let start = from.to_u64()? as usize;
+        if at.1 > have || start > have - at.1 {
+            return None;
+        }
+        self.meter.write(at.0, &self.returned, from, at.1);
+        Some(())
+    }
+
+    #[inline]
+    pub fn input_word(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.input_word self.old }
+    {
+        self.meter.pay(3)?;
+        let start = self.stack.pop()?;
+        self.stack.push(U256::read_padded(&self.input, start))
+    }
+}

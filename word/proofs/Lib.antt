@@ -13,10 +13,14 @@ from native.Bits use
     bit_xor-div-two-pow, bit_xor-mod-two-pow, two-pow-pos
 from native.Nat use div-add-mod', div-lt_iff_lt-mul, mod-eq_of_lt, pow-add, pow-suc, pow-zero
 from std.Logic use inl, inr
+from Rattle.core.specs.Traits.Hash use unsigned
+from Rattle.word.specs.Keys use hash_of
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
 pub mod Bytes
 pub mod Numbers
+pub mod Padded
+pub from Padded use *
 
 pub ruleset default_tactic = with_powers
 
@@ -304,3 +308,21 @@ signed-impl-U256-sign_extend-returns known =
         ∙ ap (λ it. sign_extend it x) same
       | inr way ↦ way.value-is ∙ grind_qf only (least, way.if-k-lt31.is)
     ]
+
+-- ---- Words as keys
+
+pub keys-impl-Hash-for-U256-hash-returns {𝓁} : needs.keys-impl-Hash-for-U256-hash-returns-goal {𝓁}
+keys-impl-Hash-for-U256-hash-returns generics known =
+    let it = known.fields_of-self in
+    let in_range = known.ranges-fields_of-self in
+    let start = generics.H-Hasher.state known.args.state.old in
+    let n = number it.w0 it.w1 it.w2 it.w3 in
+    let d0 : it.w0 ≡ n % 2 ^ 64 = omega only (in_range.self-w0) in
+    let d1 : it.w1 ≡ n / 2 ^ 64 % 2 ^ 64 = omega only (in_range.self-w0, in_range.self-w1) in
+    let d2 : it.w2 ≡ n / 2 ^ 128 % 2 ^ 64 = omega only (in_range.self-w0, in_range.self-w1, in_range.self-w2) in
+    let d3 : it.w3 ≡ n / 2 ^ 192 = omega only (in_range.self-w0, in_range.self-w1, in_range.self-w2) in
+    known.write_u64-4.ensures.value ∙ ap₂ (unsigned 8) d3
+      (known.write_u64-3.ensures.value ∙ ap₂ (unsigned 8) d2
+        (known.write_u64-2.ensures.value ∙ ap₂ (unsigned 8) d1
+          (known.write_u64.ensures.value ∙ ap (λ d. unsigned 8 d start) d0)))
+    ∙ ap (λ m. hash_of m start) (sym it.is)

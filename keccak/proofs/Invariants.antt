@@ -1,0 +1,26 @@
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌-◌, ◌≤◌
+from Rattle.keccak.crate.given use permutation-permute-given, sponge-keccak256-given
+from Rattle.keccak.specs use absorb, rounds
+from std.List use [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub permutation-permute {𝓁} : permutation-permute-given {𝓁, _}
+permutation-permute = record {
+  loop-i = λ now.
+    (now.i ≤ 24) × (now.i % 2 ≡ 0)
+    × ([ now.a0, now.a1, now.a2, now.a3, now.a4, now.a5, now.a6, now.a7, now.a8, now.a9, now.a10, now.a11, now.a12,
+        now.a13, now.a14, now.a15, now.a16, now.a17, now.a18, now.a19, now.a20, now.a21, now.a22, now.a23, now.a24 ]
+      ≡ rounds now.i now.state);
+  loop-i-measure = λ now. 24 - now.i;
+}
+
+abbrev pub sponge-keccak256 {𝓁} : sponge-keccak256-given {𝓁, _}
+sponge-keccak256 = record {
+  loop-i = λ now. (now.i ≤ now.blocks) × (now.state ≡ absorb now.i now.«data».now);
+  loop-i-measure = λ now. now.blocks - now.i;
+}

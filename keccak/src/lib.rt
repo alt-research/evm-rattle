@@ -1,0 +1,13 @@
+//! Keccak-256, the hash function of Ethereum, proved to compute what `specs/Lib.antt` defines
+//!
+//! That file is the sponge of FIPS 202 with Ethereum's padding. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod permutation;
+mod sponge;
+#[cfg(test)]
+mod tests;
+
+pub use sponge::keccak256;

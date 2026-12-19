@@ -1,0 +1,91 @@
+-- What a caller may use without opening the spec: a digest has 32 elements, and each is a byte.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_big_endian
+from Rattle.keccak.specs use absorb, keccak256, pad, to_bytes
+from native.List use get_elem?, get_or, length, length-replicate, length-take_of_le, take
+from native.Nat use mul-le-mul_right, pow-suc, suc-mul
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, ◌≡◌
+
+-- ---- Lists of which each element is a byte
+
+abbrev pub Bytes : List ℕ → Type 0
+Bytes list = (i byte : ℕ) → get_elem? list i ≡ some byte → byte < 256
+
+none : Bytes []
+none i byte is = absurd cc
+
+one_more : (first : ℕ) (rest : List ℕ) → first < 256 → Bytes rest → Bytes (first ∷ rest)
+one_more first rest small others zero byte is = grind_qf only (small, is)
+one_more first rest small others (suc i) byte is = others i byte is
+
+both : (front back : List ℕ) → Bytes front → Bytes back → Bytes (front ++ back)
+both [] back _ others = others
+both (byte ∷ front) back these others =
+    one_more byte (front ++ back) (these 0 byte refl) (both front back (λ i. these (suc i)) others)
+
+first_ones : (count : ℕ) (list : List ℕ) → Bytes list → Bytes (take count list)
+first_ones zero list _ = none
+first_ones (suc count) [] _ = none
+first_ones (suc count) (byte ∷ rest) these =
+    one_more byte (take count rest) (these 0 byte refl) (first_ones count rest λ i. these (suc i))
+
+bytes_of_number : (count n : ℕ) → Bytes (little_endian count n)
+bytes_of_number zero n = none
+bytes_of_number (suc count) n =
+    one_more (n % 256) (little_endian count (n / 256)) (omega only) (bytes_of_number count (n / 256))
+
+bytes_of_lanes : (a : List ℕ) → Bytes (to_bytes a)
+bytes_of_lanes [] = none
+bytes_of_lanes (w ∷ rest) =
+    both (little_endian 8 w) (to_bytes rest) (bytes_of_number 8 w) (bytes_of_lanes rest)
+
+get_or-byte : (list : List ℕ) → Bytes list → (i : ℕ) → get_or list i 0 < 256
+get_or-byte [] _ _ = omega only
+get_or-byte (byte ∷ _) these zero = these 0 byte refl
+get_or-byte (_ ∷ rest) these (suc i) = get_or-byte rest (λ k. these (suc k)) i
+
+-- ---- How long they are, and how large as a number
+
+pub length-to_bytes : (a : List ℕ) → length (to_bytes a) ≡ 8 * length a
+length-to_bytes [] = refl
+length-to_bytes (w ∷ rest) = omega only (length-to_bytes rest)
+
+-- A round gives 25 lanes, whatever it gets.
+pub length-absorb : (count : ℕ) (bytes : List ℕ) → length (absorb count bytes) ≡ 25
+length-absorb zero _ = length-replicate 25 0
+length-absorb (suc count) _ = refl
+
+number_of_bytes : (list : List ℕ) → Bytes list → of_big_endian list < 256 ^ length list
+number_of_bytes [] _ = omega only
+number_of_bytes (byte ∷ rest) these =
+    let place = 256 ^ length rest in
+    let first : byte * place + place ≤ 256 * place =
+      grind only (mul-le-mul_right place (these 0 byte refl), suc-mul byte place) in
+    omega only (first, number_of_bytes rest (λ i. these (suc i)), pow-suc 256 (length rest))
+
+-- ---- The lemmas for other crates
+
+-- A digest has 32 elements.
+pub length-keccak256 : (message : List ℕ) → length (keccak256 message) ≡ 32
+length-keccak256 message =
+    let count = length (pad message) / 136 in
+    let state = absorb count (pad message) in
+    length-take_of_le 32 (to_bytes state) (omega only (length-to_bytes state, length-absorb count (pad message)))
+
+-- Each of them is a byte.
+pub keccak256-byte : (message : List ℕ) → Bytes (keccak256 message)
+keccak256-byte message =
+    let state = absorb (length (pad message) / 136) (pad message) in
+    first_ones 32 (to_bytes state) (bytes_of_lanes state)
+
+pub get_or-keccak256 : (message : List ℕ) (i : ℕ) → get_or (keccak256 message) i 0 < 256
+get_or-keccak256 message i = get_or-byte (keccak256 message) (keccak256-byte message) i
+
+-- As a number, with the highest byte first, a digest is below 2 ^ 256.
+pub of_big_endian-keccak256 : (message : List ℕ) → of_big_endian (keccak256 message) < 2 ^ 256
+of_big_endian-keccak256 message =
+    let below = number_of_bytes (keccak256 message) (keccak256-byte message) in
+    omega only (below, ap (λ n. 256 ^ n) (length-keccak256 message))

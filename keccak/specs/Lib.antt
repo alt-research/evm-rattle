@@ -1,0 +1,147 @@
+-- Keccak-256, the hash function of Ethereum.
+--
+-- It is the sponge function of FIPS 202 with the permutation KECCAK-p[1600, 24], a rate of 1088 bits
+-- and 256 bits of output. The section numbers are that document's. SHA3-256 has the same parameters.
+-- It only pads differently, as the comment on `padding` says.
+--
+-- A message is a list of bytes, and a lane is a number below 2 ^ 64. This file is all that a reader
+-- has to compare with the standard. `little_endian` and `of_little_endian` turn a number into bytes
+-- and back, the lowest byte first.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from native.List use drop, get_or, length, replicate, take
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub mod Lemmas
+
+-- ---- Section 3.1: the state
+
+-- A state is a list of 25 lanes, and lane (x, y) is at 5 * y + x. Bit z of that lane is the
+-- standard's A[x, y, z], with bit 0 the lowest. All arithmetic on x and y is modulo 5.
+
+abbrev pub lane : List ℕ → ℕ → ℕ → ℕ
+lane a x y = get_or a (5 * (y % 5) + x % 5) 0
+
+-- The five lanes with the same y, and the state whose lane (x, y) is `f x y`.
+
+abbrev pub plane : (ℕ → ℕ → ℕ) → ℕ → List ℕ
+plane f y = [ f 0 y, f 1 y, f 2 y, f 3 y, f 4 y ]
+
+abbrev pub lanes : (ℕ → ℕ → ℕ) → List ℕ
+lanes f = plane f 0 ++ plane f 1 ++ plane f 2 ++ plane f 3 ++ plane f 4
+
+-- ---- Operations on a lane
+
+-- Moves bit z to bit (z + n) modulo 64, for n below 64.
+abbrev pub rotl : ℕ → ℕ → ℕ
+rotl n w = (w * 2 ^ n + w / 2 ^ (64 - n)) % 2 ^ 64
+
+-- Flips all 64 bits.
+abbrev pub complement : ℕ → ℕ
+complement w = 2 ^ 64 - 1 - w
+
+-- ---- Section 3.2: the step mappings
+
+-- Section 3.2.1. Each lane takes the parity of two columns, at x - 1 and at x + 1. Modulo 5, adding 4
+-- is subtracting 1.
+
+abbrev pub parity : List ℕ → ℕ → ℕ
+parity a x =
+  bit_xor (bit_xor (bit_xor (bit_xor (lane a x 0) (lane a x 1)) (lane a x 2)) (lane a x 3)) (lane a x 4)
+
+abbrev pub theta : List ℕ → List ℕ
+theta a = lanes λ x y. bit_xor (lane a x y) (bit_xor (parity a (x + 4)) (rotl 1 (parity a (x + 1))))
+
+-- Section 3.2.2. Lane (x, y) turns by its offset from Table 2, modulo 64. Here x is 0 to 4 from left to
+-- right, and y is 0 to 4 from top to bottom.
+
+abbrev pub offsets : List ℕ
+offsets = [
+    0, 1, 62, 28, 27,
+    36, 44, 6, 55, 20,
+    3, 10, 43, 25, 39,
+    41, 45, 15, 21, 8,
+    18, 2, 61, 56, 14 ]
+
+abbrev pub rho : List ℕ → List ℕ
+rho a = lanes λ x y. rotl (lane offsets x y) (lane a x y)
+
+-- Section 3.2.3. The lanes change places.
+abbrev pub pi : List ℕ → List ℕ
+pi a = lanes λ x y. lane a (x + 3 * y) x
+
+-- Section 3.2.4. Each lane takes the next two in its plane.
+abbrev pub chi : List ℕ → List ℕ
+chi a = lanes λ x y. bit_xor (lane a x y) (bit_and (complement (lane a (x + 1) y)) (lane a (x + 2) y))
+
+-- Section 3.2.5. Only lane (0, 0) changes. The constants are RC for the rounds 0 to 23.
+
+abbrev pub round_constants : List ℕ
+round_constants = [
+    0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
+    0x000000000000808b, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+    0x000000000000008a, 0x0000000000000088, 0x0000000080008009, 0x000000008000000a,
+    0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
+    0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a,
+    0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008 ]
+
+abbrev pub iota : ℕ → List ℕ → List ℕ
+iota _ [] = []
+iota constant (first ∷ rest) = bit_xor first constant ∷ rest
+
+-- ---- Sections 3.3 and 3.4: the permutation
+
+abbrev pub round : ℕ → List ℕ → List ℕ
+round constant a = iota constant (chi (pi (rho (theta a))))
+
+-- The first `count` rounds.
+abbrev pub rounds : ℕ → List ℕ → List ℕ
+rounds zero a = a
+rounds (suc i) a = round (get_or round_constants i 0) (rounds i a)
+
+abbrev pub keccak_f : List ℕ → List ℕ
+keccak_f a = rounds 24 a
+
+-- ---- Section 4: the sponge
+
+-- A block is 136 bytes, which are 1088 bits or 17 lanes. The state's other 64 bytes are the capacity.
+
+-- How a message of `size` bytes is filled up to whole blocks. `free` is how many bytes are left in the
+-- last block after the first byte of padding. In bits, the padding is a 1, then zeros, then a 1, and a
+-- byte's lowest bit comes first. SHA3-256 puts the bits 01 before that, so its first byte is 0x06, and
+-- 0x86 if that is the only one.
+
+abbrev pub fill : ℕ → List ℕ
+fill zero = [ 0x81 ]
+fill (suc free) = 0x01 ∷ replicate free 0 ++ [ 0x80 ]
+
+abbrev pub padding : ℕ → List ℕ
+padding size = fill (135 - size % 136)
+
+abbrev pub pad : List ℕ → List ℕ
+pad message = message ++ padding (length message)
+
+abbrev pub block : List ℕ → ℕ → List ℕ
+block bytes i = take 136 (drop (136 * i) bytes)
+
+-- Section 3.1.2: 200 bytes as a state. Lane (x, y) is the eight bytes from 8 * (5 * y + x) on.
+abbrev pub of_bytes : List ℕ → List ℕ
+of_bytes bytes = lanes λ x y. of_little_endian (take 8 (drop (8 * (5 * y + x)) bytes))
+
+abbrev pub xor : List ℕ → List ℕ → List ℕ
+xor a b = lanes λ x y. bit_xor (lane a x y) (lane b x y)
+
+-- Absorbs the first `count` blocks: each is filled up with zeros to the size of the state.
+abbrev pub absorb : ℕ → List ℕ → List ℕ
+absorb zero _ = replicate 25 0
+absorb (suc i) bytes = keccak_f (xor (absorb i bytes) (of_bytes (block bytes i ++ replicate 64 0)))
+
+-- Section 3.1.3: a state as bytes.
+abbrev pub to_bytes : List ℕ → List ℕ
+to_bytes [] = []
+to_bytes (w ∷ rest) = little_endian 8 w ++ to_bytes rest
+
+-- The output is shorter than a block, so it is the start of the state after the last block.
+abbrev pub keccak256 : List ℕ → List ℕ
+keccak256 message = take 32 (to_bytes (absorb (length (pad message) / 136) (pad message)))

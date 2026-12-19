@@ -1,0 +1,101 @@
+-- The loop over the rounds, two at a time
+from RattleGenerated.Prelude use ThisTarget
+mod Permutation ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.keccak.crate.needs use
+    permutation-permute-loop-i-init-goal, permutation-permute-loop-i-preserved-goal, permutation-permute-returns-goal
+from Rattle.keccak.crate.proofs.Lists use twenty_five
+from Rattle.keccak.crate.proofs.Round use next_round, one_round, turned_by_none
+from Rattle.keccak.specs use rounds
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub permutation-permute-loop-i-init {𝓁} : permutation-permute-loop-i-init-goal {𝓁}
+permutation-permute-loop-i-init known =
+    (omega only, refl, sym (twenty_five known.args.state known.ranges.state-length
+        known.element-state.is known.element-state-2.is known.element-state-3.is known.element-state-4.is
+        known.element-state-5.is known.element-state-6.is known.element-state-7.is known.element-state-8.is
+        known.element-state-9.is known.element-state-10.is known.element-state-11.is
+        known.element-state-12.is known.element-state-13.is known.element-state-14.is
+        known.element-state-15.is known.element-state-16.is known.element-state-17.is
+        known.element-state-18.is known.element-state-19.is known.element-state-20.is
+        known.element-state-21.is known.element-state-22.is known.element-state-23.is
+        known.element-state-24.is known.element-state-25.is))
+
+pub permutation-permute-loop-i-preserved {𝓁} : permutation-permute-loop-i-preserved-goal {𝓁}
+permutation-permute-loop-i-preserved known =
+    let start = known.args.state in
+    let i = known.loop-i.i in
+    let a : List ℕ = [
+      known.loop-i.a0, known.loop-i.a1, known.loop-i.a2, known.loop-i.a3, known.loop-i.a4, known.loop-i.a5,
+      known.loop-i.a6, known.loop-i.a7, known.loop-i.a8, known.loop-i.a9, known.loop-i.a10,
+      known.loop-i.a11, known.loop-i.a12, known.loop-i.a13, known.loop-i.a14, known.loop-i.a15,
+      known.loop-i.a16, known.loop-i.a17, known.loop-i.a18, known.loop-i.a19, known.loop-i.a20,
+      known.loop-i.a21, known.loop-i.a22, known.loop-i.a23, known.loop-i.a24 ] in
+    let e : List ℕ = [
+      known.e0.result, known.e1.result, known.e2.result, known.e3.result, known.e4.result, known.e5.result,
+      known.e6.result, known.e7.result, known.e8.result, known.e9.result, known.e10.result,
+      known.e11.result, known.e12.result, known.e13.result, known.e14.result, known.e15.result,
+      known.e16.result, known.e17.result, known.e18.result, known.e19.result, known.e20.result,
+      known.e21.result, known.e22.result, known.e23.result, known.e24.result ] in
+    let f : List ℕ = [
+      known.f0.result, known.f1.result, known.f2.result, known.f3.result, known.f4.result, known.f5.result,
+      known.f6.result, known.f7.result, known.f8.result, known.f9.result, known.f10.result,
+      known.f11.result, known.f12.result, known.f13.result, known.f14.result, known.f15.result,
+      known.f16.result, known.f17.result, known.f18.result, known.f19.result, known.f20.result,
+      known.f21.result, known.f22.result, known.f23.result, known.f24.result ] in
+    let first : e ≡ rounds (i + 1) start = next_round start a e i known.loop-i.invariant.2 known.element-value.is
+      (one_round
+        known.c0!.is known.c1!.is known.c2!.is known.c3!.is known.c4!.is
+        known.round!rotate_left-5.ensures.value known.round!rotate_left.ensures.value
+        known.round!rotate_left-2.ensures.value known.round!rotate_left-3.ensures.value
+        known.round!rotate_left-4.ensures.value known.d0!.is known.d1!.is known.d2!.is known.d3!.is
+        known.d4!.is (turned_by_none known.b0!.is known.b0!.range) known.round!rotate_left-6.ensures.value
+        known.round!rotate_left-7.ensures.value known.round!rotate_left-8.ensures.value
+        known.round!rotate_left-9.ensures.value known.round!rotate_left-10.ensures.value
+        known.round!rotate_left-11.ensures.value known.round!rotate_left-12.ensures.value
+        known.round!rotate_left-13.ensures.value known.round!rotate_left-14.ensures.value
+        known.round!rotate_left-15.ensures.value known.round!rotate_left-16.ensures.value
+        known.round!rotate_left-17.ensures.value known.round!rotate_left-18.ensures.value
+        known.round!rotate_left-19.ensures.value known.round!rotate_left-20.ensures.value
+        known.round!rotate_left-21.ensures.value known.round!rotate_left-22.ensures.value
+        known.round!rotate_left-23.ensures.value known.round!rotate_left-24.ensures.value
+        known.round!rotate_left-25.ensures.value known.round!rotate_left-26.ensures.value
+        known.round!rotate_left-27.ensures.value known.round!rotate_left-28.ensures.value
+        known.round!rotate_left-29.ensures.value known.e0.is known.e1.is known.e2.is known.e3.is
+        known.e4.is known.e5.is known.e6.is known.e7.is known.e8.is known.e9.is known.e10.is known.e11.is
+        known.e12.is known.e13.is known.e14.is known.e15.is known.e16.is known.e17.is known.e18.is
+        known.e19.is known.e20.is known.e21.is known.e22.is known.e23.is known.e24.is) in
+    let second : f ≡ rounds (i + 1 + 1) start = next_round start e f (i + 1) first known.element-value-2.is
+      (one_round
+        known.c0!2.is known.c1!2.is known.c2!2.is known.c3!2.is known.c4!2.is
+        known.round!rotate_left-34.ensures.value known.round!rotate_left-30.ensures.value
+        known.round!rotate_left-31.ensures.value known.round!rotate_left-32.ensures.value
+        known.round!rotate_left-33.ensures.value known.d0!2.is known.d1!2.is known.d2!2.is known.d3!2.is
+        known.d4!2.is (turned_by_none known.b0!2.is known.b0!2.range)
+        known.round!rotate_left-35.ensures.value known.round!rotate_left-36.ensures.value
+        known.round!rotate_left-37.ensures.value known.round!rotate_left-38.ensures.value
+        known.round!rotate_left-39.ensures.value known.round!rotate_left-40.ensures.value
+        known.round!rotate_left-41.ensures.value known.round!rotate_left-42.ensures.value
+        known.round!rotate_left-43.ensures.value known.round!rotate_left-44.ensures.value
+        known.round!rotate_left-45.ensures.value known.round!rotate_left-46.ensures.value
+        known.round!rotate_left-47.ensures.value known.round!rotate_left-48.ensures.value
+        known.round!rotate_left-49.ensures.value known.round!rotate_left-50.ensures.value
+        known.round!rotate_left-51.ensures.value known.round!rotate_left-52.ensures.value
+        known.round!rotate_left-53.ensures.value known.round!rotate_left-54.ensures.value
+        known.round!rotate_left-55.ensures.value known.round!rotate_left-56.ensures.value
+        known.round!rotate_left-57.ensures.value known.round!rotate_left-58.ensures.value known.f0.is
+        known.f1.is known.f2.is known.f3.is known.f4.is known.f5.is known.f6.is known.f7.is known.f8.is
+        known.f9.is known.f10.is known.f11.is known.f12.is known.f13.is known.f14.is known.f15.is
+        known.f16.is known.f17.is known.f18.is known.f19.is known.f20.is known.f21.is known.f22.is
+        known.f23.is known.f24.is) in
+    let two : i + 1 + 1 ≡ known.i.result = omega only known.i.is in
+    (omega only (known.i.is, known.loop-i-test.is, known.loop-i.invariant.1),
+      omega only (known.i.is, known.loop-i.invariant.1),
+      second ∙ ap (λ n. rounds n start) two)
+
+pub permutation-permute-returns {𝓁} : permutation-permute-returns-goal {𝓁}
+permutation-permute-returns known =
+    let all : known.loop-i.i ≡ 24 = omega only (known.loop-i-test.is, known.loop-i.invariant.0) in
+    known.loop-i.invariant.2 ∙ ap (λ n. rounds n known.args.state) all

@@ -1,0 +1,109 @@
+-- One round of the code, step by step, is the round of the spec.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.keccak.crate.proofs.Lists use read
+from Rattle.keccak.specs use complement, rotl, round, round_constants, rounds
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Lane (0, 0) has the offset 0, so the code leaves its rotation out.
+pub turned_by_none : {w d : ℕ} → w ≡ d → w < 2 ^ 64 → w ≡ rotl 0 d
+turned_by_none same small = omega only (same, small)
+
+-- The code's variables: the parities c, those turned by one bit, the sums d, the lanes b after rho and pi,
+-- and the new lanes e.
+pub one_round : {a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 c0 c1 c2 c3
+      c4 t0 t1 t2 t3 t4 d0 d1 d2 d3 d4 b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 b17 b18
+      b19 b20 b21 b22 b23 b24 e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 e15 e16 e17 e18 e19 e20 e21
+      e22 e23 e24 constant : ℕ}
+    → c0 ≡ bit_xor (bit_xor (bit_xor (bit_xor a0 a5) a10) a15) a20
+    → c1 ≡ bit_xor (bit_xor (bit_xor (bit_xor a1 a6) a11) a16) a21
+    → c2 ≡ bit_xor (bit_xor (bit_xor (bit_xor a2 a7) a12) a17) a22
+    → c3 ≡ bit_xor (bit_xor (bit_xor (bit_xor a3 a8) a13) a18) a23
+    → c4 ≡ bit_xor (bit_xor (bit_xor (bit_xor a4 a9) a14) a19) a24
+    → t0 ≡ rotl 1 c0
+    → t1 ≡ rotl 1 c1
+    → t2 ≡ rotl 1 c2
+    → t3 ≡ rotl 1 c3
+    → t4 ≡ rotl 1 c4
+    → d0 ≡ bit_xor c4 t1
+    → d1 ≡ bit_xor c0 t2
+    → d2 ≡ bit_xor c1 t3
+    → d3 ≡ bit_xor c2 t4
+    → d4 ≡ bit_xor c3 t0
+    → b0 ≡ rotl 0 (bit_xor a0 d0)
+    → b1 ≡ rotl 44 (bit_xor a6 d1)
+    → b2 ≡ rotl 43 (bit_xor a12 d2)
+    → b3 ≡ rotl 21 (bit_xor a18 d3)
+    → b4 ≡ rotl 14 (bit_xor a24 d4)
+    → b5 ≡ rotl 28 (bit_xor a3 d3)
+    → b6 ≡ rotl 20 (bit_xor a9 d4)
+    → b7 ≡ rotl 3 (bit_xor a10 d0)
+    → b8 ≡ rotl 45 (bit_xor a16 d1)
+    → b9 ≡ rotl 61 (bit_xor a22 d2)
+    → b10 ≡ rotl 1 (bit_xor a1 d1)
+    → b11 ≡ rotl 6 (bit_xor a7 d2)
+    → b12 ≡ rotl 25 (bit_xor a13 d3)
+    → b13 ≡ rotl 8 (bit_xor a19 d4)
+    → b14 ≡ rotl 18 (bit_xor a20 d0)
+    → b15 ≡ rotl 27 (bit_xor a4 d4)
+    → b16 ≡ rotl 36 (bit_xor a5 d0)
+    → b17 ≡ rotl 10 (bit_xor a11 d1)
+    → b18 ≡ rotl 15 (bit_xor a17 d2)
+    → b19 ≡ rotl 56 (bit_xor a23 d3)
+    → b20 ≡ rotl 62 (bit_xor a2 d2)
+    → b21 ≡ rotl 55 (bit_xor a8 d3)
+    → b22 ≡ rotl 39 (bit_xor a14 d4)
+    → b23 ≡ rotl 41 (bit_xor a15 d0)
+    → b24 ≡ rotl 2 (bit_xor a21 d1)
+    → e0 ≡ bit_xor (bit_xor b0 (bit_and (complement b1) b2)) constant
+    → e1 ≡ bit_xor b1 (bit_and (complement b2) b3)
+    → e2 ≡ bit_xor b2 (bit_and (complement b3) b4)
+    → e3 ≡ bit_xor b3 (bit_and (complement b4) b0)
+    → e4 ≡ bit_xor b4 (bit_and (complement b0) b1)
+    → e5 ≡ bit_xor b5 (bit_and (complement b6) b7)
+    → e6 ≡ bit_xor b6 (bit_and (complement b7) b8)
+    → e7 ≡ bit_xor b7 (bit_and (complement b8) b9)
+    → e8 ≡ bit_xor b8 (bit_and (complement b9) b5)
+    → e9 ≡ bit_xor b9 (bit_and (complement b5) b6)
+    → e10 ≡ bit_xor b10 (bit_and (complement b11) b12)
+    → e11 ≡ bit_xor b11 (bit_and (complement b12) b13)
+    → e12 ≡ bit_xor b12 (bit_and (complement b13) b14)
+    → e13 ≡ bit_xor b13 (bit_and (complement b14) b10)
+    → e14 ≡ bit_xor b14 (bit_and (complement b10) b11)
+    → e15 ≡ bit_xor b15 (bit_and (complement b16) b17)
+    → e16 ≡ bit_xor b16 (bit_and (complement b17) b18)
+    → e17 ≡ bit_xor b17 (bit_and (complement b18) b19)
+    → e18 ≡ bit_xor b18 (bit_and (complement b19) b15)
+    → e19 ≡ bit_xor b19 (bit_and (complement b15) b16)
+    → e20 ≡ bit_xor b20 (bit_and (complement b21) b22)
+    → e21 ≡ bit_xor b21 (bit_and (complement b22) b23)
+    → e22 ≡ bit_xor b22 (bit_and (complement b23) b24)
+    → e23 ≡ bit_xor b23 (bit_and (complement b24) b20)
+    → e24 ≡ bit_xor b24 (bit_and (complement b20) b21)
+    → [ e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21,
+        e22, e23, e24 ]
+      ≡ round constant
+        [ a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20,
+          a21, a22, a23, a24 ]
+one_round ec0 ec1 ec2 ec3 ec4 et0 et1 et2 et3 et4 ed0 ed1 ed2 ed3 ed4 eb0 eb1 eb2 eb3 eb4 eb5 eb6 eb7 eb8 eb9
+      eb10 eb11 eb12 eb13 eb14 eb15 eb16 eb17 eb18 eb19 eb20 eb21 eb22 eb23 eb24 ee0 ee1 ee2 ee3 ee4 ee5
+      ee6 ee7 ee8 ee9 ee10 ee11 ee12 ee13 ee14 ee15 ee16 ee17 ee18 ee19 ee20 ee21 ee22 ee23 ee24 =
+    rw (ee0, ee1, ee2, ee3, ee4, ee5, ee6, ee7, ee8, ee9, ee10, ee11, ee12, ee13, ee14, ee15, ee16, ee17,
+      ee18, ee19, ee20, ee21, ee22, ee23, ee24, eb0, eb1, eb2, eb3, eb4, eb5, eb6, eb7, eb8, eb9, eb10,
+      eb11, eb12, eb13, eb14, eb15, eb16, eb17, eb18, eb19, eb20, eb21, eb22, eb23, eb24, ed0, ed1, ed2,
+      ed3, ed4, et0, et1, et2, et3, et4, ec0, ec1, ec2, ec3, ec4) refl
+
+-- ---- The loop
+
+pub next_round : (start before after : List ℕ) (i : ℕ) {constant : ℕ}
+    → before ≡ rounds i start
+    → get_elem? round_constants i ≡ some constant
+    → after ≡ round constant before
+    → after ≡ rounds (i + 1) start
+next_round start before after i {constant} so_far is step =
+    let next : i + 1 ≡ suc i = omega only in
+    step ∙ ap (round constant) so_far ∙ ap (λ it. round it (rounds i start)) (sym (read round_constants i is))
+    ∙ ap (λ n. rounds n start) (sym next)

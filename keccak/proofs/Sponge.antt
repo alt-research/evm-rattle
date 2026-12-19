@@ -1,0 +1,222 @@
+-- Lemmas on the sponge: blocks, padding and the digest's bytes.
+
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, drop_at
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.keccak.specs use absorb, block, fill, keccak_f, of_bytes, pad, padding, to_bytes, xor
+from native.Bits use bit_xor-zero
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop-take, drop_left, get_elem?, length, length-append, length-drop,
+    length-replicate, length-take_of_le, replicate, replicate-append-replicate, set, take, take-append_of_le,
+    take-take, take_left
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A block goes into the state
+
+-- Eight bytes of a block are eight bytes of the message.
+inside : (bytes tail : List ℕ) (at k : ℕ) → at + 136 ≤ length bytes → k + 8 ≤ 136 →
+    take 8 (drop (at + k) bytes) ≡ take 8 (drop k (take 136 (drop at bytes) ++ tail))
+inside bytes tail at k fits early =
+    let whole : length (take 136 (drop at bytes)) ≡ 136 =
+      length-take_of_le 136 (drop at bytes) (omega only (fits, length-drop at bytes)) in
+    let few : take 8 (take (136 - k) (drop k (drop at bytes))) ≡ take 8 (drop k (drop at bytes)) =
+      take-take 8 (136 - k) (drop k (drop at bytes))
+      ∙ ap (λ n. take n (drop k (drop at bytes))) {y = 8} (grind only early) in
+    sym (ap (take 8) (drop-append_of_le k (take 136 (drop at bytes)) tail (omega only (early, whole)))
+      ∙ take-append_of_le 8 (drop k (take 136 (drop at bytes))) tail
+        (omega only (early, whole, length-drop k (take 136 (drop at bytes))))
+      ∙ ap (take 8) (drop-take k 136 (drop at bytes))
+      ∙ few
+      ∙ ap (take 8) (drop-drop k at bytes))
+
+-- The rest of the state is the capacity, where a block has zeros.
+past : (front tail : List ℕ) (k : ℕ) → length front ≡ 136 → drop (136 + k) (front ++ tail) ≡ drop k tail
+past front tail k size =
+    sym (drop-drop k 136 (front ++ tail))
+    ∙ ap (λ n. drop k (drop n (front ++ tail))) (sym size) ∙ ap (drop k) (drop_left front tail)
+
+-- One lane of a block, and one of the capacity
+added : {bytes : List ℕ} {at : ℕ} → at + 136 ≤ length bytes → {a l from : ℕ} {these those : List ℕ}
+    → l ≡ of_little_endian (take 8 (drop from bytes))
+    → (k : ℕ)
+    → (from ≡ at + k) × (k + 8 ≤ 136)
+    → these ≡ those
+    → bit_xor a l ∷ these
+      ≡ bit_xor a (of_little_endian (take 8 (drop k (take 136 (drop at bytes) ++ replicate 64 0)))) ∷ those
+added {bytes} {at} fits {a} is k (place, early) others =
+    ap₂ (λ l rest. bit_xor a l ∷ rest)
+      (is ∙ ap (λ n. of_little_endian (take 8 (drop n bytes))) place
+        ∙ ap of_little_endian (inside bytes (replicate 64 0) at k fits early)) others
+
+kept : {bytes : List ℕ} {at : ℕ} → at + 136 ≤ length bytes → {a : ℕ} (k : ℕ)
+    → of_little_endian (take 8 (drop k (replicate 64 0))) ≡ 0
+    → a ≡ bit_xor a (of_little_endian (take 8 (drop (136 + k) (take 136 (drop at bytes) ++ replicate 64 0))))
+kept {bytes} {at} fits {a} k none =
+    let whole = length-take_of_le 136 (drop at bytes) (omega only (fits, length-drop at bytes)) in
+    sym (ap (λ it. bit_xor a (of_little_endian (take 8 it))) (past (take 136 (drop at bytes)) (replicate 64 0) k whole)
+      ∙ ap (bit_xor a) none ∙ bit_xor-zero a)
+
+pub mixed : (bytes : List ℕ) (at : ℕ) {a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24
+      l0 l1 l2 l3 l4 l5 l6 l7 l8 l9 l10 l11 l12 l13 l14 l15 l16 : ℕ}
+    → at + 136 ≤ length bytes
+    → l0 ≡ of_little_endian (take 8 (drop (at) bytes))
+    → l1 ≡ of_little_endian (take 8 (drop (at + 8) bytes))
+    → l2 ≡ of_little_endian (take 8 (drop (at + 16) bytes))
+    → l3 ≡ of_little_endian (take 8 (drop (at + 24) bytes))
+    → l4 ≡ of_little_endian (take 8 (drop (at + 32) bytes))
+    → l5 ≡ of_little_endian (take 8 (drop (at + 40) bytes))
+    → l6 ≡ of_little_endian (take 8 (drop (at + 48) bytes))
+    → l7 ≡ of_little_endian (take 8 (drop (at + 56) bytes))
+    → l8 ≡ of_little_endian (take 8 (drop (at + 64) bytes))
+    → l9 ≡ of_little_endian (take 8 (drop (at + 72) bytes))
+    → l10 ≡ of_little_endian (take 8 (drop (at + 80) bytes))
+    → l11 ≡ of_little_endian (take 8 (drop (at + 88) bytes))
+    → l12 ≡ of_little_endian (take 8 (drop (at + 96) bytes))
+    → l13 ≡ of_little_endian (take 8 (drop (at + 104) bytes))
+    → l14 ≡ of_little_endian (take 8 (drop (at + 112) bytes))
+    → l15 ≡ of_little_endian (take 8 (drop (at + 120) bytes))
+    → l16 ≡ of_little_endian (take 8 (drop (at + 128) bytes))
+    → [ bit_xor a0 l0, bit_xor a1 l1, bit_xor a2 l2, bit_xor a3 l3, bit_xor a4 l4, bit_xor a5 l5,
+      bit_xor a6 l6, bit_xor a7 l7, bit_xor a8 l8, bit_xor a9 l9, bit_xor a10 l10, bit_xor a11 l11,
+      bit_xor a12 l12, bit_xor a13 l13, bit_xor a14 l14, bit_xor a15 l15, bit_xor a16 l16, a17, a18, a19,
+      a20, a21, a22, a23, a24 ]
+      ≡ xor [ a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21,
+        a22, a23, a24 ]
+        (of_bytes (take 136 (drop at bytes) ++ replicate 64 0))
+unfolding replicate
+mixed bytes at fits
+      e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 e15 e16 =
+    added fits e0 0 (omega only, omega only)
+      (added fits e1 8 (omega only, omega only)
+      (added fits e2 16 (omega only, omega only)
+      (added fits e3 24 (omega only, omega only)
+      (added fits e4 32 (omega only, omega only)
+      (added fits e5 40 (omega only, omega only)
+      (added fits e6 48 (omega only, omega only)
+      (added fits e7 56 (omega only, omega only)
+      (added fits e8 64 (omega only, omega only)
+      (added fits e9 72 (omega only, omega only)
+      (added fits e10 80 (omega only, omega only)
+      (added fits e11 88 (omega only, omega only)
+      (added fits e12 96 (omega only, omega only)
+      (added fits e13 104 (omega only, omega only)
+      (added fits e14 112 (omega only, omega only)
+      (added fits e15 120 (omega only, omega only)
+      (added fits e16 128 (omega only, omega only)
+      (ap₂ ◌∷◌ (kept fits 0 refl)
+      (ap₂ ◌∷◌ (kept fits 8 refl)
+      (ap₂ ◌∷◌ (kept fits 16 refl)
+      (ap₂ ◌∷◌ (kept fits 24 refl)
+      (ap₂ ◌∷◌ (kept fits 32 refl)
+      (ap₂ ◌∷◌ (kept fits 40 refl)
+      (ap₂ ◌∷◌ (kept fits 48 refl)
+      (ap₂ ◌∷◌ (kept fits 56 refl) refl))))))))))))))))))))))))
+
+-- ---- The last block
+
+at_length : (front back : List ℕ) (x v : ℕ) → set (front ++ x ∷ back) (length front) v ≡ front ++ v ∷ back
+at_length [] back x v = refl
+at_length (y ∷ front) back x v = ap (λ it. y ∷ it) (at_length front back x v)
+
+snoc : (free : ℕ) → replicate {A = ℕ} (suc free) 0 ≡ replicate free 0 ++ [ 0 ]
+unfolding replicate
+snoc free =
+    ap (λ n. replicate n 0) (let next : suc free ≡ free + 1 = omega only in next)
+    ∙ sym (replicate-append-replicate free 1 0)
+
+-- What the code does to a block of zeros, after it copied `rest` there
+pub filled : (rest : List ℕ) (free v : ℕ) → length rest + free ≡ 135
+    → get_elem? (set (rest ++ replicate (suc free) 0) (length rest) 1) 135 ≡ some v
+    → set (set (rest ++ replicate (suc free) 0) (length rest) 1) 135 (bit_or v 0x80) ≡ rest ++ fill free
+unfolding replicate
+filled rest zero v size is =
+    let first : set (rest ++ [ 0 ]) (length rest) 1 ≡ rest ++ [ 1 ] = at_length rest [] 0 1 in
+    let place : 135 ≡ length rest = omega only size in
+    let old : v ≡ 1 =
+      let found : some v ≡ some 1 =
+        sym is ∙ ap₂ get_elem? first place ∙ at_back rest [ 1 ] (length rest) 0 (omega only) in
+      cc only found in
+    ap₂ (λ it w. set it 135 (bit_or w 0x80)) first old
+    ∙ ap (λ n. set (rest ++ [ 1 ]) n 0x81) place
+    ∙ at_length rest [] 1 0x81
+filled rest (suc free) v size is =
+    let front = rest ++ 1 ∷ replicate free 0 in
+    let first : set (rest ++ 0 ∷ replicate (suc free) 0) (length rest) 1 ≡ front ++ [ 0 ] =
+      at_length rest (replicate (suc free) 0) 0 1 ∙ ap (λ it. rest ++ 1 ∷ it) (snoc free)
+      ∙ sym (append_assoc rest (1 ∷ replicate free 0) [ 0 ]) in
+    let place : 135 ≡ length front =
+      omega only (size, length-append rest (1 ∷ replicate free 0), length-replicate {A = ℕ} free 0) in
+    let old : v ≡ 0 =
+      let found : some v ≡ some 0 =
+        sym is ∙ ap₂ get_elem? first place ∙ at_back front [ 0 ] (length front) 0 (omega only) in
+      cc only found in
+    ap₂ (λ it w. set it 135 (bit_or w 0x80)) first old
+    ∙ ap (λ n. set (front ++ [ 0 ]) n 0x80) place
+    ∙ at_length front [] 0 0x80
+    ∙ append_assoc rest (1 ∷ replicate free 0) [ 0x80 ]
+
+-- ---- The blocks of a padded message
+
+length-fill : (free : ℕ) → length (fill free) ≡ suc free
+length-fill zero = refl
+length-fill (suc free) =
+    omega only (length-append {A = ℕ} (replicate free 0) [ 0x80 ], length-replicate {A = ℕ} free 0)
+
+-- The state after `count` blocks doesn't depend on what follows them.
+absorb-append : (front back : List ℕ) (count : ℕ) → 136 * count ≤ length front →
+    absorb count (front ++ back) ≡ absorb count front
+absorb-append front back zero below = refl
+absorb-append front back (suc count) below =
+    let same : block (front ++ back) count ≡ block front count =
+      ap (take 136) (drop-append_of_le (136 * count) front back (omega only below))
+      ∙ take-append_of_le 136 (drop (136 * count) front) back (omega only (below, length-drop (136 * count) front)) in
+    ap₂ (λ state bytes. keccak_f (xor state (of_bytes (bytes ++ replicate 64 0))))
+      (absorb-append front back count (omega only below)) same
+
+-- All whole blocks, and then the last one
+pub absorbed : (message state last : List ℕ) (count : ℕ) → count ≡ length message / 136
+    → state ≡ absorb count message
+    → last ≡ drop (136 * count) message ++ fill (136 * count + 135 - length message)
+    → keccak_f (xor state (of_bytes (take 136 last ++ replicate 64 0)))
+      ≡ absorb (length (pad message) / 136) (pad message)
+absorbed message state last count whole so_far is =
+    let size = length message in
+    let room : 136 * count + 135 - size ≡ 135 - size % 136 = omega only whole in
+    let blocks : length (pad message) / 136 ≡ suc count =
+      omega only (whole, length-append message (padding size), length-fill (135 - size % 136)) in
+    let tail : last ≡ drop (136 * count) (pad message) =
+      is ∙ ap (λ free. drop (136 * count) message ++ fill free) room
+      ∙ sym (drop-append_of_le (136 * count) message (padding size) (omega only whole)) in
+    ap₂ (λ it bytes. keccak_f (xor it (of_bytes (take 136 bytes ++ replicate 64 0))))
+      (so_far ∙ sym (absorb-append message (padding size) count (omega only whole))) tail
+    ∙ ap (λ n. absorb n (pad message)) (sym blocks)
+
+-- ---- The digest
+
+-- `old` starts with `front`, and then the next eight elements are written.
+pub written : {old front next new : List ℕ} {at : ℕ} → length front ≡ at → length next ≡ 8
+    → old ≡ front ++ drop at old
+    → new ≡ take at old ++ next ++ drop (at + 8) old
+    → (length (front ++ next) ≡ at + 8) × (new ≡ (front ++ next) ++ drop (at + 8) new)
+written {old} {front} {next} {new} {at} size eight so_far is =
+    let both : length (front ++ next) ≡ at + 8 = omega only (size, eight, length-append front next) in
+    let same : new ≡ (front ++ next) ++ drop (at + 8) old =
+      is ∙ ap (λ it. it ++ next ++ drop (at + 8) old)
+        (ap (take at) so_far ∙ ap (λ n. take n (front ++ drop at old)) (sym size) ∙ take_left front (drop at old)) in
+    let rest : drop (at + 8) new ≡ drop (at + 8) old =
+      ap₂ drop (sym both) same ∙ drop_left (front ++ next) (drop (at + 8) old) in
+    (both, same ∙ ap (λ it. (front ++ next) ++ it) (sym rest))
+
+-- The first four lanes are the first 32 bytes.
+pub four_lanes : (state : List ℕ) {w0 w1 w2 w3 : ℕ}
+    → get_elem? state 0 ≡ some w0 → get_elem? state 1 ≡ some w1
+    → get_elem? state 2 ≡ some w2 → get_elem? state 3 ≡ some w3
+    → little_endian 8 w0 ++ little_endian 8 w1 ++ little_endian 8 w2 ++ little_endian 8 w3
+      ≡ take 32 (to_bytes state)
+four_lanes state {w0} {w1} {w2} {w3} e0 e1 e2 e3 =
+    let start : state ≡ w0 ∷ w1 ∷ w2 ∷ w3 ∷ drop 4 state =
+      drop_at state 0 e0 ∙ ap (λ it. w0 ∷ it) (drop_at state 1 e1 ∙ ap (λ it. w1 ∷ it) (drop_at state 2 e2
+        ∙ ap (λ it. w2 ∷ it) (drop_at state 3 e3))) in
+    sym (ap (λ it. take 32 (to_bytes it)) start)

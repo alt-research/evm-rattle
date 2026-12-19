@@ -1,0 +1,108 @@
+-- Checks of the spec itself. `rotl` moves bits as it should, its tables are what the algorithms of FIPS 202
+-- give, and its digests are known ones. All but the first hold by computing.
+
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.keccak.specs use keccak256, offsets, rotl, round_constants
+from native.Bits use
+    mul-two-pow-bit_or, test_bit, test_bit-bit_or, test_bit-div-two-pow, test_bit-mod-two-pow,
+    test_bit-mul-two-pow, two-pow-pos
+from native.Bool use leb
+from native.List use replicate, set
+from native.Nat use div-lt_iff_lt-mul, pow-add
+from std.Bool use cond, false, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A rotation moves bit z to bit (z + n) modulo 64
+
+pub rotl-moves : (n w z : ℕ) → n < 64 → w < 2 ^ 64 → z < 64 → test_bit (rotl n w) ((z + n) % 64) ≡ test_bit w z
+rotl-moves n w z below small inside =
+    let i = (z + n) % 64 in
+    let low = w / 2 ^ (64 - n) in
+    let inner : i < 64 = omega only in
+    let whole : 2 ^ n * 2 ^ (64 - n) ≡ 2 ^ 64 =
+      sym (pow-add 2 n (64 - n)) ∙ ap (λ k. 2 ^ k) {y = 64} (omega only below) in
+    let fits : low < 2 ^ n = (div-lt_iff_lt-mul (two-pow-pos (64 - n))).1 (omega only (whole, small)) in
+    let none_above : test_bit w (64 + z) ≡ false =
+      ap (λ it. test_bit it (64 + z)) (omega only small) ∙ test_bit-mod-two-pow 64 w (64 + z) ∙ grind only in
+    let turned : test_bit (rotl n w) i ≡ (test_bit (w * 2 ^ n) i || test_bit low i) =
+      ap (λ it. test_bit (it % 2 ^ 64) i) (sym (mul-two-pow-bit_or n w low fits))
+      ∙ test_bit-mod-two-pow 64 (bit_or (w * 2 ^ n) low) i
+      ∙ grind only (test_bit-bit_or (w * 2 ^ n) low i, inner) in
+    let high : test_bit (w * 2 ^ n) i ≡ (leb n i && test_bit w (i - n)) = test_bit-mul-two-pow n w i in
+    let back : test_bit low i ≡ test_bit w (64 - n + i) = test_bit-div-two-pow (64 - n) w i in
+    let cases : (i ≡ z + n) ⊎ (i + 64 ≡ z + n) = omega only (below, inside) in
+    elim cases [
+      | inl stays ↦
+        let there : test_bit w (i - n) ≡ test_bit w z = ap (test_bit w) (omega only stays) in
+        let gone : test_bit w (64 - n + i) ≡ test_bit w (64 + z) = ap (test_bit w) (omega only (stays, below)) in
+        grind only (turned, high, back, there, gone, none_above, stays)
+      | inr wraps ↦
+        let there : test_bit w (64 - n + i) ≡ test_bit w z = ap (test_bit w) (omega only (wraps, below)) in
+        grind only (turned, high, back, there, wraps, inside)
+    ]
+
+-- ---- Table 2 is what Algorithm 2 computes
+
+-- From (x, y) = (1, 0) on, step t gives lane (x, y) the offset (t + 1) * (t + 2) / 2 modulo 64, and goes
+-- to (y, 2 * x + 3 * y).
+pub walk : (steps t x y : ℕ) → List ℕ → List ℕ
+walk zero _ _ _ table = table
+walk (suc steps) t x y table =
+    walk steps (t + 1) y ((2 * x + 3 * y) % 5) (set table (5 * y + x) ((t + 1) * (t + 2) / 2 % 64))
+
+pub offsets-are_walked : offsets ≡ walk 24 0 1 0 (replicate 25 0)
+unfolding replicate walk
+offsets-are_walked = refl
+
+-- ---- The round constants are what Algorithms 5 and 6 compute
+
+-- The register R of Algorithm 5 after t steps. R[0] is the lowest bit, so putting a 0 in front doubles the
+-- number, and 0x71 has the bits 0, 4, 5 and 6.
+pub register : ℕ → ℕ
+register zero = 1
+register (suc t) = bit_xor (register t * 2 % 256) (cond (leb 128 (register t)) 0x71 0)
+
+pub rc : ℕ → ℕ
+rc t = register t % 2
+
+-- Bit 2 ^ j - 1 of RC is rc (j + 7 * i), for j from 0 to 6.
+pub constants : (count i : ℕ) → List ℕ
+constants zero _ = []
+constants (suc count) i =
+    (rc (7 * i) + 2 * rc (1 + 7 * i) + 2 ^ 3 * rc (2 + 7 * i) + 2 ^ 7 * rc (3 + 7 * i) + 2 ^ 15 * rc (4 + 7 * i)
+      + 2 ^ 31 * rc (5 + 7 * i)
+      + 2 ^ 63 * rc (6 + 7 * i))
+    ∷ constants count (i + 1)
+
+pub round_constants-are_computed : round_constants ≡ constants 24 0
+unfolding constants rc register
+round_constants-are_computed = refl
+
+-- ---- Known digests
+
+pub of_nothing : keccak256 []
+    ≡ [ 0xc5, 0xd2, 0x46, 0x01, 0x86, 0xf7, 0x23, 0x3c, 0x92, 0x7e, 0x7d, 0xb2, 0xdc, 0xc7, 0x03, 0xc0,
+        0xe5, 0x00, 0xb6, 0x53, 0xca, 0x82, 0x27, 0x3b, 0x7b, 0xfa, 0xd8, 0x04, 0x5d, 0x85, 0xa4, 0x70 ]
+unfolding replicate
+of_nothing = refl
+
+pub of_abc : keccak256 [ 0x61, 0x62, 0x63 ]
+    ≡ [ 0x4e, 0x03, 0x65, 0x7a, 0xea, 0x45, 0xa9, 0x4f, 0xc7, 0xd4, 0x7b, 0xa8, 0x26, 0xc8, 0xd6, 0x67,
+        0xc0, 0xd1, 0xe6, 0xe3, 0x3a, 0x64, 0xa0, 0x36, 0xec, 0x44, 0xf5, 0x8f, 0xa1, 0x2d, 0x6c, 0x45 ]
+unfolding replicate
+of_abc = refl
+
+-- The padding is one byte here, and a whole block below.
+pub of_135_sevens : keccak256 (replicate 135 7)
+    ≡ [ 0x31, 0x6e, 0xf5, 0xfa, 0xc3, 0x92, 0x33, 0x40, 0x13, 0xc0, 0x99, 0xd2, 0x69, 0x10, 0x6b, 0xf6,
+        0x0e, 0x17, 0x7a, 0xa7, 0x5b, 0x6b, 0x3e, 0x0c, 0xce, 0xfc, 0x0c, 0xd1, 0x9e, 0xf6, 0xad, 0xb2 ]
+unfolding replicate
+of_135_sevens = refl
+
+pub of_136_sevens : keccak256 (replicate 136 7)
+    ≡ [ 0xfe, 0x7b, 0x19, 0xf0, 0xa7, 0x66, 0xc9, 0x6f, 0xda, 0xe4, 0x2d, 0x45, 0xfa, 0x0d, 0xe3, 0x42,
+        0x3b, 0xfe, 0x68, 0xa7, 0x10, 0x49, 0x2a, 0xfe, 0xe1, 0x38, 0x53, 0xeb, 0x60, 0x04, 0xd9, 0xc4 ]
+unfolding replicate
+of_136_sevens = refl

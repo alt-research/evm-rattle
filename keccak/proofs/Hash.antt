@@ -1,0 +1,113 @@
+-- The goals of the sponge
+from RattleGenerated.Prelude use ThisTarget
+mod Hash ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_or, suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.keccak.crate.needs use
+    sponge-absorb-returns-goal, sponge-digest-returns-goal, sponge-keccak256-loop-i-preserved-goal,
+    sponge-keccak256-returns-goal, sponge-last_block-returns-goal
+from Rattle.keccak.crate.proofs.Lists use twenty_five
+from Rattle.keccak.crate.proofs.Sponge use absorbed, filled, four_lanes, mixed, written
+from Rattle.keccak.specs use absorb, fill, keccak_f, of_bytes, to_bytes, xor
+from native.List use drop, drop-replicate, drop_of_length-le, get_elem?, length, length-drop, replicate, set, take
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub sponge-absorb-returns {𝓁} : sponge-absorb-returns-goal {𝓁}
+sponge-absorb-returns known =
+    let added : List ℕ = of_bytes (take 136 (drop known.args.at known.args.bytes.now) ++ replicate 64 0) in
+    let state = twenty_five known.args.state known.ranges.state-length
+      known.element-state.is known.element-state-2.is known.element-state-3.is known.element-state-4.is
+      known.element-state-5.is known.element-state-6.is known.element-state-7.is known.element-state-8.is
+      known.element-state-9.is known.element-state-10.is known.element-state-11.is
+      known.element-state-12.is known.element-state-13.is known.element-state-14.is
+      known.element-state-15.is known.element-state-16.is known.element-state-17.is
+      known.element-state-18.is known.element-state-19.is known.element-state-20.is
+      known.element-state-21.is known.element-state-22.is known.element-state-23.is
+      known.element-state-24.is known.element-state-25.is in
+    known.permute.ensures.value
+    ∙ ap keccak_f
+      (mixed known.args.bytes.now known.args.at known.requires
+        known.lane.ensures.value known.lane-2.ensures.value known.lane-3.ensures.value
+        known.lane-4.ensures.value known.lane-5.ensures.value known.lane-6.ensures.value
+        known.lane-7.ensures.value known.lane-8.ensures.value known.lane-9.ensures.value
+        known.lane-10.ensures.value known.lane-11.ensures.value known.lane-12.ensures.value
+        known.lane-13.ensures.value known.lane-14.ensures.value known.lane-15.ensures.value
+        known.lane-16.ensures.value known.lane-17.ensures.value
+      ∙ ap (λ it. xor it added) (sym state))
+
+pub sponge-last_block-returns {𝓁} : sponge-last_block-returns-goal {𝓁}
+sponge-last_block-returns known =
+    let message = known.args.data.now in
+    let at = known.args.at in
+    let rest = known.split_at-rest.result.1.now in
+    let free = at + 135 - length message in
+    let is_rest : rest ≡ drop at message = known.split_at-rest.ensures.rest in
+    let size : length rest + free ≡ 135 = omega only (known.requires, ap length is_rest, length-drop at message) in
+    let copied : known.borrow-split_at_mut.new ≡ rest ++ replicate (suc free) 0 =
+      known.split_at_mut.ensures.writes_back
+      ∙ ap₂ ◌++◌ (known.end-value.0 ∙ known.copy_from_slice.ensures.value)
+        (known.end-value.1.0 ∙ known.split_at_mut.ensures.rest
+          ∙ ap (λ n. drop n (replicate 136 0)) known.len.ensures.value
+          ∙ drop-replicate (length rest) 136 0 ∙ ap (λ n. replicate n 0) (omega only size)) in
+    let first = ap₂ (λ it n. set it n 1) copied known.len-2.ensures.value in
+    let old = known.element-last-2.value in
+    ap (λ it. set it 135 (bit_or old 0x80)) first
+    ∙ filled rest free old size (ap (λ it. get_elem? it 135) (sym first) ∙ known.element-last-2.is)
+    ∙ ap (λ it. it ++ fill free) is_rest
+
+pub sponge-digest-returns {𝓁} : sponge-digest-returns-goal {𝓁}
+sponge-digest-returns known =
+    let state = known.args.state.now in
+    -- The bytes after each write
+    let b1 = known.borrow-chunk_at_mut.new in
+    let b2 = known.borrow-chunk_at_mut-2.new in
+    let b3 = known.borrow-chunk_at_mut-3.new in
+    let b4 = known.borrow-chunk_at_mut-4.new in
+    let g0 = known.to_le_bytes-chunk_at_mut in
+    let g1 = known.to_le_bytes-chunk_at_mut-2 in
+    let g2 = known.to_le_bytes-chunk_at_mut-3 in
+    let g3 = known.to_le_bytes-chunk_at_mut-4 in
+    let s0 = written {old = replicate 32 0} {front = []} refl g0.range-length refl
+      (known.chunk_at_mut.ensures.after (ap length known.end-value ∙ g0.range-length)
+        ∙ ap (λ it. take 0 (replicate 32 0) ++ it ++ drop 8 (replicate 32 0)) known.end-value) in
+    let s1 = written {front = g0.result} s0.0 g1.range-length s0.1
+      (known.chunk_at_mut-2.ensures.after (ap length known.end-value-2 ∙ g1.range-length)
+        ∙ ap (λ it. take 8 b1 ++ it ++ drop 16 b1) known.end-value-2) in
+    let s2 = written {front = (g0.result ++ g1.result)} s1.0 g2.range-length s1.1
+      (known.chunk_at_mut-3.ensures.after (ap length known.end-value-3 ∙ g2.range-length)
+        ∙ ap (λ it. take 16 b2 ++ it ++ drop 24 b2) known.end-value-3) in
+    let s3 = written {front = (g0.result ++ g1.result ++ g2.result)} s2.0 g3.range-length s2.1
+      (known.chunk_at_mut-4.ensures.after (ap length known.end-value-4 ∙ g3.range-length)
+        ∙ ap (λ it. take 24 b3 ++ it ++ drop 32 b3) known.end-value-4) in
+    let all : List ℕ = g0.result ++ g1.result ++ g2.result ++ g3.result in
+    s3.1
+    ∙ ap (λ it. all ++ it)
+      (drop_of_length-le b4 {i = 32} (omega only known.ranges-returned-bytes-4.bytes-length))
+    ∙ append-nil all
+    ∙ rw (g0.ensures.value, g1.ensures.value, g2.ensures.value, g3.ensures.value)
+      (four_lanes state known.element-state.is known.element-state-2.is known.element-state-3.is
+        known.element-state-4.is)
+
+pub sponge-keccak256-loop-i-preserved {𝓁} : sponge-keccak256-loop-i-preserved-goal {𝓁}
+sponge-keccak256-loop-i-preserved known =
+    let message = known.args.data.now in
+    let i = known.loop-i.i in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    (omega only (next, known.loop-i-test.is),
+      known.absorb-state.ensures.value
+      ∙ ap (λ it. keccak_f (xor it (of_bytes (take 136 (drop (136 * i) message) ++ replicate 64 0))))
+        known.loop-i.invariant.1
+      ∙ ap (λ n. absorb n message) (sym next))
+
+pub sponge-keccak256-returns {𝓁} : sponge-keccak256-returns-goal {𝓁}
+sponge-keccak256-returns known =
+    let message = known.args.data.now in
+    let all : known.loop-i.i ≡ known.blocks.result = omega only (known.loop-i-test.is, known.loop-i.invariant.0) in
+    let whole : known.blocks.result ≡ length message / 136 =
+      known.blocks.is ∙ ap (λ n. n / 136) known.len.ensures.value in
+    known.digest.ensures.value
+    ∙ ap (λ it. take 32 (to_bytes it))
+      (known.absorb.ensures.value
+      ∙ absorbed message known.loop-i.state known.last_block-last.result known.blocks.result whole
+        (known.loop-i.invariant.1 ∙ ap (λ n. absorb n message) all) known.last_block-last.ensures.value)

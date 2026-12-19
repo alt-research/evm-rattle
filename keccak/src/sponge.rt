@@ -1,0 +1,98 @@
+//! The sponge: blocks of 136 bytes go into the state, and the digest is its first 32 bytes
+
+use crate::permutation::permute;
+use core::slice::{chunk_at_mut, copy_chunk_at};
+
+ghost { from Rattle.core.specs.Numbers.Bits use of_little_endian };
+ghost { from native.List use replicate };
+
+/// How many bytes of a message go into the state at once
+const RATE: usize = 136;
+
+/// The eight bytes at `at`, as a lane
+#[inline(always)]
+fn lane(bytes: &[u8], at: usize) -> u64
+    requires { at + 8 ≤ length bytes.now }
+    ensures { result ≡ of_little_endian (take 8 (drop at bytes.now)) }
+{
+    u64::from_le_bytes(copy_chunk_at::<u8, 8>(bytes, at))
+}
+
+/// Adds the block at `at` to the state, and permutes it.
+fn absorb(state: [u64; 25], bytes: &[u8], at: usize) -> [u64; 25]
+    requires { at + 136 ≤ length bytes.now }
+    ensures {
+        result ≡ specs.keccak_f (specs.xor state (specs.of_bytes (take 136 (drop at bytes.now) ++ replicate 64 0)))
+    }
+{
+    let [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21,
+         a22, a23, a24] = state;
+    permute([
+        a0 ^ lane(bytes, at),
+        a1 ^ lane(bytes, at + 8),
+        a2 ^ lane(bytes, at + 16),
+        a3 ^ lane(bytes, at + 24),
+        a4 ^ lane(bytes, at + 32),
+        a5 ^ lane(bytes, at + 40),
+        a6 ^ lane(bytes, at + 48),
+        a7 ^ lane(bytes, at + 56),
+        a8 ^ lane(bytes, at + 64),
+        a9 ^ lane(bytes, at + 72),
+        a10 ^ lane(bytes, at + 80),
+        a11 ^ lane(bytes, at + 88),
+        a12 ^ lane(bytes, at + 96),
+        a13 ^ lane(bytes, at + 104),
+        a14 ^ lane(bytes, at + 112),
+        a15 ^ lane(bytes, at + 120),
+        a16 ^ lane(bytes, at + 128),
+        a17,
+        a18,
+        a19,
+        a20,
+        a21,
+        a22,
+        a23,
+        a24,
+    ])
+}
+
+/// The last block: what is left of the message, and the padding
+fn last_block(data: &[u8], at: usize) -> [u8; 136]
+    requires { at ≤ length «data».now }
+    requires { length «data».now < at + 136 }
+    ensures { result ≡ drop at «data».now ++ specs.fill (at + 135 - length «data».now) }
+{
+    let rest = data.split_at(at).1;
+    let mut last = [0; RATE];
+    last.split_at_mut(rest.len()).0.copy_from_slice(rest);
+    last[rest.len()] = 0x01;
+    last[135] = last[135] | 0x80;
+    last
+}
+
+/// The first four lanes of a state, as bytes
+fn digest(state: &[u64; 25]) -> [u8; 32]
+    ensures { result ≡ take 32 (specs.to_bytes state.now) }
+{
+    let mut bytes = [0; 32];
+    *chunk_at_mut::<u8, 8>(&mut bytes, 0) = state[0].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 8) = state[1].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 16) = state[2].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 24) = state[3].to_le_bytes();
+    bytes
+}
+
+/// The Keccak-256 digest of `data`
+pub fn keccak256(data: &[u8]) -> [u8; 32]
+    ensures { result ≡ specs.keccak256 «data».now }
+{
+    let blocks = data.len() / RATE;
+    let mut state = [0; 25];
+    let mut i = 0;
+    while i < blocks {
+        state = absorb(state, data, RATE * i);
+        i += 1;
+    }
+    let last = last_block(data, RATE * blocks);
+    digest(&absorb(state, &last, 0))
+}

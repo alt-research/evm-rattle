@@ -1,0 +1,141 @@
+//! Shifts, and the places of bits
+
+use crate::U256;
+
+ghost { from Rattle.word.specs use bit_length };
+
+const ZERO: U256 = U256::from_u64(0);
+
+impl U256 {
+    /// The number, if it is below 2^64
+    #[inline]
+    pub fn to_u64(&self) -> Option<u64>
+        ensures { result ≡ cond (ltb self.now (2 ^ 64)) (Some self.now) None }
+    {
+        if self.w1 | self.w2 | self.w3 == 0 { Some(self.w0) } else { None }
+    }
+
+    /// The number, or 2^64 - 1 if it is larger
+    #[inline]
+    pub fn saturating_u64(&self) -> u64
+        ensures { result ≡ min self.now (2 ^ 64 - 1) }
+    {
+        if self.w1 | self.w2 | self.w3 == 0 { self.w0 } else { u64::MAX }
+    }
+
+    /// The lowest byte
+    #[inline]
+    pub fn low_byte(&self) -> u8
+        ensures { result ≡ self.now % 256 }
+    {
+        (self.w0 % 256) as u8
+    }
+
+    /// self * 2^by, by a multiplication, which needs no case for a shift by 0
+    #[inline]
+    pub fn shift_left(self, by: u32) -> U256
+        requires { by < 256 }
+        ensures { result ≡ specs.shl by self }
+    {
+        let it = self.mul_digit(1 << (by % 64), ZERO).0;
+        match by / 64 {
+            0 => return it,
+            1 => return U256 { w0: 0, w1: it.w0, w2: it.w1, w3: it.w2 },
+            2 => return U256 { w0: 0, w1: 0, w2: it.w0, w3: it.w1 },
+            _ => return U256 { w0: 0, w1: 0, w2: 0, w3: it.w0 },
+        }
+    }
+
+    /// self / 2^by, by whole digits
+    #[inline]
+    fn drop_digits(self, count: u32) -> U256
+        requires { count < 4 }
+        ensures { result ≡ self / 2 ^ (64 * count) }
+    {
+        match count {
+            0 => return self,
+            1 => return U256 { w0: self.w1, w1: self.w2, w2: self.w3, w3: 0 },
+            2 => return U256 { w0: self.w2, w1: self.w3, w2: 0, w3: 0 },
+            _ => return U256 { w0: self.w3, w1: 0, w2: 0, w3: 0 },
+        }
+    }
+
+    /// self / 2^by. Above the lowest digit, it * 2^(64 - bits) is it / 2^bits.
+    #[inline]
+    pub fn shift_right(self, by: u32) -> U256
+        requires { by < 256 }
+        ensures { result ≡ specs.shr by self }
+    {
+        let it = self.drop_digits(by / 64);
+        let bits = by % 64;
+        if bits == 0 {
+            return it;
+        }
+        let (low, high) = it.mul_digit(1 << (64 - bits), ZERO);
+        U256 { w0: low.w1, w1: low.w2, w2: low.w3, w3: high }
+    }
+
+    pub fn shl(self, by: U256) -> U256
+        ensures { result ≡ specs.shl by self }
+    {
+        let by = by.saturating_u64();
+        if by < 256 { self.shift_left(by as u32) } else { ZERO }
+    }
+
+    pub fn shr(self, by: U256) -> U256
+        ensures { result ≡ specs.shr by self }
+    {
+        self.bounded();
+        let by = by.saturating_u64();
+        if by < 256 { self.shift_right(by as u32) } else { ZERO }
+    }
+
+    pub fn sar(self, by: U256) -> U256
+        ensures { result ≡ specs.sar by self }
+    {
+        if self.is_negative() { self.not().shr(by).not() } else { self.shr(by) }
+    }
+
+    /// Byte `i`, counting from the highest
+    pub fn byte(self, i: U256) -> U256
+        ensures { result ≡ specs.byte i self }
+    {
+        let i = i.saturating_u64();
+        if i < 32 {
+            U256::from_u64(self.shift_right(8 * (31 - i as u32)).w0 % 256)
+        } else {
+            ZERO
+        }
+    }
+
+    /// How many bits it takes to write the number
+    pub fn bit_length(&self) -> u32
+        ensures { result ≡ specs.bit_length self.now }
+        ensures small { result ≤ 256 }
+    {
+        if self.w3 != 0 {
+            return 256 - self.w3.leading_zeros();
+        }
+        if self.w2 != 0 {
+            return 192 - self.w2.leading_zeros();
+        }
+        if self.w1 != 0 {
+            return 128 - self.w1.leading_zeros();
+        }
+        64 - self.w0.leading_zeros()
+    }
+
+    /// How many bytes it takes to write the number
+    pub fn byte_length(&self) -> u32
+        ensures { result ≡ specs.byte_length self.now }
+        ensures small { result ≤ 32 }
+    {
+        (self.bit_length() + 7) / 8
+    }
+
+    pub fn clz(self) -> U256
+        ensures { result ≡ specs.clz self }
+    {
+        U256::from_u64((256 - self.bit_length()) as u64)
+    }
+}

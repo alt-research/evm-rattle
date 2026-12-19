@@ -1,0 +1,22 @@
+//! Powers, by squaring
+
+use crate::U256;
+
+impl U256 {
+    pub fn exp(self, by: U256) -> U256
+        ensures { result ≡ specs.exp self by }
+    {
+        let mut power = U256::from_u64(1);
+        let mut base = self;
+        let mut left = by;
+        'bits: while !left.is_zero() {
+            if left.w0 % 2 == 1 {
+                power = power.mul(base);
+            }
+            base = base.mul(base);
+            left = left.shift_right(1);
+        }
+        power.bounded();
+        power
+    }
+}

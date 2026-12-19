@@ -1,0 +1,42 @@
+//! Words as 32 bytes, the highest first
+
+use crate::U256;
+use core::slice::{chunk_at_mut, copy_chunk_at};
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian };
+
+impl U256 {
+    /// The word whose bytes start at `at`
+    #[inline]
+    pub fn read(bytes: &[u8], at: usize) -> U256
+        requires { at + 32 ≤ length bytes.now }
+        ensures { result ≡ of_big_endian (take 32 (drop at bytes.now)) }
+    {
+        U256 {
+            w3: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at)),
+            w2: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at + 8)),
+            w1: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at + 16)),
+            w0: u64::from_be_bytes(copy_chunk_at::<u8, 8>(bytes, at + 24)),
+        }
+    }
+
+    /// Writes the word's bytes from `at` on.
+    #[inline]
+    pub fn write(self, bytes: &mut [u8], at: usize)
+        requires { at + 32 ≤ length bytes.old }
+        ensures { bytes.new ≡ take at bytes.old ++ big_endian 32 self ++ drop (at + 32) bytes.old }
+    {
+        *chunk_at_mut::<u8, 8>(bytes, at) = self.w3.to_be_bytes();
+        *chunk_at_mut::<u8, 8>(bytes, at + 8) = self.w2.to_be_bytes();
+        *chunk_at_mut::<u8, 8>(bytes, at + 16) = self.w1.to_be_bytes();
+        *chunk_at_mut::<u8, 8>(bytes, at + 24) = self.w0.to_be_bytes();
+    }
+
+    pub fn to_be_bytes(self) -> [u8; 32]
+        ensures { result ≡ big_endian 32 self }
+    {
+        let mut bytes = [0; 32];
+        self.write(&mut bytes, 0);
+        bytes
+    }
+}

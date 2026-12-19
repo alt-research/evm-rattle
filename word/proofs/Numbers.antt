@@ -1,0 +1,288 @@
+-- Facts about numbers that the proofs of this crate share. None of them mentions the code.
+
+from Prim.Native.Nat use
+    log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.word.specs use bit_length, not, number, sar, shl, sign_extend
+from native.Bits use log2_self-le, lt-log2_self, two-pow-le-two-pow, two-pow-pos
+from native.Nat use
+    add-mul-mod_self_right, div-add-mod, div-div-eq-div-mul, div-eq_of_lt, div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mod-mod, mod-mul-mod,
+    mul-add-div_right, mul-div-mul_right, mul-div_cancel, mul-le-mul_left, mul-le-mul_right, mul-lt-mul_of_pos_right, mul-mod, mul-mod-mod, mul-suc, mul_assoc,
+    mul_comm, pow-add, pow-suc, pow-zero, suc-mul
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Operations on bits, one digit at a time
+
+mod _ (op : ℕ → ℕ → ℕ)
+    (mods : (k a b : ℕ) → op a b % 2 ^ k ≡ op (a % 2 ^ k) (b % 2 ^ k))
+    (divs : (k a b : ℕ) → op a b / 2 ^ k ≡ op (a / 2 ^ k) (b / 2 ^ k)) where
+  two_digits : (l h m k : ℕ)
+      → l < 2 ^ 64
+      → m < 2 ^ 64
+      → op (l + 2 ^ 64 * h) (m + 2 ^ 64 * k) ≡ op l m + 2 ^ 64 * op h k
+  two_digits l h m k p q =
+      let x = l + 2 ^ 64 * h in
+      let y = m + 2 ^ 64 * k in
+      let low_x : x % 2 ^ 64 ≡ l = omega only p in
+      let low_y : y % 2 ^ 64 ≡ m = omega only q in
+      let high_x : x / 2 ^ 64 ≡ h = omega only p in
+      let high_y : y / 2 ^ 64 ≡ k = omega only q in
+      let low : op x y % 2 ^ 64 ≡ op l m = mods 64 x y ∙ ap₂ op low_x low_y in
+      let high : op x y / 2 ^ 64 ≡ op h k = divs 64 x y ∙ ap₂ op high_x high_y in
+      omega only (low, high)
+
+  nested : (a b c d : ℕ) → number a b c d ≡ a + 2 ^ 64 * (b + 2 ^ 64 * (c + 2 ^ 64 * d))
+  nested a b c d = omega only
+
+  pub four_digits : (a0 a1 a2 a3 b0 b1 b2 b3 : ℕ)
+      → a0 < 2 ^ 64
+      → a1 < 2 ^ 64
+      → a2 < 2 ^ 64
+      → b0 < 2 ^ 64
+      → b1 < 2 ^ 64
+      → b2 < 2 ^ 64
+      → number (op a0 b0) (op a1 b1) (op a2 b2) (op a3 b3) ≡ op (number a0 a1 a2 a3) (number b0 b1 b2 b3)
+  four_digits a0 a1 a2 a3 b0 b1 b2 b3 p0 p1 p2 q0 q1 q2 =
+      let third = two_digits a2 a3 b2 b3 p2 q2 in
+      let second = two_digits a1 (a2 + 2 ^ 64 * a3) b1 (b2 + 2 ^ 64 * b3) p1 q1 in
+      let first = two_digits a0 (a1 + 2 ^ 64 * (a2 + 2 ^ 64 * a3)) b0 (b1 + 2 ^ 64 * (b2 + 2 ^ 64 * b3)) p0 q0 in
+      rw (nested a0 a1 a2 a3, nested b0 b1 b2 b3) (omega only (first, second, third))
+
+-- ---- Shifts, by whole digits and by what is left
+
+pub small_power : (b : ℕ) → b < 64 → 1 * 2 ^ b % 2 ^ 64 ≡ 2 ^ b
+small_power b small =
+    let grows : 2 ^ (b + 1) ≤ 2 ^ 64 = two-pow-le-two-pow (b + 1) 64 (omega only small) in
+    let twice : 2 ^ (b + 1) ≡ 2 ^ b * 2 ^ 1 = pow-add 2 b 1 in
+    let fits : 2 ^ b < 2 ^ 64 = omega only (grows, twice, two-pow-pos b) in
+    ap (λ it. it % 2 ^ 64) (omega only) ∙ mod-eq_of_lt fits
+
+pub split_power : (by : ℕ) → 2 ^ by ≡ 2 ^ (64 * (by / 64)) * 2 ^ (by % 64)
+split_power by =
+    let parts : by ≡ 64 * (by / 64) + by % 64 = omega only in
+    ap (λ it. 2 ^ it) parts ∙ pow-add 2 (64 * (by / 64)) (by % 64)
+
+-- x * 2^by, when `by` has `count` whole digits
+pub shifted : (x by count : ℕ) → by / 64 ≡ count → x * 2 ^ by ≡ 2 ^ (64 * count) * (x * 2 ^ (by % 64))
+shifted x by count whole =
+    let power : 2 ^ by ≡ 2 ^ (64 * count) * 2 ^ (by % 64) =
+      split_power by ∙ ap (λ it. 2 ^ (64 * it) * 2 ^ (by % 64)) whole in
+    rw power omega
+
+-- Past 256 nothing is left.
+pub shifted_out : (x by : ℕ) → 256 ≤ by → x * 2 ^ by % 2 ^ 256 ≡ 0
+shifted_out x by far =
+    let parts : by ≡ (by - 256) + 256 = omega only far in
+    let power : 2 ^ by ≡ 2 ^ (by - 256) * 2 ^ 256 = ap (λ it. 2 ^ it) parts ∙ pow-add 2 (by - 256) 256 in
+    let all : x * 2 ^ by ≡ 0 + x * 2 ^ (by - 256) * 2 ^ 256 = rw power omega in
+    ap (λ it. it % 2 ^ 256) all ∙ add-mul-mod_self_right 0 (x * 2 ^ (by - 256)) (2 ^ 256)
+
+-- x / 2^by, by a multiplication whose lowest digit is dropped
+pub shifted_back : (x by : ℕ)
+    → 0 < by % 64
+    → x / 2 ^ (64 * (by / 64)) * 2 ^ (64 - by % 64) / 2 ^ 64 ≡ x / 2 ^ by
+shifted_back x by some =
+    let rest = by % 64 in
+    let it = x / 2 ^ (64 * (by / 64)) in
+    let both : rest + (64 - rest) ≡ 64 = omega only in
+    let power : 2 ^ 64 ≡ 2 ^ rest * 2 ^ (64 - rest) = ap (λ it. 2 ^ it) (sym both) ∙ pow-add 2 rest (64 - rest) in
+    ap (λ d. it * 2 ^ (64 - rest) / d) power
+    ∙ mul-div-mul_right it (2 ^ rest) (two-pow-pos (64 - rest))
+    ∙ div-div-eq-div-mul x (2 ^ (64 * (by / 64))) (2 ^ rest)
+    ∙ ap (λ d. x / d) (sym (split_power by))
+
+-- ---- Logarithms
+
+pub log2_is : (n k : ℕ) → 2 ^ k ≤ n → n < 2 ^ suc k → log2 n ≡ k
+log2_is n k low high =
+    let least : 2 ^ log2 n ≤ n = log2_self-le n (omega only (low, two-pow-pos k)) in
+    let not_below : k ≤ log2 n =
+      grind only (low, lt-log2_self n, two-pow-le-two-pow (suc (log2 n)) k) in
+    let not_above : log2 n ≤ k = grind only (high, least, two-pow-le-two-pow (suc k) (log2 n)) in
+    omega only (not_below, not_above)
+
+pub log2_above : (k l h : ℕ) → l < 2 ^ k → 0 < h → log2 (l + 2 ^ k * h) ≡ k + log2 h
+log2_above k l h small some =
+    let low : 2 ^ (k + log2 h) ≤ l + 2 ^ k * h =
+      omega only (pow-add 2 k (log2 h), mul-le-mul_left (2 ^ k) (log2_self-le h some)) in
+    let high : l + 2 ^ k * h < 2 ^ suc (k + log2 h) =
+      omega only (small, pow-add 2 k (log2 h), pow-suc 2 (k + log2 h), pow-suc 2 (log2 h),
+        mul-suc (2 ^ k) h, mul-le-mul_left (2 ^ k) (lt-log2_self h)) in
+    log2_is (l + 2 ^ k * h) (k + log2 h) low high
+
+-- ---- Division
+
+pub remainder_is : (n q d r : ℕ) → n ≡ q * d + r → r < d → r ≡ n % d
+remainder_is n q d r whole small =
+    let turned : n ≡ r + q * d = omega only whole in
+    sym (mod-eq_of_lt small) ∙ sym (add-mul-mod_self_right r q d) ∙ ap (λ it. it % d) (sym turned)
+
+-- Both sides of a division, multiplied by p
+pub unscaled : (n q d r p : ℕ) → 0 < p → n * p ≡ q * (d * p) + r → r < d * p → (n ≡ q * d + r / p) × (r / p < d)
+unscaled n q d r p some whole small =
+    let same : n * p ≡ q * d * p + r = whole ∙ ap (λ it. it + r) (sym (mul_assoc q d p)) in
+    let once : (n * p + 0) / p ≡ n + 0 / p = mul-add-div_right some n 0 in
+    let nothing : 0 / p ≡ 0 = grind only (some) in
+    let left : n * p / p ≡ n = ap (λ it. it / p) {y = n * p + 0} (omega only) ∙ once ∙ omega only nothing in
+    (sym left ∙ ap (λ it. it / p) same ∙ mul-add-div_right some (q * d) r, (div-lt_iff_lt-mul some).1 small)
+
+-- ---- Powers
+
+pub squared : (b k : ℕ) → (b * b) ^ k ≡ b ^ (k + k)
+squared b zero = omega only (pow-zero (b * b), pow-zero b, ap (λ it. b ^ it) {x = 0 + 0} {y = 0} (omega only))
+squared b (suc k) =
+    let next : suc k + suc k ≡ suc (suc (k + k)) = omega only in
+    omega only (pow-suc (b * b) k, squared b k, ap (λ it. b ^ it) next, pow-suc b (suc (k + k)), pow-suc b (k + k),
+      ap (λ it. it * (b * b)) (squared b k))
+
+pub power_of_rest : (b k m : ℕ) → (b % m) ^ k % m ≡ b ^ k % m
+power_of_rest b zero m = ap (λ it. it % m) (pow-zero (b % m) ∙ sym (pow-zero b))
+power_of_rest b (suc k) m =
+    ap (λ it. it % m) (pow-suc (b % m) k)
+    ∙ mul-mod ((b % m) ^ k) (b % m) m
+    ∙ ap₂ (λ x y. x * y % m) (power_of_rest b k m) (mod-mod b m)
+    ∙ sym (mul-mod (b ^ k) b m)
+    ∙ ap (λ it. it % m) (sym (pow-suc b k))
+-- One step of squaring, for an exponent that is even, and for one that is odd
+pub halved : (p b n m : ℕ) → p * (b * b % m) ^ n % m ≡ p * b ^ (n + n) % m
+halved p b n m =
+    sym (mul-mod-mod p ((b * b % m) ^ n) m)
+    ∙ ap (λ it. p * it % m) (power_of_rest (b * b) n m)
+    ∙ mul-mod-mod p ((b * b) ^ n) m
+    ∙ ap (λ it. p * it % m) (squared b n)
+
+pub halved_odd : (p b n m : ℕ) → p * b % m * (b * b % m) ^ n % m ≡ p * b ^ suc (n + n) % m
+halved_odd p b n m =
+    let one : p * b * b ^ (n + n) ≡ p * b ^ suc (n + n) =
+      mul_assoc p b (b ^ (n + n)) ∙ ap (λ it. p * it) (mul_comm b (b ^ (n + n)) ∙ sym (pow-suc b (n + n))) in
+    mod-mul-mod (p * b) ((b * b % m) ^ n) m ∙ halved (p * b) b n m ∙ ap (λ it. it % m) one
+
+-- x * 2^s without the bits that go past 2^256, when s + w = 256
+pub cut : (x s w : ℕ) → s + w ≡ 256 → x * 2 ^ s % 2 ^ 256 ≡ x % 2 ^ w * 2 ^ s
+cut x s w all =
+    let whole : w + s ≡ 256 = omega only all in
+    let power : 2 ^ 256 ≡ 2 ^ w * 2 ^ s = ap (λ it. 2 ^ it) (sym whole) ∙ pow-add 2 w s in
+    let parts : x * 2 ^ s ≡ x % 2 ^ w * 2 ^ s + x / 2 ^ w * 2 ^ 256 = 
+      rw power (omega only (ap (λ it. it * 2 ^ s) (div-add-mod x (2 ^ w)))) in
+    let small : x % 2 ^ w * 2 ^ s < 2 ^ 256 =
+      rw power (mul-lt-mul_of_pos_right (mod-lt x (two-pow-pos w)) (two-pow-pos s)) in
+    ap (λ it. it % 2 ^ 256) parts
+    ∙ add-mul-mod_self_right (x % 2 ^ w * 2 ^ s) (x / 2 ^ w) (2 ^ 256)
+    ∙ mod-eq_of_lt small
+
+-- ---- Dividing by a number whose highest bit isn't set, after a shift that sets it
+
+-- What l * 2^s has past 2^256
+abbrev pub spilled : ℕ → ℕ → ℕ
+spilled l s = l * 2 ^ s / 2 ^ 256
+
+pub spilled_none : (l s : ℕ) → s ≡ 0 → l < 2 ^ 256 → spilled l s ≡ 0
+spilled_none l s none small =
+    let same : l * 2 ^ s ≡ l = ap (λ it. l * 2 ^ it) none ∙ omega only (ap (λ it. l * it) (pow-zero 2)) in
+    ap (λ it. it / 2 ^ 256) same ∙ omega only small
+
+pub spilled_some : (l s : ℕ) → s ≤ 256 → l / 2 ^ (256 - s) ≡ spilled l s
+spilled_some l s few =
+    let parts : 256 - s + s ≡ 256 = omega only few in
+    let power : 2 ^ 256 ≡ 2 ^ (256 - s) * 2 ^ s = ap (λ it. 2 ^ it) (sym parts) ∙ pow-add 2 (256 - s) s in
+    sym (ap (λ it. l * 2 ^ s / it) power ∙ mul-div-mul_right l (2 ^ (256 - s)) (two-pow-pos s))
+
+pub record Scaled (h l d s : ℕ) : Type 0 where
+  pub divisor : d * 2 ^ s % 2 ^ 256 ≡ d * 2 ^ s
+  pub top : (h * 2 ^ s % 2 ^ 256 + spilled l s) % 2 ^ 256 ≡ h * 2 ^ s + spilled l s
+  pub below : h * 2 ^ s + spilled l s < d * 2 ^ s
+  pub whole : (h * 2 ^ 256 + l) * 2 ^ s ≡ (h * 2 ^ s + spilled l s) * 2 ^ 256 + l * 2 ^ s % 2 ^ 256
+
+pub scaled : (h l d s : ℕ) → h < d → l < 2 ^ 256 → bit_length d ≤ 256 → s ≡ 256 - bit_length d → Scaled h l d s
+scaled h l d s below small few is = record {
+  divisor = mod-eq_of_lt fits;
+  top = ap (λ it. (it + spill) % 2 ^ 256) (mod-eq_of_lt {m = 2 ^ 256} (omega only (all, fits)))
+      ∙ mod-eq_of_lt (omega only (all, fits));
+  below = all;
+  whole = omega only;
+}
+  where
+    spill : ℕ
+    spill = spilled l s
+
+    width : bit_length d ≡ suc (log2 d)
+    width = grind_qf only (below)
+
+    fits : d * 2 ^ s < 2 ^ 256
+    fits =
+        let parts : suc (log2 d) + s ≡ 256 = omega only (width, few, is) in
+        let power : 2 ^ 256 ≡ 2 ^ suc (log2 d) * 2 ^ s = ap (λ it. 2 ^ it) (sym parts) ∙ pow-add 2 (suc (log2 d)) s in
+        rw power (mul-lt-mul_of_pos_right (lt-log2_self d) (two-pow-pos s))
+
+    little : l * 2 ^ s / 2 ^ 256 < 2 ^ s
+    little =
+        (div-lt_iff_lt-mul (two-pow-pos 256)).1
+          (omega only (mul-lt-mul_of_pos_right small (two-pow-pos s)))
+
+    all : h * 2 ^ s + spilled l s < d * 2 ^ s
+    all = omega only (mul-le-mul_right (2 ^ s) below, suc-mul h (2 ^ s), little)
+
+-- Four steps of long division are one.
+pub long_division : (top l0 l1 l2 l3 d q0 q1 q2 q3 r0 r1 r2 r3 : ℕ)
+    → top * 2 ^ 64 + l3 ≡ q3 * d + r3
+    → r3 * 2 ^ 64 + l2 ≡ q2 * d + r2
+    → r2 * 2 ^ 64 + l1 ≡ q1 * d + r1
+    → r1 * 2 ^ 64 + l0 ≡ q0 * d + r0
+    → top * 2 ^ 256 + number l0 l1 l2 l3 ≡ number q0 q1 q2 q3 * d + r0
+long_division top l0 l1 l2 l3 d q0 q1 q2 q3 r0 r1 r2 r3 e3 e2 e1 e0 = omega only (e3, e2, e1, e0)
+
+-- ---- Extending a sign, by shifting it to the highest bit and back
+
+mod _ (x k : ℕ) (few : k < 31) where
+  t : ℕ
+  t = 8 * (31 - k)
+
+  y : ℕ
+  y = x % 2 ^ (8 * k + 8)
+
+  all_bits : 2 ^ 256 ≡ 2 ^ (8 * k + 8) * 2 ^ t
+  unfolding t
+  all_bits =
+      let parts : 8 * k + 8 + 8 * (31 - k) ≡ 256 = omega only few in
+      ap (λ it. 2 ^ it) (sym parts) ∙ pow-add 2 (8 * k + 8) (8 * (31 - k))
+
+  sign_bit : 2 ^ 255 ≡ 2 ^ (8 * k + 7) * 2 ^ t
+  unfolding t
+  sign_bit =
+      let parts : 8 * k + 7 + 8 * (31 - k) ≡ 255 = omega only few in
+      ap (λ it. 2 ^ it) (sym parts) ∙ pow-add 2 (8 * k + 7) (8 * (31 - k))
+
+  moved : shl t x ≡ y * 2 ^ t
+  unfolding t y
+  moved = cut x (8 * (31 - k)) (8 * k + 8) (omega only few)
+
+  back : y * 2 ^ t / 2 ^ t ≡ y
+  back = mul-div_cancel y (two-pow-pos t)
+
+  within : y < 2 ^ (8 * k + 8)
+  unfolding y
+  within = mod-lt x (two-pow-pos (8 * k + 8))
+
+  flipped : not (y * 2 ^ t) / 2 ^ t ≡ 2 ^ (8 * k + 8) - 1 - y
+  flipped =
+      let c = 2 ^ (8 * k + 8) - 1 - y in
+      let parts : 2 ^ (8 * k + 8) ≡ c + y + 1 = omega only within in
+      let product : 2 ^ 256 ≡ (c + y + 1) * 2 ^ t = all_bits ∙ ap (λ it. it * 2 ^ t) parts in
+      let same : not (y * 2 ^ t) ≡ c * 2 ^ t + (2 ^ t - 1) = omega only (product, two-pow-pos t) in
+      let less : 2 ^ t - 1 < 2 ^ t = omega only (two-pow-pos t) in
+      ap (λ it. it / 2 ^ t) same ∙ mul-add-div_right (two-pow-pos t) c (2 ^ t - 1)
+      ∙ omega only (div-eq_of_lt less)
+
+  extended_negative : 2 ^ (8 * k + 7) ≤ y → sar t (shl t x) ≡ y + 2 ^ 256 - 2 ^ (8 * k + 8)
+  extended_negative sign =
+      let high : 2 ^ 255 ≤ y * 2 ^ t = omega only (sign_bit, mul-le-mul_right (2 ^ t) sign) in
+      let fits : 2 ^ (8 * k + 8) ≤ 2 ^ 256 = two-pow-le-two-pow (8 * k + 8) 256 (omega only few) in
+      rw moved (grind_qf only (high, flipped, fits, within))
+
+  extended_positive : y < 2 ^ (8 * k + 7) → sar t (shl t x) ≡ y
+  extended_positive sign =
+      let low : y * 2 ^ t < 2 ^ 255 = omega only (sign_bit, mul-lt-mul_of_pos_right sign (two-pow-pos t)) in
+      rw moved (grind_qf only (low, back))
+
+  pub extended : sar (8 * (31 - k)) (shl (8 * (31 - k)) x) ≡ sign_extend k x
+  unfolding t y
+  extended = grind_qf only (few, extended_negative, extended_positive)

@@ -1,0 +1,249 @@
+//! Words of 256 bits, as the EVM computes with them.
+//!
+//! `specs/Lib.antt` says what each operation is. A clause sees a word as the number that it stands for.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod bits;
+mod bytes;
+mod division;
+mod powers;
+mod signed;
+
+use std::marker::Model;
+
+/// Four digits of 64 bits, the lowest first
+#[derive(Clone, Copy)]
+pub struct U256 {
+    w0: u64,
+    w1: u64,
+    w2: u64,
+    w3: u64,
+}
+
+impl Model for U256 {
+    ghost Value = { ℕ };
+    ghost U256 = { λ w0 w1 w2 w3. specs.number w0 w1 w2 w3 };
+}
+
+impl U256 {
+    #[inline]
+    pub const fn new(w0: u64, w1: u64, w2: u64, w3: u64) -> U256
+        ensures { result ≡ specs.number w0 w1 w2 w3 }
+    {
+        U256 { w0, w1, w2, w3 }
+    }
+
+    #[inline]
+    pub const fn from_u64(n: u64) -> U256
+        ensures { result ≡ n }
+    {
+        U256 { w0: n, w1: 0, w2: 0, w3: 0 }
+    }
+
+    #[inline]
+    pub const fn from_bool(b: bool) -> U256
+        ensures { result ≡ specs.of_bool b }
+    {
+        U256 { w0: b as u64, w1: 0, w2: 0, w3: 0 }
+    }
+
+    /// Every word is below 2^256.
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now < 2 ^ 256 }
+    {
+        let _w0 = self.w0;
+    }
+
+    // ---- Addition and subtraction
+
+    /// The sum, and whether it went past 2^256
+    #[inline]
+    pub fn overflowing_add(self, other: U256) -> (U256, bool)
+        ensures { result.0 + cond result.1 (2 ^ 256) 0 ≡ self + other }
+        ensures small { result.0 < 2 ^ 256 }
+    {
+        let (w0, c) = self.w0.carrying_add(other.w0, false);
+        let (w1, c) = self.w1.carrying_add(other.w1, c);
+        let (w2, c) = self.w2.carrying_add(other.w2, c);
+        let (w3, c) = self.w3.carrying_add(other.w3, c);
+        (U256 { w0, w1, w2, w3 }, c)
+    }
+
+    /// The difference, and whether it went below 0
+    #[inline]
+    pub fn overflowing_sub(self, other: U256) -> (U256, bool)
+        ensures { result.0 + other ≡ self + cond result.1 (2 ^ 256) 0 }
+        ensures small { result.0 < 2 ^ 256 }
+        ensures bounds { self < 2 ^ 256 × other < 2 ^ 256 }
+    {
+        let (w0, b) = self.w0.borrowing_sub(other.w0, false);
+        let (w1, b) = self.w1.borrowing_sub(other.w1, b);
+        let (w2, b) = self.w2.borrowing_sub(other.w2, b);
+        let (w3, b) = self.w3.borrowing_sub(other.w3, b);
+        (U256 { w0, w1, w2, w3 }, b)
+    }
+
+    #[inline]
+    pub fn add(self, other: U256) -> U256
+        ensures { result ≡ specs.add self other }
+    {
+        self.overflowing_add(other).0
+    }
+
+    #[inline]
+    pub fn sub(self, other: U256) -> U256
+        ensures { result ≡ specs.sub self other }
+    {
+        self.overflowing_sub(other).0
+    }
+
+    #[inline]
+    pub fn negate(self) -> U256
+        ensures { result ≡ specs.negate self }
+    {
+        U256::from_u64(0).overflowing_sub(self).0
+    }
+
+    // ---- Comparisons
+
+    #[inline]
+    pub fn is_zero(&self) -> bool
+        ensures { result ≡ eqb self.now 0 }
+    {
+        self.w0 | self.w1 | self.w2 | self.w3 == 0
+    }
+
+    #[inline]
+    pub fn is(&self, other: &U256) -> bool
+        ensures { result ≡ eqb self.now other.now }
+    {
+        self.w0 == other.w0 && self.w1 == other.w1 && self.w2 == other.w2 && self.w3 == other.w3
+    }
+
+    #[inline]
+    pub fn is_below(self, other: U256) -> bool
+        ensures { result ≡ ltb self other }
+    {
+        self.overflowing_sub(other).1
+    }
+
+    #[inline]
+    pub fn is_negative(&self) -> bool
+        ensures { result ≡ specs.is_negative self.now }
+    {
+        self.w3 >> 63 != 0
+    }
+
+    /// The same word with its sign turned, so that signed numbers compare as unsigned ones
+    #[inline]
+    fn biased(self) -> U256
+        ensures { result ≡ specs.biased self }
+    {
+        U256 { w3: self.w3.wrapping_add(1 << 63), ..self }
+    }
+
+    #[inline]
+    pub fn is_below_signed(self, other: U256) -> bool
+        ensures { specs.of_bool result ≡ specs.slt self other }
+    {
+        self.biased().is_below(other.biased())
+    }
+
+    // ---- Bits
+
+    #[inline]
+    pub fn and(self, other: U256) -> U256
+        ensures { result ≡ bit_and self other }
+    {
+        U256 {
+            w0: self.w0 & other.w0,
+            w1: self.w1 & other.w1,
+            w2: self.w2 & other.w2,
+            w3: self.w3 & other.w3,
+        }
+    }
+
+    #[inline]
+    pub fn or(self, other: U256) -> U256
+        ensures { result ≡ bit_or self other }
+    {
+        U256 {
+            w0: self.w0 | other.w0,
+            w1: self.w1 | other.w1,
+            w2: self.w2 | other.w2,
+            w3: self.w3 | other.w3,
+        }
+    }
+
+    #[inline]
+    pub fn xor(self, other: U256) -> U256
+        ensures { result ≡ bit_xor self other }
+    {
+        U256 {
+            w0: self.w0 ^ other.w0,
+            w1: self.w1 ^ other.w1,
+            w2: self.w2 ^ other.w2,
+            w3: self.w3 ^ other.w3,
+        }
+    }
+
+    #[inline]
+    pub fn not(self) -> U256
+        ensures { result ≡ specs.not self }
+    {
+        U256 { w0: !self.w0, w1: !self.w1, w2: !self.w2, w3: !self.w3 }
+    }
+
+    // ---- Multiplication
+
+    /// self * m + carry, as a word and one more digit above it
+    #[inline]
+    pub fn mul_digit(self, m: u64, carry: U256) -> (U256, u64)
+        ensures { result.0 + 2 ^ 256 * result.1 ≡ self * m + carry }
+        ensures small { result.0 < 2 ^ 256 }
+    {
+        let (w0, c) = self.w0.carrying_mul_add(m, carry.w0, 0);
+        let (w1, c) = self.w1.carrying_mul_add(m, carry.w1, c);
+        let (w2, c) = self.w2.carrying_mul_add(m, carry.w2, c);
+        let (w3, c) = self.w3.carrying_mul_add(m, carry.w3, c);
+        (U256 { w0, w1, w2, w3 }, c)
+    }
+
+    /// The whole product, as its low and its high word
+    pub fn widening_mul(self, other: U256) -> (U256, U256)
+        ensures { result.0 + 2 ^ 256 * result.1 ≡ self * other }
+        ensures small { result.0 < 2 ^ 256 }
+    {
+        let (a, a4) = self.mul_digit(other.w0, U256::from_u64(0));
+        let (b, b4) = self.mul_digit(other.w1, U256 { w0: a.w1, w1: a.w2, w2: a.w3, w3: a4 });
+        let (c, c4) = self.mul_digit(other.w2, U256 { w0: b.w1, w1: b.w2, w2: b.w3, w3: b4 });
+        let (d, d4) = self.mul_digit(other.w3, U256 { w0: c.w1, w1: c.w2, w2: c.w3, w3: c4 });
+        (
+            U256 { w0: a.w0, w1: b.w0, w2: c.w0, w3: d.w0 },
+            U256 { w0: d.w1, w1: d.w2, w2: d.w3, w3: d4 },
+        )
+    }
+
+    /// The low word of the product
+    pub fn mul(self, other: U256) -> U256
+        ensures { result ≡ specs.mul self other }
+    {
+        let (w0, c) = self.w0.carrying_mul_add(other.w0, 0, 0);
+        let (a1, c) = self.w1.carrying_mul_add(other.w0, c, 0);
+        let (a2, c) = self.w2.carrying_mul_add(other.w0, c, 0);
+        let a3 = self.w3.wrapping_mul(other.w0).wrapping_add(c);
+
+        let (w1, c) = self.w0.carrying_mul_add(other.w1, a1, 0);
+        let (b2, c) = self.w1.carrying_mul_add(other.w1, a2, c);
+        let b3 = self.w2.wrapping_mul(other.w1).wrapping_add(a3).wrapping_add(c);
+
+        let (w2, c) = self.w0.carrying_mul_add(other.w2, b2, 0);
+        let c3 = self.w1.wrapping_mul(other.w2).wrapping_add(b3).wrapping_add(c);
+
+        let w3 = self.w0.wrapping_mul(other.w3).wrapping_add(c3);
+        U256 { w0, w1, w2, w3 }
+    }
+}

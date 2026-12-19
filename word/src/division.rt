@@ -1,0 +1,143 @@
+//! Division, one digit of 64 bits at a time
+
+use crate::U256;
+
+const ZERO: U256 = U256::from_u64(0);
+
+/// A number near (2^128 - 1) / d - 2^64, for a d of 64 bits: "Improved division by invariant
+/// integers" by Möller and Granlund. Nothing is proved about it, since `divide_digit` mends any guess.
+fn reciprocal(d: u64) -> u64 {
+    let high = (d >> 55) | 1;
+    let v0 = 0x7fd00 / high;
+    let d40 = (d >> 24).wrapping_add(1);
+    let v1 = (v0 << 11)
+        .wrapping_sub(v0.wrapping_mul(v0).wrapping_mul(d40) >> 40)
+        .wrapping_sub(1);
+    let e = 0x1000_0000_0000_0000u64.wrapping_sub(v1.wrapping_mul(d40));
+    let v2 = (v1 << 13).wrapping_add(v1.wrapping_mul(e) >> 47);
+    let odd = d & 1;
+    let half = (d >> 1).wrapping_add(odd);
+    let e = ((v2 >> 1) & 0u64.wrapping_sub(odd)).wrapping_sub(v2.wrapping_mul(half));
+    let v3 = (v2.carrying_mul(e, 0).1 >> 1).wrapping_add(v2 << 31);
+    let (low, up) = v3.carrying_mul(d, 0);
+    let carry = low.carrying_add(d, false).1;
+    v3.wrapping_sub(up.wrapping_add(carry as u64).wrapping_add(d))
+}
+
+/// A digit near (high * 2^64 + low) / d, where `v` is d's reciprocal. Nothing is proved about it either.
+#[inline]
+fn guess(high: u64, low: u64, d: u64, v: u64) -> u64 {
+    if high >= d {
+        return u64::MAX;
+    }
+    let (q0, q1) = v.carrying_mul_add(high, low, 0);
+    let q = q1.wrapping_add(high).wrapping_add(1);
+    let r = low.wrapping_sub(q.wrapping_mul(d));
+    if r > q0 {
+        let r = r.wrapping_add(d);
+        return if r >= d { q } else { q.wrapping_sub(1) };
+    }
+    if r >= d { q.wrapping_add(1) } else { q }
+}
+
+/// Divides rest * 2^64 + next, where `rest` is what the digits before this one left.
+fn divide_digit(rest: U256, next: u64, d: U256, v: u64) -> (u64, U256)
+    requires { rest < d }
+    ensures value { rest * 2 ^ 64 + next ≡ result.0 * d + result.1 }
+    ensures small { result.1 < d }
+{
+    let top = rest.w3;
+    let it = U256 { w0: next, w1: rest.w0, w2: rest.w1, w3: rest.w2 };
+    if top == 0 && it.is_below(d) {
+        return (0, it);
+    }
+    let mut q = guess(top, rest.w2, d.w3, v);
+    let (mut product, mut above) = d.mul_digit(q, ZERO);
+    'down: while above > top || (above == top && it.is_below(product)) {
+        let (less, borrow) = product.overflowing_sub(d);
+        product = less;
+        above -= borrow as u64;
+        q -= 1;
+    }
+    let (mut left, borrow) = it.overflowing_sub(product);
+    let mut over = top - above - borrow as u64;
+    'up: while over != 0 || !left.is_below(d) {
+        let (less, borrow) = left.overflowing_sub(d);
+        left = less;
+        over -= borrow as u64;
+        q += 1;
+    }
+    (q, left)
+}
+
+/// Divides high * 2^256 + low. Both sides are first multiplied until the divisor's highest bit is set,
+/// which makes the guesses good and changes only the remainder.
+pub fn divide_wide(high: U256, low: U256, d: U256) -> (U256, U256)
+    requires { high < d }
+    ensures value { high * 2 ^ 256 + low ≡ result.0 * d + result.1 }
+    ensures small { result.1 < d }
+{
+    low.bounded();
+    let by = 256 - d.bit_length();
+    let spill = if by == 0 { ZERO } else { low.shift_right(256 - by) };
+    let top = high.shift_left(by).add(spill);
+    let low = low.shift_left(by);
+    let d = d.shift_left(by);
+    let v = reciprocal(d.w3);
+    let (w3, left) = divide_digit(top, low.w3, d, v);
+    let (w2, left) = divide_digit(left, low.w2, d, v);
+    let (w1, left) = divide_digit(left, low.w1, d, v);
+    let (w0, left) = divide_digit(left, low.w0, d, v);
+    (U256 { w0, w1, w2, w3 }, left.shift_right(by))
+}
+
+impl U256 {
+    /// The quotient and the remainder
+    pub fn divide(self, d: U256) -> (U256, U256)
+        requires { 0 < d }
+        ensures value { self ≡ result.0 * d + result.1 }
+        ensures small { result.1 < d }
+    {
+        if self.is_below(d) {
+            return (ZERO, self);
+        }
+        if self.w1 | self.w2 | self.w3 | d.w1 | d.w2 | d.w3 == 0 {
+            return (U256::from_u64(self.w0 / d.w0), U256::from_u64(self.w0 % d.w0));
+        }
+        divide_wide(ZERO, self, d)
+    }
+
+    pub fn div(self, d: U256) -> U256
+        ensures { result ≡ specs.div self d }
+    {
+        if d.is_zero() { ZERO } else { self.divide(d).0 }
+    }
+
+    pub fn rem(self, d: U256) -> U256
+        ensures { result ≡ specs.rem self d }
+    {
+        if d.is_zero() { ZERO } else { self.divide(d).1 }
+    }
+
+    pub fn add_mod(self, other: U256, m: U256) -> U256
+        ensures { result ≡ specs.add_mod self other m }
+    {
+        if m.is_zero() {
+            return ZERO;
+        }
+        let (a, b) = (self.divide(m).1, other.divide(m).1);
+        let (sum, over) = a.overflowing_add(b);
+        let (less, under) = sum.overflowing_sub(m);
+        if over || !under { less } else { sum }
+    }
+
+    pub fn mul_mod(self, other: U256, m: U256) -> U256
+        ensures { result ≡ specs.mul_mod self other m }
+    {
+        if m.is_zero() {
+            return ZERO;
+        }
+        let (low, high) = self.widening_mul(other);
+        divide_wide(high.divide(m).1, low, m).1
+    }
+}

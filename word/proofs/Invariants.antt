@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.word.crate.given use division-divide_digit-given, powers-impl-U256-exp-given
+from std.Path use ◌≡◌
+
+abbrev pub division-divide_digit {𝓁} : division-divide_digit-given {𝓁, _}
+division-divide_digit = record {
+  down = λ now. (now.product + 2 ^ 256 * now.above ≡ now.q * now.d) × (now.product < 2 ^ 256);
+  down-measure = λ now. now.q;
+  up = λ now.
+    (now.rest * 2 ^ 64 + now.next ≡ now.q * now.d + (now.left + 2 ^ 256 * now.over)) × (now.left < 2 ^ 256);
+  up-measure = λ now. now.left + 2 ^ 256 * now.over;
+}
+
+abbrev pub powers-impl-U256-exp {𝓁} : powers-impl-U256-exp-given {𝓁, _}
+powers-impl-U256-exp = record {
+  bits = λ now. now.power * now.base ^ now.left % 2 ^ 256 ≡ now.args.self ^ now.args.by % 2 ^ 256;
+  bits-measure = λ now. now.left;
+}

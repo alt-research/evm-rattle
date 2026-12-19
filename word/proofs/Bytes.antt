@@ -1,0 +1,144 @@
+-- A word's 32 bytes, as four groups of eight, and writes to a list one group at a time
+from RattleGenerated.Prelude use ThisTarget
+mod Bytes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+use Rattle.word.crate.needs as needs
+from Rattle.word.specs use number
+from native.Bits use eq_of_test_bit-eq, test_bit-div-two-pow, test_bit-mod-two-pow
+from native.List use drop, length, length-append, take, drop-drop, drop-append, take-add, take_left, drop_left, length-take_of_le, take-append-drop
+from native.Nat use div-div-eq-div-mul, pow-add
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The digits of a number are the groups of its bytes
+
+byte_below : (place n : ℕ) → place + 8 ≤ 64 → n % 2 ^ 64 / 2 ^ place % 2 ^ 8 ≡ n / 2 ^ place % 2 ^ 8
+byte_below place n inside = eq_of_test_bit-eq _ _ λ i.
+    grind_qf only (inside, test_bit-mod-two-pow 8 (n % 2 ^ 64 / 2 ^ place) i, test_bit-mod-two-pow 8 (n / 2 ^ place) i,
+      test_bit-div-two-pow place (n % 2 ^ 64) i, test_bit-div-two-pow place n i, test_bit-mod-two-pow 64 n (place + i))
+
+below : (count n : ℕ) → count ≤ 8 → big_endian count (n % 2 ^ 64) ≡ big_endian count n
+below zero _ _ = refl
+below (suc count) n few = ap₂ ◌∷◌ (byte_below (8 * count) n (omega only few)) (below count n (omega only few))
+
+above : (count n : ℕ) → big_endian (count + 8) n ≡ big_endian count (n / 2 ^ 64) ++ big_endian 8 n
+above zero _ = refl
+above (suc count) n =
+    let next : suc count + 8 ≡ suc (count + 8) = omega only in
+    let place : n / 2 ^ 64 / 2 ^ (8 * count) ≡ n / 2 ^ (8 * (count + 8)) =
+      div-div-eq-div-mul n (2 ^ 64) (2 ^ (8 * count)) ∙ ap (λ it. n / it) (sym (pow-add 2 64 (8 * count)))
+      ∙ ap (λ it. n / 2 ^ it) {y = 8 * (count + 8)} (omega only) in
+    ap (λ it. big_endian it n) next ∙ ap₂ ◌∷◌ (ap (λ it. it % 256) (sym place)) (above count n)
+
+lowest_group : (count l h : ℕ) → l < 2 ^ 64 → big_endian (count + 8) (l + 2 ^ 64 * h) ≡ big_endian count h ++ big_endian 8 l
+lowest_group count l h fits =
+    let n = l + 2 ^ 64 * h in
+    let top : n / 2 ^ 64 ≡ h = omega only fits in
+    let bottom : n % 2 ^ 64 ≡ l = omega only fits in
+    above count n ∙ ap₂ ◌++◌ (ap (big_endian count) top) (sym (below 8 n (omega only)) ∙ ap (big_endian 8) bottom)
+
+pub groups : (a b c d : ℕ)
+    → a < 2 ^ 64
+    → b < 2 ^ 64
+    → c < 2 ^ 64
+    → big_endian 32 (number a b c d) ≡ ((big_endian 8 d ++ big_endian 8 c) ++ big_endian 8 b) ++ big_endian 8 a
+groups a b c d p q r =
+    let nested : number a b c d ≡ a + 2 ^ 64 * (b + 2 ^ 64 * (c + 2 ^ 64 * d)) = omega only in
+    ap (big_endian 32) nested
+    ∙ lowest_group 24 a (b + 2 ^ 64 * (c + 2 ^ 64 * d)) p
+    ∙ ap (λ it. it ++ big_endian 8 a)
+      (lowest_group 16 b (c + 2 ^ 64 * d) q ∙ ap (λ it. it ++ big_endian 8 b) (lowest_group 8 c d r))
+
+-- ---- Reading
+
+pub of_both : (xs ys : List ℕ) → of_big_endian (xs ++ ys) ≡ of_big_endian xs * 256 ^ length ys + of_big_endian ys
+of_both [] ys = omega only
+of_both (x ∷ xs) ys =
+    let place : 256 ^ length (xs ++ ys) ≡ 256 ^ length xs * 256 ^ length ys =
+      ap (λ it. 256 ^ it) (length-append xs ys) ∙ pow-add 256 (length xs) (length ys) in
+    omega only (of_both xs ys, ap (λ it. x * it) place)
+
+four_groups : (bytes : List ℕ) (at : ℕ)
+    → take 32 (drop at bytes)
+      ≡ ((take 8 (drop at bytes) ++ take 8 (drop (at + 8) bytes)) ++ take 8 (drop (at + 16) bytes))
+        ++ take 8 (drop (at + 24) bytes)
+four_groups bytes at =
+    let xs = drop at bytes in
+    take-add 24 8 xs
+    ∙ ap₂ ◌++◌
+      (take-add 16 8 xs
+        ∙ ap₂ ◌++◌ (take-add 8 8 xs ∙ ap (λ it. take 8 xs ++ take 8 it) (drop-drop 8 at bytes))
+          (ap (take 8) (drop-drop 16 at bytes)))
+      (ap (take 8) (drop-drop 24 at bytes))
+
+pub bytes-impl-U256-read-returns {𝓁} : needs.bytes-impl-U256-read-returns-goal {𝓁}
+bytes-impl-U256-read-returns known =
+    let c3 = known.copy_chunk_at in
+    let c2 = known.copy_chunk_at-2 in
+    let c1 = known.copy_chunk_at-3 in
+    let c0 = known.copy_chunk_at-4 in
+    let all : take 32 (drop known.args.at known.args.bytes.now) ≡ ((c3.result ++ c2.result) ++ c1.result) ++ c0.result =
+      four_groups known.args.bytes.now known.args.at
+      ∙ rw (c3.ensures.value, c2.ensures.value, c1.ensures.value, c0.ensures.value) in
+    let place : (c : List ℕ) → length c ≡ 8 → 256 ^ length c ≡ 2 ^ 64 = λ c e. ap (λ it. 256 ^ it) e in
+    let value : of_big_endian (((c3.result ++ c2.result) ++ c1.result) ++ c0.result)
+        ≡ ((of_big_endian c3.result * 2 ^ 64 + of_big_endian c2.result) * 2 ^ 64 + of_big_endian c1.result) * 2 ^ 64 + of_big_endian c0.result =
+      rw (of_both, of_both, of_both, place c0.result c0.range-length, place c1.result c1.range-length, place c2.result c2.range-length) in
+    rw all (omega only (value, known.from_be_bytes.ensures.value.0, known.from_be_bytes-2.ensures.value.0,
+      known.from_be_bytes-3.ensures.value.0, known.from_be_bytes-4.ensures.value.0))
+
+-- ---- Writing
+
+-- `now` is `front`, and after it what `old` has. Then the next eight elements are written.
+write_next : (old front now group then : List ℕ) (k end : ℕ)
+    → k + 8 ≡ end
+    → length front ≡ k
+    → now ≡ front ++ drop k old
+    → then ≡ take k now ++ group ++ drop (k + 8) now
+    → then ≡ (front ++ group) ++ drop end old
+write_next old front now group then k end adds size is next =
+    let first : take k now ≡ front = ap (take k) is ∙ ap (λ it. take it (front ++ drop k old)) (sym size) ∙ take_left front (drop k old) in
+    let after : drop k now ≡ drop k old = ap (drop k) is ∙ ap (λ it. drop it (front ++ drop k old)) (sym size) ∙ drop_left front (drop k old) in
+    let last : drop (k + 8) now ≡ drop (k + 8) old = sym (drop-drop 8 k now) ∙ ap (drop 8) after ∙ drop-drop 8 k old in
+    next ∙ ap₂ (λ a c. a ++ group ++ c) first (last ∙ ap (λ it. drop it old) adds)
+
+pub bytes-impl-U256-write-returns {𝓁} : needs.bytes-impl-U256-write-returns-goal {𝓁}
+bytes-impl-U256-write-returns known =
+    let old = known.args.bytes.old in
+    let at = known.args.at in
+    let g3 = known.to_be_bytes-chunk_at_mut in
+    let g2 = known.to_be_bytes-chunk_at_mut-2 in
+    let g1 = known.to_be_bytes-chunk_at_mut-3 in
+    let g0 = known.to_be_bytes-chunk_at_mut-4 in
+    let f0 = take at old in
+    let s0 : length f0 ≡ at = length-take_of_le at old (omega only known.requires) in
+    let s1 : length (f0 ++ g3.result) ≡ at + 8 = omega only (length-append f0 g3.result, s0, g3.range-length) in
+    let s2 : length ((f0 ++ g3.result) ++ g2.result) ≡ at + 16 =
+      omega only (length-append (f0 ++ g3.result) g2.result, s1, g2.range-length) in
+    let s3 : length (((f0 ++ g3.result) ++ g2.result) ++ g1.result) ≡ at + 24 =
+      omega only (length-append ((f0 ++ g3.result) ++ g2.result) g1.result, s2, g1.range-length) in
+    let n1 : known.borrow-chunk_at_mut.new ≡ (f0 ++ g3.result) ++ drop (at + 8) old =
+      write_next old f0 old g3.result _ at (at + 8) (omega only) s0 (sym (take-append-drop at old))
+        (known.chunk_at_mut.ensures.after (ap length known.end-value ∙ g3.range-length)
+          ∙ ap (λ it. take at old ++ it ++ drop (at + 8) old) known.end-value) in
+    let n2 : known.borrow-chunk_at_mut-2.new ≡ ((f0 ++ g3.result) ++ g2.result) ++ drop (at + 16) old =
+      write_next old (f0 ++ g3.result) known.borrow-chunk_at_mut.new g2.result _ (at + 8) (at + 16) (omega only) s1 n1
+        (known.chunk_at_mut-2.ensures.after (ap length known.end-value-2 ∙ g2.range-length)
+          ∙ ap (λ it. take (at + 8) known.borrow-chunk_at_mut.new ++ it ++ drop (at + 8 + 8) known.borrow-chunk_at_mut.new) known.end-value-2) in
+    let n3 : known.borrow-chunk_at_mut-3.new ≡ (((f0 ++ g3.result) ++ g2.result) ++ g1.result) ++ drop (at + 24) old =
+      write_next old ((f0 ++ g3.result) ++ g2.result) known.borrow-chunk_at_mut-2.new g1.result _ (at + 16) (at + 24) (omega only) s2 n2
+        (known.chunk_at_mut-3.ensures.after (ap length known.end-value-3 ∙ g1.range-length)
+          ∙ ap (λ it. take (at + 16) known.borrow-chunk_at_mut-2.new ++ it ++ drop (at + 16 + 8) known.borrow-chunk_at_mut-2.new) known.end-value-3) in
+    let n4 : known.borrow-chunk_at_mut-4.new
+        ≡ ((((f0 ++ g3.result) ++ g2.result) ++ g1.result) ++ g0.result) ++ drop (at + 32) old =
+      write_next old (((f0 ++ g3.result) ++ g2.result) ++ g1.result) known.borrow-chunk_at_mut-3.new g0.result _ (at + 24) (at + 32) (omega only) s3 n3
+        (known.chunk_at_mut-4.ensures.after (ap length known.end-value-4 ∙ g0.range-length)
+          ∙ ap (λ it. take (at + 24) known.borrow-chunk_at_mut-3.new ++ it ++ drop (at + 24 + 8) known.borrow-chunk_at_mut-3.new) known.end-value-4) in
+    let it = known.fields_of-self in
+    let r = known.ranges-fields_of-self in
+    let word : big_endian 32 known.args.self ≡ ((g3.result ++ g2.result) ++ g1.result) ++ g0.result =
+      ap (big_endian 32) it.is ∙ groups it.w0 it.w1 it.w2 it.w3 r.self-w0 r.self-w1 r.self-w2
+      ∙ rw (g3.ensures.value, g2.ensures.value, g1.ensures.value, g0.ensures.value) in
+    known.end-bytes ∙ n4 ∙ rw word (simp append_assoc)

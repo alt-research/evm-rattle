@@ -1,0 +1,125 @@
+-- The EVM's arithmetic. A word is a number below 2^256, and each operation is a function on numbers.
+--
+-- In AnTT `a - b` stops at 0 and `a / 0` is 0, so the cases where that matters are written out.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+
+-- ---- Words as they are stored
+
+-- Four digits of 64 bits, the lowest first.
+abbrev pub number : ℕ → ℕ → ℕ → ℕ → ℕ
+number w0 w1 w2 w3 = w0 + 2 ^ 64 * w1 + 2 ^ 128 * w2 + 2 ^ 192 * w3
+
+-- ---- Arithmetic
+
+abbrev pub of_bool : Bool → ℕ
+of_bool b = cond b 1 0
+
+abbrev pub add : ℕ → ℕ → ℕ
+add a b = (a + b) % 2 ^ 256
+
+abbrev pub mul : ℕ → ℕ → ℕ
+mul a b = a * b % 2 ^ 256
+
+abbrev pub sub : ℕ → ℕ → ℕ
+sub a b = (a + 2 ^ 256 - b) % 2 ^ 256
+
+-- Dividing by zero gives zero.
+abbrev pub div : ℕ → ℕ → ℕ
+div a b = cond (eqb b 0) 0 (a / b)
+
+abbrev pub rem : ℕ → ℕ → ℕ
+rem a b = cond (eqb b 0) 0 (a % b)
+
+abbrev pub add_mod : ℕ → ℕ → ℕ → ℕ
+add_mod a b m = cond (eqb m 0) 0 ((a + b) % m)
+
+abbrev pub mul_mod : ℕ → ℕ → ℕ → ℕ
+mul_mod a b m = cond (eqb m 0) 0 (a * b % m)
+
+abbrev pub exp : ℕ → ℕ → ℕ
+exp a b = a ^ b % 2 ^ 256
+
+-- ---- Signed arithmetic, in two's complement
+
+abbrev pub is_negative : ℕ → Bool
+is_negative a = leb (2 ^ 255) a
+
+abbrev pub negate : ℕ → ℕ
+negate a = (2 ^ 256 - a) % 2 ^ 256
+
+-- The absolute value, which for the least number is 2^255.
+abbrev pub magnitude : ℕ → ℕ
+magnitude a = cond (is_negative a) (2 ^ 256 - a) a
+
+-- Division rounds toward zero, and a remainder has the sign of the dividend.
+abbrev pub sdiv : ℕ → ℕ → ℕ
+sdiv a b = cond (is_negative a)
+  (cond (is_negative b) (div (magnitude a) (magnitude b)) (negate (div (magnitude a) (magnitude b))))
+  (cond (is_negative b) (negate (div (magnitude a) (magnitude b))) (div (magnitude a) (magnitude b)))
+
+abbrev pub smod : ℕ → ℕ → ℕ
+smod a b = cond (is_negative a) (negate (rem (magnitude a) (magnitude b))) (rem (magnitude a) (magnitude b))
+
+-- The lowest k + 1 bytes of x, as a signed number.
+abbrev pub sign_extend : ℕ → ℕ → ℕ
+sign_extend k x = cond (ltb k 31)
+  (cond (leb (2 ^ (8 * k + 7)) (x % 2 ^ (8 * k + 8)))
+    (x % 2 ^ (8 * k + 8) + 2 ^ 256 - 2 ^ (8 * k + 8))
+    (x % 2 ^ (8 * k + 8)))
+  x
+
+-- ---- Comparisons
+
+abbrev pub lt : ℕ → ℕ → ℕ
+lt a b = of_bool (ltb a b)
+
+abbrev pub gt : ℕ → ℕ → ℕ
+gt a b = of_bool (ltb b a)
+
+-- Adding 2^255 puts the negative numbers below the others.
+abbrev pub biased : ℕ → ℕ
+biased a = (a + 2 ^ 255) % 2 ^ 256
+
+abbrev pub slt : ℕ → ℕ → ℕ
+slt a b = of_bool (ltb (biased a) (biased b))
+
+abbrev pub sgt : ℕ → ℕ → ℕ
+sgt a b = slt b a
+
+abbrev pub eq : ℕ → ℕ → ℕ
+eq a b = of_bool (eqb a b)
+
+abbrev pub is_zero : ℕ → ℕ
+is_zero a = of_bool (eqb a 0)
+
+-- ---- Bits
+
+abbrev pub not : ℕ → ℕ
+not a = 2 ^ 256 - 1 - a
+
+-- Byte i, counting from the highest.
+abbrev pub byte : ℕ → ℕ → ℕ
+byte i x = cond (ltb i 32) (x / 2 ^ (8 * (31 - i)) % 256) 0
+
+abbrev pub shl : ℕ → ℕ → ℕ
+shl s x = x * 2 ^ s % 2 ^ 256
+
+abbrev pub shr : ℕ → ℕ → ℕ
+shr s x = x / 2 ^ s
+
+-- Rounds down, so that a negative number shifted far enough is -1.
+abbrev pub sar : ℕ → ℕ → ℕ
+sar s x = cond (is_negative x) (not (not x / 2 ^ s)) (x / 2 ^ s)
+
+-- How many bits it takes to write a number, and how many bytes.
+abbrev pub bit_length : ℕ → ℕ
+bit_length x = cond (eqb x 0) 0 (log2 x + 1)
+
+abbrev pub byte_length : ℕ → ℕ
+byte_length x = (bit_length x + 7) / 8
+
+abbrev pub clz : ℕ → ℕ
+clz x = 256 - bit_length x

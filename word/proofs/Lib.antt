@@ -1,0 +1,310 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_powers
+use Rattle.word.crate.needs as needs
+from Rattle.word.crate.proofs.Numbers use
+    extended, four_digits, halved, halved_odd, log2_above, long_division, power_of_rest, remainder_is, scaled, shifted, shifted_back, shifted_out, small_power, spilled, spilled_none,
+    spilled_some, squared,    unscaled
+from Rattle.word.specs use bit_length, number, sar, shl, sign_extend
+from native.Bits use
+    bit_and-div-two-pow, bit_and-mod-two-pow, bit_or-div-two-pow, bit_or-eq-zero_iff, bit_or-mod-two-pow,
+    bit_xor-div-two-pow, bit_xor-mod-two-pow, le-bit_or_right, two-pow-pos
+from native.Nat use div-add-mod', div-lt_iff_lt-mul, mod-eq_of_lt, pow-add, pow-suc, pow-zero
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub mod Bytes
+pub mod Numbers
+
+pub ruleset default_tactic = with_powers
+
+-- ---- Digits
+
+pub impl-U256-is_zero-returns {𝓁} : needs.impl-U256-is_zero-returns-goal {𝓁}
+impl-U256-is_zero-returns known =
+    let it = known.fields_of-self in
+    grind_qf (bit_or-eq-zero_iff (bit_or (bit_or it.w0 it.w1) it.w2) it.w3, bit_or-eq-zero_iff (bit_or it.w0 it.w1) it.w2,
+      bit_or-eq-zero_iff it.w0 it.w1)
+
+pub impl-U256-and-returns {𝓁} : needs.impl-U256-and-returns-goal {𝓁}
+impl-U256-and-returns known =
+    let a = known.ranges-fields_of-self in
+    let b = known.ranges-fields_of-other in
+    rw (known.fields_of-self.is, known.fields_of-other.is)
+      (four_digits bit_and bit_and-mod-two-pow bit_and-div-two-pow _ _ _ _ _ _ _ _
+        a.self-w0 a.self-w1 a.self-w2 b.other-w0 b.other-w1 b.other-w2)
+
+pub impl-U256-or-returns {𝓁} : needs.impl-U256-or-returns-goal {𝓁}
+impl-U256-or-returns known =
+    let a = known.ranges-fields_of-self in
+    let b = known.ranges-fields_of-other in
+    rw (known.fields_of-self.is, known.fields_of-other.is)
+      (four_digits bit_or bit_or-mod-two-pow bit_or-div-two-pow _ _ _ _ _ _ _ _
+        a.self-w0 a.self-w1 a.self-w2 b.other-w0 b.other-w1 b.other-w2)
+
+pub impl-U256-xor-returns {𝓁} : needs.impl-U256-xor-returns-goal {𝓁}
+impl-U256-xor-returns known =
+    let a = known.ranges-fields_of-self in
+    let b = known.ranges-fields_of-other in
+    rw (known.fields_of-self.is, known.fields_of-other.is)
+      (four_digits bit_xor bit_xor-mod-two-pow bit_xor-div-two-pow _ _ _ _ _ _ _ _
+        a.self-w0 a.self-w1 a.self-w2 b.other-w0 b.other-w1 b.other-w2)
+
+-- ---- The places of bits
+
+pub bits-impl-U256-to_u64-returns {𝓁} : needs.bits-impl-U256-to_u64-returns-goal {𝓁}
+bits-impl-U256-to_u64-returns known =
+    let it = known.fields_of-self in
+    grind_qf (bit_or-eq-zero_iff (bit_or it.w1 it.w2) it.w3, bit_or-eq-zero_iff it.w1 it.w2)
+
+pub bits-impl-U256-saturating_u64-returns {𝓁} : needs.bits-impl-U256-saturating_u64-returns-goal {𝓁}
+bits-impl-U256-saturating_u64-returns known =
+    let it = known.fields_of-self in
+    grind_qf (bit_or-eq-zero_iff (bit_or it.w1 it.w2) it.w3, bit_or-eq-zero_iff it.w1 it.w2)
+
+pub bits-impl-U256-shift_left-returns-in_1 {𝓁} : needs.bits-impl-U256-shift_left-returns-in_1-goal {𝓁}
+bits-impl-U256-shift_left-returns-in_1 known =
+    let x = known.args.self in
+    let by = known.args.by in
+    let whole : by / 64 ≡ 1 = known.in_1.is in
+    let power = small_power (by % 64) (omega only) in
+    let value = known.mul_digit-it.ensures.value ∙ ap (λ m. x * m + 0) power in
+    rw (shifted x by 1 whole)
+      (omega only (value, known.mul_digit-it.ensures.small, known.fields_of-it.is, known.ranges-fields_of-it.it-w0,
+        known.ranges-fields_of-it.it-w1, known.ranges-fields_of-it.it-w2, known.ranges-fields_of-it.it-w3))
+
+pub bits-impl-U256-shift_left-returns-in_2 {𝓁} : needs.bits-impl-U256-shift_left-returns-in_2-goal {𝓁}
+bits-impl-U256-shift_left-returns-in_2 known =
+    let x = known.args.self in
+    let by = known.args.by in
+    let whole : by / 64 ≡ 2 = known.in_2.is in
+    let power = small_power (by % 64) (omega only) in
+    let value = known.mul_digit-it.ensures.value ∙ ap (λ m. x * m + 0) power in
+    rw (shifted x by 2 whole)
+      (omega only (value, known.mul_digit-it.ensures.small, known.fields_of-it.is, known.ranges-fields_of-it.it-w0,
+        known.ranges-fields_of-it.it-w1, known.ranges-fields_of-it.it-w2, known.ranges-fields_of-it.it-w3))
+
+pub bits-impl-U256-shift_left-returns-in_default {𝓁} : needs.bits-impl-U256-shift_left-returns-in_default-goal {𝓁}
+bits-impl-U256-shift_left-returns-in_default known =
+    let x = known.args.self in
+    let by = known.args.by in
+    let whole : by / 64 ≡ 3 = grind_qf only (known.in_default.is, known.requires) in
+    let power = small_power (by % 64) (omega only) in
+    let value = known.mul_digit-it.ensures.value ∙ ap (λ m. x * m + 0) power in
+    rw (shifted x by 3 whole)
+      (omega only (value, known.mul_digit-it.ensures.small, known.fields_of-it.is, known.ranges-fields_of-it.it-w0,
+        known.ranges-fields_of-it.it-w1, known.ranges-fields_of-it.it-w2, known.ranges-fields_of-it.it-w3))
+
+pub bits-impl-U256-shift_right-returns {𝓁} : needs.bits-impl-U256-shift_right-returns-goal {𝓁}
+bits-impl-U256-shift_right-returns known =
+    let x = known.args.self in
+    let by = known.args.by in
+    let bits = known.bits.result in
+    let same : bits ≡ by % 64 = known.bits.is in
+    let some : 0 < by % 64 = omega only (same, known.if-bits-eq0.is) in
+    let power : 1 * 2 ^ (64 - bits) % 2 ^ 64 ≡ 2 ^ (64 - by % 64) =
+      ap (λ it. 1 * 2 ^ (64 - it) % 2 ^ 64) same ∙ small_power (64 - by % 64) (omega only some) in
+    let it = known.drop_digits-it.result in
+    let product = it * 2 ^ (64 - by % 64) in
+    let value = known.mul_digit-low.ensures.value ∙ ap (λ m. it * m + 0) power in
+    let result = number known.fields_of-low.w1 known.fields_of-low.w2 known.fields_of-low.w3 known.mul_digit-low.result.1 in
+    let above : result ≡ product / 2 ^ 64 =
+      omega only (value, known.fields_of-low.is, known.ranges-fields_of-low.low-w0) in
+    above ∙ ap (λ y. y * 2 ^ (64 - by % 64) / 2 ^ 64) known.drop_digits-it.ensures.value ∙ shifted_back x by some
+
+pub bits-impl-U256-shl-returns {𝓁} : needs.bits-impl-U256-shl-returns-goal {𝓁}
+bits-impl-U256-shl-returns known =
+    let x = known.args.self in
+    let by = known.args.by in
+    let least = known.saturating_u64-by.ensures.value in
+    elim known.if-by-lt256.branch [
+      | inl way ↦
+        let same : known.saturating_u64-by.result ≡ by = grind_qf only (least, way.if-by-lt256.is) in
+        way.value-is ∙ way.shift_left.ensures.value ∙ ap (λ s. x * 2 ^ s % 2 ^ 256) same
+      | inr way ↦
+        let far : 256 ≤ by = grind_qf only (least, way.if-by-lt256.is) in
+        way.value-is ∙ sym (shifted_out x by far)
+    ]
+
+pub bits-impl-U256-bit_length-returns-then-w3-ne0 {𝓁} : needs.bits-impl-U256-bit_length-returns-then-w3-ne0-goal {𝓁}
+bits-impl-U256-bit_length-returns-then-w3-ne0 known =
+    let it = known.fields_of-self in
+    let r = known.ranges-fields_of-self in
+    let some : 0 < it.w3 = omega only known.if-w3-ne0.is in
+    let l = it.w0 + 2 ^ 64 * it.w1 + 2 ^ 128 * it.w2 in
+    let small : l < 2 ^ 192 = omega only (r.self-w0, r.self-w1, r.self-w2) in
+    let same : known.args.self.now ≡ l + 2 ^ 192 * it.w3 = it.is in
+    let place = ap log2 same ∙ log2_above 192 l it.w3 small some in
+    grind_qf only (place, same, some, known.leading_zeros.ensures.value.above_one some)
+
+pub bits-impl-U256-bit_length-returns-then-w2-ne0 {𝓁} : needs.bits-impl-U256-bit_length-returns-then-w2-ne0-goal {𝓁}
+bits-impl-U256-bit_length-returns-then-w2-ne0 known =
+    let it = known.fields_of-self in
+    let r = known.ranges-fields_of-self in
+    let some : 0 < it.w2 = omega only known.if-w2-ne0.is in
+    let l = it.w0 + 2 ^ 64 * it.w1 in
+    let small : l < 2 ^ 128 = omega only (r.self-w0, r.self-w1) in
+    let same : known.args.self.now ≡ l + 2 ^ 128 * it.w2 = it.is ∙ omega only known.if-w3-ne0.is in
+    let place = ap log2 same ∙ log2_above 128 l it.w2 small some in
+    grind_qf only (place, same, some, known.leading_zeros-then-w2-ne0.ensures.value.above_one some)
+
+pub bits-impl-U256-bit_length-returns-then-w1-ne0 {𝓁} : needs.bits-impl-U256-bit_length-returns-then-w1-ne0-goal {𝓁}
+bits-impl-U256-bit_length-returns-then-w1-ne0 known =
+    let it = known.fields_of-self in
+    let r = known.ranges-fields_of-self in
+    let some : 0 < it.w1 = omega only known.if-w1-ne0.is in
+    let same : known.args.self.now ≡ it.w0 + 2 ^ 64 * it.w1 =
+      it.is ∙ omega only (known.if-w3-ne0.is, known.if-w2-ne0.is) in
+    let place = ap log2 same ∙ log2_above 64 it.w0 it.w1 r.self-w0 some in
+    grind_qf only (place, same, some, known.leading_zeros-then-w1-ne0.ensures.value.above_one some)
+
+-- ---- Division
+
+pub division-reciprocal-nonzero_div-v0 {𝓁} : needs.division-reciprocal-nonzero_div-v0-goal {𝓁}
+division-reciprocal-nonzero_div-v0 known =
+    omega only (known.high.is, le-bit_or_right (known.args.d / 2 ^ 55) 1)
+
+pub division-impl-U256-divide-nonzero_div-result {𝓁} : needs.division-impl-U256-divide-nonzero_div-result-goal {𝓁}
+division-impl-U256-divide-nonzero_div-result known =
+    let a = known.fields_of-self in
+    let d = known.fields_of-d in
+    let first = bit_or (bit_or a.w1 a.w2) a.w3 in
+    omega only (known.requires, d.is, known.if-w1-eq0.is, bit_or-eq-zero_iff (bit_or (bit_or first d.w1) d.w2) d.w3,
+      bit_or-eq-zero_iff (bit_or first d.w1) d.w2, bit_or-eq-zero_iff first d.w1)
+
+pub division-impl-U256-divide-nonzero_rem-result {𝓁} : needs.division-impl-U256-divide-nonzero_rem-result-goal {𝓁}
+division-impl-U256-divide-nonzero_rem-result known =
+    let a = known.fields_of-self in
+    let d = known.fields_of-d in
+    let first = bit_or (bit_or a.w1 a.w2) a.w3 in
+    omega only (known.requires, d.is, known.if-w1-eq0.is, bit_or-eq-zero_iff (bit_or (bit_or first d.w1) d.w2) d.w3,
+      bit_or-eq-zero_iff (bit_or first d.w1) d.w2, bit_or-eq-zero_iff first d.w1)
+
+pub division-impl-U256-mul_mod-returns {𝓁} : needs.division-impl-U256-mul_mod-returns-goal {𝓁}
+division-impl-U256-mul_mod-returns known =
+    let a = known.args.self in
+    let b = known.args.other in
+    let m = known.args.m in
+    let all = known.widening_mul-low.ensures.value in
+    let high = known.divide.ensures.value in
+    let low = known.divide_wide.ensures.value in
+    let q1 = known.divide.result.0 in
+    let q2 = known.divide_wide.result.0 in
+    let r2 = known.divide_wide.result.1 in
+    let whole : a * b ≡ (2 ^ 256 * q1 + q2) * m + r2 = omega only (all, high, low) in
+    let is = remainder_is (a * b) (2 ^ 256 * q1 + q2) m r2 whole known.divide_wide.ensures.small in
+    grind_qf only (is, known.is_zero.ensures.value, known.if-is_zero.is)
+
+pub division-impl-U256-divide-returns-then-w1-eq0 {𝓁} : needs.division-impl-U256-divide-returns-then-w1-eq0-goal {𝓁}
+division-impl-U256-divide-returns-then-w1-eq0 known =
+    let a = known.fields_of-self in
+    let d = known.fields_of-d in
+    let first = bit_or (bit_or a.w1 a.w2) a.w3 in
+    let third = bit_or-eq-zero_iff (bit_or (bit_or first d.w1) d.w2) d.w3 in
+    let second = bit_or-eq-zero_iff (bit_or first d.w1) d.w2 in
+    let none = bit_or-eq-zero_iff first d.w1 in
+    let of_first : first ≡ 0 = omega only (known.if-w1-eq0.is, third, second, none) in
+    let same_d : known.args.d ≡ d.w0 = d.is ∙ omega only (known.if-w1-eq0.is, third, second, none) in
+    let same_a : known.args.self ≡ a.w0 =
+      a.is ∙ omega only (of_first, bit_or-eq-zero_iff (bit_or a.w1 a.w2) a.w3, bit_or-eq-zero_iff a.w1 a.w2) in
+    rw (same_a, same_d, known.from_u64.ensures.value, known.from_u64-then-w1-eq0.ensures.value)
+      (sym (div-add-mod' a.w0 d.w0))
+
+-- ---- Powers
+
+pub powers-impl-U256-exp-bits-preserved {𝓁} : needs.powers-impl-U256-exp-bits-preserved-goal {𝓁}
+powers-impl-U256-exp-bits-preserved known =
+    let p = known.bits.power in
+    let b = known.bits.base in
+    let left = known.bits.left in
+    let n = left / 2 in
+    let base = known.mul-base.ensures.value in
+    let rest : known.shift_right-left.result ≡ n = known.shift_right-left.ensures.value in
+    let lowest : left % 2 ≡ known.fields_of-left.w0 % 2 = omega only (known.fields_of-left.is) in
+    elim known.if-w0-eq1.branch [
+      | inl way ↦
+        let odd : suc (n + n) ≡ left = omega only (lowest, way.if-w0-eq1.is) in
+        rw (way.power-is, way.mul-power.ensures.value, base, rest)
+          (halved_odd p b n (2 ^ 256) ∙ ap (λ it. p * b ^ it % 2 ^ 256) odd ∙ known.bits.invariant)
+      | inr way ↦
+        let even : n + n ≡ left = omega only (lowest, way.if-w0-eq1.is) in
+        rw (way.power-is, base, rest)
+          (halved p b n (2 ^ 256) ∙ ap (λ it. p * b ^ it % 2 ^ 256) even ∙ known.bits.invariant)
+    ]
+
+pub powers-impl-U256-exp-returns {𝓁} : needs.powers-impl-U256-exp-returns-goal {𝓁}
+powers-impl-U256-exp-returns known =
+    let p = known.bits.power in
+    let b = known.bits.base in
+    let none : known.bits.left ≡ 0 = grind_qf only (known.is_zero.ensures.value, known.bits-test.is) in
+    let one : p ≡ p * b ^ known.bits.left = omega only (ap (λ it. b ^ it) none, pow-zero b, ap (λ it. p * it) (ap (λ it. b ^ it) none ∙ pow-zero b)) in
+    sym (mod-eq_of_lt known.bounded.ensures.value) ∙ ap (λ it. it % 2 ^ 256) one ∙ known.bits.invariant
+
+-- ---- Division by shifts
+
+pub division-divide_wide-divide_digit-w3-requires {𝓁} : needs.division-divide_wide-divide_digit-w3-requires-goal {𝓁}
+division-divide_wide-divide_digit-w3-requires known =
+    let h = known.args.high in
+    let l = known.args.low in
+    let d = known.args.d in
+    let s = known.by.result in
+    let few = known.bit_length.ensures.small in
+    let width = known.bit_length.ensures.value in
+    let is : s ≡ 256 - bit_length d = known.by.is ∙ ap (λ it. 256 - it) width in
+    let it = scaled h l d s known.requires known.bounded.ensures.value (omega only (few, width)) is in
+    let spill : known.if-by-eq0.spill ≡ spilled l s =
+      elim known.if-by-eq0.branch [
+        | inl way ↦ way.spill-is ∙ sym (spilled_none l s way.if-by-eq0.is known.bounded.ensures.value)
+        | inr way ↦ way.spill-is ∙ way.shift_right-spill.ensures.value ∙ spilled_some l s (omega only is)
+      ] in
+    rw (known.add-top.ensures.value, known.shift_left.ensures.value, known.shift_left-d.ensures.value, spill, it.top, it.divisor)
+      it.below
+
+pub division-divide_wide-returns {𝓁} : needs.division-divide_wide-returns-goal {𝓁}
+division-divide_wide-returns known =
+    let h = known.args.high in
+    let l = known.args.low in
+    let d = known.args.d in
+    let s = known.by.result in
+    let few = known.bit_length.ensures.small in
+    let width = known.bit_length.ensures.value in
+    let is : s ≡ 256 - bit_length d = known.by.is ∙ ap (λ it. 256 - it) width in
+    let it = scaled h l d s known.requires known.bounded.ensures.value (omega only (few, width)) is in
+    let spill : known.if-by-eq0.spill ≡ spilled l s =
+      elim known.if-by-eq0.branch [
+        | inl way ↦ way.spill-is ∙ sym (spilled_none l s way.if-by-eq0.is known.bounded.ensures.value)
+        | inr way ↦ way.spill-is ∙ way.shift_right-spill.ensures.value ∙ spilled_some l s (omega only is)
+      ] in
+    let top : known.add-top.result ≡ h * 2 ^ s + spilled l s =
+      known.add-top.ensures.value ∙ ap₂ (λ x y. (x + y) % 2 ^ 256) known.shift_left.ensures.value spill ∙ it.top in
+    let divisor : known.shift_left-d.result ≡ d * 2 ^ s = known.shift_left-d.ensures.value ∙ it.divisor in
+    let low : l * 2 ^ s % 2 ^ 256 ≡ _ = sym known.shift_left-low.ensures.value ∙ known.fields_of-low.is in
+    let digits = long_division _ _ _ _ _ _ _ _ _ _ _ _ _ _ known.divide_digit-w3.ensures.value
+      known.divide_digit-w2.ensures.value known.divide_digit-w1.ensures.value known.divide_digit-w0.ensures.value in
+    let q = number known.divide_digit-w0.result.0 known.divide_digit-w1.result.0 known.divide_digit-w2.result.0 known.divide_digit-w3.result.0 in
+    let r = known.divide_digit-w0.result.1 in
+    let whole : (h * 2 ^ 256 + l) * 2 ^ s ≡ q * (d * 2 ^ s) + r =
+      it.whole ∙ ap₂ (λ x y. x * 2 ^ 256 + y) (sym top) low ∙ digits ∙ ap (λ x. q * x + r) divisor in
+    let small : r < d * 2 ^ s = rw (← divisor) known.divide_digit-w0.ensures.small in
+    let both = unscaled (h * 2 ^ 256 + l) q d r (2 ^ s) (two-pow-pos s) whole small in
+    rw known.shift_right.ensures.value both.0
+
+-- ---- Signs
+
+pub signed-impl-U256-sign_extend-returns {𝓁} : needs.signed-impl-U256-sign_extend-returns-goal {𝓁}
+signed-impl-U256-sign_extend-returns known =
+    let x = known.args.self in
+    let k = known.saturating_u64-k.result in
+    let least = known.saturating_u64-k.ensures.value in
+    elim known.if-k-lt31.branch [
+      | inl way ↦
+        let same : k ≡ known.args.k = grind_qf only (least, way.if-k-lt31.is) in
+        let by = way.from_u64-by.ensures.value in
+        way.value-is ∙ way.sar.ensures.value
+        ∙ ap₂ sar by (way.shl.ensures.value ∙ ap (λ s. shl s x) by)
+        ∙ extended x k way.if-k-lt31.is
+        ∙ ap (λ it. sign_extend it x) same
+      | inr way ↦ way.value-is ∙ grind_qf only (least, way.if-k-lt31.is)
+    ]

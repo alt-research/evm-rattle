@@ -1,0 +1,41 @@
+//! Numbers in two's complement
+
+use crate::U256;
+
+impl U256 {
+    /// The absolute value, which for the least number is 2^255
+    #[inline]
+    fn magnitude(self) -> U256
+        ensures { result ≡ specs.magnitude self }
+    {
+        self.bounded();
+        if self.is_negative() { self.negate() } else { self }
+    }
+
+    pub fn sdiv(self, d: U256) -> U256
+        ensures { result ≡ specs.sdiv self d }
+    {
+        let quotient = self.magnitude().div(d.magnitude());
+        if self.is_negative() != d.is_negative() { quotient.negate() } else { quotient }
+    }
+
+    pub fn smod(self, d: U256) -> U256
+        ensures { result ≡ specs.smod self d }
+    {
+        let rest = self.magnitude().rem(d.magnitude());
+        if self.is_negative() { rest.negate() } else { rest }
+    }
+
+    /// The lowest `k` + 1 bytes of `self`, as a signed number
+    pub fn sign_extend(self, k: U256) -> U256
+        ensures { result ≡ specs.sign_extend k self }
+    {
+        let k = k.saturating_u64();
+        if k < 31 {
+            let by = U256::from_u64(8 * (31 - k));
+            self.shl(by).sar(by)
+        } else {
+            self
+        }
+    }
+}

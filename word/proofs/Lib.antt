@@ -10,7 +10,7 @@ from Rattle.word.crate.proofs.Numbers use
 from Rattle.word.specs use bit_length, number, sar, shl, sign_extend
 from native.Bits use
     bit_and-div-two-pow, bit_and-mod-two-pow, bit_or-div-two-pow, bit_or-eq-zero_iff, bit_or-mod-two-pow,
-    bit_xor-div-two-pow, bit_xor-mod-two-pow, le-bit_or_right, two-pow-pos
+    bit_xor-div-two-pow, bit_xor-mod-two-pow, two-pow-pos
 from native.Nat use div-add-mod', div-lt_iff_lt-mul, mod-eq_of_lt, pow-add, pow-suc, pow-zero
 from std.Logic use inl, inr
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
@@ -161,10 +161,6 @@ bits-impl-U256-bit_length-returns-then-w1-ne0 known =
     grind_qf only (place, same, some, known.leading_zeros-then-w1-ne0.ensures.value.above_one some)
 
 -- ---- Division
-
-pub division-reciprocal-nonzero_div-v0 {𝓁} : needs.division-reciprocal-nonzero_div-v0-goal {𝓁}
-division-reciprocal-nonzero_div-v0 known =
-    omega only (known.high.is, le-bit_or_right (known.args.d / 2 ^ 55) 1)
 
 pub division-impl-U256-divide-nonzero_div-result {𝓁} : needs.division-impl-U256-divide-nonzero_div-result-goal {𝓁}
 division-impl-U256-divide-nonzero_div-result known =

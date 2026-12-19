@@ -6,9 +6,10 @@ const ZERO: U256 = U256::from_u64(0);
 
 /// A number near (2^128 - 1) / d - 2^64, for a d of 64 bits: "Improved division by invariant
 /// integers" by Möller and Granlund. Nothing is proved about it, since `divide_digit` mends any guess.
+/// A bad one would only cost time, so `tests/words` times the hardest cases.
 fn reciprocal(d: u64) -> u64 {
-    let high = (d >> 55) | 1;
-    let v0 = 0x7fd00 / high;
+    let high = d >> 55;
+    let v0 = if high == 0 { 0 } else { 0x7fd00 / high };
     let d40 = (d >> 24).wrapping_add(1);
     let v1 = (v0 << 11)
         .wrapping_sub(v0.wrapping_mul(v0).wrapping_mul(d40) >> 40)

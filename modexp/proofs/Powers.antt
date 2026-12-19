@@ -1,0 +1,161 @@
+-- Powers by squaring
+from RattleGenerated.Prelude use ThisTarget
+mod Powers ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.modexp.crate.needs as needs
+from Rattle.modexp.crate.proofs.Numbers use
+    bits-in-limb, digit-at, high-below, number-below, number-split, number-zeros, only-one
+from Rattle.modexp.specs.Limbs use number, weight
+from native.List use drop, length
+from native.Nat use
+    div-div-eq-div-mul, div-eq_of_lt, mod-eq_of_lt, mul-le-mul_left, mul-le-mul_right, mul-lt-mul_of_pos_right,
+    mul-mod, pow-add, pow-suc, pow-zero
+from std.List use []
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers
+
+-- The product of two powers modulo d
+pub product-of-powers : (b i j d : ℕ) {r s : ℕ} → r ≡ b ^ i % d → s ≡ b ^ j % d → r * s % d ≡ b ^ (i + j) % d
+product-of-powers b i j d is_r is_s =
+    ap₂ (λ x y. x * y % d) is_r is_s ∙ sym (mul-mod (b ^ i) (b ^ j) d) ∙ ap (λ it. it % d) (sym (pow-add b i j))
+
+itself : (b d : ℕ) → b < d → b ≡ b ^ 1 % d
+itself b d small = sym (mod-eq_of_lt small) ∙ ap (λ it. it % d) (omega only (pow-suc b 0, pow-zero b))
+
+-- A product of a number below d and one of as many limbs
+fits : (a b d w : ℕ) → a < d → b < w → a * b < d * w
+fits a b d w p q =
+    omega only (mul-le-mul_left a q, mul-lt-mul_of_pos_right {k = w} p (omega only q))
+
+-- One bit of the exponent more
+half : (e left : ℕ) → e / 2 ^ left ≡ 2 * (e / 2 ^ (left + 1)) + e / 2 ^ left % 2
+half e left =
+    let next : e / 2 ^ (left + 1) ≡ e / 2 ^ left / 2 =
+      ap (λ it. e / it) (pow-add 2 left 1) ∙ sym (div-div-eq-div-mul e (2 ^ left) 2) in
+    omega only next
+
+-- ---- One multiplication
+
+pub power-reduce-remainder-requires-clause-small {𝓁} : needs.power-reduce-remainder-requires-clause-small-goal {𝓁}
+power-reduce-remainder-requires-clause-small known =
+    let a = known.args.a.old in
+    let n = length known.args.d.now in
+    let (_, size) = known.requires.unnamed-1 in
+    let whole = number-split n a (omega only size) in
+    let top : number (drop n a) < number known.args.d.now = high-below whole known.requires.small in
+    rw (ap (λ m. drop m a) {y = n} (omega only size)) top
+
+pub power-square-reduce-requires-clause-small {𝓁} : needs.power-square-reduce-requires-clause-small-goal {𝓁}
+power-square-reduce-requires-clause-small known =
+    let a = known.args.a.old in
+    let below : number a < weight (length known.args.d.now) =
+      rw (ap weight (sym known.requires.unnamed-1.0)) (number-below a known.ranges.a-items) in
+    rw known.multiply.ensures.value
+      (fits (number a) (number a) (number known.args.d.now) (weight (length known.args.d.now))
+        known.requires.small below)
+
+pub power-times-reduce-requires-clause-small {𝓁} : needs.power-times-reduce-requires-clause-small-goal {𝓁}
+power-times-reduce-requires-clause-small known =
+    let b = known.args.b.now in
+    let below : number b < weight (length known.args.d.now) =
+      rw (ap weight (sym known.requires.unnamed-1.1)) (number-below b known.ranges.b-items) in
+    rw known.multiply.ensures.value
+      (fits (number known.args.a.old) (number b) (number known.args.d.now) (weight (length known.args.d.now))
+        known.requires.small below)
+
+-- ---- The number 1
+
+pub power-one-reduce-requires-clause-small {𝓁} : needs.power-one-reduce-requires-clause-small-goal {𝓁}
+power-one-reduce-requires-clause-small known =
+    let d = known.args.d.now in
+    let (_, none, more) = known.requires in
+    let below = number-below d known.ranges.d-items in
+    omega only (only-one known.args.wide.old known.element-wide.is none, below, more,
+      mul-le-mul_right (weight (length d)) more)
+
+pub power-one-returns {𝓁} : needs.power-one-returns-goal {𝓁}
+power-one-returns known =
+    let now = known.deref_mut.ensures.after in
+    (ap number (sym now) ∙ known.reduce.ensures.value
+      ∙ ap (λ it. it % number known.args.d.now) (only-one known.args.wide.old known.element-wide.is known.requires.1),
+      ap length (sym now) ∙ known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before
+      ∙ known.zeroed-result.ensures.len ∙ known.len.ensures.value)
+
+-- ---- All bits
+
+pub power-power-one-result-requires {𝓁} : needs.power-power-one-result-requires-goal {𝓁}
+power-power-one-result-requires known =
+    let before = known.deref_mut.ensures.before in
+    (ap length before ∙ known.zeroed-wide.ensures.len ∙ ap (λ n. 2 * n) known.len.ensures.value,
+      ap number (before ∙ known.zeroed-wide.ensures.elements) ∙ number-zeros _,
+      omega only known.requires.unnamed-1.1)
+
+pub power-power-loop-left-init {𝓁} : needs.power-power-loop-left-init-goal {𝓁}
+power-power-loop-left-init known =
+    let d = number known.args.d.now in
+    let base = number known.args.base.now in
+    let (one, size) = known.one-result.ensures.value in
+    let before = known.deref_mut.ensures.before in
+    (known.bit_length-left.ensures.small,
+      size,
+      ap length (sym known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length
+      ∙ ap length before ∙ known.zeroed-wide.ensures.len ∙ ap (λ n. 2 * n) known.len.ensures.value,
+      one
+      ∙ ap (λ it. it % d)
+        (sym (ap (λ it. base ^ it) (div-eq_of_lt known.bit_length-left.ensures.value) ∙ pow-zero base)))
+
+pub power-power-loop-left-preserved {𝓁} : needs.power-power-loop-left-preserved-goal {𝓁}
+power-power-loop-left-preserved known =
+    let base = number known.args.base.now in
+    let d = number known.args.d.now in
+    let e = number known.args.exponent.now in
+    let left = known.left.result in
+    let h = e / 2 ^ (left + 1) in
+    let (few, size, room, so_far) = known.loop-left.invariant in
+    let next : known.loop-left.left ≡ left + 1 = omega only (known.left.is, known.loop-left-test.is) in
+    let old : number known.deref_mut-2.result.old ≡ base ^ h % d =
+      ap number known.deref_mut-2.ensures.before ∙ so_far ∙ ap (λ m. base ^ (e / 2 ^ m) % d) next in
+    let squared : number known.borrow-deref_mut-2.new ≡ base ^ (h + h) % d =
+      ap number (sym known.deref_mut-2.ensures.after) ∙ known.square.ensures.value
+      ∙ product-of-powers base h h d old old in
+    let bit : known.element-exponent.value / 2 ^ (left % 64) % 2 ≡ e / 2 ^ left % 2 =
+      ap (λ it. it / 2 ^ (left % 64) % 2)
+        (digit-at known.args.exponent.now (left / 64) known.ranges.exponent-items known.element-exponent.is)
+      ∙ bits-in-limb e left 1 (omega only) in
+    let size-2 : length known.borrow-deref_mut-2.new ≡ length known.args.d.now =
+      ap length (sym known.deref_mut-2.ensures.after) ∙ known.deref_mut-2.range-last_length
+      ∙ ap length known.deref_mut-2.ensures.before ∙ size in
+    let room-3 : length known.borrow-deref_mut-3.new ≡ 2 * length known.args.d.now =
+      ap length (sym known.deref_mut-3.ensures.after) ∙ known.deref_mut-3.range-last_length
+      ∙ ap length known.deref_mut-3.ensures.before ∙ room in
+    let (_, small) = known.requires.unnamed-1 in
+    elim known.if-exponent-eq1.branch [
+      | inl way ↦
+        let a = way.deref_mut-then-exponent-eq1 in
+        let wide = way.deref_mut-then-exponent-eq1-2 in
+        let more : h + h + 1 ≡ e / 2 ^ left = omega only (half e left, bit, way.if-exponent-eq1.is) in
+        (omega only (few, next),
+          ap length (way.result-is ∙ sym a.ensures.after) ∙ a.range-last_length ∙ ap length a.ensures.before ∙ size-2,
+          ap length (way.wide-is ∙ sym wide.ensures.after) ∙ wide.range-last_length ∙ ap length wide.ensures.before
+          ∙ room-3,
+          ap number (way.result-is ∙ sym a.ensures.after) ∙ way.times.ensures.value
+          ∙ product-of-powers base (h + h) 1 d (ap number a.ensures.before ∙ squared) (itself base d small)
+          ∙ ap (λ m. base ^ m % d) more)
+      | inr way ↦
+        let same : h + h ≡ e / 2 ^ left = omega only (half e left, bit, way.if-exponent-eq1.is) in
+        (omega only (few, next),
+          ap length way.result-is ∙ size-2,
+          ap length way.wide-is ∙ room-3,
+          ap number way.result-is ∙ squared ∙ ap (λ m. base ^ m % d) same)
+    ]
+
+pub power-power-returns {𝓁} : needs.power-power-returns-goal {𝓁}
+power-power-returns known =
+    let e = number known.args.exponent.now in
+    let end : known.loop-left.left ≡ 0 = omega only known.loop-left-test.is in
+    known.loop-left.invariant.3
+    ∙ ap (λ it. number known.args.base.now ^ it % number known.args.d.now)
+      (ap (λ it. e / 2 ^ it) end ∙ omega only)

@@ -1,0 +1,115 @@
+//! Numbers as limbs of 64 bits, the lowest first
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian };
+ghost { from Rattle.modexp.specs.Limbs use AreLimbs, number, weight };
+ghost { from native.List use get_or };
+
+/// The number that some bytes spell, the highest first, with at least `more` limbs of zeros on top
+pub(crate) fn to_limbs(bytes: &[u8], more: usize) -> Vec<u64>
+    requires { more < 2 ^ 62 }
+    ensures value { number result ≡ of_big_endian bytes.now }
+    ensures room { (length result ≡ length bytes.now / 8 + 1 + more) × (number result < weight (length result - more)) }
+{
+    let mut limbs = Vec::zeroed(bytes.len() / 8 + 1 + more);
+    let mut i = 0;
+    while i < bytes.len() {
+        limbs[i / 8] += (bytes[bytes.len() - 1 - i] as u64) << (8 * (i % 8));
+        i += 1;
+    }
+    limbs
+}
+
+/// The lowest `count` bytes of a number, the highest first
+pub(crate) fn to_bytes(limbs: &[u64], count: usize) -> Vec<u8>
+    ensures { result ≡ big_endian count (number limbs.now) }
+{
+    let mut bytes = Vec::with_capacity(count);
+    let mut left = count;
+    while left > 0 {
+        left -= 1;
+        let limb = if left / 8 < limbs.len() { limbs[left / 8] } else { 0 };
+        bytes.push(((limb >> (8 * (left % 8))) % 256) as u8);
+    }
+    bytes
+}
+
+/// How many limbs are left without the zeros at the top
+pub(crate) fn significant(limbs: &[u64]) -> usize
+    ensures value { (result ≤ length limbs.now) × (number (take result limbs.now) ≡ number limbs.now) }
+    ensures top { 0 < result → 0 < get_or limbs.now (result - 1) 0 }
+{
+    let mut n = limbs.len();
+    while n > 0 && limbs[n - 1] == 0 {
+        n -= 1;
+    }
+    n
+}
+
+/// Adds `b * by`, and returns what doesn't fit.
+pub(crate) fn add_scaled(a: &mut [u64], b: &[u64], by: u64) -> u64
+    requires { length a.old ≡ length b.now }
+    ensures value { number a.new + result * weight (length b.now) ≡ number a.old + number b.now * by }
+    ensures limbs { AreLimbs a.new }
+{
+    let mut carry = 0;
+    let mut i = 0;
+    while i < b.len() {
+        let (low, high) = b[i].carrying_mul_add(by, a[i], carry);
+        a[i] = low;
+        carry = high;
+        i += 1;
+    }
+    carry
+}
+
+/// Subtracts `b * by`, and returns what has to be borrowed.
+pub(crate) fn sub_scaled(a: &mut [u64], b: &[u64], by: u64) -> u64
+    requires { length a.old ≡ length b.now }
+    ensures value { number a.new + number b.now * by ≡ number a.old + result * weight (length b.now) }
+    ensures limbs { AreLimbs a.new }
+{
+    let mut borrow = 0;
+    let mut i = 0;
+    while i < b.len() {
+        let (low, high) = b[i].carrying_mul_add(by, borrow, 0);
+        let (left, under) = a[i].overflowing_sub(low);
+        a[i] = left;
+        borrow = high + under as u64;
+        i += 1;
+    }
+    borrow
+}
+
+pub(crate) fn is_below(a: &[u64], b: &[u64]) -> bool
+    requires { length a.now ≡ length b.now }
+    ensures { result ≡ ltb (number a.now) (number b.now) }
+{
+    let mut i = b.len();
+    while i > 0 {
+        i -= 1;
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+    }
+    false
+}
+
+/// Puts `a * b` into `out`.
+pub(crate) fn multiply(out: &mut [u64], a: &[u64], b: &[u64])
+    requires { length out.old ≡ length a.now + length b.now }
+    ensures value { number out.new ≡ number a.now * number b.now }
+    ensures limbs { AreLimbs out.new }
+{
+    let n = b.len();
+    let mut i = 0;
+    'clear: while i < n {
+        out[i] = 0;
+        i += 1;
+    }
+    let mut i = 0;
+    'rows: while i < a.len() {
+        let carry = add_scaled(&mut out[i..i + n], b, a[i]);
+        out[i + n] = carry;
+        i += 1;
+    }
+}

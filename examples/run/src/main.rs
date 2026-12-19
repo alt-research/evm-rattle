@@ -2,9 +2,10 @@
 //
 //     run CODE [INPUT [GAS]]
 //
-// CODE and INPUT are in hexadecimal. The precompiled contracts aren't here yet, so a call of one stops the run.
+// CODE and INPUT are in hexadecimal.
 
-use evm::{Env, Machine, Turn};
+use evm::{Env, Machine};
+use precompiles::complete;
 use tables::Table;
 use word::U256;
 use world::{Account, World};
@@ -69,18 +70,10 @@ fn main() {
     world.set_account(me, Account::new(1, U256::from_u64(0), code));
     world.warm_up(me);
     world.warm_up(caller);
-    let (mut machine, mut turn) = Machine::call(&mut world, caller, me, U256::from_u64(0), input, gas);
-    if let Turn::GoesOn = turn {
-        turn = machine.run(&env(), &mut world);
-    }
-    match turn {
-        Turn::GoesOn => println!("still running"),
-        Turn::Asks(address) => println!("calls the precompiled contract at {}", hex(&address.to_be_bytes())),
-        Turn::Done(ending) => {
-            let used = gas - ending.gas;
-            let how = if ending.is_ok { "ended" } else if used == gas { "stopped by an error" } else { "reverted" };
-            let logs = world.tallies().logs().len();
-            println!("{how}, {used} gas used, {logs} logs, output {}", hex(&ending.output));
-        }
-    }
+    let start = Machine::call(&mut world, caller, me, U256::from_u64(0), input, gas);
+    let ending = complete(start, &env(), &mut world);
+    let used = gas - ending.gas;
+    let how = if ending.is_ok { "ended" } else if used == gas { "stopped by an error" } else { "reverted" };
+    let logs = world.tallies().logs().len();
+    println!("{how}, {used} gas used, {logs} logs, output {}", hex(&ending.output));
 }

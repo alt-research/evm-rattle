@@ -1,0 +1,15 @@
+-- What the loop over the rounds keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌-◌, ◌≤◌
+from Rattle.blake2.crate.given use compression-all_rounds-given
+from Rattle.blake2.specs use first_rounds
+from std.Path use ◌≡◌
+
+abbrev pub compression-all_rounds {𝓁} : compression-all_rounds-given {𝓁, _}
+compression-all_rounds = record {
+  ten = λ now. (now.i ≤ now.rounds) × (now.i % 10 ≡ 0) × (now.v.old ≡ first_rounds now.i now.m.now now.args.v.old);
+  ten-measure = λ now. now.rounds - now.i;
+}

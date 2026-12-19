@@ -1,0 +1,54 @@
+-- What the precompiled contracts on the curves BN254 and BLS12-381 cost, and which sizes of input they accept
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb
+from native.List use get_or
+from std.Bool use Bool, cond, not, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- EELS: `bls12_381/__init__.py` (G1_K_DISCOUNT, G2_K_DISCOUNT). EIP-2537. Entry k - 1 is for k pairs, in thousandths.
+
+abbrev pub g1_discounts : List ℕ
+g1_discounts = [
+    1000, 949, 848, 797, 764, 750, 738, 728, 719, 712, 705, 698, 692, 687, 682, 677, 673, 669, 665, 661, 658, 654,
+    651, 648, 645, 642, 640, 637, 635, 632, 630, 627, 625, 623, 621, 619, 617, 615, 613, 611, 609, 608, 606, 604,
+    603, 601, 599, 598, 596, 595, 593, 592, 591, 589, 588, 586, 585, 584, 582, 581, 580, 579, 577, 576, 575, 574,
+    573, 572, 570, 569, 568, 567, 566, 565, 564, 563, 562, 561, 560, 559, 558, 557, 556, 555, 554, 553, 552, 551,
+    550, 549, 548, 547, 547, 546, 545, 544, 543, 542, 541, 540, 540, 539, 538, 537, 536, 536, 535, 534, 533, 532,
+    532, 531, 530, 529, 528, 528, 527, 526, 525, 525, 524, 523, 522, 522, 521, 520, 520, 519 ]
+
+abbrev pub g2_discounts : List ℕ
+g2_discounts = [
+    1000, 1000, 923, 884, 855, 832, 812, 796, 782, 770, 759, 749, 740, 732, 724, 717, 711, 704, 699, 693, 688, 683,
+    679, 674, 670, 666, 663, 659, 655, 652, 649, 646, 643, 640, 637, 634, 632, 629, 627, 624, 622, 620, 618, 615,
+    613, 611, 609, 607, 606, 604, 602, 600, 598, 597, 595, 593, 592, 590, 589, 587, 586, 584, 583, 582, 580, 579,
+    578, 576, 575, 574, 573, 571, 570, 569, 568, 567, 566, 565, 563, 562, 561, 560, 559, 558, 557, 556, 555, 554,
+    553, 552, 552, 551, 550, 549, 548, 547, 546, 545, 545, 544, 543, 542, 541, 541, 540, 539, 538, 537, 537, 536,
+    535, 535, 534, 533, 532, 532, 531, 530, 530, 529, 528, 528, 527, 526, 526, 525, 524, 524 ]
+
+-- EELS: bls12_g1_msm, bls12_g2_msm. More than 128 pairs cost as much each as 128.
+abbrev pub sum_price : (each count : ℕ) → (discounts : List ℕ) → (most : ℕ) → ℕ
+sum_price each count discounts most = count * each * cond (leb count 128) (get_or discounts (count - 1) 0) most / 1000
+
+-- One or more parts of `unit` bytes
+abbrev pub parts : (unit size : ℕ) → (ℕ → ℕ) → Option ℕ
+parts unit size cost = cond (not (eqb size 0) && eqb (size % unit) 0) (some (cost (size / unit))) none
+
+abbrev pub exactly : (wanted size cost : ℕ) → Option ℕ
+exactly wanted size cost = cond (eqb size wanted) (some cost) none
+
+abbrev pub price : (address size : ℕ) → Option ℕ
+price address size =
+    cond (eqb address 0x06) (some 150) -- BN254 addition, EIP-1108
+    (cond (eqb address 0x07) (some 6000) -- BN254 multiplication
+    (cond (eqb address 0x08) (cond (eqb (size % 192) 0) (some (45000 + 34000 * (size / 192))) none) -- BN254 pairing
+    (cond (eqb address 0x0a) (exactly 192 size 50000) -- the value of a blob's polynomial, EIP-4844
+    (cond (eqb address 0x0b) (exactly 256 size 375) -- BLS12-381, EIP-2537: G1 addition
+    (cond (eqb address 0x0c) (parts 160 size λ count. sum_price 12000 count g1_discounts 519) -- G1 sum of products
+    (cond (eqb address 0x0d) (exactly 512 size 600) -- G2 addition
+    (cond (eqb address 0x0e) (parts 288 size λ count. sum_price 22500 count g2_discounts 524) -- G2 sum of products
+    (cond (eqb address 0x0f) (parts 384 size λ count. 37700 + 32600 * count) -- pairing
+    (cond (eqb address 0x10) (exactly 64 size 5500) -- a field element to G1
+    (cond (eqb address 0x11) (exactly 128 size 23800) -- a field element to G2
+    none))))))))))

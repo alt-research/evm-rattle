@@ -1,0 +1,89 @@
+-- The six functions on words. The code has shorter formulas for two of them.
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.sha256.crate.needs use
+    compression-ch-returns-goal, compression-large_sigma0-returns-goal, compression-large_sigma1-returns-goal,
+    compression-maj-returns-goal, compression-small_sigma0-returns-goal, compression-small_sigma1-returns-goal
+from Rattle.sha256.specs use Ch, Maj, rotr, shr
+from native.Bits use
+    bit_not, bit_not_of_lt, bit_or_comm, digit_laws, eq_of_test_bit-eq, mul-two-pow-bit_or, two-pow-pos
+from native.Nat use
+    add-mul, div-add-mod', div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mul-le-mul_right, mul_assoc, pow-add, suc-mul
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- Rotations: the library adds the two parts, where the standard has an "or".
+
+turned : (n x : ℕ) → n ≤ 32 → x < 2 ^ 32 → (x * 2 ^ (32 - n) + x / 2 ^ n) % 2 ^ 32 ≡ rotr n x
+turned n x below small =
+    let m = 2 ^ (32 - n) in
+    let high = x % 2 ^ n in
+    let low = x / 2 ^ n in
+    let whole : 2 ^ n * m ≡ 2 ^ 32 = sym (pow-add 2 n (32 - n)) ∙ ap (λ k. 2 ^ k) {y = 32} (omega only below) in
+    let parts : x * m ≡ low * 2 ^ 32 + high * m =
+      ap (λ it. it * m) (sym (div-add-mod' x (2 ^ n))) ∙ add-mul (low * 2 ^ n) high m
+      ∙ ap (λ it. it + high * m) (mul_assoc low (2 ^ n) m ∙ ap (λ it. low * it) whole) in
+    let room : high * m + m ≤ 2 ^ 32 =
+      grind only (mul-le-mul_right m (mod-lt x (two-pow-pos n)), suc-mul high m, whole) in
+    let fits : low < m = (div-lt_iff_lt-mul (two-pow-pos n)).1 (omega only (whole, small)) in
+    let kept : x * m % 2 ^ 32 ≡ high * m = omega only (parts, room, fits) in
+    let sum : bit_or low (x * m % 2 ^ 32) ≡ high * m + low =
+      ap (bit_or low) kept ∙ bit_or_comm low (high * m) ∙ mul-two-pow-bit_or (32 - n) high low fits in
+    let all : (x * m + low) % 2 ^ 32 ≡ high * m + low = omega only (parts, room, fits) in
+    all ∙ sym sum
+
+pub compression-large_sigma0-returns {𝓁} : compression-large_sigma0-returns-goal {𝓁}
+compression-large_sigma0-returns known =
+    let x = known.args.x in
+    let small = known.ranges.x in
+    ap₂ bit_xor
+      (ap₂ bit_xor (known.rotate_right.ensures.value ∙ turned 2 x (omega only) small)
+        (known.rotate_right-2.ensures.value ∙ turned 13 x (omega only) small))
+      (known.rotate_right-3.ensures.value ∙ turned 22 x (omega only) small)
+
+pub compression-large_sigma1-returns {𝓁} : compression-large_sigma1-returns-goal {𝓁}
+compression-large_sigma1-returns known =
+    let x = known.args.x in
+    let small = known.ranges.x in
+    ap₂ bit_xor
+      (ap₂ bit_xor (known.rotate_right.ensures.value ∙ turned 6 x (omega only) small)
+        (known.rotate_right-2.ensures.value ∙ turned 11 x (omega only) small))
+      (known.rotate_right-3.ensures.value ∙ turned 25 x (omega only) small)
+
+pub compression-small_sigma0-returns {𝓁} : compression-small_sigma0-returns-goal {𝓁}
+compression-small_sigma0-returns known =
+    let x = known.args.x in
+    let small = known.ranges.x in
+    ap (λ it. bit_xor it (shr 3 x))
+      (ap₂ bit_xor (known.rotate_right.ensures.value ∙ turned 7 x (omega only) small)
+        (known.rotate_right-2.ensures.value ∙ turned 18 x (omega only) small))
+
+pub compression-small_sigma1-returns {𝓁} : compression-small_sigma1-returns-goal {𝓁}
+compression-small_sigma1-returns known =
+    let x = known.args.x in
+    let small = known.ranges.x in
+    ap (λ it. bit_xor it (shr 10 x))
+      (ap₂ bit_xor (known.rotate_right.ensures.value ∙ turned 17 x (omega only) small)
+        (known.rotate_right-2.ensures.value ∙ turned 19 x (omega only) small))
+
+-- ---- Ch and Maj, bit by bit
+
+chosen : (x y z : ℕ) → x < 2 ^ 32 → z < 2 ^ 32 → bit_xor z (bit_and x (bit_xor y z)) ≡ Ch x y z
+chosen x y z small_x small_z =
+    let cut = mod-eq_of_lt small_z in
+    let same : bit_xor (z % 2 ^ 32) (bit_and x (bit_xor y (z % 2 ^ 32)))
+        ≡ bit_xor (bit_and x y) (bit_and (bit_not 32 x) (z % 2 ^ 32)) =
+      eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf in
+    ap (λ it. bit_xor it (bit_and x (bit_xor y it))) (sym cut)
+    ∙ same
+    ∙ ap₂ (λ flipped it. bit_xor (bit_and x y) (bit_and flipped it)) (bit_not_of_lt 32 x small_x) cut
+
+pub compression-ch-returns {𝓁} : compression-ch-returns-goal {𝓁}
+compression-ch-returns known = chosen known.args.x known.args.y known.args.z known.ranges.x known.ranges.z
+
+most : (x y z : ℕ) → bit_or (bit_and x y) (bit_and z (bit_or x y)) ≡ Maj x y z
+most x y z = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+pub compression-maj-returns {𝓁} : compression-maj-returns-goal {𝓁}
+compression-maj-returns known = most known.args.x known.args.y known.args.z

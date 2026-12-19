@@ -1,0 +1,113 @@
+-- Checks of the spec itself. Its tables follow the rules that the paper gives for them, it pads to whole blocks
+-- with as few zeros as it can, and its digests are known ones. The tables and the digests hold by computing.
+from RattleGenerated.Prelude use ThisTarget
+mod Checks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.ripemd160.crate.proofs.Message use length-padding
+from Rattle.ripemd160.specs use K, K', pad, padding, r, r', ripemd160, s, s', zeros
+from native.Bool use leb
+from native.List use get_or, length, length-append, replicate
+from std.Bool use cond
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- ---- The constants are 2 ^ 30 times a root of 2, 3, 5 or 7, rounded down
+
+-- The largest number below 2 ^ `count` whose power `e` is at most `n`, bit by bit from the highest
+pub root : (e n count so_far : ℕ) → ℕ
+root e n zero so_far = so_far
+root e n (suc i) so_far = root e n i (cond (leb ((so_far + 2 ^ i) ^ e) n) (so_far + 2 ^ i) so_far)
+
+pub K-are_roots : K ≡ 0 ∷ map (λ n. root 2 (n * 2 ^ 60) 33 0) [ 2, 3, 5, 7 ]
+unfolding root
+K-are_roots = refl
+
+pub K'-are_roots : K' ≡ map (λ n. root 3 (n * 2 ^ 90) 33 0) [ 2, 3, 5, 7 ] ++ [ 0 ]
+unfolding root
+K'-are_roots = refl
+
+-- ---- The words: every 16 steps take the places of the 16 steps before through the permutation `rho`. The left line
+-- starts with the words in order, and the right line with `pi`.
+
+pub rho : ℕ → ℕ
+rho i = get_or [ 7, 4, 13, 1, 10, 6, 15, 3, 12, 0, 9, 5, 2, 14, 11, 8 ] i 0
+
+pub pi : ℕ → ℕ
+pi i = (9 * i + 5) % 16
+
+pub in_order : List ℕ
+in_order = [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 ]
+
+pub five_rows : List ℕ → List ℕ
+five_rows first =
+    let second = map rho first in
+    let third = map rho second in
+    let fourth = map rho third in
+    first ++ second ++ third ++ fourth ++ map rho fourth
+
+pub r-is_permuted : r ≡ five_rows in_order
+unfolding five_rows in_order rho
+r-is_permuted = refl
+
+pub r'-is_permuted : r' ≡ five_rows (map pi in_order)
+unfolding five_rows in_order pi rho
+r'-is_permuted = refl
+
+-- ---- The turns: how far a word turns depends on the word and on the 16 steps, but not on the line
+
+pub turns : List ℕ
+turns = [
+    11, 14, 15, 12, 5, 8, 7, 9, 11, 13, 14, 15, 6, 7, 9, 8,
+    12, 13, 11, 15, 6, 9, 9, 7, 12, 15, 11, 13, 7, 8, 7, 7,
+    13, 15, 14, 11, 7, 7, 6, 8, 13, 14, 13, 12, 5, 5, 6, 9,
+    14, 11, 12, 14, 8, 6, 5, 5, 15, 12, 15, 14, 9, 9, 8, 6,
+    15, 12, 13, 13, 9, 5, 8, 6, 14, 11, 12, 11, 8, 6, 5, 5 ]
+
+pub looked_up : (j : ℕ) → List ℕ → List ℕ
+looked_up j [] = []
+looked_up j (word ∷ rest) = get_or turns (16 * (j / 16) + word) 0 ∷ looked_up (j + 1) rest
+
+pub s-is_looked_up : s ≡ looked_up 0 r
+unfolding looked_up turns
+s-is_looked_up = refl
+
+pub s'-is_looked_up : s' ≡ looked_up 0 r'
+unfolding looked_up turns
+s'-is_looked_up = refl
+
+-- ---- The padding fills whole blocks, with the fewest zeros
+
+pub whole_blocks : (message : List ℕ) → length (pad message) % 64 ≡ 0
+whole_blocks message =
+    omega only (length-append message (padding (length message)), length-padding (length message))
+
+pub fewest_zeros : (size fewer : ℕ) → (size + 1 + fewer + 8) % 64 ≡ 0 → zeros size ≤ fewer
+fewest_zeros size fewer whole = omega only whole
+
+-- ---- Known digests. The first two are in the paper.
+
+pub of_nothing : ripemd160 []
+    ≡ [ 0x9c, 0x11, 0x85, 0xa5, 0xc5, 0xe9, 0xfc, 0x54, 0x61, 0x28,
+        0x08, 0x97, 0x7e, 0xe8, 0xf5, 0x48, 0xb2, 0x25, 0x8d, 0x31 ]
+unfolding replicate
+of_nothing = refl
+
+pub of_abc : ripemd160 [ 0x61, 0x62, 0x63 ]
+    ≡ [ 0x8e, 0xb2, 0x08, 0xf7, 0xe0, 0x5d, 0x98, 0x7a, 0x9b, 0x04,
+        0x4a, 0x8e, 0x98, 0xc6, 0xb0, 0x87, 0xf1, 0x5a, 0x0b, 0xfc ]
+unfolding replicate
+of_abc = refl
+
+-- The longest message that fits into one block with its padding, and one that fills a block without it
+pub of_55_sevens : ripemd160 (replicate 55 7)
+    ≡ [ 0x0f, 0xec, 0x2a, 0x8c, 0xae, 0xb5, 0xf3, 0x1a, 0x13, 0x3e,
+        0x26, 0x28, 0xaf, 0xed, 0x10, 0xe3, 0xef, 0x17, 0xc3, 0x2e ]
+unfolding replicate
+of_55_sevens = refl
+
+pub of_64_sevens : ripemd160 (replicate 64 7)
+    ≡ [ 0xd1, 0xe4, 0x08, 0x44, 0x8c, 0x6c, 0xf1, 0x34, 0xd6, 0xff,
+        0x5c, 0xbb, 0x91, 0xb0, 0x54, 0x64, 0xdd, 0x1b, 0xa1, 0x93 ]
+unfolding replicate
+of_64_sevens = refl

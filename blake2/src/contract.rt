@@ -1,0 +1,83 @@
+//! The precompiled contract at address 0x09 (EIP-152), without its gas
+
+use crate::compression::compress;
+use core::slice::{chunk_at_mut, copy_chunk_at};
+
+/// How many bytes the contract takes
+const SIZE: usize = 213;
+
+/// The eight bytes at `at`, the lowest first
+#[inline(always)]
+fn word(input: &[u8], at: usize) -> u64
+    requires { at + 8 ≤ length input.now }
+    ensures { result ≡ specs.word input.now at }
+{
+    u64::from_le_bytes(copy_chunk_at::<u8, 8>(input, at))
+}
+
+/// Eight words as bytes
+fn to_bytes(words: &[u64; 8]) -> [u8; 64]
+    ensures { result ≡ specs.to_bytes words.now }
+{
+    let mut bytes = [0; 64];
+    *chunk_at_mut::<u8, 8>(&mut bytes, 0) = words[0].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 8) = words[1].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 16) = words[2].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 24) = words[3].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 32) = words[4].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 40) = words[5].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 48) = words[6].to_le_bytes();
+    *chunk_at_mut::<u8, 8>(&mut bytes, 56) = words[7].to_le_bytes();
+    bytes
+}
+
+/// How many rounds the input asks for. Each costs one gas, also if the contract then fails.
+pub fn rounds(input: &[u8]) -> u32
+    requires { 4 ≤ length input.now }
+    ensures { result ≡ specs.rounds input.now }
+{
+    u32::from_be_bytes(copy_chunk_at::<u8, 4>(input, 0))
+}
+
+/// The contract's output, or `None` if it fails: the input isn't 213 bytes long, or the last one isn't 0 or 1.
+pub fn blake2f(input: &[u8]) -> Option<[u8; 64]>
+    ensures { result ≡ specs.blake2f input.now }
+{
+    if input.len() != SIZE {
+        return None;
+    }
+    let flag = input[212];
+    if flag > 1 {
+        return None;
+    }
+    let h = [
+        word(input, 4),
+        word(input, 12),
+        word(input, 20),
+        word(input, 28),
+        word(input, 36),
+        word(input, 44),
+        word(input, 52),
+        word(input, 60),
+    ];
+    let m = [
+        word(input, 68),
+        word(input, 76),
+        word(input, 84),
+        word(input, 92),
+        word(input, 100),
+        word(input, 108),
+        word(input, 116),
+        word(input, 124),
+        word(input, 132),
+        word(input, 140),
+        word(input, 148),
+        word(input, 156),
+        word(input, 164),
+        word(input, 172),
+        word(input, 180),
+        word(input, 188),
+    ];
+    let state = compress(rounds(input), &h, &m, word(input, 196), word(input, 204), flag == 1);
+    Some(to_bytes(&state))
+}

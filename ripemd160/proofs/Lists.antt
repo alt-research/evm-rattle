@@ -1,0 +1,53 @@
+-- Lemmas on lists that say nothing about the hash.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from native.Bool use leb, ltb
+from native.List use
+    drop, drop-drop, drop-take, drop_of_length-le, get_elem?, get_or, get_or-set_same, length, length-set,
+    set, take, take-set_of_le, take-suc, take-take
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub read : (list : List ℕ) (i : ℕ) {x : ℕ} → get_elem? list i ≡ some x → get_or list i 0 ≡ x
+read [] i is = absurd cc
+read (y ∷ rest) zero is = cc
+read (y ∷ rest) (suc i) is = read rest i is
+
+-- A list of five elements, from what the code reads of it
+pub five : (a : List ℕ) {a0 a1 a2 a3 a4 : ℕ}
+    → length a ≡ 5
+    → get_elem? a 0 ≡ some a0 → get_elem? a 1 ≡ some a1 → get_elem? a 2 ≡ some a2 → get_elem? a 3 ≡ some a3
+    → get_elem? a 4 ≡ some a4
+    → a ≡ [ a0, a1, a2, a3, a4 ]
+five a size e0 e1 e2 e3 e4 =
+    rw (drop_at a 0 e0, drop_at a 1 e1, drop_at a 2 e2, drop_at a 3 e3, drop_at a 4 e4,
+      drop_of_length-le a (omega only size))
+
+-- The elements up to the one that is written
+pub take_written : (list : List ℕ) (i v : ℕ) → i < length list → take (suc i) (set list i v) ≡ take i list ++ [ v ]
+take_written list i v inside =
+    take-suc (set list i v) i 0 (omega only (inside, length-set list i v))
+    ∙ ap₂ (λ front x. front ++ [ x ]) (take-set_of_le i list i v (omega only)) (get_or-set_same list i v 0 inside)
+
+-- A part of a part
+pub part : (list : List ℕ) (at size k few : ℕ) → k + few ≤ size →
+    take few (drop (at + k) list) ≡ take few (drop k (take size (drop at list)))
+part list at size k few fits =
+    sym (ap (take few) (drop-take k size (drop at list))
+      ∙ take-take few (size - k) (drop k (drop at list))
+      ∙ ap₂ (λ n it. take n it) {y = few} (grind only fits) (drop-drop k at list))
+
+-- Whether each element of a table is at least `low` and below `high`
+unfoldable pub within : (low high : ℕ) → List ℕ → Bool
+within low high [] = true
+within low high (x ∷ rest) = (leb low x && ltb x high) && within low high rest
+
+pub in_table : (low high : ℕ) (table : List ℕ) (i : ℕ) {x : ℕ}
+    → within low high table ≡ true → get_elem? table i ≡ some x → (low ≤ x) × (x < high)
+unfolding within
+in_table low high [] i all is = absurd cc
+in_table low high (y ∷ rest) zero all is = (grind_qf only (all, is), grind_qf only (all, is))
+in_table low high (y ∷ rest) (suc i) all is = in_table low high rest i (grind_qf only all) is

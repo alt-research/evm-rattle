@@ -1,0 +1,80 @@
+-- Checks of the spec itself. Its tables are what FIPS 180-4 says in words, it pads to whole blocks with as few
+-- zeros as it can, and its digests are known ones. The tables and the digests hold by computing.
+from RattleGenerated.Prelude use ThisTarget
+mod Checks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌^◌, ◌≤◌
+from Rattle.sha256.crate.proofs.Message use length-padding
+from Rattle.sha256.specs use K, initial, pad, padding, sha256, zeros
+from native.Bool use eqb, leb
+from native.List use length, length-append, replicate
+from std.Bool use Bool, cond, not, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- ---- The tables are roots of the first primes
+
+-- None of the numbers from 2 to the second one divides `n`.
+pub undivided : ℕ → ℕ → Bool
+undivided n (suc (suc d)) = not (eqb (n % suc (suc d)) 0) && undivided n (suc d)
+undivided n _ = true
+
+-- The primes up to a number
+pub primes : ℕ → List ℕ
+primes (suc (suc n)) = primes (suc n) ++ cond (undivided (suc (suc n)) (suc n)) [ suc (suc n) ] []
+primes _ = []
+
+-- The largest number below 2 ^ `count` whose power `e` is at most `n`, bit by bit from the highest
+pub root : (e n count so_far : ℕ) → ℕ
+root e n zero so_far = so_far
+root e n (suc i) so_far = root e n i (cond (leb ((so_far + 2 ^ i) ^ e) n) (so_far + 2 ^ i) so_far)
+
+-- The first 32 bits of the fractional part of the root of a prime. The whole part is below 2 ^ 5.
+pub fraction : ℕ → ℕ → ℕ
+fraction e prime = root e (prime * 2 ^ (32 * e)) 37 0 % 2 ^ 32
+
+-- Section 4.2.2: the cube roots of the first 64 primes. The last one is 311.
+pub K-are_roots : K ≡ map (fraction 3) (primes 311)
+unfolding fraction primes root undivided
+K-are_roots = refl
+
+-- Section 5.3.3: the square roots of the first eight
+pub initial-are_roots : initial ≡ map (fraction 2) (primes 19)
+unfolding fraction primes root undivided
+initial-are_roots = refl
+
+-- ---- Section 5.1.1: the padding fills whole blocks, with the fewest zeros
+
+pub whole_blocks : (message : List ℕ) → length (pad message) % 64 ≡ 0
+whole_blocks message =
+    omega only (length-append message (padding (length message)), length-padding (length message))
+
+pub fewest_zeros : (size fewer : ℕ) → (size + 1 + fewer + 8) % 64 ≡ 0 → zeros size ≤ fewer
+fewest_zeros size fewer whole = omega only whole
+
+-- ---- Known digests
+
+pub of_nothing : sha256 []
+    ≡ [ 0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+        0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55 ]
+unfolding replicate
+of_nothing = refl
+
+pub of_abc : sha256 [ 0x61, 0x62, 0x63 ]
+    ≡ [ 0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+        0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad ]
+unfolding replicate
+of_abc = refl
+
+-- The longest message that fits into one block with its padding, and one that fills a block without it
+pub of_55_sevens : sha256 (replicate 55 7)
+    ≡ [ 0x94, 0x3c, 0xc6, 0x18, 0x60, 0x77, 0x6c, 0xa8, 0xe7, 0x8a, 0x36, 0x5d, 0x98, 0x80, 0x36, 0xed,
+        0x2a, 0xde, 0x2c, 0xa4, 0xac, 0xa3, 0x23, 0x6d, 0xd9, 0x50, 0x1a, 0xdc, 0x4f, 0xbb, 0xaa, 0x27 ]
+unfolding replicate
+of_55_sevens = refl
+
+pub of_64_sevens : sha256 (replicate 64 7)
+    ≡ [ 0x6c, 0xfe, 0xeb, 0x3a, 0xa2, 0x5d, 0x3f, 0x41, 0x1d, 0xae, 0x5e, 0xec, 0x17, 0xd7, 0x36, 0x9c,
+        0xa7, 0x15, 0x3e, 0x72, 0xdc, 0xf5, 0x4b, 0xcf, 0x4c, 0x3d, 0xae, 0xc0, 0xf5, 0xb2, 0x1f, 0xc7 ]
+unfolding replicate
+of_64_sevens = refl

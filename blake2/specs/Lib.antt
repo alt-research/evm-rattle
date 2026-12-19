@@ -1,0 +1,151 @@
+-- The compression function F of BLAKE2b, and the precompiled contract at address 0x09 that runs it.
+--
+-- F is that of RFC 7693, whose section numbers and names are used here, but for the number of rounds,
+-- which is an argument. EIP-152 says how the contract's input is encoded. EELS: `crypto/blake2.py` (Blake2b)
+-- and `vm/precompiled_contracts/blake2f.py`.
+--
+-- A word is a number below 2 ^ 64, and a vector is a list of words. `set v i x` is v with v[i] := x. This file
+-- is all that a reader has to compare with the standards. `little_endian` and `of_little_endian` turn a number
+-- into bytes and back, the lowest byte first, and `of_big_endian` reads the highest byte first.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_big_endian, of_little_endian
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, set, take
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- Section 2: the parameters of BLAKE2b, where a word has 64 bits
+
+-- v[i], for an i inside of v.
+abbrev pub at : List ℕ → ℕ → ℕ
+at v i = get_or v i 0
+
+-- Section 2.1: the rotations of G.
+
+abbrev pub R1 : ℕ
+R1 = 32
+
+abbrev pub R2 : ℕ
+R2 = 24
+
+abbrev pub R3 : ℕ
+R3 = 16
+
+abbrev pub R4 : ℕ
+R4 = 63
+
+-- Section 2.3: x >>> n is (x >> n) ^ (x << (w - n)), where a shift to the left drops what leaves the word.
+abbrev pub rotr : ℕ → ℕ → ℕ
+rotr x n = bit_xor (x / 2 ^ n) (x * 2 ^ (64 - n) % 2 ^ 64)
+
+-- Section 2.6.
+abbrev pub IV : List ℕ
+IV = [
+    0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+    0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179 ]
+
+-- Section 2.7: in which order each round takes the message's words.
+abbrev pub SIGMA : List (List ℕ)
+SIGMA = [
+    [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 ],
+    [ 14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3 ],
+    [ 11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4 ],
+    [ 7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8 ],
+    [ 9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13 ],
+    [ 2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9 ],
+    [ 12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11 ],
+    [ 13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10 ],
+    [ 6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5 ],
+    [ 10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0 ] ]
+
+-- ---- Section 3.1: the mixing function G
+
+-- Each line is an assignment of the standard's, and the next one sees the new v.
+abbrev pub G : List ℕ → (a b c d x y : ℕ) → List ℕ
+G v a b c d x y =
+    let v = set v a ((at v a + at v b + x) % 2 ^ 64) in
+    let v = set v d (rotr (bit_xor (at v d) (at v a)) R1) in
+    let v = set v c ((at v c + at v d) % 2 ^ 64) in
+    let v = set v b (rotr (bit_xor (at v b) (at v c)) R2) in
+    let v = set v a ((at v a + at v b + y) % 2 ^ 64) in
+    let v = set v d (rotr (bit_xor (at v d) (at v a)) R3) in
+    let v = set v c ((at v c + at v d) % 2 ^ 64) in
+    set v b (rotr (bit_xor (at v b) (at v c)) R4)
+
+-- ---- Section 3.2: the compression function F
+
+-- One round on v, where x[k] is the standard's m[s[k]].
+abbrev pub round : List ℕ → List ℕ → List ℕ
+round v x =
+    let v = G v 0 4 8 12 (at x 0) (at x 1) in
+    let v = G v 1 5 9 13 (at x 2) (at x 3) in
+    let v = G v 2 6 10 14 (at x 4) (at x 5) in
+    let v = G v 3 7 11 15 (at x 6) (at x 7) in
+    let v = G v 0 5 10 15 (at x 8) (at x 9) in
+    let v = G v 1 6 11 12 (at x 10) (at x 11) in
+    let v = G v 2 7 8 13 (at x 12) (at x 13) in
+    G v 3 4 9 14 (at x 14) (at x 15)
+
+-- The message's words in the order s: m[s[0]], m[s[1]], and so on.
+abbrev pub ordered : List ℕ → List ℕ → List ℕ
+ordered m [] = []
+ordered m (k ∷ s) = at m k ∷ ordered m s
+
+-- The first `count` rounds. They count from 0, and round i takes the order SIGMA[i mod 10].
+abbrev pub first_rounds : ℕ → List ℕ → List ℕ → List ℕ
+first_rounds zero m v = v
+first_rounds (suc i) m v = round (first_rounds i m v) (ordered m (get_or SIGMA (i % 10) []))
+
+-- The work vector before the first round. The standard has the offset counter t as one number: t0 is
+-- t mod 2 ^ 64, and t1 is t >> 64. The last line inverts all the bits of v[14] if this is the last block.
+abbrev pub start : List ℕ → (t0 t1 : ℕ) → Bool → List ℕ
+start h t0 t1 f =
+    let v = h ++ IV in
+    let v = set v 12 (bit_xor (at v 12) t0) in
+    let v = set v 13 (bit_xor (at v 13) t1) in
+    cond f (set v 14 (bit_xor (at v 14) (2 ^ 64 - 1))) v
+
+-- The new h[i].
+abbrev pub out : List ℕ → List ℕ → ℕ → ℕ
+out h v i = bit_xor (bit_xor (at h i) (at v i)) (at v (i + 8))
+
+-- F, with `count` rounds. BLAKE2b has 12.
+abbrev pub compress : ℕ → (h m : List ℕ) → (t0 t1 : ℕ) → Bool → List ℕ
+compress count h m t0 t1 f =
+    let v = first_rounds count m (start h t0 t1 f) in
+    [ out h v 0, out h v 1, out h v 2, out h v 3, out h v 4, out h v 5, out h v 6, out h v 7 ]
+
+-- ---- EIP-152: the contract
+
+-- The input is 213 bytes: 4 for the number of rounds, 8 * 8 for h, 16 * 8 for m, 8 for t0, 8 for t1 and 1 for f.
+
+-- The number of rounds, which is also what the contract costs.
+abbrev pub rounds : List ℕ → ℕ
+rounds input = of_big_endian (take 4 input)
+
+-- The word whose eight bytes start at `place`, and `count` words from there on.
+
+abbrev pub word : List ℕ → ℕ → ℕ
+word input place = of_little_endian (take 8 (drop place input))
+
+abbrev pub words : ℕ → List ℕ → ℕ → List ℕ
+words zero input place = []
+words (suc count) input place = word input place ∷ words count input (place + 8)
+
+abbrev pub to_bytes : List ℕ → List ℕ
+to_bytes [] = []
+to_bytes (w ∷ rest) = little_endian 8 w ++ to_bytes rest
+
+-- The output, or none if the contract fails, which takes all its gas.
+abbrev pub blake2f : List ℕ → Option (List ℕ)
+blake2f input =
+    let f = at input 212 in
+    cond (eqb (length input) 213)
+      (cond (ltb f 2)
+        (some (to_bytes
+          (compress (rounds input) (words 8 input 4) (words 16 input 68) (word input 196) (word input 204)
+            (eqb f 1))))
+        none)
+      none

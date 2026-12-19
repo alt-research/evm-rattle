@@ -25,7 +25,7 @@ There is no CI. Please run these before you open a pull request, and paste what
 they printed.
 
 ```sh
-bazel test //keccak:keccak_test
+bazel test //...
 
 python3 tests/words/make.py 4000 5 > words.txt          # COUNT SEED
 bazel-bin/tests/words/words words.txt
@@ -41,9 +41,12 @@ pip install 'ethereum-types>=0.4.1,<0.5' 'ethereum-rlp>=0.1.6,<0.2' 'pycryptodom
 
 PYTHONPATH=../execution-specs/src python3 tests/frames/make.py frames.txt 10000 7    # OUT COUNT SEED
 bazel-bin/tests/frames/frames frames.txt
+
+PYTHONPATH=../execution-specs/src python3 tests/contracts/make.py contracts.txt ../execution-specs 100 7
+bazel-bin/tests/contracts/contracts contracts.txt
 ```
 
-It should end with `0 of them differ from the specification`. Pick a seed of your
+They should end with `0 of them differ from the specification`, and with `0 differ` for each contract. Pick a seed of your
 own. A run prints the first contracts that differ, with both results.
 
 ## The specification comes first

@@ -1,0 +1,144 @@
+-- The message schedule, the rounds, and the hash of one block
+from RattleGenerated.Prelude use ThisTarget
+mod Compression ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.sha256.crate.needs use
+    compression-compress-returns-goal, compression-rounds-loop-i-preserved-goal,
+    compression-schedule-extend-preserved-goal, compression-schedule-load-preserved-goal
+from Rattle.sha256.crate.proofs.Lists use eight, part, read, take_written
+from Rattle.sha256.specs use K, M, add, round, rounds, schedule, sigma0, sigma1
+from native.Bool use ltb
+from native.List use drop, get_elem?, get_or, get_or-take, length, set, take
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The schedule
+
+-- What the standard says of word i from the 17th on
+abbrev later : List ℕ → ℕ → ℕ
+later words i =
+  (sigma1 (get_or words (i - 2) 0) + get_or words (i - 7) 0 + sigma0 (get_or words (i - 15) 0)
+    + get_or words (i - 16) 0) % 2 ^ 32
+
+-- One of the first 16 words
+loaded : (words block : List ℕ) (i v : ℕ) → i < 16 → length words ≡ 64
+    → take i words ≡ schedule i block
+    → v ≡ M block i
+    → take (suc i) (set words i v) ≡ schedule (suc i) block
+loaded words block i v early size so_far is =
+    let test : ltb i 16 ≡ true = grind only early in
+    take_written words i v (omega only (early, size))
+    ∙ ap₂ (λ front x. front ++ [ x ]) so_far
+      (is ∙ ap (λ it. cond it (M block i) (later (schedule i block) i)) (sym test))
+
+extended : (words block : List ℕ) (i v : ℕ) → 16 ≤ i → i < 64 → length words ≡ 64
+    → take i words ≡ schedule i block
+    → v ≡ later words i
+    → take (suc i) (set words i v) ≡ schedule (suc i) block
+extended words block i v late inside size so_far is =
+    let test : ltb i 16 ≡ false = grind only late in
+    let same : (back : ℕ) → 0 < back → back ≤ 16 → get_or words (i - back) 0 ≡ get_or (schedule i block) (i - back) 0 =
+      λ back some_back near.
+        sym (get_or-take i words (i - back) 0 (omega only (late, some_back, near)))
+        ∙ ap (λ it. get_or it (i - back) 0) so_far in
+    let words_are : later words i ≡ later (schedule i block) i =
+      rw (same 2 (omega only) (omega only), same 7 (omega only) (omega only), same 15 (omega only) (omega only),
+        same 16 (omega only) (omega only)) refl in
+    take_written words i v (omega only (inside, size))
+    ∙ ap₂ (λ front x. front ++ [ x ]) so_far
+      (is ∙ words_are ∙ ap (λ it. cond it (M block i) (later (schedule i block) i)) (sym test))
+
+pub compression-schedule-load-preserved {𝓁} : compression-schedule-load-preserved-goal {𝓁}
+compression-schedule-load-preserved known =
+    let i = known.load.i in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    let bytes = known.args.bytes.now in
+    (omega only (known.load-test.is, next),
+      ap (λ n. take n (set known.load.w i known.from_be_bytes-w.result)) (sym next)
+      ∙ loaded known.load.w (take 64 (drop known.args.at bytes)) i known.from_be_bytes-w.result known.load-test.is
+        known.ranges-load.w-length known.load.invariant.1
+        (known.from_be_bytes-w.ensures.value.0
+          ∙ ap of_big_endian (known.copy_chunk_at.ensures.value
+            ∙ part bytes known.args.at 64 (4 * i) 4 (omega only known.load-test.is)))
+      ∙ ap (λ n. schedule n (take 64 (drop known.args.at bytes))) next)
+
+pub compression-schedule-extend-preserved {𝓁} : compression-schedule-extend-preserved-goal {𝓁}
+compression-schedule-extend-preserved known =
+    let i = known.extend.i in
+    let w = known.extend.w in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    let block : List ℕ = take 64 (drop known.args.at known.args.bytes.now) in
+    let a = known.element-w.value in
+    let c = known.element-w-3.value in
+    let sum : known.wrapping_add-w.result
+        ≡ (sigma1 a + known.element-w-2.value + sigma0 c + known.element-w-4.value) % 2 ^ 32 =
+      omega only (known.small_sigma1.ensures.value, known.wrapping_add.ensures.value, known.small_sigma0.ensures.value,
+        known.wrapping_add-2.ensures.value, known.wrapping_add-w.ensures.value) in
+    let words_are : (sigma1 a + known.element-w-2.value + sigma0 c + known.element-w-4.value) % 2 ^ 32 ≡ later w i =
+      rw (read w (i - 2) known.element-w.is, read w (i - 7) known.element-w-2.is, read w (i - 15) known.element-w-3.is,
+        read w (i - 16) known.element-w-4.is) refl in
+    (omega only (known.load-test.is, known.extend.invariant.0, next), omega only (known.extend-test.is, next),
+      ap (λ n. take n (set w i known.wrapping_add-w.result)) (sym next)
+      ∙ extended w block i known.wrapping_add-w.result known.extend.invariant.0 known.extend-test.is
+        known.ranges-extend.w-length known.extend.invariant.2 (sum ∙ words_are)
+      ∙ ap (λ n. schedule n block) next)
+
+-- ---- The rounds
+
+pub next_round : (start words before after : List ℕ) (i j : ℕ) {k w : ℕ}
+    → j ≡ suc i
+    → get_elem? K i ≡ some k
+    → get_elem? words i ≡ some w
+    → after ≡ round k w before
+    → before ≡ rounds i words start
+    → after ≡ rounds j words start
+next_round start words before after i j {k} {w} next is_k is_w step so_far =
+    step
+    ∙ ap (round k w) so_far
+    ∙ ap₂ (λ x y. round x y (rounds i words start)) (sym (read K i is_k)) (sym (read words i is_w))
+    ∙ ap (λ n. rounds n words start) (sym next)
+
+pub compression-rounds-loop-i-preserved {𝓁} : compression-rounds-loop-i-preserved-goal {𝓁}
+compression-rounds-loop-i-preserved known =
+    let start = known.args.state in
+    let w = known.args.w.now in
+    let i = known.loop-i.i in
+    let to_1 = next_round start w _ _ i (i + 1) (omega only) known.element-value.is known.element-w.is
+      known.round-d.ensures.value known.loop-i.invariant.2 in
+    let to_2 = next_round start w _ _ (i + 1) (i + 2) (omega only) known.element-value-2.is known.element-w-2.is
+      known.round-c.ensures.value to_1 in
+    let to_3 = next_round start w _ _ (i + 2) (i + 3) (omega only) known.element-value-3.is known.element-w-3.is
+      known.round-b.ensures.value to_2 in
+    let to_4 = next_round start w _ _ (i + 3) (i + 4) (omega only) known.element-value-4.is known.element-w-4.is
+      known.round-a.ensures.value to_3 in
+    let to_5 = next_round start w _ _ (i + 4) (i + 5) (omega only) known.element-value-5.is known.element-w-5.is
+      known.round-h.ensures.value to_4 in
+    let to_6 = next_round start w _ _ (i + 5) (i + 6) (omega only) known.element-value-6.is known.element-w-6.is
+      known.round-g.ensures.value to_5 in
+    let to_7 = next_round start w _ _ (i + 6) (i + 7) (omega only) known.element-value-7.is known.element-w-7.is
+      known.round-f.ensures.value to_6 in
+    let to_8 = next_round start w _ _ (i + 7) known.i.result (omega only known.i.is)
+      known.element-value-8.is known.element-w-8.is known.round-e.ensures.value to_7 in
+    (omega only (known.i.is, known.loop-i-test.is, known.loop-i.invariant.1),
+      omega only (known.i.is, known.loop-i.invariant.1),
+      to_8)
+
+pub compression-compress-returns {𝓁} : compression-compress-returns-goal {𝓁}
+compression-compress-returns known =
+    let state = known.args.state in
+    let block : List ℕ = take 64 (drop known.args.at known.args.bytes.now) in
+    let before = eight state known.ranges.state-length known.element-state.is known.element-state-2.is
+      known.element-state-3.is known.element-state-4.is known.element-state-5.is known.element-state-6.is
+      known.element-state-7.is known.element-state-8.is in
+    let after = eight known.rounds-a.result known.rounds-a.range-length known.element-value.is known.element-value-2.is
+      known.element-value-3.is known.element-value-4.is known.element-value-5.is known.element-value-6.is
+      known.element-value-7.is known.element-value-8.is in
+    let words_are : known.schedule-w.result ≡ schedule 64 block = known.schedule-w.ensures.value in
+    rw (known.wrapping_add.ensures.value, known.wrapping_add-2.ensures.value, known.wrapping_add-3.ensures.value,
+      known.wrapping_add-4.ensures.value, known.wrapping_add-5.ensures.value, known.wrapping_add-6.ensures.value,
+      known.wrapping_add-7.ensures.value, known.wrapping_add-8.ensures.value) (sym (ap₂ add after before))
+    ∙ ap (λ it. add it state) (known.rounds-a.ensures.value ∙ ap (λ it. rounds 64 it state) words_are)

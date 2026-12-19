@@ -1,0 +1,113 @@
+//! The function F. Section numbers are those of RFC 7693.
+
+/// Section 2.6
+const IV: [u64; 8] = [
+    0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+    0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+];
+
+/// Section 3.1: the function G, on just the four words that it changes
+#[inline(always)]
+fn g(a: u64, b: u64, c: u64, d: u64, x: u64, y: u64) -> (u64, u64, u64, u64)
+    ensures { [ result.0, result.1, result.2, result.3 ] ≡ specs.G [ a, b, c, d ] 0 1 2 3 x y }
+{
+    let a1 = a.wrapping_add(b).wrapping_add(x);
+    let d1 = (d ^ a1).rotate_right(32);
+    let c1 = c.wrapping_add(d1);
+    let b1 = (b ^ c1).rotate_right(24);
+    let a2 = a1.wrapping_add(b1).wrapping_add(y);
+    let d2 = (d1 ^ a2).rotate_right(16);
+    let c2 = c1.wrapping_add(d2);
+    let b2 = (b1 ^ c2).rotate_right(63);
+    (a2, b2, c2, d2)
+}
+
+/// One round, with the message's words in the order in which it takes them
+#[inline(always)]
+fn round(
+    v: &mut [u64; 16],
+    x0: u64, x1: u64, x2: u64, x3: u64, x4: u64, x5: u64, x6: u64, x7: u64,
+    x8: u64, x9: u64, x10: u64, x11: u64, x12: u64, x13: u64, x14: u64, x15: u64,
+)
+    ensures {
+        v.new ≡ specs.round v.old [ x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15 ]
+    }
+{
+    let [v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15] = *v;
+
+    // The columns
+    let (a0, b0, c0, d0) = g(v0, v4, v8, v12, x0, x1);
+    let (a1, b1, c1, d1) = g(v1, v5, v9, v13, x2, x3);
+    let (a2, b2, c2, d2) = g(v2, v6, v10, v14, x4, x5);
+    let (a3, b3, c3, d3) = g(v3, v7, v11, v15, x6, x7);
+
+    // The diagonals
+    let (e0, f1, g2, h3) = g(a0, b1, c2, d3, x8, x9);
+    let (e1, f2, g3, h0) = g(a1, b2, c3, d0, x10, x11);
+    let (e2, f3, g0, h1) = g(a2, b3, c0, d1, x12, x13);
+    let (e3, f0, g1, h2) = g(a3, b0, c1, d2, x14, x15);
+
+    *v = [e0, e1, e2, e3, f0, f1, f2, f3, g0, g1, g2, g3, h0, h1, h2, h3];
+}
+
+/// The rounds of section 3.2. They are written out, since looking up SIGMA in each one is much slower.
+#[inline(always)]
+fn all_rounds(v: &mut [u64; 16], m: &[u64; 16], rounds: u32)
+    ensures { v.new ≡ specs.first_rounds rounds m.now v.old }
+{
+    let [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15] = *m;
+    prove! { m.now ≡ [ m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15 ] };
+    let mut i = 0;
+
+    // For each list of message words: returns if all rounds are done, or does one more
+    macro_rules! rounds {
+        ($([$($word:ident),*])*) => { $(
+            if i == rounds {
+                return;
+            }
+            round(v, $($word),*);
+            i += 1;
+        )* };
+    }
+
+    'ten: loop {
+        // SIGMA, in section 2.7
+        rounds! {
+            [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15]
+            [m14, m10, m4, m8, m9, m15, m13, m6, m1, m12, m0, m2, m11, m7, m5, m3]
+            [m11, m8, m12, m0, m5, m2, m15, m13, m10, m14, m3, m6, m7, m1, m9, m4]
+            [m7, m9, m3, m1, m13, m12, m11, m14, m2, m6, m5, m10, m4, m0, m15, m8]
+            [m9, m0, m5, m7, m2, m4, m10, m15, m14, m1, m11, m12, m6, m8, m3, m13]
+            [m2, m12, m6, m10, m0, m11, m8, m3, m4, m13, m7, m5, m15, m14, m1, m9]
+            [m12, m5, m1, m15, m14, m13, m4, m10, m0, m7, m6, m3, m9, m2, m8, m11]
+            [m13, m11, m7, m14, m12, m1, m3, m9, m5, m0, m15, m4, m8, m6, m2, m10]
+            [m6, m15, m14, m9, m11, m3, m0, m8, m12, m2, m13, m7, m1, m4, m10, m5]
+            [m10, m2, m8, m4, m7, m6, m1, m5, m15, m11, m9, m14, m3, m12, m13, m0]
+        }
+    }
+}
+
+/// Section 3.2: the function F on the state `h` and the message block `m`. `t0` and `t1` are the low and the
+/// high word of the offset counter, and `is_last` is the final block flag. BLAKE2b has 12 rounds.
+pub fn compress(rounds: u32, h: &[u64; 8], m: &[u64; 16], t0: u64, t1: u64, is_last: bool) -> [u64; 8]
+    ensures { result ≡ specs.compress rounds h.now m.now t0 t1 is_last }
+{
+    let [h0, h1, h2, h3, h4, h5, h6, h7] = *h;
+    let flags = if is_last { !IV[6] } else { IV[6] };
+    let mut v = [
+        h0, h1, h2, h3, h4, h5, h6, h7,
+        IV[0], IV[1], IV[2], IV[3], IV[4] ^ t0, IV[5] ^ t1, flags, IV[7],
+    ];
+    all_rounds(&mut v, m, rounds);
+    let [v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15] = v;
+    [
+        h0 ^ v0 ^ v8,
+        h1 ^ v1 ^ v9,
+        h2 ^ v2 ^ v10,
+        h3 ^ v3 ^ v11,
+        h4 ^ v4 ^ v12,
+        h5 ^ v5 ^ v13,
+        h6 ^ v6 ^ v14,
+        h7 ^ v7 ^ v15,
+    ]
+}

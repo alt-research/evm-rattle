@@ -1,0 +1,137 @@
+//! Remainders, by Knuth's algorithm D: long division, with a guess for each digit of the quotient
+
+use crate::limbs::{add_scaled, is_below, sub_scaled};
+
+ghost { from Rattle.modexp.specs.Limbs use AreLimbs, number, weight };
+
+/// What a guess needs of a divisor: how many zeros it starts with, its first 128 bits after those, and a
+/// reciprocal of them. Nothing is proved about it or about a guess, since `divide_digit` mends any guess.
+/// A bad one would only cost time.
+#[derive(Copy, Clone)]
+pub(crate) struct Top {
+    zeros: u32,
+    high: u64,
+    low: u64,
+    inverse: u64,
+}
+
+/// The first 64 bits of two limbs, after the first `zeros`
+#[inline]
+fn joined(a: u64, b: u64, zeros: u32) -> u64 {
+    a.wrapping_shl(zeros) | (b >> 1).wrapping_shr(!zeros)
+}
+
+/// The three limbs below `end`, the highest first, with zeros for those that aren't there
+#[inline]
+fn three_below(a: &[u64], end: usize) -> (u64, u64, u64)
+    requires { end ≤ length a.now }
+{
+    if end >= 3 {
+        return (a[end - 1], a[end - 2], a[end - 3]);
+    }
+    let first = if end >= 1 { a[end - 1] } else { 0 };
+    let second = if end >= 2 { a[end - 2] } else { 0 };
+    (first, second, 0)
+}
+
+/// Whether one number of two limbs is below another, the highest limb first
+#[inline]
+fn pair_below(a1: u64, a0: u64, b1: u64, b0: u64) -> bool {
+    a1 < b1 || (a1 == b1 && a0 < b0)
+}
+
+impl Top {
+    /// "Improved division by invariant integers" by Möller and Granlund, algorithm 6: the reciprocal is
+    /// (2^192 - 1) / (high * 2^64 + low) - 2^64.
+    pub(crate) fn of(d: &[u64]) -> Top {
+        let (a, b, c) = three_below(d, d.len());
+        let zeros = a.leading_zeros();
+        let high = joined(a, b, zeros);
+        let low = joined(b, c, zeros);
+        if high == 0 {
+            return Top { zeros, high, low, inverse: 0 };
+        }
+        let mut v = (u128::MAX / high as u128 % 0x1_0000_0000_0000_0000) as u64;
+        let mut p = high.wrapping_mul(v).wrapping_add(low);
+        if p < low {
+            v = v.wrapping_sub(1);
+            if p >= high {
+                v = v.wrapping_sub(1);
+                p = p.wrapping_sub(high);
+            }
+            p = p.wrapping_sub(high);
+        }
+        let (t0, t1) = v.carrying_mul(low, 0);
+        let p = p.wrapping_add(t1);
+        if p < t1 {
+            v = v.wrapping_sub(1);
+            if !pair_below(p, t0, high, low) {
+                v = v.wrapping_sub(1);
+            }
+        }
+        Top { zeros, high, low, inverse: v }
+    }
+
+    /// The digit that the first limbs of both sides give: algorithm 5 there. `over` is the limb above the
+    /// three. It is at most one too large if `over` and what follows it are below the divisor.
+    #[inline]
+    fn guess(self, over: u64, below: (u64, u64, u64)) -> u64 {
+        let (a, b, c) = below;
+        let u2 = joined(over, a, self.zeros);
+        let u1 = joined(a, b, self.zeros);
+        let u0 = joined(b, c, self.zeros);
+        if !pair_below(u2, u1, self.high, self.low) {
+            return u64::MAX;
+        }
+        let (q0, q1) = self.inverse.carrying_mul_add(u2, u1, 0);
+        let q1 = q1.wrapping_add(u2);
+        let (t0, t1) = self.low.carrying_mul(q1, 0);
+        let r1 = u1.wrapping_sub(q1.wrapping_mul(self.high)).wrapping_sub(t1);
+        let (r0, under) = u0.overflowing_sub(t0);
+        let r1 = r1.wrapping_sub(under as u64);
+        let (s0, under) = r0.overflowing_sub(self.low);
+        let s1 = r1.wrapping_sub(self.high).wrapping_sub(under as u64);
+        if s1 >= q0 {
+            return if pair_below(r1, r0, self.high, self.low) { q1 } else { q1.wrapping_add(1) };
+        }
+        if pair_below(s1, s0, self.high, self.low) { q1.wrapping_add(1) } else { q1.wrapping_add(2) }
+    }
+}
+
+/// One step of long division: leaves the remainder of over * 2^(64 * n) + low, where `low` and `d` have n
+/// limbs. `guess` is about what the quotient is.
+fn divide_digit(low: &mut [u64], over: u64, d: &[u64], guess: u64)
+    requires { length low.old ≡ length d.now }
+    requires small { number low.old + over * weight (length d.now) < number d.now * 2 ^ 64 }
+    ensures value { number low.new ≡ (number low.old + over * weight (length d.now)) % number d.now }
+    ensures limbs { AreLimbs low.new }
+{
+    let mut q = guess;
+    let mut borrow = sub_scaled(low, d, q);
+    'down: while borrow > over {
+        borrow -= add_scaled(low, d, 1);
+        q -= 1;
+    }
+    let mut over = over - borrow;
+    'up: while over != 0 || !is_below(low, d) {
+        over -= sub_scaled(low, d, 1);
+        q += 1;
+    }
+}
+
+/// Leaves the remainder in the lowest limbs, as many as the divisor has. The others are of no use then.
+pub(crate) fn remainder(a: &mut [u64], d: &[u64], top: Top)
+    requires { length d.now ≤ length a.old }
+    requires small { number (drop (length a.old - length d.now) a.old) < number d.now }
+    ensures value { number (take (length d.now) a.new) ≡ number a.old % number d.now }
+    ensures limbs { AreLimbs a.new }
+{
+    let n = d.len();
+    let mut at = a.len() - n;
+    while at > 0 {
+        at -= 1;
+        let over = a[at + n];
+        let guess = top.guess(over, three_below(a, at + n));
+        divide_digit(&mut a[at..at + n], over, d, guess);
+    }
+}

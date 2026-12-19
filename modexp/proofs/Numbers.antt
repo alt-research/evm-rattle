@@ -1,0 +1,346 @@
+-- Facts about numbers in limbs that the proofs of this crate share. None of them mentions the code.
+
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_same, drop_next, take_next
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.modexp.specs.Limbs use AreLimbs, number, weight
+from Rattle.word.specs.Lemmas.Bytes use AreBytes, bits_of_bytes, bytes-drop, number_below
+from native.Bits use
+    eq_of_test_bit-eq, lt-log2_self, test_bit-div-two-pow, test_bit-mod-two-pow, two-pow-le-two-pow, two-pow-pos
+from native.List use
+    drop, drop-take, drop_left, get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-drop,
+    length-take_of_le, replicate, set, take, take-append-drop, take-set_of_le, take-take, take_left
+from native.Nat use
+    add-mod-mod, div-div-eq-div-mul, div-eq_of_lt, div-lt_iff_lt-mul, mod-eq_of_lt, mul-le-mul_left,
+    mul-le-mul_right, mul-mod-mod, pow-add
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use none-ne-some, some, some_inj
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Weights
+
+pub weight-zero : weight 0 ≡ 1
+unfolding weight
+weight-zero = refl
+
+pub weight-bits : (i : ℕ) → weight i ≡ 2 ^ (64 * i)
+unfolding weight
+weight-bits _ = refl
+
+pub weight-add : (i j : ℕ) → weight (i + j) ≡ weight i * weight j
+unfolding weight
+weight-add i j = ap (λ it. 2 ^ it) {x = 64 * (i + j)} {y = 64 * i + 64 * j} (omega only) ∙ pow-add 2 (64 * i) (64 * j)
+
+pub weight-suc : (i : ℕ) → weight (suc i) ≡ 2 ^ 64 * weight i
+unfolding weight
+weight-suc i =
+    ap (λ it. 2 ^ it) {x = 64 * suc i} {y = 64 + 64 * i} (omega only) ∙ pow-add 2 64 (64 * i)
+
+pub weight-next : (i : ℕ) → weight (i + 1) ≡ 2 ^ 64 * weight i
+weight-next i = ap weight {x = i + 1} {y = suc i} (omega only) ∙ weight-suc i
+
+pub weight-pos : (i : ℕ) → 0 < weight i
+unfolding weight
+weight-pos i = two-pow-pos (64 * i)
+
+powers : (i : ℕ) → 2 ^ (8 * i) ≡ 2 ^ (8 * (i % 8)) * weight (i / 8)
+unfolding weight
+powers i =
+    ap (λ it. 2 ^ it) {y = 8 * (i % 8) + 64 * (i / 8)} (omega only) ∙ pow-add 2 (8 * (i % 8)) (64 * (i / 8))
+
+-- ---- Lists of limbs
+
+pub limbs-tail : (x : ℕ) (xs : List ℕ) → AreLimbs (x ∷ xs) → AreLimbs xs
+limbs-tail _ _ each i = each (suc i)
+
+pub limbs-drop : (n : ℕ) (xs : List ℕ) → AreLimbs xs → AreLimbs (drop n xs)
+limbs-drop zero _ each = each
+limbs-drop (suc _) [] each = each
+limbs-drop (suc n) (x ∷ xs) each = limbs-drop n xs (limbs-tail x xs each)
+
+pub limbs-take : (n : ℕ) (xs : List ℕ) → AreLimbs xs → AreLimbs (take n xs)
+limbs-take zero _ _ i item is = absurd (none-ne-some item is)
+limbs-take (suc _) [] each i item is = each i item is
+limbs-take (suc _) (_ ∷ _) each zero item is = each zero item is
+limbs-take (suc n) (x ∷ xs) each (suc i) item is = limbs-take n xs (limbs-tail x xs each) i item is
+
+-- ---- Their numbers
+
+pub number-below : (xs : List ℕ) → AreLimbs xs → number xs < weight (length xs)
+number-below [] _ = omega only weight-zero
+number-below (x ∷ xs) each =
+    omega only (each 0 x refl, number-below xs (limbs-tail x xs each), weight-suc (length xs))
+
+pub number-append : (xs ys : List ℕ) → number (xs ++ ys) ≡ number xs + weight (length xs) * number ys
+number-append [] ys = omega only (ap (λ it. it * number ys) weight-zero)
+number-append (x ∷ xs) ys =
+    omega only (number-append xs ys, ap (λ it. it * number ys) (weight-suc (length xs)))
+
+pub number-split : (i : ℕ) (xs : List ℕ)
+    → i ≤ length xs
+    → number xs ≡ number (take i xs) + weight i * number (drop i xs)
+number-split i xs inside =
+    sym (ap number (take-append-drop i xs))
+    ∙ number-append (take i xs) (drop i xs)
+    ∙ ap (λ n. number (take i xs) + weight n * number (drop i xs)) (length-take_of_le i xs inside)
+
+pub number-set : (xs : List ℕ) (i old new : ℕ)
+    → get_elem? xs i ≡ some old
+    → number (set xs i new) + weight i * old ≡ number xs + weight i * new
+number-set [] _ old _ is = absurd (none-ne-some old is)
+number-set (x ∷ xs) zero old new is =
+    omega only (some_inj.0 is, ap (λ it. it * old) weight-zero, ap (λ it. it * new) weight-zero)
+number-set (x ∷ xs) (suc i) old new is =
+    omega only (number-set xs i old new is, ap (λ it. it * old) (weight-suc i), ap (λ it. it * new) (weight-suc i))
+
+pub number-next : (xs : List ℕ) (i : ℕ) {x : ℕ}
+    → get_elem? xs i ≡ some x
+    → number (take (i + 1) xs) ≡ number (take i xs) + weight i * x
+number-next xs i {x} is = ap number (take_next xs i is) ∙ go xs i is
+  where
+    go : (xs : List ℕ) (i : ℕ) {x : ℕ}
+        → get_elem? xs i ≡ some x
+        → number (take i xs ++ [ x ]) ≡ number (take i xs) + weight i * x
+    go [] _ {x} is = absurd (none-ne-some x is)
+    go (_ ∷ _) zero {x} _ = omega only (ap (λ it. it * x) weight-zero)
+    go (y ∷ xs) (suc i) {x} is = omega only (go xs i is, ap (λ it. it * x) (weight-suc i))
+
+pub number-from : (xs : List ℕ) (i : ℕ) {x : ℕ}
+    → get_elem? xs i ≡ some x
+    → number (drop i xs) ≡ x + 2 ^ 64 * number (drop (i + 1) xs)
+number-from xs i is = ap number (drop_next xs i is)
+
+-- A limb is a digit of the number, and past the end there are only zeros.
+pub digit : (xs : List ℕ) (i : ℕ) → AreLimbs xs → get_or xs i 0 ≡ number xs / weight i % 2 ^ 64
+digit [] i _ = sym (ap (λ it. it % 2 ^ 64) (div-eq_of_lt (weight-pos i)))
+digit (x ∷ xs) zero each =
+    omega only (each 0 x refl, ap (λ it. (x + 2 ^ 64 * number xs) / it) weight-zero)
+digit (x ∷ xs) (suc i) each =
+    digit xs i (limbs-tail x xs each)
+    ∙ ap (λ it. it / weight i % 2 ^ 64) {x = number xs} {y = (x + 2 ^ 64 * number xs) / 2 ^ 64}
+      (omega only (each 0 x refl))
+    ∙ ap (λ it. it % 2 ^ 64) (div-div-eq-div-mul (x + 2 ^ 64 * number xs) (2 ^ 64) (weight i)
+      ∙ ap (λ it. (x + 2 ^ 64 * number xs) / it) (sym (weight-suc i)))
+
+pub number-written : (xs : List ℕ) (i v : ℕ)
+    → i < length xs
+    → number (take (i + 1) (set xs i v)) ≡ number (take i xs) + weight i * v
+number-written xs i v inside =
+    number-next (set xs i v) i (at_set_same xs i v inside)
+    ∙ ap (λ it. number it + weight i * v) (take-set_of_le i xs i v (omega only))
+
+pub digit-at : (xs : List ℕ) (i : ℕ) {x : ℕ}
+    → AreLimbs xs
+    → get_elem? xs i ≡ some x
+    → x ≡ number xs / weight i % 2 ^ 64
+digit-at xs i each is =
+    some_inj.0 (sym is ∙ get_elem?-eq-get_or xs 0 (at_bound xs i is)) ∙ digit xs i each
+
+-- ---- A part of a list, from `at` up to at + n
+
+pub number-part : (xs part : List ℕ) (at n : ℕ)
+    → at + n ≤ length xs
+    → length part ≡ n
+    → number (take (at + n) ((take at (take (at + n) xs) ++ part) ++ drop (at + n) xs))
+        + weight at * number (drop at (take (at + n) xs))
+      ≡ number (take (at + n) xs) + weight at * number part
+number-part xs part at n inside size =
+    let front = take at (take (at + n) xs) in
+    let room : length (take (at + n) xs) ≡ at + n = length-take_of_le (at + n) xs inside in
+    let few : length front ≡ at = length-take_of_le at (take (at + n) xs) (omega only room) in
+    let all : length (front ++ part) ≡ at + n = length-append front part ∙ omega only (few, size) in
+    let kept : take (at + n) ((front ++ part) ++ drop (at + n) xs) ≡ front ++ part =
+      ap (λ m. take m ((front ++ part) ++ drop (at + n) xs)) (sym all) ∙ take_left (front ++ part) (drop (at + n) xs) in
+    let new : number (front ++ part) ≡ number front + weight at * number part =
+      number-append front part ∙ ap (λ m. number front + weight m * number part) few in
+    omega only (ap number kept, new, number-split at (take (at + n) xs) (omega only room))
+
+pub part-replaced : (xs part : List ℕ) (at n : ℕ)
+    → at + n ≤ length xs
+    → length part ≡ n
+    → (take at ((take at (take (at + n) xs) ++ part) ++ drop (at + n) xs) ≡ take at xs)
+      × (take n (drop at ((take at (take (at + n) xs) ++ part) ++ drop (at + n) xs)) ≡ part)
+part-replaced xs part at n inside size =
+    let front = take at (take (at + n) xs) in
+    let rest = drop (at + n) xs in
+    let same : front ≡ take at xs = take-take at (at + n) xs ∙ ap (λ m. take m xs) (grind only) in
+    let few : length front ≡ at = ap length same ∙ length-take_of_le at xs (omega only inside) in
+    let back : drop at ((front ++ part) ++ rest) ≡ part ++ rest =
+      ap₂ drop (sym few) (append_assoc front part rest) ∙ drop_left front (part ++ rest) in
+    (ap₂ take (sym few) (append_assoc front part rest) ∙ take_left front (part ++ rest) ∙ same,
+      ap (take n) back ∙ ap (λ m. take m (part ++ rest)) (sym size) ∙ take_left part rest)
+
+at-from : (xs : List ℕ) (at i : ℕ) → get_elem? (drop at xs) i ≡ get_elem? xs (at + i)
+at-from xs zero i = ap (get_elem? xs) (omega only)
+at-from [] (suc _) _ = refl
+at-from (x ∷ xs) (suc at) i = at-from xs at i ∙ ap (get_elem? (x ∷ xs)) {x = suc (at + i)} {y = suc at + i} (omega only)
+
+-- n limbs and the one above them are the lowest of these and the n above that.
+pub number-window : (xs : List ℕ) (at n : ℕ) {lowest highest : ℕ}
+    → get_elem? xs at ≡ some lowest
+    → get_elem? xs (at + n) ≡ some highest
+    → number (drop at (take (at + n) xs)) + highest * weight n ≡ lowest + 2 ^ 64 * number (take n (drop (at + 1) xs))
+number-window xs at n {lowest} {highest} first last =
+    let these : drop at (take (at + n) xs) ≡ take n (drop at xs) =
+      drop-take at (at + n) xs ∙ ap (λ m. take m (drop at xs)) (omega only) in
+    let more = number-next (drop at xs) n (at-from xs at n ∙ last) in
+    let opened : take (suc n) (drop at xs) ≡ lowest ∷ take n (drop (at + 1) xs) =
+      ap (take (suc n)) (drop_next xs at first) in
+    omega only (ap number these, more, ap (λ m. number (take m (drop at xs))) {x = n + 1} {y = suc n} (omega only),
+      ap number opened)
+
+-- ---- Which of two numbers is larger
+
+-- The highest limb that differs decides.
+pub decided : (xs ys : List ℕ) (i : ℕ) {x y : ℕ}
+    → AreLimbs xs
+    → get_elem? xs i ≡ some x
+    → get_elem? ys i ≡ some y
+    → drop (i + 1) xs ≡ drop (i + 1) ys
+    → x < y
+    → number xs < number ys
+decided xs ys i {x} {y} each at_x at_y same less =
+    let in_xs = at_bound xs i at_x in
+    let in_ys = at_bound ys i at_y in
+    let few : length (take i xs) ≡ i = length-take_of_le i xs (omega only in_xs) in
+    let front : number (take i xs) < weight i =
+      rw (ap weight (sym few)) (number-below (take i xs) (limbs-take i xs each)) in
+    omega only (front, number-split i xs (omega only in_xs), number-split i ys (omega only in_ys),
+      ap (λ it. weight i * it) (number-from xs i at_x), ap (λ it. weight i * it) (number-from ys i at_y),
+      ap (λ it. weight i * (2 ^ 64 * number it)) same, mul-le-mul_left (weight i) less)
+
+-- ---- Remainders
+
+-- A digit more below a number whose remainder is known
+pub digit-mod : (x h d : ℕ) → (x + 2 ^ 64 * (h % d)) % d ≡ (x + 2 ^ 64 * h) % d
+digit-mod x h d =
+    sym (add-mod-mod x (2 ^ 64 * (h % d)) d)
+    ∙ ap (λ it. (x + it) % d) (mul-mod-mod (2 ^ 64) h d)
+    ∙ add-mod-mod x (2 ^ 64 * h) d
+
+-- ---- Bits
+
+-- Where bit `place` of a number is, with the k - 1 above it, if one limb has them all
+pub bits-in-limb : (n place k : ℕ)
+    → place % 64 + k ≤ 64
+    → n / weight (place / 64) % 2 ^ 64 / 2 ^ (place % 64) % 2 ^ k ≡ n / 2 ^ place % 2 ^ k
+unfolding weight
+bits-in-limb n place k inside =
+    let limb = n / 2 ^ (64 * (place / 64)) in
+    let power : 2 ^ place ≡ 2 ^ (64 * (place / 64)) * 2 ^ (place % 64) =
+      ap (λ it. 2 ^ it) {y = 64 * (place / 64) + place % 64} (omega only)
+      ∙ pow-add 2 (64 * (place / 64)) (place % 64) in
+    within limb (place % 64) inside
+    ∙ ap (λ it. it % 2 ^ k)
+      (div-div-eq-div-mul n (2 ^ (64 * (place / 64))) (2 ^ (place % 64)) ∙ ap (λ it. n / it) (sym power))
+  where
+    within : (m r : ℕ) → r + k ≤ 64 → m % 2 ^ 64 / 2 ^ r % 2 ^ k ≡ m / 2 ^ r % 2 ^ k
+    within m r few = eq_of_test_bit-eq _ _ λ i.
+        grind_qf only (few, test_bit-mod-two-pow k (m % 2 ^ 64 / 2 ^ r) i, test_bit-mod-two-pow k (m / 2 ^ r) i,
+          test_bit-div-two-pow r (m % 2 ^ 64) i, test_bit-div-two-pow r m i, test_bit-mod-two-pow 64 m (r + i))
+
+-- ---- Bytes
+
+pub number-zeros : (n : ℕ) → number (replicate n 0) ≡ 0
+unfolding replicate
+number-zeros zero = refl
+number-zeros (suc n) = omega only (number-zeros n)
+
+-- The last i bytes are below this.
+pub bytes-below : (bytes : List ℕ) (i : ℕ)
+    → AreBytes bytes
+    → i ≤ length bytes
+    → of_big_endian (drop (length bytes - i) bytes) < 2 ^ (8 * i)
+bytes-below bytes i each inside =
+    let some = length bytes - i in
+    let left : length (drop some bytes) ≡ i = length-drop some bytes ∙ omega only inside in
+    omega only (ap (λ m. 256 ^ m) left, bits_of_bytes i, number_below (drop some bytes) (bytes-drop some bytes each))
+
+-- One byte more
+pub bytes-next : (bytes : List ℕ) (i : ℕ) {byte : ℕ}
+    → get_elem? bytes (length bytes - 1 - i) ≡ some byte
+    → i < length bytes
+    → of_big_endian (drop (length bytes - (i + 1)) bytes)
+      ≡ byte * 2 ^ (8 * i) + of_big_endian (drop (length bytes - i) bytes)
+bytes-next bytes i {byte} there inside =
+    let at = length bytes - 1 - i in
+    let from : drop (at + 1) bytes ≡ drop (length bytes - i) bytes =
+      ap (λ m. drop m bytes) {x = at + 1} (omega only inside) in
+    let left : length (drop (length bytes - i) bytes) ≡ i = length-drop (length bytes - i) bytes ∙ omega only inside in
+    ap (λ m. of_big_endian (drop m bytes)) {y = at} (omega only inside)
+    ∙ ap of_big_endian (drop_next bytes at there ∙ ap (λ it. byte ∷ it) from)
+    ∙ ap (λ it. byte * it + of_big_endian (drop (length bytes - i) bytes))
+      (ap (λ m. 256 ^ m) left ∙ sym (bits_of_bytes i))
+
+-- A byte goes into a limb that has fewer bytes than eight, above those.
+pub record Placed (limbs : List ℕ) (i old byte : ℕ) : Type 0 where
+  pub whole : byte * 2 ^ (8 * (i % 8)) % 2 ^ 64 ≡ byte * 2 ^ (8 * (i % 8))
+  pub room : old + byte * 2 ^ (8 * (i % 8)) < 2 ^ 64
+  pub place : 2 ^ (8 * i) ≡ 2 ^ (8 * (i % 8)) * weight (i / 8)
+
+pub placed : (limbs : List ℕ) (i old byte : ℕ)
+    → AreLimbs limbs
+    → get_elem? limbs (i / 8) ≡ some old
+    → byte < 2 ^ 8
+    → number limbs < 2 ^ (8 * i)
+    → Placed limbs i old byte
+placed limbs i old byte each there small below = record {
+  whole = mod-eq_of_lt (omega only room);
+  room = room;
+  place = place;
+}
+  where
+    place : 2 ^ (8 * i) ≡ 2 ^ (8 * (i % 8)) * weight (i / 8)
+    place = powers i
+
+    few : old < 2 ^ (8 * (i % 8))
+    few =
+        let is : old ≡ number limbs / weight (i / 8) % 2 ^ 64 = digit-at limbs (i / 8) each there in
+        let high : number limbs / weight (i / 8) < 2 ^ (8 * (i % 8)) =
+          (div-lt_iff_lt-mul (weight-pos (i / 8))).1 (omega only (below, place)) in
+        omega only (is, high)
+
+    room : old + byte * 2 ^ (8 * (i % 8)) < 2 ^ 64
+    room =
+        let power : 2 ^ (8 * (i % 8) + 8) ≡ 2 ^ (8 * (i % 8)) * 2 ^ 8 = pow-add 2 (8 * (i % 8)) 8 in
+        let fits : 2 ^ (8 * (i % 8) + 8) ≤ 2 ^ 64 = two-pow-le-two-pow (8 * (i % 8) + 8) 64 (omega only) in
+        omega only (few, power, fits, mul-le-mul_right (2 ^ (8 * (i % 8))) small)
+
+pub only-one : (xs : List ℕ) {x : ℕ} → get_elem? xs 0 ≡ some x → number xs ≡ 0 → number (set xs 0 1) ≡ 1
+only-one xs {x} there none =
+    omega only (number-set xs 0 x 1 there, none, ap (λ it. it * x) weight-zero, ap (λ it. it * 1) weight-zero,
+      all-zero xs there none)
+  where
+    all-zero : (xs : List ℕ) {x : ℕ} → get_elem? xs 0 ≡ some x → number xs ≡ 0 → x ≡ 0
+    all-zero [] {x} there _ = absurd (none-ne-some x there)
+    all-zero (y ∷ xs) {x} there none = omega only (some_inj.0 there, none)
+
+pub high-below : {x low w high d : ℕ} → x ≡ low + w * high → x < d * w → high < d
+high-below {high} {d} is small = grind only (is, small, mul-le-mul_left)
+
+-- All parts of 0 are 0.
+pub parts-empty : (xs : List ℕ) (i : ℕ)
+    → i ≤ length xs
+    → number xs ≡ 0
+    → (number (take i xs) ≡ 0) × (number (drop i xs) ≡ 0)
+parts-empty xs i inside none =
+    let split = number-split i xs inside in
+    (omega only (split, none), grind only (split, none, weight-pos i, mul-le-mul_left))
+
+-- ---- How many bits a number has
+
+-- `zeros` is how many its highest limb starts with.
+pub bits-above : (xs : List ℕ) (i zeros : ℕ) {x : ℕ}
+    → AreLimbs xs
+    → get_elem? xs i ≡ some x
+    → 0 < x
+    → log2 x + 1 + zeros ≡ 64
+    → number (take (i + 1) xs) < 2 ^ (64 * (i + 1) - zeros)
+bits-above xs i zeros {x} each there more width =
+    let few : length (take i xs) ≡ i = length-take_of_le i xs (omega only (at_bound xs i there)) in
+    let front : number (take i xs) < weight i =
+      rw (ap weight (sym few)) (number-below (take i xs) (limbs-take i xs each)) in
+    let power : 2 ^ (64 * (i + 1) - zeros) ≡ weight i * 2 ^ suc (log2 x) =
+      ap (λ it. 2 ^ it) {y = 64 * i + suc (log2 x)} (omega only width)
+      ∙ pow-add 2 (64 * i) (suc (log2 x)) ∙ ap (λ it. it * 2 ^ suc (log2 x)) (sym (weight-bits i)) in
+    omega only (front, number-next xs i there, power, mul-le-mul_left (weight i) (lt-log2_self x))

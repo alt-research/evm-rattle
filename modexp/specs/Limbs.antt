@@ -1,0 +1,27 @@
+-- A number as a list of limbs, which are its digits in base 2^64, the lowest first.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub number : List ℕ → ℕ
+number [] = 0
+number (limb ∷ rest) = limb + 2 ^ 64 * number rest
+
+-- What a 1 in limb i counts
+unfoldable pub weight : ℕ → ℕ
+weight i = 2 ^ (64 * i)
+
+-- It is what the facts about a `&[u64]` say.
+abbrev pub AreLimbs : List ℕ → Type 0
+AreLimbs all = (index item : ℕ) → get_elem? all index ≡ some item → item < 2 ^ 64
+
+-- What a number x below `d` is kept as in `montgomery.rt`
+abbrev pub Stands : (d limbs : List ℕ) (x : ℕ) → Type 0
+Stands d limbs x = number limbs ≡ x * weight (length d) % number d
+
+-- It takes out the factor weight n modulo d, if d * inverse + 1 is a multiple of 2^64.
+unfoldable pub undo : (d inverse n : ℕ) → ℕ
+undo d inverse n = ((d * inverse + 1) / 2 ^ 64) ^ n

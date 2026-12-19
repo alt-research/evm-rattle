@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Machines use with_machine
+from Rattle.precompiles.crate.given use powers-padded-given, run-complete-given
+from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs.Runs use Comes
+from Rattle.world.specs use World
+from native.List use replicate, take
+from Prim.Native.Nat use ◌-◌
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub powers-padded {𝓁} : powers-padded-given {𝓁, _}
+powers-padded = record {
+  loop-out = λ now. now.out ≡ take now.count now.rest.now ++ replicate (now.for-counter - now.count) 0;
+}
+
+-- However the message ends from here, that is how it ends from the start.
+abbrev pub run-complete {𝓁} : run-complete-given {𝓁, _}
+run-complete = record {
+  loop-turn = λ now. (ending : Ending) (after : World)
+    → Comes Answers now.args.env.now (with_machine now.turn now.machine now.world.old) ending after
+    → Comes Answers now.args.env.now (with_machine now.args.start.1 now.args.start.0 now.args.world.old) ending after;
+}

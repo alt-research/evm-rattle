@@ -1,0 +1,141 @@
+-- The function `modexp`
+from RattleGenerated.Prelude use ThisTarget
+mod Whole ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+use Rattle.modexp.crate.needs as needs
+from Rattle.modexp.crate.proofs.Numbers use digit, number-split, weight-pos
+from Rattle.modexp.specs use power_mod
+from Rattle.modexp.specs.Limbs use AreLimbs, number, weight
+from native.Bool use eqb
+from native.List use drop, get_or, length, length-take_of_le, take
+from native.Nat use div-eq_of_lt, mod-lt, mod-mod, mul-le-mul_left, mul-mod, pow-suc, pow-zero
+from std.Bool use cond, false
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- A number with a limb that isn't 0 is not 0.
+not-zero : (xs : List ℕ) (i : ℕ) → AreLimbs xs → 0 < get_or xs i 0 → 0 < number xs
+not-zero xs i each more =
+    let cases : (number xs ≡ 0) ⊎ (0 < number xs) = omega only in
+    elim cases [
+      | inl none ↦
+        absurd (omega only (more, digit xs i each, ap (λ it. it / weight i % 2 ^ 64) none, div-eq_of_lt (weight-pos i)))
+      | inr above ↦ above
+    ]
+
+-- The limbs above n are zeros.
+pub top-empty : (xs : List ℕ) (n : ℕ)
+    → n ≤ length xs
+    → number xs < weight (length xs - n)
+    → number (drop (length xs - n) xs) ≡ 0
+top-empty xs n inside small =
+    let at = length xs - n in
+    let split : number xs ≡ number (take at xs) + weight at * number (drop at xs) = number-split at xs (omega only) in
+    grind only (split, small, weight-pos at, mul-le-mul_left)
+
+-- The base may be reduced first.
+pub pow-mod : (b d e : ℕ) → (b % d) ^ e % d ≡ b ^ e % d
+pow-mod b d zero = ap (λ it. it % d) (pow-zero (b % d) ∙ sym (pow-zero b))
+pow-mod b d (suc e) =
+    ap (λ it. it % d) (pow-suc (b % d) e)
+    ∙ mul-mod ((b % d) ^ e) (b % d) d
+    ∙ ap₂ (λ x y. x * y % d) (pow-mod b d e) (mod-mod b d)
+    ∙ sym (mul-mod (b ^ e) b d)
+    ∙ ap (λ it. it % d) (sym (pow-suc b e))
+
+pub defined : (b e : ℕ) {m : ℕ} → 0 < m → power_mod b e m ≡ b ^ e % m
+defined b e {m} more =
+    let no : eqb m 0 ≡ false = grind only more in
+    ap (λ it. cond it 0 (b ^ e % m)) no
+
+-- What `d` is
+pub record Divisor (m d : List ℕ) (n : ℕ) : Type 0 where
+  pub size : length d ≡ n
+  pub same : number d ≡ number m
+  pub more : 0 < number d
+
+divisor {𝓁} : (known : needs.modexp-at-remainder-requires-clause-unnamed-1 {𝓁})
+    → Divisor known.to_limbs-m.result known.index-m.result.now known.significant-n.result
+divisor known =
+    let m = known.to_limbs-m.result in
+    let n = known.significant-n.result in
+    let d = known.index-m.result.now in
+    let (inside, all) = known.significant-n.ensures.value in
+    let one : known.deref.result.now ≡ m = known.deref.ensures.value in
+    let part : d ≡ take n m = known.index-m.ensures.value ∙ ap (take n) known.deref-2.ensures.value in
+    let whole : number (take n m) ≡ number m = ap (λ it. number (take n it)) (sym one) ∙ all ∙ ap number one in
+    let high = known.significant-n.ensures.top (omega only known.if-n-eq0.is) in
+    record {
+      size = ap length part ∙ length-take_of_le n m (rw (← one) inside);
+      same = ap number part ∙ whole;
+      more = rw (ap number part ∙ whole ∙ ap number (sym one))
+        (not-zero known.deref.result.now (n - 1) known.deref.range-items high);
+    }
+
+pub modexp-remainder-requires-clause-small {𝓁} : needs.modexp-remainder-requires-clause-small-goal {𝓁}
+modexp-remainder-requires-clause-small known =
+    let it = divisor known in
+    let b = known.to_limbs-b.result in
+    let (size, small) = known.to_limbs-b.ensures.room in
+    rw (known.deref_mut.ensures.before, it.size, top-empty b known.significant-n.result (omega only size) small) it.more
+
+-- What the remainder of the base is
+pub record Reduced (x d b : List ℕ) (n : ℕ) : Type 0 where
+  pub size : length x ≡ n
+  pub value : number x ≡ number b % number d
+
+reduced {𝓁} : (known : needs.modexp-at-to_limbs-e-requires {𝓁})
+    → Reduced known.index-b.result.now known.index-m.result.now known.to_limbs-b.result known.significant-n.result
+reduced known =
+    let it = divisor known.at-remainder-requires-clause-unnamed-1 in
+    let after = known.deref_mut.ensures.after in
+    let n = known.significant-n.result in
+    let part : known.index-b.result.now ≡ take n known.deref_mut.result.new =
+      known.index-b.ensures.value ∙ ap (take n) (known.deref-3.ensures.value ∙ sym after) in
+    let room : length known.deref_mut.result.new ≡ length known.to_limbs-b.result =
+      known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before in
+    record {
+      size = ap length part
+        ∙ length-take_of_le n known.deref_mut.result.new (omega only (room, known.to_limbs-b.ensures.room.0));
+      value = ap number (part ∙ ap (λ m. take m known.deref_mut.result.new) (sym it.size))
+        ∙ known.remainder.ensures.value
+        ∙ ap (λ xs. number xs % number known.index-m.result.now) known.deref_mut.ensures.before;
+    }
+
+pub modexp-power-result-requires-clause-unnamed-1 {𝓁} : needs.modexp-power-result-requires-clause-unnamed-1-goal {𝓁}
+modexp-power-result-requires-clause-unnamed-1 known =
+    let it = divisor known.at-remainder-requires-clause-unnamed-1 in
+    let b = known.to_limbs-b.result in
+    let n = known.significant-n.result in
+    let now = reduced known.at-to_limbs-e-requires in
+    (now.size ∙ sym it.size, rw now.value (mod-lt _ it.more))
+
+pub modexp-returns {𝓁} : needs.modexp-returns-goal {𝓁}
+modexp-returns known =
+    let before = known.at-to_limbs-e-requires in
+    let it = divisor before.at-remainder-requires-clause-unnamed-1 in
+    let d = number known.index-m.result.now in
+    let x = number known.index-b.result.now in
+    let base = of_big_endian known.args.base.now in
+    let e = of_big_endian known.args.exponent.now in
+    let is_d : d ≡ of_big_endian known.args.modulus.now = it.same ∙ known.to_limbs-m.ensures.value in
+    let is_base : x ≡ base % d =
+      (reduced before).value ∙ ap (λ b. b % d) known.to_limbs-b.ensures.value in
+    let is_e : number known.to_limbs-e.result ≡ e = known.to_limbs-e.ensures.value in
+    let power : number known.if-odd.result ≡ x ^ e % d =
+      elim known.if-odd.branch [
+        | inl way ↦
+          ap number way.result-is ∙ way.power_odd-result.ensures.value
+          ∙ ap (λ m. x ^ m % d) (ap number way.deref-then-odd.ensures.value ∙ is_e)
+        | inr way ↦
+          ap number way.result-is ∙ way.power-result.ensures.value
+          ∙ ap (λ m. x ^ m % d) (ap number way.deref-else-odd.ensures.value ∙ is_e)
+      ] in
+    let value : number known.deref-4.result.now ≡ power_mod base e d =
+      ap number known.deref-4.ensures.value ∙ power ∙ ap (λ b. b ^ e % d) is_base ∙ pow-mod base d e
+      ∙ sym (defined base e it.more) in
+    known.to_bytes-2.ensures.value
+    ∙ ap₂ big_endian known.len-2.ensures.value (value ∙ ap (power_mod base e) is_d)

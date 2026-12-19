@@ -6,7 +6,8 @@
 
 use std::time::Instant;
 
-use evm::{Ending, Env, Machine, Turn};
+use evm::{Env, Machine};
+use precompiles::complete;
 use tables::Table;
 use word::U256;
 use world::{Account, World};
@@ -125,18 +126,6 @@ fn logs(world: &World) -> String {
     if logs.is_empty() { "-".to_string() } else { logs.join(";") }
 }
 
-/// What the precompiled contracts do here: number 4 copies its input, as it should, and the others always fail.
-fn answer(address: U256, machine: &Machine) -> Ending {
-    let gas = machine.gas();
-    let input = machine.input();
-    let cost = 15 + 3 * input.len().div_ceil(32) as u64;
-    if address == U256::from_u64(4) && cost <= gas {
-        Ending { is_ok: true, gas: gas - cost, output: input.to_vec() }
-    } else {
-        Ending { is_ok: false, gas: 0, output: Vec::new() }
-    }
-}
-
 fn main() {
     let path = std::env::args().nth(1).expect("usage: frames FILE");
     let text = std::fs::read_to_string(&path).expect("the file can't be read");
@@ -157,21 +146,12 @@ fn main() {
         world.warm_up(to);
         world.warm_up(sender);
         let start = Instant::now();
-        let (mut machine, mut turn) = if parts[4] == "creates" {
+        let started = if parts[4] == "creates" {
             Machine::create(&mut world, sender, to, value, data, gas)
         } else {
             Machine::call(&mut world, sender, to, value, data, gas)
         };
-        let ending = loop {
-            match turn {
-                Turn::Done(ending) => break ending,
-                Turn::GoesOn => turn = machine.run(&env, &mut world),
-                Turn::Asks(address) => {
-                    let ending = answer(address, &machine);
-                    turn = machine.finish(ending, &mut world);
-                }
-            }
-        };
+        let ending = complete(started, &env, &mut world);
         nanos += start.elapsed().as_nanos() as usize;
         let wanted = parts[7..].join(" ");
         let accounts: Vec<String> = parts[12]

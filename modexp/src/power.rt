@@ -1,0 +1,77 @@
+//! Powers, by squaring
+
+use crate::division::{Top, remainder};
+use crate::limbs::{multiply, significant};
+
+ghost { from Rattle.modexp.specs.Limbs use AreLimbs, number, weight };
+
+/// How many bits a number has without the zeros at the top. It is counted in 128 bits, since 64 times a length
+/// may not fit in 64.
+pub(crate) fn bit_length(limbs: &[u64]) -> u128
+    ensures value { number limbs.now < 2 ^ result }
+    ensures small { result ≤ 64 * length limbs.now }
+{
+    let n = significant(limbs);
+    if n == 0 { 0 } else { 64 * n as u128 - limbs[n - 1].leading_zeros() as u128 }
+}
+
+/// Puts a % d into `out`, and leaves `a` with something else.
+fn reduce(out: &mut [u64], a: &mut [u64], d: &[u64], top: Top)
+    requires { (length out.old ≡ length d.now) × (length a.old ≡ 2 * length d.now) }
+    requires small { number a.old < number d.now * weight (length d.now) }
+    ensures value { number out.new ≡ number a.old % number d.now }
+    ensures limbs { AreLimbs out.new }
+{
+    remainder(a, d, top);
+    out.copy_from_slice(&a[..d.len()]);
+}
+
+/// Multiplies a number below d by itself, modulo d. The product goes into `wide` first.
+fn square(a: &mut [u64], wide: &mut [u64], d: &[u64], top: Top)
+    requires { (length a.old ≡ length d.now) × (length wide.old ≡ 2 * length d.now) }
+    requires small { number a.old < number d.now }
+    ensures { number a.new ≡ number a.old * number a.old % number d.now }
+{
+    multiply(wide, a, a);
+    reduce(a, wide, d, top);
+}
+
+/// Multiplies a number below d by another, modulo d.
+fn times(a: &mut [u64], b: &[u64], wide: &mut [u64], d: &[u64], top: Top)
+    requires { (length a.old ≡ length d.now) × (length b.now ≡ length d.now) × (length wide.old ≡ 2 * length d.now) }
+    requires small { number a.old < number d.now }
+    ensures { number a.new ≡ number a.old * number b.now % number d.now }
+{
+    multiply(wide, a, b);
+    reduce(a, wide, d, top);
+}
+
+/// 1 % d
+fn one(wide: &mut [u64], d: &[u64], top: Top) -> Vec<u64>
+    requires { (length wide.old ≡ 2 * length d.now) × (number wide.old ≡ 0) × (0 < number d.now) }
+    ensures { (number result ≡ 1 % number d.now) × (length result ≡ length d.now) }
+{
+    let mut result = Vec::zeroed(d.len());
+    wide[0] = 1;
+    reduce(&mut result, wide, d, top);
+    result
+}
+
+/// base ^ exponent % d, for a base below d
+pub(crate) fn power(base: &[u64], exponent: &[u64], d: &[u64], top: Top) -> Vec<u64>
+    requires { (length base.now ≡ length d.now) × (number base.now < number d.now) }
+    requires small { length d.now ≤ 2 ^ 60 }
+    ensures { number result ≡ number base.now ^ number exponent.now % number d.now }
+{
+    let mut wide = Vec::zeroed(2 * d.len());
+    let mut result = one(&mut wide, d, top);
+    let mut left = bit_length(exponent);
+    while left > 0 {
+        left -= 1;
+        square(&mut result, &mut wide, d, top);
+        if (exponent[(left / 64) as usize] >> (left % 64)) % 2 == 1 {
+            times(&mut result, base, &mut wide, d, top);
+        }
+    }
+    result
+}

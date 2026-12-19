@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "precompiles",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//blake2",
+        "//curves",
+        "//evm",
+        "//memory",
+        "//modexp",
+        "//ripemd160",
+        "//sha256",
+        "//word",
+        "//world",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,207 @@
+-- Padding, and the blocks of a padded message
+from RattleGenerated.Prelude use ThisTarget
+mod Message ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.ripemd160.crate.needs use
+    message-digest-loop-i-preserved-goal, message-last_blocks-returns-goal, message-ripemd160-returns-goal
+from Rattle.ripemd160.crate.proofs.Lists use read
+from Rattle.ripemd160.specs use block, compress, hash, pad, padding, to_bytes, zeros
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop-replicate, length, length-append, length-drop, length-replicate,
+    length-take_of_le, replicate, replicate-append-replicate, set, take, take-append_of_le, take-suc, take-take,
+    take_left, take_of_length-le
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The last blocks
+
+at_length : (front back : List ℕ) (x v : ℕ) → set (front ++ x ∷ back) (length front) v ≡ front ++ v ∷ back
+at_length [] back x v = refl
+at_length (y ∷ front) back x v = ap (λ it. y ∷ it) (at_length front back x v)
+
+pub length-padding : (size : ℕ) → length (padding size) ≡ zeros size + 9
+length-padding size =
+    omega only (length-append {A = ℕ} (replicate (zeros size) 0) (little_endian 8 (8 * size)),
+      length-replicate {A = ℕ} (zeros size) 0)
+
+-- Eight bytes hold the low 64 bits.
+low_bits : (n : ℕ) → little_endian 8 (n % 2 ^ 64) ≡ little_endian 8 n
+low_bits n =
+    ap₂ ◌∷◌ (omega only) (ap₂ ◌∷◌ (omega only) (ap₂ ◌∷◌ (omega only) (ap₂ ◌∷◌ (omega only)
+      (ap₂ ◌∷◌ (omega only) (ap₂ ◌∷◌ (omega only) (ap₂ ◌∷◌ (omega only) (ap₂ ◌∷◌ (omega only) refl)))))))
+
+-- What the code does to 128 zeros: it copies `rest` there, then writes 0x80 and the length.
+filled : (rest old new tail : List ℕ) (size total : ℕ)
+    → length rest + zeros total + 9 ≡ size
+    → size ≤ 128
+    → old ≡ rest ++ replicate (128 - length rest) 0
+    → new ≡ take (size - 8) (set old (length rest) 0x80) ++ little_endian 8 (8 * total) ++ tail
+    → take size new ≡ rest ++ padding total
+unfolding replicate
+filled rest old new tail size total sum below copied written =
+    let z = zeros total in
+    let free = 127 - length rest in
+    let more : List ℕ = replicate (free - z) 0 in
+    let head : List ℕ = rest ++ 0x80 ∷ replicate z 0 in
+    let bits = little_endian 8 (8 * total) in
+    let front : length head ≡ size - 8 =
+      omega only (sum, length-append rest (0x80 ∷ replicate z 0), length-replicate {A = ℕ} z 0) in
+    let marked : set old (length rest) 0x80 ≡ head ++ more =
+      ap (λ it. set it (length rest) 0x80)
+        (copied ∙ ap (λ n. rest ++ replicate n 0) {y = suc free} (omega only (sum, below)))
+      ∙ at_length rest (replicate free 0) 0 0x80
+      ∙ ap (λ it. rest ++ 0x80 ∷ it)
+        (ap (λ n. replicate n 0) {y = z + (free - z)} (omega only (sum, below))
+          ∙ sym (replicate-append-replicate z (free - z) 0))
+      ∙ sym (append_assoc rest (0x80 ∷ replicate z 0) more) in
+    let all : new ≡ (head ++ bits) ++ tail =
+      written ∙ ap (λ it. it ++ bits ++ tail) (ap₂ take (sym front) marked ∙ take_left head more) in
+    let whole : size ≡ length (head ++ bits) = omega only (front, sum, length-append head bits) in
+    ap₂ take whole all ∙ take_left (head ++ bits) tail ∙ append_assoc rest (0x80 ∷ replicate z 0) bits
+
+pub message-last_blocks-returns {𝓁} : message-last_blocks-returns-goal {𝓁}
+message-last_blocks-returns known =
+    let message = known.args.data.now in
+    let at = known.args.at in
+    let rest = known.split_at-rest.result.1.now in
+    let is_rest : rest ≡ drop at message = known.split_at-rest.ensures.rest in
+    let copied : known.borrow-split_at_mut.new ≡ rest ++ replicate (128 - length rest) 0 =
+      known.split_at_mut.ensures.writes_back
+      ∙ ap₂ ◌++◌ (known.end-value.0 ∙ known.copy_from_slice.ensures.value)
+        (known.end-value.1.0 ∙ known.split_at_mut.ensures.rest
+          ∙ ap (λ n. drop n (replicate 128 0)) known.len.ensures.value ∙ drop-replicate (length rest) 128 0) in
+    let eight = known.to_le_bytes-chunk_at_mut in
+    let old = set known.borrow-split_at_mut.new known.len-2.result 0x80 in
+    let bits : known.chunk_at_mut.result.new ≡ little_endian 8 (8 * length message) =
+      known.end-value-2 ∙ eight.ensures.value
+      ∙ ap (little_endian 8) {y = 8 * length message % 2 ^ 64}
+        (omega only (known.wrapping_mul.ensures.value, known.len-3.ensures.value))
+      ∙ low_bits (8 * length message) in
+    let written = known.chunk_at_mut.ensures.after (ap length known.end-value-2 ∙ eight.range-length)
+      ∙ ap (λ it. take (known.args.size - 8) old ++ it ++ drop (known.args.size - 8 + 8) old) bits
+      ∙ ap (λ n. take (known.args.size - 8) (set known.borrow-split_at_mut.new n 0x80)
+          ++ little_endian 8 (8 * length message) ++ drop (known.args.size - 8 + 8) old) known.len-2.ensures.value in
+    let sum : length rest + zeros (length message) + 9 ≡ known.args.size =
+      omega only (known.requires.unnamed-3, ap length is_rest,
+        length-append (drop at message) (padding (length message)), length-padding (length message)) in
+    filled rest known.borrow-split_at_mut.new known.borrow-chunk_at_mut.new (drop (known.args.size - 8 + 8) old)
+      known.args.size (length message) sum known.requires.unnamed-2 copied written
+    ∙ ap (λ it. it ++ padding (length message)) is_rest
+
+-- ---- The digest
+
+to_bytes-snoc : (front : List ℕ) (word : ℕ) → to_bytes (front ++ [ word ]) ≡ to_bytes front ++ little_endian 4 word
+to_bytes-snoc [] word = refl
+to_bytes-snoc (first ∷ front) word =
+    ap (λ it. little_endian 4 first ++ it) (to_bytes-snoc front word)
+    ∙ sym (append_assoc (little_endian 4 first) (to_bytes front) (little_endian 4 word))
+
+pub message-digest-loop-i-preserved {𝓁} : message-digest-loop-i-preserved-goal {𝓁}
+message-digest-loop-i-preserved known =
+    let state = known.args.state.now in
+    let i = known.loop-i.i in
+    let old = known.loop-i.bytes in
+    let word = known.element-state.value in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let four = known.to_le_bytes-chunk_at_mut in
+    let written = known.chunk_at_mut.ensures.after (ap length known.end-value ∙ four.range-length)
+      ∙ ap (λ it. take (4 * i) old ++ it ++ drop (4 * i + 4) old) (known.end-value ∙ four.ensures.value) in
+    let size : 4 * known.i.result ≡ length (take (4 * i) old ++ little_endian 4 word) =
+      omega only (next, known.loop-i-test.is, known.ranges-loop-i.bytes-length,
+        length-take_of_le (4 * i) old (omega only (known.loop-i-test.is, known.ranges-loop-i.bytes-length)),
+        length-append (take (4 * i) old) (little_endian 4 word)) in
+    (omega only (next, known.loop-i-test.is),
+      ap₂ take size written ∙ take_left (take (4 * i) old ++ little_endian 4 word) (drop (4 * i + 4) old)
+      ∙ ap (λ it. it ++ little_endian 4 word) known.loop-i.invariant.1
+      ∙ sym (to_bytes-snoc (take i state) word)
+      ∙ ap to_bytes (ap (λ it. take i state ++ [ it ]) (sym (read state i known.element-state.is))
+        ∙ sym (take-suc state i 0 (omega only (known.loop-i-test.is, known.ranges.state-length)))
+        ∙ ap (λ n. take n state) (sym next)))
+
+-- ---- All blocks
+
+-- The hash value after `count` blocks doesn't depend on what follows them.
+hash-append : (front back : List ℕ) (count : ℕ) → 64 * count ≤ length front →
+    hash count (front ++ back) ≡ hash count front
+hash-append front back zero below = refl
+hash-append front back (suc count) below =
+    let same : block (front ++ back) count ≡ block front count =
+      ap (take 64) (drop-append_of_le (64 * count) front back (omega only below))
+      ∙ take-append_of_le 64 (drop (64 * count) front) back (omega only (below, length-drop (64 * count) front)) in
+    ap₂ compress (hash-append front back count (omega only below)) same
+
+-- The whole blocks of the message, and then one block more
+one_more : (message state last : List ℕ) (count size : ℕ)
+    → count ≡ length message / 64
+    → 64 ≤ size
+    → state ≡ hash count message
+    → take size last ≡ drop (64 * count) message ++ padding (length message)
+    → compress state (take 64 last) ≡ hash (suc count) (pad message)
+one_more message state last count size whole fits so_far is =
+    let first : block (pad message) count ≡ take 64 last =
+      ap (take 64) (drop-append_of_le (64 * count) message (padding (length message)) (omega only whole) ∙ sym is)
+      ∙ take-take 64 size last ∙ ap (λ n. take n last) {y = 64} (grind only fits) in
+    ap₂ compress (so_far ∙ sym (hash-append message (padding (length message)) count (omega only whole))) (sym first)
+
+-- The second of two more blocks
+second : (message last : List ℕ) (count : ℕ)
+    → count ≡ length message / 64
+    → length last ≡ 128
+    → take 128 last ≡ drop (64 * count) message ++ padding (length message)
+    → take 64 (drop 64 last) ≡ block (pad message) (suc count)
+second message last count whole size is =
+    ap (λ it. take 64 (drop 64 it))
+      (sym (take_of_length-le last {i = 128} (omega only size)) ∙ is
+        ∙ sym (drop-append_of_le (64 * count) message (padding (length message)) (omega only whole)))
+    ∙ ap (take 64) (drop-drop 64 (64 * count) (pad message) ∙ ap (λ n. drop n (pad message)) (omega only))
+
+-- How many blocks there are in all
+one_in_all : (message : List ℕ) (count : ℕ)
+    → count ≡ length message / 64 → length message % 64 < 56 → length (pad message) / 64 ≡ suc count
+one_in_all message count whole room =
+    omega only (whole, room, length-append message (padding (length message)), length-padding (length message))
+
+two_in_all : (message : List ℕ) (count : ℕ)
+    → count ≡ length message / 64 → 56 ≤ length message % 64 → length (pad message) / 64 ≡ suc (suc count)
+two_in_all message count whole full =
+    omega only (whole, full, length-append message (padding (length message)), length-padding (length message))
+
+pub message-ripemd160-returns {𝓁} : message-ripemd160-returns-goal {𝓁}
+message-ripemd160-returns known =
+    let message = known.args.data.now in
+    let count = known.blocks.result in
+    let last = known.last_blocks-last.result in
+    let size = known.if-len-lt56.size in
+    let all : known.loop-i.i ≡ count = omega only (known.loop-i-test.is, known.loop-i.invariant.0) in
+    let whole : count ≡ length message / 64 =
+      known.blocks.is ∙ ap (λ n. n / 64) known.len.ensures.value in
+    let so_far : known.loop-i.state ≡ hash count message =
+      known.loop-i.invariant.1 ∙ ap (λ n. hash n message) all in
+    let sizes : ((size ≡ 64) × (length message % 64 < 56)) ⊎ ((size ≡ 128) × (56 ≤ length message % 64)) =
+      let is = ap (λ n. n % 64) known.len-2.ensures.value in
+      elim known.if-len-lt56.branch [
+        | inl way ↦ inl (way.size-is, omega only (way.if-len-lt56.is, is))
+        | inr way ↦ inr (way.size-is ∙ way.size.is, omega only (way.if-len-lt56.is, is))
+      ] in
+    let least : 64 ≤ size = elim sizes [ inl it ↦ omega only it.0 | inr it ↦ omega only it.0 ] in
+    let next : known.compress-state-2.result ≡ hash (suc count) (pad message) =
+      known.compress-state-2.ensures.value
+      ∙ one_more message known.loop-i.state last count size whole least so_far known.last_blocks-last.ensures.value in
+    known.digest.ensures.value
+    ∙ ap to_bytes (elim known.if-size.branch [
+      | inl two ↦
+        let is : take 128 last ≡ drop (64 * count) message ++ padding (length message) =
+          ap (λ n. take n last) (sym two.if-size.is) ∙ known.last_blocks-last.ensures.value in
+        let full : 56 ≤ length message % 64 =
+          elim sizes [ inl it ↦ absurd (omega only (it.0, two.if-size.is)) | inr it ↦ it.1 ] in
+        two.state-is ∙ two.compress-state-then-size.ensures.value
+        ∙ ap₂ compress next (second message last count whole known.last_blocks-last.range-length is)
+        ∙ ap (λ n. hash n (pad message)) (sym (two_in_all message count whole full))
+      | inr one ↦
+        let room : length message % 64 < 56 =
+          elim sizes [ inl it ↦ it.1 | inr it ↦ absurd (one.if-size.is it.0) ] in
+        one.state-is ∙ next ∙ ap (λ n. hash n (pad message)) (sym (one_in_all message count whole room))
+    ])

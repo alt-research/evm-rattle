@@ -1,0 +1,93 @@
+//! The input of modular exponentiation, and its price
+
+use word::U256;
+
+ghost { from Rattle.word.specs.Reading use padded };
+
+/// `size` bytes from `start` on, with zeros for those past the end
+pub fn padded(input: &[u8], start: usize, size: usize) -> Vec<u8>
+    ensures { result ≡ padded input.now start size }
+{
+    let rest = &input[start.min(input.len())..];
+    let count = size.min(rest.len());
+    let mut out = rest[..count].to_vec();
+    for _ in count..size {
+        out.push(0);
+    }
+    out
+}
+
+/// The number in up to 32 of these bytes
+fn number_at(input: &[u8], start: usize, size: usize) -> U256
+    requires { size ≤ 32 }
+    ensures { result ≡ specs.number_at input.now start size }
+{
+    let mut whole = [0u8; 32];
+    whole[32 - size..].copy_from_slice(&padded(input, start, size));
+    U256::read(&whole, 0)
+}
+
+/// One of the three lengths, unless it is above the limit
+fn length_at(input: &[u8], start: usize) -> Option<usize>
+    ensures {
+        result
+        ≡ cond (ltb 1024 (specs.number_at input.now start 32)) None (Some (specs.number_at input.now start 32))
+    }
+{
+    let length = number_at(input, start, 32).to_u64()?;
+    if length > 1024 { None } else { Some(length as usize) }
+}
+
+fn complexity(longest: usize) -> u64
+    requires { longest ≤ 1024 }
+    ensures { result ≡ specs.complexity longest }
+    ensures small { result ≤ 32768 }
+{
+    let words = (longest as u64).div_ceil(8);
+    if longest > 32 { 2 * (words * words) } else { 16 }
+}
+
+fn iterations(size: usize, head: U256) -> u64
+    requires { size ≤ 1024 }
+    ensures { result ≡ specs.iterations size head }
+    ensures small { result ≤ 16127 }
+{
+    let more = (head.bit_length() as u64).saturating_sub(1);
+    (16 * (size as u64).saturating_sub(32) + more).max(1)
+}
+
+/// The sizes of the base, the exponent and the modulus in bytes, unless one is above the limit
+pub fn sizes(input: &[u8]) -> Option<(usize, usize, usize)>
+    ensures {
+        result
+        ≡ cond (specs.is_too_long input.now) None
+            (Some (specs.base_length input.now, specs.exponent_length input.now, specs.modulus_length input.now))
+    }
+{
+    let base = length_at(input, 0)?;
+    let exponent = length_at(input, 32)?;
+    let modulus = length_at(input, 64)?;
+    Some((base, exponent, modulus))
+}
+
+/// The result, once the price is paid
+pub fn output(input: &[u8]) -> Option<Vec<u8>>
+    requires { specs.is_too_long input.now ≡ false }
+    ensures { result ≡ Some (specs.modexp_output input.now) }
+{
+    let (base, exponent, modulus) = sizes(input)?;
+    let found = modexp::modexp(
+        &padded(input, 96, base),
+        &padded(input, 96 + base, exponent),
+        &padded(input, 96 + base + exponent, modulus),
+    );
+    Some(found)
+}
+
+pub fn price(input: &[u8]) -> Option<u128>
+    ensures { result ≡ specs.modexp_price input.now }
+{
+    let (base, exponent, modulus) = sizes(input)?;
+    let head = number_at(input, 96 + base, exponent.min(32));
+    Some((complexity(base.max(modulus)) * iterations(exponent, head)).max(500) as u128)
+}

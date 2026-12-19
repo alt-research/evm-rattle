@@ -1,0 +1,96 @@
+-- What a caller may use without opening the spec: a digest has 20 elements, and each is a byte.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.ripemd160.specs use
+    K, K', block, combine, hash, left, pad, r, r', right, ripemd160, s, s', step, to_bytes, words
+from native.List use get_elem?, get_or, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, ◌∙◌, ◌≡◌
+
+-- ---- How many there are
+
+length-step : (j x k n : ℕ) (state : List ℕ) → length (step j x k n state) ≡ length state
+length-step j x k n [] = refl
+length-step j x k n [ a ] = refl
+length-step j x k n [ a, b ] = refl
+length-step j x k n [ a, b, c ] = refl
+length-step j x k n [ a, b, c, d ] = refl
+length-step j x k n [ a, b, c, d, e ] = refl
+length-step j x k n (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ rest) = refl
+
+length-left : (count : ℕ) (X h : List ℕ) → length (left count X h) ≡ length h
+length-left zero X h = refl
+length-left (suc j) X h =
+    length-step j (get_or X (get_or r j 0) 0) (get_or K (j / 16) 0) (get_or s j 0) (left j X h) ∙ length-left j X h
+
+length-right : (count : ℕ) (X h : List ℕ) → length (right count X h) ≡ length h
+length-right zero X h = refl
+length-right (suc j) X h =
+    length-step (79 - j) (get_or X (get_or r' j 0) 0) (get_or K' (j / 16) 0) (get_or s' j 0) (right j X h)
+    ∙ length-right j X h
+
+parts : (a : List ℕ) → length a ≡ 5
+    → a ≡ [ get_or a 0 0, get_or a 1 0, get_or a 2 0, get_or a 3 0, get_or a 4 0 ]
+parts [] size = absurd (omega only size)
+parts [ a ] size = absurd (omega only size)
+parts [ a, b ] size = absurd (omega only size)
+parts [ a, b, c ] size = absurd (omega only size)
+parts [ a, b, c, d ] size = absurd (omega only size)
+parts [ a, b, c, d, e ] size = refl
+parts (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ rest) size = absurd (omega only size)
+
+length-combine : (h one two : List ℕ) → length h ≡ 5 → length one ≡ 5 → length two ≡ 5 →
+    length (combine h one two) ≡ 5
+length-combine h one two size first second =
+    ap (λ it. length (combine it one two)) (parts h size)
+    ∙ ap₂ (λ a b. length (combine [ get_or h 0 0, get_or h 1 0, get_or h 2 0, get_or h 3 0, get_or h 4 0 ] a b))
+      (parts one first) (parts two second)
+
+length-hash : (count : ℕ) (bytes : List ℕ) → length (hash count bytes) ≡ 5
+length-hash zero bytes = refl
+length-hash (suc i) bytes =
+    let h = hash i bytes in
+    let X = words 16 (block bytes i) in
+    let size = length-hash i bytes in
+    length-combine h (left 80 X h) (right 80 X h) size (length-left 80 X h ∙ size) (length-right 80 X h ∙ size)
+
+length-to_bytes : (words : List ℕ) → length (to_bytes words) ≡ 4 * length words
+length-to_bytes [] = refl
+length-to_bytes (word ∷ rest) = omega only (length-to_bytes rest)
+
+pub length-ripemd160 : (message : List ℕ) → length (ripemd160 message) ≡ 20
+length-ripemd160 message =
+    let last = hash (length (pad message) / 64) (pad message) in
+    omega only (length-to_bytes last, length-hash (length (pad message) / 64) (pad message))
+
+-- ---- Each is a byte
+
+abbrev pub Bytes : List ℕ → Type 0
+Bytes list = (i byte : ℕ) → get_elem? list i ≡ some byte → byte < 256
+
+none : Bytes []
+none i byte is = absurd cc
+
+one_more : (first : ℕ) (rest : List ℕ) → first < 256 → Bytes rest → Bytes (first ∷ rest)
+one_more first rest small others zero byte is = grind_qf only (small, is)
+one_more first rest small others (suc i) byte is = others i byte is
+
+both : (front back : List ℕ) → Bytes front → Bytes back → Bytes (front ++ back)
+both [] back _ others = others
+both (byte ∷ front) back these others =
+    one_more byte (front ++ back) (these 0 byte refl) (both front back (λ i. these (suc i)) others)
+
+bytes_of_number : (count n : ℕ) → Bytes (little_endian count n)
+bytes_of_number zero n = none
+bytes_of_number (suc count) n =
+    one_more (n % 256) (little_endian count (n / 256)) (omega only) (bytes_of_number count (n / 256))
+
+bytes_of_words : (words : List ℕ) → Bytes (to_bytes words)
+bytes_of_words [] = none
+bytes_of_words (word ∷ rest) =
+    both (little_endian 4 word) (to_bytes rest) (bytes_of_number 4 word) (bytes_of_words rest)
+
+pub ripemd160-byte : (message : List ℕ) → Bytes (ripemd160 message)
+ripemd160-byte message = bytes_of_words (hash (length (pad message) / 64) (pad message))

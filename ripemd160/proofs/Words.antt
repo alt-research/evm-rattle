@@ -1,0 +1,84 @@
+-- The message words, and one step
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_or, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian, rotate_left
+from Rattle.ripemd160.crate.needs use compression-step-returns-goal, compression-words-loop-i-preserved-goal
+from Rattle.ripemd160.crate.proofs.Lists use part, take_written
+from Rattle.ripemd160.specs use f, rol, words
+from native.Bits use mul-two-pow-bit_or, two-pow-pos
+from native.List use drop, length, set, take
+from native.Nat use
+    add-mul, div-add-mod', div-lt_iff_lt-mul, mod-lt, mul-le-mul_right, mul_assoc, pow-add, suc-mul
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- Rotations: the library adds the two parts, where the spec has an "or".
+
+turned : (n x : ℕ) → n ≤ 32 → x < 2 ^ 32 → (x * 2 ^ n + x / 2 ^ (32 - n)) % 2 ^ 32 ≡ rol n x
+turned n x below small =
+    let m = 2 ^ (32 - n) in
+    let high = x % m in
+    let low = x / m in
+    let whole : m * 2 ^ n ≡ 2 ^ 32 =
+      sym (pow-add 2 (32 - n) n) ∙ ap (λ k. 2 ^ k) {y = 32} (omega only below) in
+    let parts : x * 2 ^ n ≡ low * 2 ^ 32 + high * 2 ^ n =
+      ap (λ it. it * 2 ^ n) (sym (div-add-mod' x m)) ∙ add-mul (low * m) high (2 ^ n)
+      ∙ ap (λ it. it + high * 2 ^ n) (mul_assoc low m (2 ^ n) ∙ ap (λ it. low * it) whole) in
+    let room : high * 2 ^ n + 2 ^ n ≤ 2 ^ 32 =
+      grind only (mul-le-mul_right (2 ^ n) (mod-lt x (two-pow-pos (32 - n))), suc-mul high (2 ^ n), whole) in
+    let fits : low < 2 ^ n = (div-lt_iff_lt-mul (two-pow-pos (32 - n))).1 (omega only (whole, small)) in
+    let kept : x * 2 ^ n % 2 ^ 32 ≡ high * 2 ^ n = omega only (parts, room, fits) in
+    let sum : bit_or (x * 2 ^ n % 2 ^ 32) low ≡ high * 2 ^ n + low =
+      ap (λ it. bit_or it low) kept ∙ mul-two-pow-bit_or n high low fits in
+    let all : (x * 2 ^ n + low) % 2 ^ 32 ≡ high * 2 ^ n + low = omega only (parts, room, fits) in
+    all ∙ sym sum
+
+rolled : (n x : ℕ) → 0 < n → n < 32 → x < 2 ^ 32 → rotate_left 32 x n ≡ rol n x
+rolled n x some_turn below small =
+    let back : (32 - n % 32) % 32 ≡ 32 - n = omega only (some_turn, below) in
+    ap (λ k. (x * 2 ^ (32 - k) + x / 2 ^ k) % 2 ^ 32) back
+    ∙ ap (λ k. (x * 2 ^ k + x / 2 ^ (32 - n)) % 2 ^ 32) {y = n} (omega only below)
+    ∙ turned n x (omega only below) small
+
+pub compression-step-returns {𝓁} : compression-step-returns-goal {𝓁}
+compression-step-returns known =
+    let a = known.args.a in
+    let b = known.args.b in
+    let e = known.args.e in
+    let turn = known.args.turn in
+    let sum : known.wrapping_add-sum.result
+        ≡ (a + f known.args.j b known.args.c known.args.d + known.args.word + known.args.k) % 2 ^ 32 =
+      omega only (known.f.ensures.value, known.wrapping_add.ensures.value, known.wrapping_add-2.ensures.value,
+        known.wrapping_add-sum.ensures.value) in
+    let turned_sum = known.rotate_left.ensures.value
+      ∙ rolled turn known.wrapping_add-sum.result known.requires.unnamed-1 known.requires.unnamed-2
+        known.wrapping_add-sum.range in
+    ap₂ (λ t c. [ e, t, b, c, known.args.d ])
+      (known.wrapping_add-3.ensures.value
+        ∙ ap (λ it. (it + e) % 2 ^ 32) (turned_sum ∙ ap (rol turn) sum))
+      (known.rotate_left-2.ensures.value ∙ rolled 10 known.args.c (omega only) (omega only) known.ranges.c)
+
+-- ---- The words of a block
+
+loaded : (x block : List ℕ) (i v : ℕ) → i < 16 → length x ≡ 16
+    → take i x ≡ words i block
+    → v ≡ of_little_endian (take 4 (drop (4 * i) block))
+    → take (suc i) (set x i v) ≡ words (suc i) block
+loaded x block i v early size so_far is =
+    take_written x i v (omega only (early, size)) ∙ ap₂ (λ front it. front ++ [ it ]) so_far is
+
+pub compression-words-loop-i-preserved {𝓁} : compression-words-loop-i-preserved-goal {𝓁}
+compression-words-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next : suc i ≡ known.i.result = omega only known.i.is in
+    let bytes = known.args.bytes.now in
+    (omega only (known.loop-i-test.is, next),
+      ap (λ n. take n (set known.loop-i.x i known.from_le_bytes-x.result)) (sym next)
+      ∙ loaded known.loop-i.x (take 64 (drop known.args.at bytes)) i known.from_le_bytes-x.result known.loop-i-test.is
+        known.ranges-loop-i.x-length known.loop-i.invariant.1
+        (known.from_le_bytes-x.ensures.value.0
+          ∙ ap of_little_endian (known.copy_chunk_at.ensures.value
+            ∙ part bytes known.args.at 64 (4 * i) 4 (omega only known.loop-i-test.is)))
+      ∙ ap (λ n. words n (take 64 (drop known.args.at bytes))) next)

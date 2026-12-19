@@ -1,0 +1,156 @@
+-- The loops over limbs
+from RattleGenerated.Prelude use ThisTarget
+mod Rows ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.modexp.crate.needs as needs
+from Rattle.modexp.crate.proofs.Numbers use
+    decided, number-next, number-part, number-set, number-written, weight-add, weight-next
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.modexp.specs.Limbs use number, weight
+from native.List use drop, length, length-drop, length-set, length-take_of_le, set, take, take_of_length-le
+from std.List use ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub limbs-add_scaled-loop-i-preserved {𝓁} : needs.limbs-add_scaled-loop-i-preserved-goal {𝓁}
+limbs-add_scaled-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let now = known.loop-i.a in
+    let b = known.args.b.now in
+    let by = known.args.by in
+    let (low, high) = known.carrying_mul_add-low.result in
+    let (_, same, so_far) = known.loop-i.invariant in
+    let word = known.carrying_mul_add-low.ensures.value in
+    let place : weight known.i.result ≡ 2 ^ 64 * weight i = ap weight known.i.is ∙ weight-next i in
+    let row : number (take known.i.result b) ≡ number (take i b) + weight i * known.element-b.value =
+      ap (λ n. number (take n b)) known.i.is ∙ number-next b i known.element-b.is in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+      length-set now i low ∙ same,
+      omega only (so_far, number-set now i known.element-a.value low known.element-a.is,
+        ap (λ it. weight i * it) word, ap (λ it. high * it) place, ap (λ it. it * by) row))
+
+pub limbs-add_scaled-returns {𝓁} : needs.limbs-add_scaled-returns-goal {𝓁}
+limbs-add_scaled-returns known =
+    let i = known.loop-i.i in
+    let b = known.args.b.now in
+    let (inside, _, so_far) = known.loop-i.invariant in
+    let end : i ≡ length b = omega only (inside, known.loop-i-test.is, known.len.ensures.value) in
+    let all : take i b ≡ b = take_of_length-le b (omega only end) in
+    omega only (so_far, ap number known.end-a, ap (λ it. known.loop-i.carry * weight it) end,
+      ap (λ it. number it * known.args.by) all)
+
+pub limbs-sub_scaled-loop-i-preserved {𝓁} : needs.limbs-sub_scaled-loop-i-preserved-goal {𝓁}
+limbs-sub_scaled-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let now = known.loop-i.a in
+    let b = known.args.b.now in
+    let by = known.args.by in
+    let (low, high) = known.carrying_mul_add-low.result in
+    let left = known.overflowing_sub-left.result.0 in
+    let (_, same, so_far) = known.loop-i.invariant in
+    let word = known.carrying_mul_add-low.ensures.value in
+    let place : weight known.i.result ≡ 2 ^ 64 * weight i = ap weight known.i.is ∙ weight-next i in
+    let row : number (take known.i.result b) ≡ number (take i b) + weight i * known.element-b.value =
+      ap (λ n. number (take n b)) known.i.is ∙ number-next b i known.element-b.is in
+    let less : left + low + high * 2 ^ 64 ≡ known.element-a.value + known.borrow.result * 2 ^ 64 = 
+      grind_qf only (word, known.overflowing_sub-left.ensures, known.borrow.is, known.ranges-a.value,
+        known.carrying_mul_add-low.range-field-0) in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+      length-set now i left ∙ same,
+      omega only (so_far, number-set now i known.element-a.value left known.element-a.is,
+        ap (λ it. weight i * it) word, ap (λ it. weight i * it) less,
+        ap (λ it. known.borrow.result * it) place, ap (λ it. it * by) row))
+
+pub limbs-sub_scaled-returns {𝓁} : needs.limbs-sub_scaled-returns-goal {𝓁}
+limbs-sub_scaled-returns known =
+    let i = known.loop-i.i in
+    let b = known.args.b.now in
+    let (inside, _, so_far) = known.loop-i.invariant in
+    let end : i ≡ length b = omega only (inside, known.loop-i-test.is, known.len.ensures.value) in
+    let all : take i b ≡ b = take_of_length-le b (omega only end) in
+    omega only (so_far, ap number known.end-a, ap (λ it. known.loop-i.borrow * weight it) end,
+      ap (λ it. number it * known.args.by) all)
+
+pub limbs-is_below-loop-i-preserved {𝓁} : needs.limbs-is_below-loop-i-preserved-goal {𝓁}
+limbs-is_below-loop-i-preserved known =
+    let i = known.i.result in
+    let above : i + 1 ≡ known.loop-i.i = omega only (known.i.is, known.loop-i-test.is) in
+    let same : drop (i + 1) known.args.a.now ≡ drop (i + 1) known.args.b.now =
+      ap (λ n. drop n known.args.a.now) above ∙ known.loop-i.invariant.1
+      ∙ ap (λ n. drop n known.args.b.now) (sym above) in
+    (omega only (known.loop-i.invariant.0, above),
+      drop_next known.args.a.now i known.element-a.is
+      ∙ ap₂ ◌∷◌ known.if-a-b.is same
+      ∙ sym (drop_next known.args.b.now i known.element-b.is))
+
+pub limbs-is_below-returns-then-a-b {𝓁} : needs.limbs-is_below-returns-then-a-b-goal {𝓁}
+limbs-is_below-returns-then-a-b known =
+    let i = known.i.result in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let above : i + 1 ≡ known.loop-i.i = omega only (known.i.is, known.loop-i-test.is) in
+    let same : drop (i + 1) a ≡ drop (i + 1) b =
+      ap (λ n. drop n a) above ∙ known.loop-i.invariant.1 ∙ ap (λ n. drop n b) (sym above) in
+    let less = decided a b i known.ranges.a-items known.element-a.is known.element-b.is same in
+    let more = decided b a i known.ranges.b-items known.element-b.is known.element-a.is (sym same) in
+    let cases : (known.element-a.value < known.element-b.value) ⊎ (known.element-b.value < known.element-a.value) =
+      omega only known.if-a-b.is in
+    elim cases [ inl below ↦ grind_qf only (below, less below) | inr past ↦ grind_qf only (past, more past) ]
+
+pub limbs-multiply-clear-preserved {𝓁} : needs.limbs-multiply-clear-preserved-goal {𝓁}
+limbs-multiply-clear-preserved known =
+    let i = known.clear.i in
+    let out = known.clear.out in
+    let (_, size, zeros) = known.clear.invariant in
+    let inside : i < length out = omega only (size, known.clear-test.is, known.len-n.ensures.value) in
+    (omega only (known.i.is, known.clear-test.is),
+      length-set out i 0 ∙ size,
+      ap (λ n. number (take n (set out i 0))) known.i.is ∙ number-written out i 0 inside ∙ omega only zeros)
+
+pub limbs-multiply-rows-preserved {𝓁} : needs.limbs-multiply-rows-preserved-goal {𝓁}
+limbs-multiply-rows-preserved known =
+    let i = known.rows.i in
+    let n = known.len-n.result in
+    let out = known.rows.out in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let next = known.borrow-index.new in
+    let part = known.borrow.new in
+    let carry = known.add_scaled-carry.result in
+    let (_, size, so_far) = known.rows.invariant in
+    let (lent, back) = known.index.ensures.value in
+    let width : n ≡ length b = known.len-n.ensures.value in
+    let below : i < length a = omega only (known.rows-test.is, known.len.ensures.value) in
+    let same_size : length next ≡ length out = known.borrow-index.length in
+    let room : i + n ≤ length out = omega only (below, size, width) in
+    let narrow : length part ≡ n =
+      known.borrow.length ∙ ap length lent ∙ length-drop i (take (i + n) out)
+      ∙ omega only (length-take_of_le (i + n) out room) in
+    let whole : next ≡ (take i (take (i + n) out) ++ part) ++ drop (i + n) out =
+      back ∙ ap (λ it. (take i (take (i + n) out) ++ it) ++ drop (i + n) out) known.end-value in
+    let middle : number (take (i + n) next) + weight i * number known.index.result.old
+        ≡ number (take (i + n) out) + weight i * number part =
+      ap₂ (λ x y. number (take (i + n) x) + weight i * number y) whole lent ∙ number-part out part i n room narrow in
+    let written : number (take (known.i.result + n) (set next (i + n) carry))
+        ≡ number (take (i + n) next) + weight (i + n) * carry =
+      ap (λ m. number (take m (set next (i + n) carry))) {y = i + n + 1} (omega only known.i.is)
+      ∙ number-written next (i + n) carry (omega only (below, size, width, same_size)) in
+    let row : number part + carry * weight n ≡ number known.index.result.old + number b * known.element-a.value =
+      ap (λ m. number part + carry * weight m) width ∙ known.add_scaled-carry.ensures.value in
+    let digits : number (take known.i.result a) ≡ number (take i a) + weight i * known.element-a.value =
+      ap (λ m. number (take m a)) known.i.is ∙ number-next a i known.element-a.is in
+    (omega only (known.i.is, below),
+      length-set next (i + n) carry ∙ same_size ∙ size,
+      written ∙ omega only (middle, so_far, ap (λ it. it * carry) (weight-add i n), ap (λ it. weight i * it) row,
+        ap (λ it. it * number b) digits))
+
+pub limbs-multiply-returns {𝓁} : needs.limbs-multiply-returns-goal {𝓁}
+limbs-multiply-returns known =
+    let a = known.args.a.now in
+    let (inside, size, is) = known.rows.invariant in
+    let end : known.rows.i ≡ length a = omega only (inside, known.rows-test.is, known.len.ensures.value) in
+    let all : take known.rows.i a ≡ a = take_of_length-le a (omega only end) in
+    let whole = take_of_length-le known.rows.out {i = known.rows.i + known.len-n.result}
+      (omega only (end, size, known.len-n.ensures.value)) in
+    ap number (known.end-out ∙ sym whole) ∙ is ∙ ap (λ it. number it * number known.args.b.now) all

@@ -1,0 +1,177 @@
+-- Numbers from bytes and back, and how long they are
+from RattleGenerated.Prelude use ThisTarget
+mod Bytes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+use Rattle.modexp.crate.needs as needs
+from Rattle.modexp.crate.proofs.Numbers use
+    Placed, bits-above, bits-in-limb, bytes-below, bytes-next, digit, digit-at, number-next, number-set,
+    number-zeros, placed, weight-bits
+from Rattle.modexp.specs.Limbs use number, weight
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from native.List use
+    drop, drop-length, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, length-set, set, take,
+    take-length
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some, some_inj
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- From bytes
+
+pub limbs-to_limbs-loop-i-init {𝓁} : needs.limbs-to_limbs-loop-i-init-goal {𝓁}
+limbs-to_limbs-loop-i-init known =
+    let bytes = known.args.bytes.now in
+    let zeroed = known.zeroed-limbs.ensures in
+    (omega only,
+      zeroed.len ∙ ap (λ n. n / 8 + 1 + known.args.more) known.len.ensures.value,
+      ap number zeroed.elements ∙ number-zeros _
+      ∙ sym (ap (λ m. of_big_endian (drop m bytes)) (omega only) ∙ ap of_big_endian (drop-length bytes)))
+
+placing {𝓁} : (known : needs.limbs-to_limbs-at-overflow_add-deref_mut {𝓁})
+    → Placed known.loop-i.limbs known.loop-i.i known.element-value.value known.element-bytes.value
+placing known =
+    let limbs = known.loop-i.limbs in
+    let bytes = known.args.bytes.now in
+    let i = known.loop-i.i in
+    let (inside, _, so_far) = known.loop-i.invariant in
+    placed limbs i known.element-value.value known.element-bytes.value known.ranges-loop-i.limbs-facts.1
+      (ap (λ it. get_elem? it (i / 8)) (sym known.deref_mut.ensures.before) ∙ known.element-value.is)
+      known.ranges-bytes.value
+      (rw so_far (bytes-below bytes i known.ranges.bytes-items inside))
+
+pub limbs-to_limbs-overflow_add-deref_mut {𝓁} : needs.limbs-to_limbs-overflow_add-deref_mut-goal {𝓁}
+limbs-to_limbs-overflow_add-deref_mut known =
+    let it = placing known in rw it.whole it.room
+
+pub limbs-to_limbs-loop-i-preserved {𝓁} : needs.limbs-to_limbs-loop-i-preserved-goal {𝓁}
+limbs-to_limbs-loop-i-preserved known =
+    let it = placing known.at-overflow_add-deref_mut in
+    let i = known.loop-i.i in
+    let k = i / 8 in
+    let old = known.element-value.value in
+    let byte = known.element-bytes.value in
+    let limbs = known.loop-i.limbs in
+    let bytes = known.args.bytes.now in
+    let (inside, size, so_far) = known.loop-i.invariant in
+    let there : get_elem? limbs k ≡ some old =
+      ap (λ it. get_elem? it k) (sym known.deref_mut.ensures.before) ∙ known.element-value.is in
+    let new = old + byte * 2 ^ (8 * (i % 8)) in
+    let now : known.borrow-deref_mut.new ≡ set limbs k new =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+      ∙ ap₂ (λ xs v. set xs k (old + v)) known.deref_mut.ensures.before it.whole in
+    let below : i < length bytes = omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+    let next = bytes-next bytes i
+      (ap (λ n. get_elem? bytes (n - 1 - i)) (sym known.len-3.ensures.value) ∙ known.element-bytes.is) below in
+    (omega only (known.i.is, below),
+      ap length now ∙ length-set limbs k new ∙ size,
+      ap number now
+      ∙ omega only (number-set limbs k old new there, so_far, ap (λ it. byte * it) it.place)
+      ∙ sym next
+      ∙ ap (λ m. of_big_endian (drop (length bytes - m) bytes)) (sym known.i.is))
+
+pub limbs-to_limbs-returns-clause-room {𝓁} : needs.limbs-to_limbs-returns-clause-room-goal {𝓁}
+limbs-to_limbs-returns-clause-room known =
+    let bytes = known.args.bytes.now in
+    let limbs = known.loop-i.limbs in
+    let (inside, size, so_far) = known.loop-i.invariant in
+    let end : known.loop-i.i ≡ length bytes = omega only (inside, known.loop-i-test.is, known.len-2.ensures.value) in
+    (size, rw so_far (within (length bytes) known.loop-i.i end
+      (bytes-below bytes known.loop-i.i known.ranges.bytes-items inside) (omega only size)))
+  where
+    within : (n i : ℕ) {e w : ℕ} → i ≡ n → e < 2 ^ (8 * i) → w ≡ n / 8 + 1 → e < weight w
+    within n i {w} same small is =
+        let most : 2 ^ (8 * i) ≤ 2 ^ (64 * w) = two-pow-le-two-pow (8 * i) (64 * w) (omega only (same, is)) in
+        omega only (small, most, weight-bits w)
+
+-- ---- To bytes
+
+pub limbs-to_bytes-loop-left-preserved {𝓁} : needs.limbs-to_bytes-loop-left-preserved-goal {𝓁}
+limbs-to_bytes-loop-left-preserved known =
+    let limbs = known.args.limbs.now in
+    let left = known.left.result in
+    let n = number limbs in
+    let limb : known.if-left-len.limb ≡ n / weight (left / 8) % 2 ^ 64 =
+      elim known.if-left-len.branch [
+        | inl way ↦ way.limb-is ∙ digit-at limbs (left / 8) known.ranges.limbs-items way.element-limbs.is
+        | inr way ↦
+          way.limb-is
+          ∙ sym (get_or-eq_default limbs 0 (omega only (way.if-left-len.is, known.len.ensures.value)))
+          ∙ digit limbs (left / 8) known.ranges.limbs-items
+      ] in
+    let place : (left / 8 ≡ 8 * left / 64) × (8 * (left % 8) ≡ 8 * left % 64) = (omega only, omega only) in
+    let byte : known.if-left-len.limb / 2 ^ (8 * (left % 8)) % 256 ≡ n / 2 ^ (8 * left) % 256 =
+      ap₂ (λ it r. it / 2 ^ r % 256) (limb ∙ ap (λ k. n / weight k % 2 ^ 64) (place.0)) place.1
+      ∙ bits-in-limb n (8 * left) 8 (omega only) in
+    let next : suc left ≡ known.loop-left.left = omega only (known.left.is, known.loop-left-test.is) in
+    ap (λ xs. xs ++ big_endian left n) known.push.ensures.value
+    ∙ ap (λ b. (known.loop-left.bytes ++ [ b ]) ++ big_endian left n) byte
+    ∙ append_assoc known.loop-left.bytes [ n / 2 ^ (8 * left) % 256 ] (big_endian left n)
+    ∙ ap (λ m. known.loop-left.bytes ++ big_endian m n) next
+    ∙ known.loop-left.invariant
+
+pub limbs-to_bytes-returns {𝓁} : needs.limbs-to_bytes-returns-goal {𝓁}
+limbs-to_bytes-returns known =
+    let n = number known.args.limbs.now in
+    let end : known.loop-left.left ≡ 0 = omega only known.loop-left-test.is in
+    sym (append-nil known.loop-left.bytes)
+    ∙ ap (λ m. known.loop-left.bytes ++ big_endian m n) (sym end)
+    ∙ known.loop-left.invariant
+
+-- ---- Zeros at the top
+
+pub limbs-significant-loop-n-init {𝓁} : needs.limbs-significant-loop-n-init-goal {𝓁}
+limbs-significant-loop-n-init known =
+    let limbs = known.args.limbs.now in
+    (omega only known.len-n.ensures.value,
+      ap (λ n. number (take n limbs)) known.len-n.ensures.value ∙ ap number (take-length limbs))
+
+pub limbs-significant-loop-n-preserved {𝓁} : needs.limbs-significant-loop-n-preserved-goal {𝓁}
+limbs-significant-loop-n-preserved known =
+    let limbs = known.args.limbs.now in
+    let n = known.n.result in
+    let there : get_elem? limbs n ≡ some 0 =
+      ap (get_elem? limbs) known.n.is ∙ known.element-limbs.is ∙ ap some known.if-limbs-eq0.is in
+    (omega only (known.loop-n.invariant.0, known.n.is),
+      omega only (number-next limbs n there)
+      ∙ ap (λ m. number (take m limbs)) {x = n + 1} (omega only (known.n.is, known.if-n-gt0.is))
+      ∙ known.loop-n.invariant.1)
+
+pub limbs-significant-returns-clause-top {𝓁} : needs.limbs-significant-returns-clause-top-goal {𝓁}
+limbs-significant-returns-clause-top known more =
+    let limbs = known.args.limbs.now in
+    elim known.not-then-n-gt0.branch [
+      | inl way ↦ absurd (omega only (more, way.if-n-gt0.is))
+      | inr way ↦
+        let there = way.element-limbs.is in
+        let same : get_or limbs (known.loop-n.n - 1) 0 ≡ way.element-limbs.value =
+          some_inj.0 (sym (get_elem?-eq-get_or limbs 0 (at_bound limbs (known.loop-n.n - 1) there)) ∙ there) in
+        omega only (same, way.if-limbs-eq0.is)
+    ]
+
+-- ---- Bits
+
+pub power-bit_length-returns {𝓁} : needs.power-bit_length-returns-goal {𝓁}
+power-bit_length-returns known =
+    let limbs = known.args.limbs.now in
+    let n = known.significant-n.result in
+    let (_, whole) = known.significant-n.ensures.value in
+    elim known.if-n-eq0.branch [
+      | inl way ↦
+        let none : number limbs ≡ 0 = sym whole ∙ ap (λ m. number (take m limbs)) way.if-n-eq0.is in
+        omega only (none, two-pow-pos known.if-n-eq0.value)
+      | inr way ↦
+        let there = way.element-limbs.is in
+        let x = way.element-limbs.value in
+        let next : n - 1 + 1 ≡ n = omega only way.if-n-eq0.is in
+        let same : get_or limbs (n - 1) 0 ≡ x =
+          some_inj.0 (sym (get_elem?-eq-get_or limbs 0 (at_bound limbs (n - 1) there)) ∙ there) in
+        let more : 0 < x = omega only (same, known.significant-n.ensures.top (omega only next)) in
+        let below = bits-above limbs (n - 1) way.leading_zeros.result known.ranges.limbs-items there more
+          (way.leading_zeros.ensures.value.above_one more) in
+        let power : 2 ^ known.if-n-eq0.value ≡ 2 ^ (64 * (n - 1 + 1) - way.leading_zeros.result) =
+          ap (λ it. 2 ^ it) (way.value-is ∙ ap (λ m. 64 * m - way.leading_zeros.result) (sym next)) in
+        omega only (below, power, whole, ap (λ m. number (take m limbs)) next)
+    ]

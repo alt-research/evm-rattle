@@ -1,0 +1,45 @@
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌*◌, ◌-◌, ◌≤◌
+from Rattle.ripemd160.crate.given use
+    compression-left-given, compression-right-given, compression-words-given, message-digest-given,
+    message-ripemd160-given
+from Rattle.ripemd160.specs use hash, left, right, to_bytes, words
+from native.List use drop, take
+from std.List use [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub compression-words {𝓁} : compression-words-given {𝓁, _}
+compression-words = record {
+  loop-i = λ now. (now.i ≤ 16) × (take now.i now.x ≡ words now.i (take 64 (drop now.at now.bytes.now)));
+  loop-i-measure = λ now. 16 - now.i;
+}
+
+abbrev pub compression-left {𝓁} : compression-left-given {𝓁, _}
+compression-left = record {
+  loop-j = λ now.
+    (now.j ≤ 80) × (now.j % 5 ≡ 0) × ([ now.a, now.b, now.c, now.d, now.e ] ≡ left now.j now.x.now now.h);
+  loop-j-measure = λ now. 80 - now.j;
+}
+
+abbrev pub compression-right {𝓁} : compression-right-given {𝓁, _}
+compression-right = record {
+  loop-j = λ now.
+    (now.j ≤ 80) × (now.j % 5 ≡ 0) × ([ now.a, now.b, now.c, now.d, now.e ] ≡ right now.j now.x.now now.h);
+  loop-j-measure = λ now. 80 - now.j;
+}
+
+abbrev pub message-digest {𝓁} : message-digest-given {𝓁, _}
+message-digest = record {
+  loop-i = λ now. (now.i ≤ 5) × (take (4 * now.i) now.bytes ≡ to_bytes (take now.i now.state.now));
+  loop-i-measure = λ now. 5 - now.i;
+}
+
+abbrev pub message-ripemd160 {𝓁} : message-ripemd160-given {𝓁, _}
+message-ripemd160 = record {
+  loop-i = λ now. (now.i ≤ now.blocks) × (now.state ≡ hash now.i now.«data».now);
+  loop-i-measure = λ now. now.blocks - now.i;
+}

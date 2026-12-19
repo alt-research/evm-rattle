@@ -6,6 +6,7 @@ rattle_binary(
     whole_program = True,
     deps = [
         "//evm",
+        "//precompiles",
         "//tables",
         "//word",
         "//world",

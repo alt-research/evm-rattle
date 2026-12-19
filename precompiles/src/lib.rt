@@ -1,0 +1,9 @@
+//! The precompiled contracts of the Osaka fork
+#![targets("x86_64-linux")]
+#![total]
+
+mod powers;
+mod prices;
+mod run;
+
+pub use run::{answer, complete};

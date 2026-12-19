@@ -1,16 +1,23 @@
 # Third-party sources
 
 The code and documents here are under the GNU General Public License, version 3 (see
-[LICENSE](LICENSE)). No file is a copy of someone else's. This is what they follow:
+[LICENSE](LICENSE)). Apart from the constants below, no file is a copy of someone else's. This is
+what they follow:
 
 | Files | Follow | Licence |
 |---|---|---|
 | `*/specs`, and the rules in `world` and `evm` | [ethereum/execution-specs](https://github.com/ethereum/execution-specs), fork `osaka` | CC0 1.0 |
 | The same | [Ethereum Improvement Proposals](https://github.com/ethereum/EIPs) | CC0 1.0 |
 | `keccak` | NIST, [FIPS 202](https://csrc.nist.gov/pubs/fips/202/final), with Keccak's own padding | public domain |
+| `sha256` | NIST, [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | public domain |
+| `ripemd160` | Hans Dobbertin, Antoon Bosselaers and Bart Preneel, *RIPEMD-160: A Strengthened Version of RIPEMD* | a published algorithm |
+| `blake2` | [RFC 7693](https://www.rfc-editor.org/rfc/rfc7693) | a published algorithm |
+| `curves`, but for its constants | [eth-rattle](https://github.com/jiayaoqijia/eth-rattle), by the same author | GPL-3.0 |
+| The constants of hashing to curves, in `curves/src/constants.rs` | [RFC 9380](https://www.rfc-editor.org/rfc/rfc9380), sections 8.8 and E.2 to E.3, read by `tools/gen_curve_constants.py` | The [IETF Trust's terms](https://trustee.ietf.org/license-info/) |
+| `[s]G2` in the same file | The [KZG ceremony](https://github.com/ethereum/kzg-ceremony), as in the [consensus specs](https://github.com/ethereum/consensus-specs) | CC0 1.0 |
 | `word/src/division.rt` | Niels Möller and Torbjörn Granlund, *Improved division by invariant integers* | a published algorithm |
 
-`tests/frames/make.py` runs execution-specs, which you fetch yourself. Building needs
+`tests/frames/make.py` and `tests/contracts/make.py` run execution-specs, which you fetch yourself. Building needs
 [Rattle](https://github.com/anthropics/rattle), which is not part of this repository and has
 its own licence.
 

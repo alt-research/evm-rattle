@@ -1,0 +1,127 @@
+//! The hash of one block, section 6.2 of FIPS 180-4
+
+use core::slice::copy_chunk_at;
+
+/// The constants of section 4.2.2
+const K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+#[inline(always)]
+fn ch(x: u32, y: u32, z: u32) -> u32
+    ensures { result ≡ specs.Ch x y z }
+{
+    z ^ (x & (y ^ z))
+}
+
+#[inline(always)]
+fn maj(x: u32, y: u32, z: u32) -> u32
+    ensures { result ≡ specs.Maj x y z }
+{
+    (x & y) | (z & (x | y))
+}
+
+#[inline(always)]
+fn large_sigma0(x: u32) -> u32
+    ensures { result ≡ specs.Sigma0 x }
+{
+    x.rotate_right(2) ^ x.rotate_right(13) ^ x.rotate_right(22)
+}
+
+#[inline(always)]
+fn large_sigma1(x: u32) -> u32
+    ensures { result ≡ specs.Sigma1 x }
+{
+    x.rotate_right(6) ^ x.rotate_right(11) ^ x.rotate_right(25)
+}
+
+#[inline(always)]
+fn small_sigma0(x: u32) -> u32
+    ensures { result ≡ specs.sigma0 x }
+{
+    x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3)
+}
+
+#[inline(always)]
+fn small_sigma1(x: u32) -> u32
+    ensures { result ≡ specs.sigma1 x }
+{
+    x.rotate_right(17) ^ x.rotate_right(19) ^ (x >> 10)
+}
+
+/// The message schedule of the block at `at`
+fn schedule(bytes: &[u8], at: usize) -> [u32; 64]
+    requires { at + 64 ≤ length bytes.now }
+    ensures { result ≡ specs.schedule 64 (take 64 (drop at bytes.now)) }
+{
+    let mut w = [0; 64];
+    let mut i = 0;
+    'load: while i < 16 {
+        w[i] = u32::from_be_bytes(copy_chunk_at::<u8, 4>(bytes, at + 4 * i));
+        i += 1;
+    }
+    'extend: while i < 64 {
+        w[i] = small_sigma1(w[i - 2])
+            .wrapping_add(w[i - 7])
+            .wrapping_add(small_sigma0(w[i - 15]))
+            .wrapping_add(w[i - 16]);
+        i += 1;
+    }
+    w
+}
+
+/// One round. Only two of the eight variables get a new value: the next `e`, and the next `a`.
+#[inline(always)]
+fn round(a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, h: u32, k: u32, w: u32) -> (u32, u32)
+    ensures { [ result.1, a, b, c, result.0, e, f, g ] ≡ specs.round k w [ a, b, c, d, e, f, g, h ] }
+{
+    let t1 = h.wrapping_add(k).wrapping_add(w).wrapping_add(large_sigma1(e)).wrapping_add(ch(e, f, g));
+    let t2 = large_sigma0(a).wrapping_add(maj(a, b, c));
+    (d.wrapping_add(t1), t1.wrapping_add(t2))
+}
+
+/// All 64 rounds, eight for each turn of the loop, so that each variable is back in its place
+fn rounds(state: [u32; 8], w: &[u32; 64]) -> [u32; 8]
+    ensures { result ≡ specs.rounds 64 w.now state }
+{
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+    let mut i = 0;
+    while i < 64 {
+        (d, h) = round(a, b, c, d, e, f, g, h, K[i], w[i]);
+        (c, g) = round(h, a, b, c, d, e, f, g, K[i + 1], w[i + 1]);
+        (b, f) = round(g, h, a, b, c, d, e, f, K[i + 2], w[i + 2]);
+        (a, e) = round(f, g, h, a, b, c, d, e, K[i + 3], w[i + 3]);
+        (h, d) = round(e, f, g, h, a, b, c, d, K[i + 4], w[i + 4]);
+        (g, c) = round(d, e, f, g, h, a, b, c, K[i + 5], w[i + 5]);
+        (f, b) = round(c, d, e, f, g, h, a, b, K[i + 6], w[i + 6]);
+        (e, a) = round(b, c, d, e, f, g, h, a, K[i + 7], w[i + 7]);
+        i += 8;
+    }
+    [a, b, c, d, e, f, g, h]
+}
+
+/// The hash value after the block at `at`, from the one before it
+pub fn compress(state: [u32; 8], bytes: &[u8], at: usize) -> [u32; 8]
+    requires { at + 64 ≤ length bytes.now }
+    ensures { result ≡ specs.compress state (take 64 (drop at bytes.now)) }
+{
+    let w = schedule(bytes, at);
+    let [a, b, c, d, e, f, g, h] = rounds(state, &w);
+    [
+        a.wrapping_add(state[0]),
+        b.wrapping_add(state[1]),
+        c.wrapping_add(state[2]),
+        d.wrapping_add(state[3]),
+        e.wrapping_add(state[4]),
+        f.wrapping_add(state[5]),
+        g.wrapping_add(state[6]),
+        h.wrapping_add(state[7]),
+    ]
+}

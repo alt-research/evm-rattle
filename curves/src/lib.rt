@@ -1,0 +1,25 @@
+//! The elliptic curves behind signatures and precompiled contracts: secp256k1, P-256, BN254 and BLS12-381
+//!
+//! Rattle proves that nothing here has undefined behaviour. That the results are right is tested, and not proved.
+//!
+//! Nothing here runs in constant time. An EVM only handles public data, so that is no loss, but don't sign with this
+//! code.
+#![targets("x86_64-linux")]
+
+mod bls12381;
+mod bn254;
+mod constants;
+mod contracts;
+mod field;
+mod mapping;
+mod pairing;
+mod point;
+mod secp256k1;
+mod secp256r1;
+
+pub use contracts::{evaluate_point, output};
+pub use secp256k1::{is_low_s, recover};
+
+/// An input that isn't a field element, a point of the curve, or a point of the right subgroup
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InvalidInput;

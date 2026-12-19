@@ -1,0 +1,15 @@
+//! The compression function F of BLAKE2b with any number of rounds, and the precompiled contract that
+//! gives it to the EVM (EIP-152), proved to compute what `specs/Lib.antt` defines
+//!
+//! That file is F as RFC 7693 has it, and the contract's encoding. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod compression;
+mod contract;
+#[cfg(test)]
+mod tests;
+
+pub use compression::compress;
+pub use contract::{blake2f, rounds};

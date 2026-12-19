@@ -1,0 +1,87 @@
+//! Answers the calls of precompiled contracts, and so runs a message to its end
+
+use crate::powers;
+use crate::prices::price;
+use blake2::blake2f;
+use evm::{Ending, Env, Machine, Turn};
+use ripemd160::ripemd160;
+use sha256::sha256;
+use word::U256;
+use world::World;
+
+ghost { from Rattle.evm.specs.Calls use failed };
+ghost { from Rattle.evm.specs.Machines use with_machine };
+ghost { from native.List use replicate };
+
+/// An error leaves no gas and no output.
+fn failed() -> Ending
+    ensures { result ≡ failed }
+{
+    Ending { is_ok: false, gas: 0, output: Vec::new() }
+}
+
+/// The 20 bytes of the digest at the end of a word
+fn ripemd_word(input: &[u8]) -> Vec<u8>
+    ensures { result ≡ replicate 12 0 ++ specs.ripemd160.ripemd160 input.now }
+{
+    let mut word = vec![0u8; 12];
+    word.extend_from_slice(&ripemd160(input));
+    word
+}
+
+/// What a contract answers once its price is paid, or nothing if it refuses the input
+#[partial]
+fn output(address: u64, input: &[u8]) -> Option<Vec<u8>>
+    requires { address ≡ 0x05 → specs.is_too_long input.now ≡ false }
+    requires { address ≡ 0x0a → length input.now ≡ 192 }
+    ensures { specs.is_defined address ≡ true → result ≡ specs.output address input.now }
+{
+    match address {
+        0x02 => Some(sha256(input).to_vec()),
+        0x03 => Some(ripemd_word(input)),
+        0x04 => Some(input.to_vec()),
+        0x05 => powers::output(input),
+        0x09 => Some(blake2f(input)?.to_vec()),
+        0x0a => curves::evaluate_point(input, &sha256(&input[96..144])),
+        _ => curves::output(address, input),
+    }
+}
+
+/// How a call of the precompiled contract at an address ends. For those on curves, the contract here says only what
+/// they cost.
+#[partial]
+pub fn answer(address: U256, input: &[u8], gas: u64) -> Ending
+    ensures { specs.Answers address input.now gas result }
+{
+    let Some(address) = address.to_u64() else {
+        return failed();
+    };
+    let Some(cost) = price(address, input) else {
+        return failed();
+    };
+    if (gas as u128) < cost {
+        return failed();
+    }
+    match output(address, input) {
+        Some(output) => Ending { is_ok: true, gas: gas - cost as u64, output },
+        None => failed(),
+    }
+}
+
+/// Runs a message that `Machine::call` or `Machine::create` has started.
+#[partial]
+pub fn complete(start: (Machine, Turn), env: &Env, world: &mut World) -> Ending
+    ensures { specs.runs.Comes specs.Answers env.now (with_machine start.1 start.0 world.old) result world.new }
+{
+    let (mut machine, mut turn) = start;
+    loop {
+        turn = match turn {
+            Turn::GoesOn => machine.run(env, world),
+            Turn::Asks(address) => {
+                let ending = answer(address, machine.input(), machine.gas());
+                machine.finish(ending, world)
+            }
+            Turn::Done(ending) => return ending,
+        };
+    }
+}

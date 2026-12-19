@@ -1,0 +1,61 @@
+-- Lemmas on the contract's input and output
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Rattle.blake2.crate.proofs.Lists use eight
+from Rattle.blake2.specs use at, blake2f, compress, rounds, to_bytes, word, words
+from native.Bool use eqb, ltb
+from native.List use drop, drop_left, length, length-append, take, take_left
+from std.Bool use Bool, cond, false, true
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Eight words as bytes
+
+-- `old` starts with `front`, and then the next eight elements are written.
+pub written : {old front next new : List ℕ} {place : ℕ} → length front ≡ place → length next ≡ 8
+    → old ≡ front ++ drop place old
+    → new ≡ take place old ++ next ++ drop (place + 8) old
+    → (length (front ++ next) ≡ place + 8) × (new ≡ (front ++ next) ++ drop (place + 8) new)
+written {old} {front} {next} {new} {place} size eight so_far is =
+    let both : length (front ++ next) ≡ place + 8 = omega only (size, eight, length-append front next) in
+    let same : new ≡ (front ++ next) ++ drop (place + 8) old =
+      is ∙ ap (λ it. it ++ next ++ drop (place + 8) old)
+        (ap (take place) so_far ∙ ap (λ n. take n (front ++ drop place old)) (sym size)
+          ∙ take_left front (drop place old)) in
+    let rest : drop (place + 8) new ≡ drop (place + 8) old =
+      ap₂ drop (sym both) same ∙ drop_left (front ++ next) (drop (place + 8) old) in
+    (both, same ∙ ap (λ it. (front ++ next) ++ it) (sym rest))
+
+-- ---- The contract
+
+-- What it gives for a good input
+abbrev pub output : List ℕ → Bool → List ℕ
+output input f =
+    to_bytes (compress (rounds input) (words 8 input 4) (words 16 input 68) (word input 196) (word input 204) f)
+
+pub decoded : {input h m : List ℕ} {count t0 t1 : ℕ} (f : Bool)
+    → count ≡ rounds input
+    → h ≡ words 8 input 4
+    → m ≡ words 16 input 68
+    → t0 ≡ word input 196
+    → t1 ≡ word input 204
+    → to_bytes (compress count h m t0 t1 f) ≡ output input f
+decoded f e1 e2 e3 e4 e5 = rw (e1, e2, e3, e4, e5) refl
+
+pub fails_by_size : (input : List ℕ) → eqb (length input) 213 ≡ false → blake2f input ≡ none
+fails_by_size input is = rw is refl
+
+pub fails_by_flag : (input : List ℕ) → ltb (at input 212) 2 ≡ false → blake2f input ≡ none
+fails_by_flag input is = rw is (either (eqb (length input) 213))
+  where
+    either : (b : Bool) → cond b none none ≡ (let nothing : Option (List ℕ) = none in nothing)
+    either true = refl
+    either false = refl
+
+pub succeeds : (input : List ℕ) {flag : ℕ} → length input ≡ 213 → at input 212 ≡ flag → flag < 2
+    → blake2f input ≡ some (output input (eqb flag 1))
+succeeds input {flag} size is small =
+    let whole : eqb (length input) 213 ≡ true = grind only (size) in
+    let good : ltb (at input 212) 2 ≡ true = grind only (is, small) in
+    rw (whole, good, is) refl

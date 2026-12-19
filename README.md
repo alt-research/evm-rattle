@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="#formal-verification"><img src="https://img.shields.io/badge/opcodes_proved-143_of_149-brightgreen.svg" alt="Opcodes proved: 143 of 149"></a>
-  <a href="#testing"><img src="https://img.shields.io/badge/same_as_execution--specs-81%2C000_contracts-627eea.svg?logo=ethereum&logoColor=white" alt="Same result as execution-specs on 81,000 contracts"></a>
+  <a href="#formal-verification"><img src="https://img.shields.io/badge/opcodes_proved-149_of_149-brightgreen.svg" alt="Opcodes proved: 149 of 149"></a>
+  <a href="#testing"><img src="https://img.shields.io/badge/same_as_execution--specs-100%2C000_messages-627eea.svg?logo=ethereum&logoColor=white" alt="Same result as execution-specs on 100,000 random messages"></a>
   <a href="#security"><img src="https://img.shields.io/badge/status-research%2C_unaudited-orange.svg" alt="Status: research, unaudited"></a>
   <a href="#licence"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
 </p>
@@ -43,18 +43,19 @@ specification follows Ethereum's own
 fork, function by function.
 
 > [!WARNING]
-> **This is an experiment, and not finished.** It runs contracts that don't
-> call or create others. `CALL`, `CREATE` and their four variants, precompiled
+> **This is an experiment, and not finished.** It has every opcode, and runs a
+> message with all the calls and creations that it leads to. Precompiled
 > contracts and whole transactions are still to come. Nobody has audited it,
 > and Rattle is itself a research preview with known holes.
 
 ## Highlights
 
-- 🧮 **Proved to follow a specification, not only to be safe.** That holds for 143
-  of the 149 opcodes, the table that picks one by its byte, and the loop.
-- 📖 **A specification you can read.** 900 lines. Comments name the functions in
+- 🧮 **Proved to follow a specification, not only to be safe.** That holds for all
+  149 opcodes, the table that picks one by its byte, the loop, and the frames that
+  wait while others run.
+- 📖 **A specification you can read.** 1,150 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
-- ⚖️ **Compared with Ethereum's own.** 81,000 random contracts give the same
+- ⚖️ **Compared with Ethereum's own.** 100,000 random messages give the same
   result here and in execution-specs.
 - 🔐 **Keccak-256 included,** proved from the permutation up.
 - ⏪ **Undo without copies.** execution-specs copies the state before each call.
@@ -68,12 +69,13 @@ fork, function by function.
 | Claim | Basis |
 |---|---|
 | ✅ Each opcode here does what our specification says, gas included, for every input | **Proved** |
-| ✅ A run of a contract is that many steps of the specification, one after another | **Proved** |
+| ✅ A message with all its calls and creations is some number of the specification's steps, one after another | **Proved** |
+| ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
 | ✅ No step panics or runs forever | **Proved** |
 | ✅ The programs have no undefined behaviour, down to the executable | **Proved** |
 | 🧪 Our specification says what Ethereum does | **Tested** against execution-specs, and read beside it |
 | ❌ A whole run always ends | Not proved yet. Each opcode that goes on costs gas, so it should |
-| ⏳ Calls, creations, precompiled contracts, transactions | Not here yet |
+| ⏳ Precompiled contracts, transactions | Not here yet |
 
 [SOUNDNESS.md](SOUNDNESS.md) says what each of these is worth.
 
@@ -137,7 +139,7 @@ ended, 1124 gas used, 0 logs, output 0x00000000000000000000000000000000000000000
 | `PUSH0` to `PUSH32`, `DUP1` to `DUP16`, `SWAP1` to `SWAP16` | ✅ |
 | `LOG0` to `LOG4` | ✅ |
 | `STOP` `RETURN` `REVERT` `SELFDESTRUCT`, and every byte that is no opcode | ✅ |
-| `CALL` `CALLCODE` `DELEGATECALL` `STATICCALL` `CREATE` `CREATE2` | ⏳ |
+| `CALL` `CALLCODE` `DELEGATECALL` `STATICCALL` `CREATE` `CREATE2` | ✅ |
 
 ## Formal verification
 
@@ -169,48 +171,61 @@ flowchart LR
   spec["<b>Specification</b><br/>specs/*.antt"]
   code["<b>Code</b><br/>src/*.rt"]
   exe["x86-64 executable"]
-  eels -- "read side by side,<br/>81,000 contracts compared" --> spec
+  eels -- "read side by side,<br/>100,000 messages compared" --> spec
   spec <== "proved equal,<br/>for every input" ==> code
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 2,600 lines of
-lemmas, for 2,900 lines of code and 900 of specification.
+Rattle's tactics close most goals by themselves. The rest took about 3,200 lines of
+lemmas, for 3,400 lines of code and 1,150 of specification.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
 a jump without its condition, a wrong rotation and a wrong padding byte in
 Keccak, a warm slot that survives a revert, an original value that outlives a
-creation, and a loop that stops early. Rattle refused each one.
+creation, a static call that sends ether, a failed call that keeps its changes,
+one frame too many, and a loop that stops early. Rattle refused each one.
+
+Then we planted one in the code and the specification at once: a call with ether
+lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
+it at once, in 846 of 4,000 messages. That is why both are needed.
 
 ## Testing
 
-[`tests/frames`](tests/frames) makes random contracts with jumps, loops, storage,
-logs and accounts, and runs them in execution-specs. Then it runs them here, and
-compares the gas, the output, storage, logs, the refund, balances, the sets of
-warm accounts and slots, and the accounts to delete.
+[`tests/frames`](tests/frames) makes random contracts with jumps, loops, storage
+and logs, which call each other and themselves, and create new ones. It sends them
+a message in execution-specs. Then it does the same here, and compares the gas, the
+output, storage, logs, the refund, balances, nonces, code, the sets of warm accounts
+and slots, and the accounts to delete. The random messages reach every line of
+execution-specs' call and creation opcodes.
 
 | Test | What it compares | Result |
 |---|---|---|
-| [`tests/frames`](tests/frames) | whole contracts, with execution-specs | 81,000 contracts, 0 differ |
+| [`tests/frames`](tests/frames) | whole messages, with execution-specs | 100,000 messages, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
 | [`keccak`](keccak) | digests, with known answers | 6 passed, 0 failed |
 
 [CONTRIBUTING.md](CONTRIBUTING.md#testing) says how to run them. The official
-tests of whole transactions need calls, so they come later. There is no CI, to
+tests run whole transactions and blocks, so they come later. There is no CI, to
 save its cost. Run the build yourself before you rely on a commit.
 
 ## Design
 
-An opcode is one step from a frame and a world to the next ones:
+An opcode is one step from a frame and a world to the next ones. A call or a
+creation puts a new frame on top, and the one below waits:
 
 ```mermaid
 flowchart TB
-  op["byte at pc"] --> table{"opcode table"}
+  op["byte at pc<br/>of the top frame"] --> table{"opcode table"}
   table -- "139 opcodes" --> step["pay gas, pop, work, push"]
   step -- "goes on" --> op
-  step -- "error" --> halt["Halts<br/>all gas is lost"]
-  table -- "STOP, RETURN, REVERT,<br/>SELFDESTRUCT" --> ends["Ends<br/>with an output"]
-  table -- "CALL and CREATE" --> leaves["Leaves<br/>not here yet"]
+  table -- "CALL, CREATE<br/>and variants" --> enter["take a checkpoint,<br/>put a new frame on top"]
+  enter --> op
+  table -- "STOP, RETURN, REVERT,<br/>SELFDESTRUCT" --> ends["frame ends<br/>with an output"]
+  step -- "error" --> halt["frame fails<br/>all its gas is lost"]
+  ends --> settle["keep or undo its changes"]
+  halt --> settle
+  settle -- "a frame waits" --> op
+  settle -- "none waits" --> done["message is done"]
 ```
 
 | Crate | What it is |
@@ -221,7 +236,7 @@ flowchart TB
 | [`tables/`](tables) | Hash tables that a proof sees as functions, and the list of changes that undoes them |
 | [`keccak/`](keccak) | Keccak-256 |
 | [`world/`](world) | Accounts, storage, logs and refunds, with checkpoints to return to |
-| [`evm/`](evm) | The stack, the opcodes, the table and the loop |
+| [`evm/`](evm) | The stack, the opcodes, calls and creations, and the loop |
 | [`examples/run`](examples/run) | The program of the quick start |
 
 ```mermaid
@@ -268,7 +283,8 @@ sources and papers but did not rebuild their proofs.
 | [KEVM](https://github.com/runtimeverification/evm-semantics), [evm-dafny](https://github.com/Consensys/evm-dafny), [eth-isabelle](https://github.com/pirapira/eth-isabelle), [EVMYulLean](https://github.com/NethermindEth/EVMYulLean) | Executable models of the whole EVM, to prove contracts with |
 | [Verifereum](https://github.com/verifereum/verifereum), [Jaune](https://github.com/skbaek/jaune) | Models in HOL4 and Lean that pass the official tests |
 | [rocq-of-rust](https://github.com/formal-land/rocq-of-rust) | Instructions of revm, proved equal to versions in Rocq |
-| [evm-asm](https://github.com/Verified-zkEVM/evm-asm), [eita](https://github.com/valeryz/eita-evm) | Opcodes as proved machine code, from Lean |
+| [eita](https://github.com/valeryz/eita-evm) | A fast EVM for every fork. Its opcodes in machine code, its gas and the effects of calls and transactions are proved in Lean against a spec that follows `execution-specs`. Its host, arithmetic in C and cryptography are trusted |
+| [evm-asm](https://github.com/Verified-zkEVM/evm-asm) | Opcodes in RISC-V machine code, proved in Lean |
 | [evm-interpreter-verified](https://github.com/yihuang/evm-interpreter-verified) | An interpreter in EVM bytecode, proved in Lean for most opcodes, without calls and gas |
 | [rattlesnake](https://github.com/BastianMIllan/rattlesnake) | Not an EVM but Solana's virtual machine, also in Rattle, proved from start to end and compared with Agave |
 

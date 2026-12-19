@@ -144,11 +144,11 @@ simple_op env op f w =
     (cond (leb op 0x9f) (both (swap (op - 0x8f) f) w) -- SWAP1 to SWAP16
     (cond (leb op 0xa4) (log (op - 0xa0) f w) none)))))) -- LOG0 to LOG4
 
--- ---- A step, and the loop
+-- ---- A step
 
--- What a step can come to: the frame goes on, it stops with an error, it ends with an output, or it runs a contract
--- or creates one, which are not here yet. A frame that stops with an error loses its gas, and all that it did to the
--- world is undone, so nothing more is said of either.
+-- What a step can come to: the frame goes on, it stops with an error, it ends with an output, or its opcode calls
+-- or creates a contract, which `Machines` goes on with. A frame that stops with an error loses its gas, and all that it
+-- did to the world is undone, so nothing more is said of either.
 pub data Outcome : Type 0 where
   goes_on : Frame → World → Outcome
   halts : Outcome
@@ -190,15 +190,3 @@ abbrev pub step : Env → Frame → World → Outcome
 step env f w =
     cond (leb (length f.code) f.pc) (ends true [] f w)
       (run_op env (byte_at f.code f.pc) (record f { pc = f.pc + 1 }) w)
-
--- Another step, if the frame goes on
-abbrev pub then_step : Env → Outcome → Outcome
-then_step env (goes_on f w) = step env f w
-then_step _ halts = halts
-then_step _ (ends is_ok output f w) = ends is_ok output f w
-then_step _ (leaves op f w) = leaves op f w
-
--- `n` steps, or fewer if the frame stops before
-abbrev pub steps : (n : ℕ) → Env → Frame → World → Outcome
-steps zero _ f w = goes_on f w
-steps (suc n) env f w = then_step env (steps n env f w)

@@ -2,12 +2,9 @@
 //
 //     run CODE [INPUT [GAS]]
 //
-// CODE and INPUT are in hexadecimal. A contract that calls or creates another stops there, since `evm` can't do that yet.
+// CODE and INPUT are in hexadecimal. The precompiled contracts aren't here yet, so a call of one stops the run.
 
-use std::rc::Rc;
-
-use code::Code;
-use evm::{Env, Frame, Outcome};
+use evm::{Env, Machine, Turn};
 use tables::Table;
 use word::U256;
 use world::{Account, World};
@@ -69,18 +66,21 @@ fn main() {
     let me = U256::from_u64(0xc0de);
     let caller = U256::from_u64(0xca11e4);
     let mut world = World::new();
-    world.set_account(me, Account::new(1, U256::from_u64(0), code.clone()));
+    world.set_account(me, Account::new(1, U256::from_u64(0), code));
     world.warm_up(me);
-    let mut frame = Frame::new(Rc::new(Code::new(code)), input, me, caller, U256::from_u64(0), false, gas);
-    let outcome = frame.run(&env(), &mut world);
-    let used = gas - frame.meter.gas();
-    match outcome {
-        Outcome::GoesOn => println!("still running"),
-        Outcome::Halts => println!("stopped by an error, all {gas} gas used"),
-        Outcome::Leaves(op) => println!("wants to call or create a contract (opcode {op:#04x}), which isn't here yet"),
-        Outcome::Ends { is_ok, output } => {
-            let how = if is_ok { "ended" } else { "reverted" };
-            println!("{how}, {used} gas used, {} logs, output {}", world.tallies().logs().len(), hex(&output));
+    world.warm_up(caller);
+    let (mut machine, mut turn) = Machine::call(&mut world, caller, me, U256::from_u64(0), input, gas);
+    if let Turn::GoesOn = turn {
+        turn = machine.run(&env(), &mut world);
+    }
+    match turn {
+        Turn::GoesOn => println!("still running"),
+        Turn::Asks(address) => println!("calls the precompiled contract at {}", hex(&address.to_be_bytes())),
+        Turn::Done(ending) => {
+            let used = gas - ending.gas;
+            let how = if ending.is_ok { "ended" } else if used == gas { "stopped by an error" } else { "reverted" };
+            let logs = world.tallies().logs().len();
+            println!("{how}, {used} gas used, {logs} logs, output {}", hex(&ending.output));
         }
     }
 }

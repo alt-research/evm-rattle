@@ -12,15 +12,13 @@ pub struct Meter {
     gas: u64,
     /// What the memory has cost so far
     spent: u64,
-    /// The gas that the frame started with
-    limit: u64,
     memory: Memory,
-    ghost paid: { (spent ≡ specs.cost (length memory / 32)) × (gas + spent ≤ limit) },
+    ghost paid: { (spent ≡ specs.cost (length memory / 32)) × (gas + spent < 2 ^ 64) },
 }
 
 impl Model for Meter {
     ghost Value = { specs.Meter };
-    ghost Meter = { λ gas spent limit memory. record { gas = gas; memory = memory } };
+    ghost Meter = { λ gas spent memory. record { gas = gas; memory = memory } };
 }
 
 /// What memory costs in all if an access ends there, or nothing from 2^64 on
@@ -38,7 +36,7 @@ impl Meter {
     pub fn new(gas: u64) -> Meter
         ensures { result ≡ record { gas = gas; memory = [] } }
     {
-        Meter { gas, spent: 0, limit: gas, memory: Memory::new() }
+        Meter { gas, spent: 0, memory: Memory::new() }
     }
 
     #[inline]
@@ -66,6 +64,16 @@ impl Meter {
         Some(())
     }
 
+    /// Takes back gas that a call didn't use.
+    #[inline]
+    pub fn give(&mut self, amount: u64)
+        ensures { self.new ≡ specs.give amount self.old }
+    {
+        let sum = self.gas.saturating_add(amount);
+        let room = u64::MAX - self.spent;
+        self.gas = if sum < room { sum } else { room };
+    }
+
     /// Pays for an access to memory and makes room for it. Returns where it starts and its size. One of no
     /// bytes starts at 0.
     #[inline]
@@ -73,6 +81,7 @@ impl Meter {
         ensures { specs.after result self.new ≡ specs.reach start size self.old }
         ensures place { (at : _) → result ≡ Some at → specs.IsPlace start size at self.new.memory }
         ensures small { (at : _) → result ≡ Some at → at.1 < 2 ^ 43 }
+        ensures grows { (at : _) → result ≡ Some at → length self.old.memory ≤ length self.new.memory }
     {
         let have = self.memory.size() as u64;
         if size.is_zero() {

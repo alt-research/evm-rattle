@@ -8,6 +8,10 @@ pub mod Opcodes
 pub use Rattle.evm.specs.Opcodes as op
 pub mod Shared
 pub use Rattle.evm.specs.Shared as shared
+pub mod Calls
+pub use Rattle.evm.specs.Calls as calls
 pub mod Running
 pub use Rattle.evm.specs.Running as running
+pub mod Machines
+pub use Rattle.evm.specs.Machines as machines
 pub use Rattle.word.specs as word

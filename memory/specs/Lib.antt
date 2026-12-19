@@ -2,7 +2,7 @@
 
 pub mod Lemmas
 
-from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb, leb
 from native.List use drop, length, replicate, take
 from std.Bool use cond
@@ -58,6 +58,13 @@ reach start size meter =
     let growth = growth_cost (length meter.memory) (end start size) in
     cond (leb growth meter.gas)
       (some (record { gas = meter.gas - growth; memory = grown meter.memory (end start size) })) none
+
+-- Gas that comes back from a call. EELS just adds it. All frames together never have more than the transaction began
+-- with, so the sum always fits in 64 bits, with room for what the memory has cost. Nobody has proved that here, so this
+-- says what happens otherwise: the rest is lost.
+abbrev pub give : (amount : ℕ) → Meter → Meter
+give amount meter =
+    record meter { gas = min (meter.gas + amount) (2 ^ 64 - 1 - cost (length meter.memory / 32)) }
 
 -- Where code finds an access in memory that is large enough for it
 abbrev pub IsPlace : (start size : ℕ) → ℕ × ℕ → List ℕ → Type 0

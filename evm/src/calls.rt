@@ -1,0 +1,290 @@
+//! The opcodes that call or create a contract, up to where it starts
+
+use crate::accounts::access_cost;
+use crate::frame::Frame;
+use code::Code;
+use keccak::keccak256;
+use std::marker::Model;
+use std::rc::Rc;
+use word::U256;
+use world::World;
+
+ghost { from Rattle.world.specs use account };
+ghost { from native.List use length };
+
+/// What an opcode that calls or creates comes to
+#[derive(Drop)]
+pub enum Entry {
+    /// The frame goes on at once, since there are too many frames or too little ether.
+    Stays,
+    /// Another frame runs first.
+    Enters {
+        child: Frame,
+        /// Where in this frame's memory the output goes, and how much of it at most
+        place: (usize, usize),
+        /// The address of the contract that it creates
+        creates: Option<U256>,
+        /// The precompiled contract that runs instead of the frame's code
+        builtin: Option<U256>,
+    },
+}
+
+impl Model for Entry {
+    ghost Value = { specs.calls.Entry };
+    ghost Stays = { specs.calls.stays };
+    ghost Enters = { λ child place creates builtin. specs.calls.enters child place creates builtin };
+}
+
+#[inline]
+fn zero() -> U256
+    ensures { result ≡ 0 }
+{
+    U256::from_u64(0)
+}
+
+/// Where an account's code says that another one's code is to run
+fn delegate_of(code: &Code) -> Option<U256>
+    ensures { result ≡ specs.calls.delegate_of code.now }
+{
+    if code.len() != 23 || code.push_data(0, 3) != U256::from_u64(0xef0100) {
+        return None;
+    }
+    Some(code.push_data(3, 20))
+}
+
+fn is_builtin(address: U256) -> bool
+    ensures { result ≡ specs.calls.is_builtin address }
+{
+    match address.to_u64() {
+        Some(number) => number >= 1 && number <= 0x11 || number == 0x100,
+        None => false,
+    }
+}
+
+/// What a call to an account runs
+#[derive(Drop)]
+pub struct Target {
+    pub code: Rc<Code>,
+    /// What it costs to look at the account that the first one delegates to
+    pub cost: u64,
+    pub delegate: Option<U256>,
+}
+
+impl Model for Target {
+    ghost Value = { List ℕ × ℕ × Option ℕ };
+    ghost Target = { λ code cost delegate. (code, cost, delegate) };
+}
+
+pub fn target(world: &World, to: U256) -> Target
+    ensures code { result.0 ≡ specs.calls.code_at world.now to }
+    ensures cost { result.1 ≡ specs.calls.delegate_cost world.now to }
+    ensures small { result.1 ≤ 2600 }
+    ensures delegate { result.2 ≡ specs.calls.delegate_of (account world.now to).code }
+{
+    let code = world.code(to);
+    match delegate_of(&code) {
+        None => Target { code, cost: 0, delegate: None },
+        Some(delegate) => {
+            let cost = if delegate == to { 100 } else { access_cost(world, delegate) };
+            Target { code: world.code(delegate), cost, delegate: Some(delegate) }
+        }
+    }
+}
+
+/// The precompiled contract that a call to an account runs
+pub fn builtin(to: U256, delegate: Option<U256>) -> Option<U256>
+    ensures {
+        (w : _) → delegate ≡ specs.calls.delegate_of (account w to).code → result ≡ specs.calls.builtin_at w to
+    }
+{
+    if delegate.is_none() && is_builtin(to) { Some(to) } else { None }
+}
+
+/// Both accounts that a call looks at are warm from now on.
+pub fn warm_both(world: &mut World, to: U256, delegate: Option<U256>)
+    requires { delegate ≡ specs.calls.delegate_of (account world.old to).code }
+    ensures { world.new ≡ specs.calls.warm_both to world.old }
+{
+    world.touch(to);
+    if let Some(delegate) = delegate {
+        world.touch(delegate);
+    }
+}
+
+/// Moves ether from one account to another.
+#[inline]
+pub fn send(world: &mut World, from: U256, to: U256, value: U256)
+    ensures { world.new ≡ specs.calls.send from to value world.old }
+{
+    if !value.is_zero() {
+        world.transfer(from, to, value);
+    }
+}
+
+/// The address of a contract that CREATE makes
+pub fn created_address(creator: U256, nonce: u64) -> U256
+    ensures { result ≡ specs.calls.created_address creator nonce }
+{
+    let mut bytes = Vec::with_capacity(32);
+    let number = U256::from_u64(nonce);
+    let is_short = nonce >= 1 && nonce <= 0x7f;
+    let size = number.byte_length() as usize;
+    let rest = if is_short { 0 } else { size };
+    bytes.push((0xc0 + 22 + rest) as u8);
+    bytes.push(0x94);
+    bytes.extend_from_slice(&creator.to_be_bytes()[12..]);
+    if is_short {
+        bytes.push(nonce as u8);
+    } else {
+        bytes.push((0x80 + size) as u8);
+        bytes.extend_from_slice(&number.to_be_bytes()[32 - size..]);
+    }
+    U256::read(&keccak256(&bytes), 0).to_address()
+}
+
+/// The address of a contract that CREATE2 makes
+pub fn salted_address(creator: U256, salt: U256, code: &[u8]) -> U256
+    ensures { result ≡ specs.calls.salted_address creator salt code.now }
+{
+    let mut bytes = Vec::with_capacity(85);
+    bytes.push(0xff);
+    bytes.extend_from_slice(&creator.to_be_bytes()[12..]);
+    bytes.extend_from_slice(&salt.to_be_bytes());
+    bytes.extend_from_slice(&keccak256(code));
+    U256::read(&keccak256(&bytes), 0).to_address()
+}
+
+/// Takes a checkpoint, and makes an empty contract with what it is sent.
+pub fn begin_creation(world: &mut World, creator: U256, address: U256, value: U256)
+    requires { (account world.old address).nonce < 2 ^ 64 - 1 }
+    ensures { world.new ≡ specs.calls.begin_creation creator address value world.old }
+{
+    world.checkpoint();
+    world.start_creation(address);
+    world.bump_nonce(address);
+    send(world, creator, address, value);
+}
+
+/// What a frame may hand on of its gas
+#[inline]
+fn most(gas: u64) -> u64
+    ensures { result ≡ specs.calls.most gas }
+    ensures less { result ≤ gas }
+{
+    gas - gas / 64
+}
+
+impl Frame {
+    /// CALL, CALLCODE, DELEGATECALL and STATICCALL. `is_full` says that no other frame may run above this one.
+    pub fn call(&mut self, op: u8, is_full: bool, world: &mut World) -> Option<Entry>
+        ensures { specs.calls.with_entry result self.new world.new ≡ specs.calls.call op is_full self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+        ensures fits { specs.calls.Fits result self.new }
+    {
+        let asked = self.stack.pop()?;
+        let to = self.stack.pop()?.to_address();
+        let value = if op <= 0xf2 { self.stack.pop()? } else { zero() };
+        let in_start = self.stack.pop()?;
+        let in_size = self.stack.pop()?;
+        let out_start = self.stack.pop()?;
+        let out_size = self.stack.pop()?;
+        let from = self.meter.reach(in_start, in_size)?;
+        let place = self.meter.reach(out_start, out_size)?;
+
+        let target = target(world, to);
+        let sends = !value.is_zero();
+        let mut cost = access_cost(world, to) + target.cost;
+        if sends {
+            cost += 9000;
+            if op == 0xf1 && world.is_empty(to) {
+                cost += 25000;
+            }
+        }
+        self.meter.pay(cost)?;
+        if op == 0xf1 && self.is_static && sends {
+            return None;
+        }
+        let most = most(self.meter.gas());
+        let lent = match asked.to_u64() {
+            Some(asked) => if asked < most { asked } else { most },
+            None => most,
+        };
+        let gas = if sends { lent + 2300 } else { lent };
+        self.meter.pay(lent)?;
+        self.stack.push(zero())?;
+        self.returned = Vec::new();
+
+        let is_poor = world.balance(self.address).is_below(value);
+        let is_own = op == 0xf2 || op == 0xf4;
+        let address = if is_own { self.address } else { to };
+        let builtin = builtin(to, target.delegate);
+        warm_both(world, to, target.delegate);
+        if is_full || is_poor {
+            self.meter.give(gas);
+            return Some(Entry::Stays);
+        }
+        let child = Frame::new(
+            target.code,
+            self.meter.memory().read(from.0, from.1).to_vec(),
+            address,
+            if op == 0xf4 { self.caller } else { self.address },
+            if op == 0xf4 { self.value } else { value },
+            self.is_static || op == 0xfa,
+            gas,
+        );
+        world.checkpoint();
+        send(world, self.address, address, value);
+        Some(Entry::Enters { child, place, creates: None, builtin })
+    }
+
+    /// CREATE and CREATE2
+    pub fn create(&mut self, op: u8, is_full: bool, world: &mut World) -> Option<Entry>
+        ensures { specs.calls.with_entry result self.new world.new ≡ specs.calls.create op is_full self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+        ensures fits { specs.calls.Fits result self.new }
+    {
+        let value = self.stack.pop()?;
+        let start = self.stack.pop()?;
+        let size = self.stack.pop()?;
+        let salt = if op == 0xf5 { self.stack.pop()? } else { zero() };
+        let at = self.meter.reach(start, size)?;
+        let words = (at.1 as u64).div_ceil(32);
+        self.meter.pay(32000 + if op == 0xf5 { 8 * words } else { 2 * words })?;
+        if self.is_static || at.1 > 49152 {
+            return None;
+        }
+        let gas = most(self.meter.gas());
+        self.meter.pay(gas)?;
+        self.stack.push(zero())?;
+        self.returned = Vec::new();
+        let code = self.meter.memory().read(at.0, at.1).to_vec();
+        Some(self.deploy(op, is_full, value, salt, gas, code, world))
+    }
+
+    /// A creation that is paid for, with the gas that it hands on
+    fn deploy(
+        &mut self, op: u8, is_full: bool, value: U256, salt: U256, gas: u64, code: Vec<u8>, world: &mut World,
+    ) -> Entry
+        ensures {
+            (result, self.new, world.new) ≡ specs.calls.deploy op is_full value salt gas code self.old world.old
+        }
+        ensures fits { specs.calls.Fits (Some result) self.new }
+    {
+        let me = self.address;
+        let nonce = world.nonce(me);
+        if is_full || world.balance(me).is_below(value) || nonce == u64::MAX {
+            self.meter.give(gas);
+            return Entry::Stays;
+        }
+        let address = if op == 0xf5 { salted_address(me, salt, &code) } else { created_address(me, nonce) };
+        let is_free = world.is_deployable(address);
+        world.touch(address);
+        world.bump_nonce(me);
+        if !is_free {
+            return Entry::Stays;
+        }
+        let child = Frame::new(Rc::new(Code::new(code)), Vec::new(), address, me, value, false, gas);
+        begin_creation(world, me, address, value);
+        Entry::Enters { child, place: (0, 0), creates: Some(address), builtin: None }
+    }
+}

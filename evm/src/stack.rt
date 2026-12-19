@@ -41,6 +41,16 @@ impl Stack {
         Some(())
     }
 
+    /// Puts another word in place of the top, if there is one.
+    #[inline]
+    pub fn set_top(&mut self, word: U256)
+        ensures { self.new ≡ specs.stack.set_top word self.old }
+    {
+        if self.items.pop().is_some() {
+            self.items.push(word);
+        }
+    }
+
     /// Pops `n` words. Nothing changes if there aren't that many.
     pub fn pop_many(&mut self, n: usize) -> Option<Vec<U256>>
         ensures { specs.both result self.new ≡ specs.stack.split n self.old }

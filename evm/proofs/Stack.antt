@@ -5,11 +5,12 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.evm.crate.needs as needs
 from Rattle.evm.specs.Options use then
 from Rattle.evm.specs.Options use both
-from Rattle.evm.specs.Stack use Pops, dup, push, split, swap
-from Rattle.word.specs.Lemmas.Ends use popped_none, popped_some, reverse-pop, reverse-push
+from Rattle.evm.specs.Stack use Pops, dup, push, set_top, split, swap
+from Rattle.word.specs.Lemmas.Ends use Popped, popped_none, popped_some, reverse-pop, reverse-push
 from native.List use drop, drop_left, get_elem?, get_elem?-eq-none, length, length-append, length-reverse, length-set, set, take, take_left
 from std.List use List, [], append_assoc, reverse, reverse-append, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
+from std.Logic use inl, inr
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Lists from the other end
@@ -187,3 +188,35 @@ stack-impl-Stack-pop_many-returns known =
     let enough : n ≤ length stack = omega only (ap length was, length-append words left, count) in
     let splits : split n stack ≡ some (take n stack, drop n stack) = grind only (enough) in
     ap (both (some words)) known.end-self ∙ sym (splits ∙ ap₂ (λ a b. some (a, b)) first rest)
+
+-- ---- The answer of a call
+
+set_some : (stack left : List ℕ) (found : Option ℕ) (word top : ℕ) → Popped stack found left → found ≡ some top
+    → set_top word stack ≡ word ∷ left
+set_some stack left found word top pops is = ap (set_top word) (popped_some stack left found top pops is)
+
+set_none : (stack left : List ℕ) (found : Option ℕ) (word : ℕ) → Popped stack found left → found ≡ none
+    → set_top word stack ≡ left
+set_none stack left found word pops is =
+    let nothing = popped_none stack left found pops is in ap (set_top word) nothing.0 ∙ sym nothing.1
+
+set_found : (stack left : List ℕ) (found : Option ℕ) (word : ℕ) → Popped stack found left
+    → set_top word stack ≡ elim found [ some _ ↦ word ∷ left | none ↦ left ]
+set_found stack left none word pops = set_none stack left none word pops refl
+set_found stack left (some top) word pops = set_some stack left (some top) word top pops refl
+
+pub stack-impl-Stack-set_top-returns {𝓁} : needs.stack-impl-Stack-set_top-returns-goal {𝓁}
+stack-impl-Stack-set_top-returns known =
+    let items = known.fields_of-self.items in
+    let word = known.args.word in
+    let rest = known.borrow-pop.new in
+    let pops = reverse-pop items known.pop.result rest known.pop.ensures.last known.pop.ensures.rest in
+    let spec : set_top word known.args.self.old ≡ elim known.pop.result [ some _ ↦ word ∷ reverse rest | none ↦ reverse rest ] =
+      ap (set_top word) known.fields_of-self.is ∙ set_found (reverse items) (reverse rest) known.pop.result word pops in
+    known.end-self
+    ∙ elim known.if-is_some.branch [
+      | inl way ↦
+          ap reverse (way.self-items-is ∙ way.push.ensures.value) ∙ reverse-push rest word
+          ∙ grind only (spec, known.is_some.ensures.value, way.if-is_some.is)
+      | inr way ↦ ap reverse way.self-items-is ∙ grind only (spec, known.is_some.ensures.value, way.if-is_some.is)
+      ]

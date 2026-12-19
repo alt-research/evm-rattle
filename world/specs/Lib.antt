@@ -1,0 +1,251 @@
+-- What transactions read and change: accounts, storage, and what one transaction keeps track of.
+-- EELS: `state_tracker.py`, and the sets, logs and refunds of `vm/__init__.py` (Evm)
+--
+-- EELS copies its state before a call and puts the copy back if the call fails. Here, each table keeps how it was
+-- at each checkpoint that is still open.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌%◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.keccak.specs use keccak256
+from Rattle.tables.specs use Journal, put, update
+from RattleGenerated.Prelude use ⊤
+use Rattle.tables.specs as tables
+use Rattle.word.specs as word
+from native.Bool use eqb
+from native.List use take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- Accounts and storage
+
+pub record Account : Type 0 where
+  pub nonce : ℕ
+  pub balance : ℕ
+  pub code : List ℕ
+
+-- EELS: `fork_types.py` (EMPTY_ACCOUNT)
+abbrev pub empty : Account
+empty = record { nonce = 0; balance = 0; code = [] }
+
+-- An account that isn't there is an empty one. Since EIP-161, no contract can tell them apart, and EIP-7523 says that
+-- no state holds an empty one.
+abbrev pub or_empty : Option Account → Account
+or_empty none = empty
+or_empty (some account) = account
+
+abbrev pub has_no_code : List ℕ → Bool
+has_no_code [] = true
+has_no_code (_ ∷ _) = false
+
+-- What a storage slot holds, and what it held when the transaction began
+pub record Slot : Type 0 where
+  pub now : ℕ
+  pub original : ℕ
+
+abbrev pub or_zero : Option Slot → Slot
+or_zero none = record { now = 0; original = 0 }
+or_zero (some slot) = slot
+
+abbrev pub or_no_word : Option ℕ → ℕ
+or_no_word none = 0
+or_no_word (some value) = value
+
+-- ---- What a transaction adds up
+
+pub record Log : Type 0 where
+  pub address : ℕ
+  pub topics : List ℕ
+  pub bytes : List ℕ
+
+-- The logs so far, the first one first, and the refund. EELS counts each frame's refund by itself, which can be
+-- below zero, and adds them up in the end. This is their sum modulo 2 ^ 64, which is the sum itself in the end.
+pub record Tally : Type 0 where
+  pub logs : List Log
+  pub refund : ℕ
+
+pub record Tallies : Type 0 where
+  pub now : Tally
+  pub saved : List Tally
+
+-- How the code keeps them: how many logs there were at each checkpoint, and the refund, the last one first. Nothing
+-- here matters to a caller.
+
+abbrev pub at_marks : List Log → List (ℕ × ℕ) → List Tally
+at_marks _ [] = []
+at_marks logs (mark ∷ marks) = record { logs = take mark.0 logs; refund = mark.1 } ∷ at_marks logs marks
+
+abbrev pub Before : (size : ℕ) → List (ℕ × ℕ) → Type 0
+Before _ [] = ⊤
+Before size (mark ∷ marks) = (mark.0 ≤ size) × Before mark.0 marks
+
+-- ---- The world
+
+pub record World : Type 0 where
+  -- In row 0
+  pub accounts : Journal Account
+  -- In the account's row
+  pub slots : Journal Slot
+  -- EIP-1153. In the account's row
+  pub transient : Journal ℕ
+  -- EIP-2929. Accounts are in row 0, and slots in their account's row.
+  pub warm : Journal ⊤
+  pub warm_slots : Journal ⊤
+  -- The accounts to delete when the transaction ends, in row 0. EIP-6780
+  pub destroyed : Journal ⊤
+  pub tallies : Tallies
+  -- The accounts that this transaction created, also if that was undone
+  pub created : ℕ → Option ⊤
+
+abbrev pub is_in : Option ⊤ → Bool
+is_in none = false
+is_in (some _) = true
+
+-- EELS: `state_tracker.py` (get_account)
+abbrev pub account : World → ℕ → Account
+account w address = or_empty (w.accounts.now 0 address)
+
+abbrev pub is_empty : Account → Bool
+is_empty a = eqb a.nonce 0 && eqb a.balance 0 && has_no_code a.code
+
+-- EELS: `vm/instructions/environment.py` (extcodehash). EIP-1052
+abbrev pub code_hash : Account → ℕ
+code_hash a = cond (is_empty a) 0 (of_big_endian (keccak256 a.code))
+
+-- EELS: `state_tracker.py` (account_deployable)
+abbrev pub is_deployable : Account → Bool
+is_deployable a = eqb a.nonce 0 && has_no_code a.code
+
+abbrev pub set : {V : Type 0} → (row key : ℕ) → V → Journal V → Journal V
+set row key value it = record it { now = put it.now row key (some value) }
+
+-- EELS: `state_tracker.py` (set_account)
+abbrev pub set_account : ℕ → Account → World → World
+set_account address new w = record w { accounts = set 0 address new w.accounts }
+
+abbrev pub with_balance : ℕ → Account → Account
+with_balance balance a = record a { balance = balance }
+
+-- EELS: `state_tracker.py` (move_ether). All ether together is far less than 2 ^ 256 wei, so the sum never wraps.
+abbrev pub transfer : (from_address to value : ℕ) → World → World
+transfer from_address to value w =
+    let payer = account w from_address in
+    let w = set_account from_address (with_balance (word.sub payer.balance value) payer) w in
+    let payee = account w to in
+    set_account to (with_balance (word.add payee.balance value) payee) w
+
+-- EELS: `state_tracker.py` (increment_nonce)
+abbrev pub bump_nonce : ℕ → World → World
+bump_nonce address w = let a = account w address in set_account address (record a { nonce = a.nonce + 1 }) w
+
+-- EELS: `state_tracker.py` (set_code)
+abbrev pub set_code : ℕ → List ℕ → World → World
+set_code address code w = set_account address (record (account w address) { code = code }) w
+
+-- EELS: `state_tracker.py` (get_storage)
+abbrev pub storage : World → (address key : ℕ) → ℕ
+storage w address key = (or_zero (w.slots.now address key)).now
+
+-- EELS: `state_tracker.py` (get_storage_original)
+abbrev pub original : World → (address key : ℕ) → ℕ
+original w address key =
+    cond (is_in (w.created address)) 0 (or_zero (w.slots.now address key)).original
+
+-- EELS: `state_tracker.py` (set_storage)
+abbrev pub set_storage : (address key value : ℕ) → World → World
+set_storage address key value w =
+    record w { slots = set address key (record (or_zero (w.slots.now address key)) { now = value }) w.slots }
+
+abbrev pub transient : World → (address key : ℕ) → ℕ
+transient w address key = or_no_word (w.transient.now address key)
+
+abbrev pub set_transient : (address key value : ℕ) → World → World
+set_transient address key value w = record w { transient = set address key value w.transient }
+
+-- EELS: `vm/interpreter.py` (process_create_message), the first two calls. What the slots of a new contract held
+-- before counts as zero from here on, so that is cleared as well.
+abbrev pub start_creation : ℕ → World → World
+start_creation address w =
+    record w {
+      slots = record (w.slots) { now = update w.slots.now address tables.nothing };
+      created = update w.created address (some tt)
+    }
+
+abbrev pub is_warm : World → ℕ → Bool
+is_warm w address = is_in (w.warm.now 0 address)
+
+abbrev pub warm_up : ℕ → World → World
+warm_up address w = record w { warm = set 0 address tt w.warm }
+
+abbrev pub is_warm_slot : World → (address key : ℕ) → Bool
+is_warm_slot w address key = is_in (w.warm_slots.now address key)
+
+abbrev pub warm_up_slot : (address key : ℕ) → World → World
+warm_up_slot address key w = record w { warm_slots = set address key tt w.warm_slots }
+
+abbrev pub was_created : World → ℕ → Bool
+was_created w address = is_in (w.created address)
+
+abbrev pub destroy : ℕ → World → World
+destroy address w = record w { destroyed = set 0 address tt w.destroyed }
+
+abbrev pub add_log : Log → World → World
+add_log entry w =
+    let now = w.tallies.now in
+    record w { tallies = record (w.tallies) { now = record now { logs = now.logs ++ [ entry ] } } }
+
+abbrev pub add_refund : ℕ → World → World
+add_refund amount w =
+    let now = w.tallies.now in
+    record w { tallies = record (w.tallies) { now = record now { refund = (now.refund + amount) % 2 ^ 64 } } }
+
+-- ---- Calls that may be undone
+
+abbrev pub mark : Tallies → Tallies
+mark t = record t { saved = t.now ∷ t.saved }
+
+abbrev pub keep : Tallies → Tallies
+keep t = elim t.saved [ [] ↦ t | _ ∷ rest ↦ record t { saved = rest } ]
+
+abbrev pub go_back : Tallies → Tallies
+go_back t = elim t.saved [ [] ↦ t | was ∷ rest ↦ record { now = was; saved = rest } ]
+
+-- EELS: `state_tracker.py` (copy_tx_state)
+abbrev pub checkpoint : World → World
+checkpoint w = record {
+  accounts = tables.checkpoint w.accounts;
+  slots = tables.checkpoint w.slots;
+  transient = tables.checkpoint w.transient;
+  warm = tables.checkpoint w.warm;
+  warm_slots = tables.checkpoint w.warm_slots;
+  destroyed = tables.checkpoint w.destroyed;
+  tallies = mark w.tallies;
+  created = w.created
+}
+
+-- Keeps all that a call did. EELS: `vm/__init__.py` (incorporate_child_on_success)
+abbrev pub commit : World → World
+commit w = record {
+  accounts = tables.commit w.accounts;
+  slots = tables.commit w.slots;
+  transient = tables.commit w.transient;
+  warm = tables.commit w.warm;
+  warm_slots = tables.commit w.warm_slots;
+  destroyed = tables.commit w.destroyed;
+  tallies = keep w.tallies;
+  created = w.created
+}
+
+-- Undoes all that a call did, but which accounts were created. EELS: `state_tracker.py` (restore_tx_state) and
+-- `vm/__init__.py` (incorporate_child_on_error)
+abbrev pub revert : World → World
+revert w = record {
+  accounts = tables.revert w.accounts;
+  slots = tables.revert w.slots;
+  transient = tables.revert w.transient;
+  warm = tables.revert w.warm;
+  warm_slots = tables.revert w.warm_slots;
+  destroyed = tables.revert w.destroyed;
+  tallies = go_back w.tallies;
+  created = w.created
+}

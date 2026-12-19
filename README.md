@@ -13,6 +13,7 @@ Work in progress: it can't run a contract yet. These parts are written and prove
 | [`memory/`](memory) | A frame's memory and gas |
 | [`tables/`](tables) | Hash tables that a clause sees as functions |
 | [`keccak/`](keccak) | Keccak-256 |
+| [`world/`](world) | Accounts, storage, logs and refunds, with checkpoints to return to |
 | [`evm/`](evm) | The stack, and the opcodes that concern only their own frame |
 
 ## License

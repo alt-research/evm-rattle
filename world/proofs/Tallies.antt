@@ -1,0 +1,130 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tallies ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.word.specs.Lemmas.Ends use Popped, popped_none, popped_some, reverse-pop, reverse-push
+use Rattle.world.crate.needs as needs
+from Rattle.world.specs use Before, Log, Tallies, Tally, at_marks, go_back, keep, mark
+from native.List use length, length-take_of_le, take, take-append_of_le, take-take, take_of_length-le
+from native.Nat use min-eq_left
+from std.List use List, [], reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+lower : (size : ℕ) (first : ℕ × ℕ) (marks : List (ℕ × ℕ)) → Before size (first ∷ marks) → Before size marks
+lower _ _ [] _ = tt
+lower size first (next ∷ marks) before = (omega only (before.0, before.1.0), before.1.1)
+
+-- Logs that come after all checkpoints don't matter to them.
+extended : (logs : List Log) (more : List Log) (marks : List (ℕ × ℕ))
+    → Before (length logs) marks → at_marks (logs ++ more) marks ≡ at_marks logs marks
+extended _ _ [] _ = refl
+extended logs more (first ∷ marks) before =
+    ap₂ ◌∷◌ (ap (λ it. record { logs = it; refund = first.1 }) (take-append_of_le first.0 logs more before.0))
+      (extended logs more marks (lower (length logs) first marks before))
+
+shortened : (logs : List Log) (size : ℕ) (marks : List (ℕ × ℕ))
+    → Before size marks → at_marks (take size logs) marks ≡ at_marks logs marks
+shortened _ _ [] _ = refl
+shortened logs size (first ∷ marks) before =
+    ap₂ ◌∷◌ (ap (λ it. record { logs = it; refund = first.1 })
+        (take-take first.0 size logs ∙ ap (λ n. take n logs) (min-eq_left before.0)))
+      (shortened logs size marks (lower size first marks before))
+
+abbrev make : List Log → ℕ → List Tally → Tallies
+make logs refund saved = record { now = record { logs = logs; refund = refund }; saved = saved }
+
+before_rest : (size : ℕ) (marks left : List (ℕ × ℕ)) (found : Option (ℕ × ℕ))
+    → Popped marks found left → Before size marks → Before size left
+before_rest size [] left _ popped _ = subst (Before size) (sym popped.1) tt
+before_rest size (first ∷ marks) left _ popped before = subst (Before size) (sym popped.1) (lower size first marks before)
+
+kept : (logs : List Log) (refund : ℕ) (marks left : List (ℕ × ℕ)) (found : Option (ℕ × ℕ))
+    → Popped marks found left → make logs refund (at_marks logs left) ≡ keep (make logs refund (at_marks logs marks))
+kept logs refund [] left _ popped = ap (λ it. make logs refund (at_marks logs it)) popped.1
+kept logs refund (_ ∷ _) left _ popped = ap (λ it. make logs refund (at_marks logs it)) popped.1
+
+pub tallies-impl-Tallies-add_log-returns {𝓁} : needs.tallies-impl-Tallies-add_log-returns-goal {𝓁}
+tallies-impl-Tallies-add_log-returns known =
+    let it = known.fields_of-self in
+    known.end-self
+    ∙ ap (λ logs. make logs it.refund (at_marks logs (reverse it.marks))) known.push.ensures.value
+    ∙ ap (make (it.logs ++ [ known.args.entry ]) it.refund)
+        (extended it.logs [ known.args.entry ] (reverse it.marks) known.invariant_of-self.ordered)
+    ∙ ap (λ (t : Tallies). make (t.now.logs ++ [ known.args.entry ]) t.now.refund t.saved) (sym it.is)
+
+pub tallies-impl-Tallies-checkpoint-invariant_of-self {𝓁} : needs.tallies-impl-Tallies-checkpoint-invariant_of-self-goal {𝓁}
+tallies-impl-Tallies-checkpoint-invariant_of-self known =
+    let it = known.fields_of-self in
+    let marks : reverse known.borrow-push.new ≡ (length it.logs, it.refund) ∷ reverse it.marks =
+      ap reverse known.push.ensures.value ∙ reverse-push it.marks (known.len.result, it.refund)
+      ∙ ap (λ (n : ℕ). (n, it.refund) ∷ reverse it.marks) known.len.ensures.value in
+    record { ordered = subst (Before (length it.logs)) (sym marks) (omega only, known.invariant_of-self.ordered) }
+
+pub tallies-impl-Tallies-checkpoint-returns {𝓁} : needs.tallies-impl-Tallies-checkpoint-returns-goal {𝓁}
+tallies-impl-Tallies-checkpoint-returns known =
+    let it = known.fields_of-self in
+    let marks : reverse known.borrow-push.new ≡ (length it.logs, it.refund) ∷ reverse it.marks =
+      ap reverse known.push.ensures.value ∙ reverse-push it.marks (known.len.result, it.refund)
+      ∙ ap (λ (n : ℕ). (n, it.refund) ∷ reverse it.marks) known.len.ensures.value in
+    let all : take (length it.logs) it.logs ≡ it.logs = take_of_length-le it.logs {i = length it.logs} (omega only) in
+    known.end-self
+    ∙ ap (λ list. make it.logs it.refund (at_marks it.logs list)) marks
+    ∙ ap (λ logs. make it.logs it.refund (record { logs = logs; refund = it.refund } ∷ at_marks it.logs (reverse it.marks))) all
+    ∙ ap mark (sym it.is)
+
+pub tallies-impl-Tallies-commit-invariant_of-self {𝓁} : needs.tallies-impl-Tallies-commit-invariant_of-self-goal {𝓁}
+tallies-impl-Tallies-commit-invariant_of-self known =
+    let it = known.fields_of-self in
+    let popped = reverse-pop it.marks known.pop.result known.borrow-pop.new known.pop.ensures.last known.pop.ensures.rest in
+    record { ordered = before_rest (length it.logs) (reverse it.marks) (reverse known.borrow-pop.new) known.pop.result popped known.invariant_of-self.ordered }
+
+pub tallies-impl-Tallies-commit-returns {𝓁} : needs.tallies-impl-Tallies-commit-returns-goal {𝓁}
+tallies-impl-Tallies-commit-returns known =
+    let it = known.fields_of-self in
+    let popped = reverse-pop it.marks known.pop.result known.borrow-pop.new known.pop.ensures.last known.pop.ensures.rest in
+    known.end-self ∙ kept it.logs it.refund (reverse it.marks) (reverse known.borrow-pop.new) known.pop.result popped ∙ ap keep (sym it.is)
+
+before_mark : (size : ℕ) (first : ℕ × ℕ) (marks : List (ℕ × ℕ)) → Before size (first ∷ marks) → Before first.0 marks
+before_mark _ _ _ before = before.1
+
+pub tallies-impl-Tallies-revert-invariant_of-self {𝓁} : needs.tallies-impl-Tallies-revert-invariant_of-self-goal {𝓁}
+tallies-impl-Tallies-revert-invariant_of-self known =
+    let it = known.fields_of-self in
+    let left = reverse known.borrow-pop.new in
+    let popped = reverse-pop it.marks known.pop.result known.borrow-pop.new known.pop.ensures.last known.pop.ensures.rest in
+    elim known.after-match-pop.branch [
+      | inl way ↦
+          let first = way.in-Some.field-0 in
+          let marks = popped_some (reverse it.marks) left known.pop.result first popped way.in-Some.is in
+          let before : Before (length it.logs) (first ∷ left) = subst (Before (length it.logs)) marks known.invariant_of-self.ordered in
+          let size : length known.after-match-pop.self-logs ≡ first.0 =
+            ap length (way.self-logs-is ∙ way.truncate.ensures.keeps) ∙ length-take_of_le first.0 it.logs before.0 in
+          record { ordered = subst (λ n. Before n left) (sym size) (before_mark (length it.logs) first left before) }
+      | inr way ↦
+          let none_left = popped_none (reverse it.marks) left known.pop.result popped way.in-None.is in
+          record { ordered = subst (Before (length known.after-match-pop.self-logs)) (sym none_left.1) tt }
+    ]
+
+pub tallies-impl-Tallies-revert-returns {𝓁} : needs.tallies-impl-Tallies-revert-returns-goal {𝓁}
+tallies-impl-Tallies-revert-returns known =
+    let it = known.fields_of-self in
+    let left = reverse known.borrow-pop.new in
+    let popped = reverse-pop it.marks known.pop.result known.borrow-pop.new known.pop.ensures.last known.pop.ensures.rest in
+    let state : List (ℕ × ℕ) → Tallies = λ list. make it.logs it.refund (at_marks it.logs list) in
+    elim known.after-match-pop.branch [
+      | inl way ↦
+          let first = way.in-Some.field-0 in
+          let marks = popped_some (reverse it.marks) left known.pop.result first popped way.in-Some.is in
+          let before : Before (length it.logs) (first ∷ left) = subst (Before (length it.logs)) marks known.invariant_of-self.ordered in
+          known.end-self
+          ∙ ap₂ (λ logs refund. make logs refund (at_marks logs left)) (way.self-logs-is ∙ way.truncate.ensures.keeps) way.self-refund-is
+          ∙ ap (make (take first.0 it.logs) first.1) (shortened it.logs first.0 left (before_mark (length it.logs) first left before))
+          ∙ ap (λ list. go_back (state list)) (sym marks) ∙ ap go_back (sym it.is)
+      | inr way ↦
+          let both = popped_none (reverse it.marks) left known.pop.result popped way.in-None.is in
+          known.end-self
+          ∙ ap₂ (λ logs refund. make logs refund (at_marks logs left)) way.self-logs-is way.self-refund-is
+          ∙ ap state both.1 ∙ ap (λ list. go_back (state list)) (sym both.0) ∙ ap go_back (sym it.is)
+    ]

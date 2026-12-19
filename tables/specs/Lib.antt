@@ -4,37 +4,18 @@ from Prim.Native.Nat use ℕ
 use Rattle.std.specs as std_specs
 from RattleOwnership.References use RefValue
 from native.Bool use eqb
-from std.Bool use cond
 from std.List use List
 from std.Option use Option, none, some
+
+pub mod Grids
+pub from Grids use *
+pub mod Journals
+pub from Journals use *
 
 -- What a hash map holds for each key
 abbrev pub held : {V : Type 0} → List (ℕ × V) → ℕ → Option V
 held map key = std_specs.hashed.lookup map (eqb key)
 
-abbrev pub nothing : {V : Type 0} → ℕ → Option V
-nothing _ = none
-
--- The same function but for one key
-abbrev pub update : {A : Type 0} → (ℕ → A) → ℕ → A → ℕ → A
-update old key value other = cond (eqb other key) value (old other)
-
 abbrev pub seen : {V : Type 0} → Option (RefValue V) → Option V
 seen none = none
 seen (some value) = some value.now
-
--- ---- Two keys
-
--- A row that isn't there holds nothing.
-abbrev pub row : {V : Type 0} → Option (ℕ → Option V) → ℕ → Option V
-row none = nothing
-row (some held) = held
-
-abbrev pub grid : {V : Type 0} → (ℕ → Option (ℕ → Option V)) → ℕ → ℕ → Option V
-grid rows at = row (rows at)
-
-abbrev pub empty_grid : {V : Type 0} → ℕ → ℕ → Option V
-empty_grid _ _ = none
-
-abbrev pub put : {A : Type 0} → (ℕ → ℕ → A) → (row key : ℕ) → A → ℕ → ℕ → A
-put old at key value = update old at (update (old at) key value)

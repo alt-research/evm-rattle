@@ -1,0 +1,48 @@
+-- Pushing to a list's end and popping from it, seen from the last element to the first
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.List use get_elem?, length, length-append, length-reverse, take, take_left
+from std.List use List, [], reverse, reverse-append, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+module _ {A : Type 0} where
+  pub at_end : (xs : List A) (x : A) → get_elem? (xs ++ [ x ]) (length xs) ≡ some x
+  at_end [] _ = refl
+  at_end (_ ∷ xs) x = at_end xs x
+
+  pub reverse-push : (xs : List A) (x : A) → reverse (xs ++ [ x ]) ≡ x ∷ reverse xs
+  reverse-push xs x = reverse-append xs [ x ]
+
+  -- What a pop gives, and what it leaves
+  abbrev pub Popped : List A → Option A → List A → Type 0
+  Popped [] found left = (found ≡ none) × (left ≡ [])
+  Popped (x ∷ rest) found left = (found ≡ some x) × (left ≡ rest)
+
+  popped : (all : List A)
+      → let xs = reverse all in Popped all (get_elem? xs (length xs - 1)) (reverse (take (length xs - 1) xs))
+  popped [] = (refl, refl)
+  popped (x ∷ rest) =
+      let xs = reverse rest in
+      let ends : reverse (x ∷ rest) ≡ xs ++ [ x ] = reverse-cons x rest in
+      let last : length (reverse (x ∷ rest)) - 1 ≡ length xs = omega only (ap length ends, length-append xs [ x ]) in
+      (ap₂ get_elem? ends last ∙ at_end xs x,
+        ap reverse (ap₂ take last ends ∙ take_left xs [ x ]) ∙ reverse-reverse rest)
+
+  pub reverse-pop : (xs : List A) (found : Option A) (left : List A)
+      → found ≡ get_elem? xs (length xs - 1) → left ≡ take (length xs - 1) xs
+      → Popped (reverse xs) found (reverse left)
+  reverse-pop xs found left found_is left_is =
+      let all = subst (λ it. Popped (reverse xs) (get_elem? it (length it - 1)) (reverse (take (length it - 1) it)))
+        (reverse-reverse xs) (popped (reverse xs)) in
+      subst (λ it. Popped (reverse xs) it (reverse left)) (sym found_is)
+        (subst (λ it. Popped (reverse xs) (get_elem? xs (length xs - 1)) (reverse it)) (sym left_is) all)
+
+  pub popped_some : (all left : List A) (found : Option A) (x : A) → Popped all found left → found ≡ some x → all ≡ x ∷ left
+  popped_some [] _ found x popped is = absurd (none-ne-some x (sym popped.0 ∙ is))
+  popped_some (first ∷ rest) left found x popped is =
+      ap₂ ◌∷◌ (some-injective _ _ (sym popped.0 ∙ is)) (sym popped.1)
+
+  pub popped_none : (all left : List A) (found : Option A) → Popped all found left → found ≡ none → (all ≡ []) × (left ≡ [])
+  popped_none [] _ _ popped _ = (refl, popped.1)
+  popped_none (first ∷ _) _ _ popped is = absurd (none-ne-some first (sym is ∙ popped.0))

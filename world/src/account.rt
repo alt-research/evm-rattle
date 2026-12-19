@@ -1,0 +1,108 @@
+//! Accounts
+
+use code::Code;
+use keccak::keccak256;
+use std::marker::Model;
+use std::rc::Rc;
+use word::U256;
+
+ghost { from Rattle.core.specs.Numbers.Bits use of_big_endian };
+ghost { from Rattle.core.specs.Traits.Clone use Equal, always };
+ghost { from Rattle.keccak.specs use keccak256 };
+
+#[derive(Drop)]
+pub struct Account {
+    nonce: u64,
+    balance: U256,
+    code: Rc<Code>,
+    /// The hash of the code
+    hash: U256,
+    ghost hashed: { hash ≡ of_big_endian (keccak256 code) },
+}
+
+impl Model for Account {
+    ghost Value = { specs.Account };
+    ghost Account = { λ nonce balance code hash. record { nonce = nonce; balance = balance; code = code } };
+}
+
+impl Clone for Account {
+    ghost is_clone = { Equal };
+    ghost exact = { always };
+
+    fn clone(&self) -> Account {
+        Account { nonce: self.nonce, balance: self.balance, code: self.code.clone(), hash: self.hash }
+    }
+}
+
+impl Account {
+    pub fn new(nonce: u64, balance: U256, code: Vec<u8>) -> Account
+        ensures { result ≡ record { nonce = nonce; balance = balance; code = code } }
+    {
+        let hash = U256::read(&keccak256(&code), 0);
+        Account { nonce, balance, code: Rc::new(Code::new(code)), hash }
+    }
+
+    #[inline]
+    pub fn nonce(&self) -> u64
+        ensures { result ≡ self.now.nonce }
+    {
+        self.nonce
+    }
+
+    #[inline]
+    pub fn balance(&self) -> U256
+        ensures { result ≡ self.now.balance }
+    {
+        self.balance
+    }
+
+    #[inline]
+    pub fn code(&self) -> Rc<Code>
+        ensures { result ≡ self.now.code }
+    {
+        self.code.clone()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ specs.is_empty self.now }
+    {
+        self.nonce == 0 && self.balance.is_zero() && self.code.len() == 0
+    }
+
+    #[inline]
+    pub fn is_deployable(&self) -> bool
+        ensures { result ≡ specs.is_deployable self.now }
+    {
+        self.nonce == 0 && self.code.len() == 0
+    }
+
+    /// The hash of the code, or 0 if the account is empty
+    #[inline]
+    pub fn code_hash(&self) -> U256
+        ensures { result ≡ specs.code_hash self.now }
+    {
+        if self.is_empty() { U256::from_u64(0) } else { self.hash }
+    }
+
+    #[inline]
+    pub fn set_balance(&mut self, balance: U256)
+        ensures { self.new ≡ record self.old { balance = balance } }
+    {
+        self.balance = balance;
+    }
+
+    #[inline]
+    pub fn set_nonce(&mut self, nonce: u64)
+        ensures { self.new ≡ record self.old { nonce = nonce } }
+    {
+        self.nonce = nonce;
+    }
+
+    pub fn set_code(&mut self, code: Vec<u8>)
+        ensures { self.new ≡ record self.old { code = code } }
+    {
+        self.hash = U256::read(&keccak256(&code), 0);
+        self.code = Rc::new(Code::new(code));
+    }
+}

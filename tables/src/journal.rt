@@ -1,0 +1,121 @@
+//! Tables that can go back to how they were
+
+use crate::{Grid, Table};
+use std::marker::Model;
+use word::U256;
+
+/// What to put back
+#[derive(Drop)]
+enum Undo<V> {
+    One(U256, U256, Option<V>),
+    Row(U256, Option<Table<V>>),
+}
+
+/// A table with two keys, and all that it takes to return to each checkpoint that is still open
+#[derive(Drop)]
+pub struct Journal<V> {
+    grid: Grid<V>,
+    undo: Vec<Undo<V>>,
+    /// How long `undo` was at each checkpoint
+    marks: Vec<usize>,
+    ghost ordered: { specs.Below (length undo) (reverse marks) },
+}
+
+ghost { from std.List use reverse };
+
+impl<V> Model for Undo<V> {
+    ghost Value = { specs.Undo V };
+    ghost One = { λ row key old. specs.one row key old };
+    ghost Row = { λ row old. specs.whole row (specs.row old) };
+}
+
+impl<V> Model for Journal<V> {
+    ghost Value = { specs.Journal V };
+    ghost Journal = {
+        λ grid undo marks.
+        record { now = grid; saved = specs.saved (length undo) (reverse undo) (reverse marks) grid }
+    };
+}
+
+impl<V> Journal<V> {
+    pub fn new() -> Journal<V>
+        ensures { result ≡ record { now = specs.empty_grid; saved = [] } }
+    {
+        Journal { grid: Grid::new(), undo: Vec::new(), marks: Vec::new() }
+    }
+
+    #[inline]
+    pub fn get(&self, row: U256, key: U256) -> Option<&V>
+        ensures { specs.seen result ≡ self.now.now row key }
+    {
+        self.grid.get(row, key)
+    }
+
+    #[inline]
+    pub fn set(&mut self, row: U256, key: U256, value: V)
+    where
+        V: Drop,
+        ensures { self.new ≡ record self.old { now = specs.put self.old.now row key (Some value) } }
+    {
+        let old = self.grid.insert(row, key, value);
+        self.undo.push(Undo::One(row, key, old));
+    }
+
+    /// Leaves nothing in a row.
+    #[inline]
+    pub fn wipe(&mut self, row: U256)
+        ensures { self.new ≡ record self.old { now = specs.update self.old.now row specs.nothing } }
+    {
+        let old = self.grid.take(row);
+        self.undo.push(Undo::Row(row, old));
+    }
+
+    /// Remembers how the table is now.
+    #[inline]
+    pub fn checkpoint(&mut self)
+        ensures { self.new ≡ specs.checkpoint self.old }
+    {
+        self.marks.push(self.undo.len());
+    }
+
+    /// Forgets the last checkpoint and keeps all changes.
+    #[inline]
+    pub fn commit(&mut self)
+        ensures { self.new ≡ specs.commit self.old }
+    {
+        self.marks.pop();
+    }
+    /// Takes back all changes since the last checkpoint.
+    pub fn revert(&mut self)
+    where
+        V: Drop,
+        ensures { self.new ≡ specs.revert self.old }
+    {
+        let Some(mark) = self.marks.pop() else {
+            return;
+        };
+        while self.undo.len() > mark {
+            if let Some(change) = self.undo.pop() {
+                put_back(&mut self.grid, change);
+            }
+        }
+    }
+}
+
+#[inline]
+fn put_back<V: Drop>(grid: &mut Grid<V>, change: Undo<V>)
+    ensures { grid.new ≡ specs.undone change grid.old }
+{
+    match change {
+        Undo::One(row, key, Some(old)) => {
+            grid.insert(row, key, old);
+        }
+        Undo::One(row, key, None) => {
+            grid.remove(row, key);
+        }
+        Undo::Row(row, Some(old)) => grid.give(row, old),
+        Undo::Row(row, None) => {
+            grid.take(row);
+        }
+    }
+}

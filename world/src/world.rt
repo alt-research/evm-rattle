@@ -1,0 +1,315 @@
+//! All that contracts can read and change
+
+use crate::{Account, Log, Tallies};
+use code::Code;
+use std::marker::Model;
+use std::rc::Rc;
+use tables::{Journal, Table};
+use word::U256;
+
+/// What a storage slot holds, and what it held when the transaction began
+#[derive(Clone, Copy, Drop)]
+pub struct Slot {
+    pub now: U256,
+    pub original: U256,
+}
+
+impl Model for Slot {
+    ghost Value = { specs.Slot };
+    ghost Slot = { λ now original. record { now = now; original = original } };
+}
+
+#[derive(Drop)]
+pub struct World {
+    accounts: Journal<Account>,
+    slots: Journal<Slot>,
+    transient: Journal<U256>,
+    warm: Journal<()>,
+    warm_slots: Journal<()>,
+    destroyed: Journal<()>,
+    tallies: Tallies,
+    created: Table<()>,
+}
+
+impl Model for World {
+    ghost Value = { specs.World };
+    ghost World = {
+        λ accounts slots transient warm warm_slots destroyed tallies created.
+        record {
+            accounts = accounts; slots = slots; transient = transient; warm = warm; warm_slots = warm_slots;
+            destroyed = destroyed; tallies = tallies; created = created
+        }
+    };
+}
+
+/// Zero, and the row of the tables that have an account as their only key
+#[inline]
+fn zero() -> U256
+    ensures { result ≡ 0 }
+{
+    U256::from_u64(0)
+}
+
+impl World {
+    #[inline]
+    pub fn account(&self, address: U256) -> Account
+        ensures { result ≡ specs.account self.now address }
+    {
+        match self.accounts.get(zero(), address) {
+            Some(account) => account.clone(),
+            None => Account::new(0, zero(), Vec::new()),
+        }
+    }
+
+    #[inline]
+    pub fn set_account(&mut self, address: U256, account: Account)
+        ensures { self.new ≡ specs.set_account address account self.old }
+    {
+        self.accounts.set(zero(), address, account);
+    }
+
+    #[inline]
+    pub fn balance(&self, address: U256) -> U256
+        ensures { result ≡ (specs.account self.now address).balance }
+    {
+        match self.accounts.get(zero(), address) {
+            Some(account) => account.balance(),
+            None => zero(),
+        }
+    }
+
+    #[inline]
+    pub fn nonce(&self, address: U256) -> u64
+        ensures { result ≡ (specs.account self.now address).nonce }
+    {
+        match self.accounts.get(zero(), address) {
+            Some(account) => account.nonce(),
+            None => 0,
+        }
+    }
+
+    #[inline]
+    pub fn code(&self, address: U256) -> Rc<Code>
+        ensures { result ≡ (specs.account self.now address).code }
+    {
+        match self.accounts.get(zero(), address) {
+            Some(account) => account.code(),
+            None => Rc::new(Code::new(Vec::new())),
+        }
+    }
+
+    #[inline]
+    pub fn code_hash(&self, address: U256) -> U256
+        ensures { result ≡ specs.code_hash (specs.account self.now address) }
+    {
+        match self.accounts.get(zero(), address) {
+            Some(account) => account.code_hash(),
+            None => zero(),
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self, address: U256) -> bool
+        ensures { result ≡ specs.is_empty (specs.account self.now address) }
+    {
+        match self.accounts.get(zero(), address) {
+            Some(account) => account.is_empty(),
+            None => true,
+        }
+    }
+
+    #[inline]
+    pub fn is_deployable(&self, address: U256) -> bool
+        ensures { result ≡ specs.is_deployable (specs.account self.now address) }
+    {
+        match self.accounts.get(zero(), address) {
+            Some(account) => account.is_deployable(),
+            None => true,
+        }
+    }
+
+    pub fn transfer(&mut self, from: U256, to: U256, value: U256)
+        ensures { self.new ≡ specs.transfer from to value self.old }
+    {
+        let mut payer = self.account(from);
+        payer.set_balance(payer.balance().sub(value));
+        self.set_account(from, payer);
+        let mut payee = self.account(to);
+        payee.set_balance(payee.balance().add(value));
+        self.set_account(to, payee);
+    }
+
+    pub fn bump_nonce(&mut self, address: U256)
+        requires { (specs.account self.old address).nonce < 2 ^ 64 - 1 }
+        ensures { self.new ≡ specs.bump_nonce address self.old }
+    {
+        let mut account = self.account(address);
+        account.set_nonce(account.nonce() + 1);
+        self.set_account(address, account);
+    }
+
+    pub fn set_code(&mut self, address: U256, code: Vec<u8>)
+        ensures { self.new ≡ specs.set_code address code self.old }
+    {
+        let mut account = self.account(address);
+        account.set_code(code);
+        self.set_account(address, account);
+    }
+
+    #[inline]
+    pub fn slot(&self, address: U256, key: U256) -> Slot
+        ensures {
+            result ≡ record { now = specs.storage self.now address key; original = specs.original self.now address key }
+        }
+    {
+        let slot = match self.slots.get(address, key) {
+            Some(slot) => *slot,
+            None => Slot { now: zero(), original: zero() },
+        };
+        if self.was_created(address) { Slot { now: slot.now, original: zero() } } else { slot }
+    }
+
+    #[inline]
+    pub fn storage(&self, address: U256, key: U256) -> U256
+        ensures { result ≡ specs.storage self.now address key }
+    {
+        match self.slots.get(address, key) {
+            Some(slot) => slot.now,
+            None => zero(),
+        }
+    }
+
+    #[inline]
+    pub fn set_storage(&mut self, address: U256, key: U256, value: U256)
+        ensures { self.new ≡ specs.set_storage address key value self.old }
+    {
+        let original = match self.slots.get(address, key) {
+            Some(slot) => slot.original,
+            None => zero(),
+        };
+        self.slots.set(address, key, Slot { now: value, original });
+    }
+
+    #[inline]
+    pub fn transient(&self, address: U256, key: U256) -> U256
+        ensures { result ≡ specs.transient self.now address key }
+    {
+        match self.transient.get(address, key) {
+            Some(value) => *value,
+            None => zero(),
+        }
+    }
+
+    #[inline]
+    pub fn set_transient(&mut self, address: U256, key: U256, value: U256)
+        ensures { self.new ≡ specs.set_transient address key value self.old }
+    {
+        self.transient.set(address, key, value);
+    }
+
+    /// Clears what the slots of a new contract hold, and remembers that this transaction created it.
+    pub fn start_creation(&mut self, address: U256)
+        ensures { self.new ≡ specs.start_creation address self.old }
+    {
+        self.slots.wipe(address);
+        self.created.insert(address, ());
+    }
+
+    #[inline]
+    pub fn is_warm(&self, address: U256) -> bool
+        ensures { result ≡ specs.is_warm self.now address }
+    {
+        self.warm.get(zero(), address).is_some()
+    }
+
+    #[inline]
+    pub fn warm_up(&mut self, address: U256)
+        ensures { self.new ≡ specs.warm_up address self.old }
+    {
+        self.warm.set(zero(), address, ());
+    }
+
+    #[inline]
+    pub fn is_warm_slot(&self, address: U256, key: U256) -> bool
+        ensures { result ≡ specs.is_warm_slot self.now address key }
+    {
+        self.warm_slots.get(address, key).is_some()
+    }
+
+    #[inline]
+    pub fn warm_up_slot(&mut self, address: U256, key: U256)
+        ensures { self.new ≡ specs.warm_up_slot address key self.old }
+    {
+        self.warm_slots.set(address, key, ());
+    }
+
+    #[inline]
+    pub fn was_created(&self, address: U256) -> bool
+        ensures { result ≡ specs.was_created self.now address }
+    {
+        self.created.get(address).is_some()
+    }
+
+    pub fn destroy(&mut self, address: U256)
+        ensures { self.new ≡ specs.destroy address self.old }
+    {
+        self.destroyed.set(zero(), address, ());
+    }
+
+    #[inline]
+    pub fn tallies(&self) -> &Tallies
+        ensures { result.now ≡ self.now.tallies }
+    {
+        &self.tallies
+    }
+
+    #[inline]
+    pub fn add_log(&mut self, entry: Log)
+        ensures { self.new ≡ specs.add_log entry self.old }
+    {
+        self.tallies.add_log(entry);
+    }
+
+    #[inline]
+    pub fn add_refund(&mut self, amount: u64)
+        ensures { self.new ≡ specs.add_refund amount self.old }
+    {
+        self.tallies.add_refund(amount);
+    }
+
+    pub fn checkpoint(&mut self)
+        ensures { self.new ≡ specs.checkpoint self.old }
+    {
+        self.accounts.checkpoint();
+        self.slots.checkpoint();
+        self.transient.checkpoint();
+        self.warm.checkpoint();
+        self.warm_slots.checkpoint();
+        self.destroyed.checkpoint();
+        self.tallies.checkpoint();
+    }
+
+    pub fn commit(&mut self)
+        ensures { self.new ≡ specs.commit self.old }
+    {
+        self.accounts.commit();
+        self.slots.commit();
+        self.transient.commit();
+        self.warm.commit();
+        self.warm_slots.commit();
+        self.destroyed.commit();
+        self.tallies.commit();
+    }
+
+    pub fn revert(&mut self)
+        ensures { self.new ≡ specs.revert self.old }
+    {
+        self.accounts.revert();
+        self.slots.revert();
+        self.transient.revert();
+        self.warm.revert();
+        self.warm_slots.revert();
+        self.destroyed.revert();
+        self.tallies.revert();
+    }
+}

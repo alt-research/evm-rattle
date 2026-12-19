@@ -1,0 +1,29 @@
+-- Tables as functions
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use cond
+from std.Option use Option, none, some
+
+abbrev pub nothing : {V : Type 0} → ℕ → Option V
+nothing _ = none
+
+-- The same function but for one key
+abbrev pub update : {A : Type 0} → (ℕ → A) → ℕ → A → ℕ → A
+update old key value other = cond (eqb other key) value (old other)
+
+-- ---- Two keys
+
+-- A row that isn't there holds nothing.
+abbrev pub row : {V : Type 0} → Option (ℕ → Option V) → ℕ → Option V
+row none = nothing
+row (some held) = held
+
+abbrev pub grid : {V : Type 0} → (ℕ → Option (ℕ → Option V)) → ℕ → ℕ → Option V
+grid rows at = row (rows at)
+
+abbrev pub empty_grid : {V : Type 0} → ℕ → ℕ → Option V
+empty_grid _ _ = none
+
+abbrev pub put : {A : Type 0} → (ℕ → ℕ → A) → (row key : ℕ) → A → ℕ → ℕ → A
+put old at key value = update old at (update (old at) key value)

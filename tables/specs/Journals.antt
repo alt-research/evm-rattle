@@ -1,0 +1,48 @@
+-- Tables that can go back to how they were
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
+from RattleGenerated.Prelude use ⊤
+from Rattle.tables.specs.Grids use put, update
+from std.List use List, [], ◌∷◌
+from std.Option use Option
+
+-- The table as it is, and as it was at each checkpoint that is still open, the last one first
+pub record Journal (V : Type 0) : Type 0 where
+  pub now : ℕ → ℕ → Option V
+  pub saved : List (ℕ → ℕ → Option V)
+
+abbrev pub checkpoint : {V : Type 0} → Journal V → Journal V
+checkpoint it = record it { saved = it.now ∷ it.saved }
+
+abbrev pub commit : {V : Type 0} → Journal V → Journal V
+commit it = elim it.saved [ [] ↦ it | _ ∷ rest ↦ record it { saved = rest } ]
+
+-- Goes back to the last checkpoint, which is then closed.
+abbrev pub revert : {V : Type 0} → Journal V → Journal V
+revert it = elim it.saved [ [] ↦ it | was ∷ rest ↦ record { now = was; saved = rest } ]
+
+-- ---- How the code keeps them. Nothing here matters to a caller.
+
+pub data Undo (V : Type 0) : Type 0 where
+  one : (row key : ℕ) → Option V → Undo V
+  whole : (row : ℕ) → (ℕ → Option V) → Undo V
+
+abbrev pub undone : {V : Type 0} → Undo V → (ℕ → ℕ → Option V) → ℕ → ℕ → Option V
+undone (one row key old) now = put now row key old
+undone (whole row old) now = update now row old
+
+-- Takes back the last `count` changes, which come first here.
+abbrev pub back : {V : Type 0} → (count : ℕ) → List (Undo V) → (ℕ → ℕ → Option V) → ℕ → ℕ → Option V
+back zero _ now = now
+back (suc _) [] now = now
+back (suc count) (change ∷ rest) now = back count rest (undone change now)
+
+abbrev pub saved : {V : Type 0}
+    → (size : ℕ) → List (Undo V) → (marks : List ℕ) → (ℕ → ℕ → Option V) → List (ℕ → ℕ → Option V)
+saved _ _ [] _ = []
+saved size undo (mark ∷ marks) now = back (size - mark) undo now ∷ saved size undo marks now
+
+-- Each checkpoint is at or before the one after it.
+abbrev pub Below : (size : ℕ) → List ℕ → Type 0
+Below _ [] = ⊤
+Below size (mark ∷ marks) = (mark ≤ size) × Below mark marks

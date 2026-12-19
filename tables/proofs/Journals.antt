@@ -1,0 +1,212 @@
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod Journals ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.tables.crate.given use journal-impl-Journal-V-revert-given
+use Rattle.tables.crate.needs as needs
+from Rattle.tables.specs.Grids use empty_grid, nothing, put, row, update
+from Rattle.tables.specs.Journals use Below, Journal, Undo, back, checkpoint, commit, one, revert, saved, undone, whole
+from Rattle.word.specs.Lemmas.Ends use Popped, popped_none, popped_some, reverse-pop, reverse-push
+from Rattle.std.contracts use
+    collections-hash_map-map-HashMap-kept_invariants-Hidden as HashMap-kept-Hidden,
+    collections-hash_map-map-HashMap-read-Hidden as HashMap-read-Hidden
+from native.Bool use eqb
+from native.List use length, length-append, length-reverse, length-take, take
+from std.Bool use cond
+from std.List use List, [], reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+module _ {V : Type 0} where
+  -- Putting back what was there undoes a change.
+  pub one_undone : (now : ℕ → ℕ → Option V) (at key : ℕ) (value : Option V)
+      → undone (one at key (now at key)) (put now at key value) ≡ now
+  one_undone now at key value = fun_ext λ a. fun_ext λ k. grind_qf
+
+  pub whole_undone : (now : ℕ → ℕ → Option V) (at : ℕ) (new : ℕ → Option V)
+      → undone (whole at (now at)) (update now at new) ≡ now
+  whole_undone now at new = fun_ext λ a. grind_qf
+
+  -- One more change, and its undoing
+  step : (size mark : ℕ) (change : Undo V) (rest : List (Undo V)) (now : ℕ → ℕ → Option V) → mark ≤ size
+      → back (suc size - mark) (change ∷ rest) now ≡ back (size - mark) rest (undone change now)
+  step size mark change rest now before =
+      ap (λ n. back n (change ∷ rest) now) {x = suc size - mark} {y = suc (size - mark)} (omega only (before))
+
+  lower : (size mark : ℕ) (marks : List ℕ) → Below size (mark ∷ marks) → Below size marks
+  lower _ _ [] _ = tt
+  lower size mark (next ∷ marks) below = (omega only (below.0, below.1.0), below.1.1)
+
+  pub saved_step : (size : ℕ) (marks : List ℕ) (change : Undo V) (rest : List (Undo V)) (now : ℕ → ℕ → Option V)
+      → Below size marks → saved (suc size) (change ∷ rest) marks now ≡ saved size rest marks (undone change now)
+  saved_step _ [] _ _ _ _ = refl
+  saved_step size (mark ∷ marks) change rest now below =
+      ap₂ ◌∷◌ (step size mark change rest now below.0)
+        (saved_step size marks change rest now (lower size mark marks below))
+
+  -- What the code's lists say once a change is at their end
+  kept : (undo : List (Undo V)) (marks : List ℕ) (change : Undo V) (old new : ℕ → ℕ → Option V)
+      → undone change new ≡ old → Below (length undo) marks
+      → saved (length (undo ++ [ change ])) (reverse (undo ++ [ change ])) marks new ≡ saved (length undo) (reverse undo) marks old
+  kept undo marks change old new back_is below =
+      ap₂ (λ n list. saved n list marks new) {x = length (undo ++ [ change ])} {y = suc (length undo)}
+        (omega only (length-append undo [ change ])) (reverse-push undo change)
+      ∙ saved_step (length undo) marks change (reverse undo) new below
+      ∙ ap (saved (length undo) (reverse undo) marks) back_is
+
+  abbrev make : (ℕ → ℕ → Option V) → List (ℕ → ℕ → Option V) → Journal V
+  make now saved = record { now = now; saved = saved }
+
+  changed : (undo pushed : List (Undo V)) (marks : List ℕ) (change : Undo V) (old new next : ℕ → ℕ → Option V)
+      → undone change new ≡ old → Below (length undo) marks → pushed ≡ undo ++ [ change ] → new ≡ next
+      → make new (saved (length pushed) (reverse pushed) marks new) ≡ make next (saved (length undo) (reverse undo) marks old)
+  changed undo pushed marks change old new next back_is below is new_is =
+      ap₂ make new_is
+        (ap (λ it. saved (length it) (reverse it) marks new) is ∙ kept undo marks change old new back_is below)
+
+  below_rest : (size : ℕ) (marks left : List ℕ) (found : Option ℕ) → Popped marks found left → Below size marks → Below size left
+  below_rest size [] left _ popped _ = subst (Below size) (sym popped.1) tt
+  below_rest size (mark ∷ marks) left _ popped below = subst (Below size) (sym popped.1) (lower size mark marks below)
+
+  committed : (size : ℕ) (undo : List (Undo V)) (marks left : List ℕ) (found : Option ℕ) (now : ℕ → ℕ → Option V)
+      → Popped marks found left → make now (saved size undo left now) ≡ commit (make now (saved size undo marks now))
+  committed size undo [] left _ now popped = ap (λ it. make now (saved size undo it now)) popped.1
+  committed size undo (_ ∷ _) left _ now popped = ap (λ it. make now (saved size undo it now)) popped.1
+
+  -- Once as many changes are taken back as came after the last checkpoint
+  reverted : (size size0 : ℕ) (undo undo0 : List (Undo V)) (mark : ℕ) (marks : List ℕ) (now now0 : ℕ → ℕ → Option V)
+      → size - mark ≡ 0
+      → saved size undo (mark ∷ marks) now ≡ saved size0 undo0 (mark ∷ marks) now0
+      → make now (saved size undo marks now) ≡ revert (make now0 (saved size0 undo0 (mark ∷ marks) now0))
+  reverted size size0 undo undo0 mark marks now now0 none_left is =
+      ap (λ n. make (back n undo now) (saved size undo marks now)) (sym none_left)
+      ∙ ap (λ it. revert (make now0 it)) is
+
+pub journal-impl-Journal-V-set-returns {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-set-returns-goal {𝓁}
+journal-impl-Journal-V-set-returns generics known =
+    let it = known.fields_of-self in
+    let at = known.args.row in
+    let key = known.args.key in
+    let next = put it.grid at key (some known.args.value) in
+    let same : undone (one at key known.insert-old.result) known.borrow-insert.new ≡ it.grid =
+      ap₂ (λ old new. undone (one at key old) new) known.insert-old.ensures.old known.insert-old.ensures.new
+      ∙ one_undone it.grid at key (some known.args.value) in
+    known.end-self
+    ∙ changed it.undo known.borrow-push.new (reverse it.marks) (one at key known.insert-old.result) it.grid known.borrow-insert.new next
+        same known.invariant_of-self.ordered known.push.ensures.value known.insert-old.ensures.new
+    ∙ ap (λ (j : Journal generics.V.Value). make (put j.now at key (some known.args.value)) j.saved) (sym it.is)
+
+pub journal-impl-Journal-V-wipe-returns {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-wipe-returns-goal {𝓁}
+journal-impl-Journal-V-wipe-returns generics known =
+    let it = known.fields_of-self in
+    let at = known.args.row in
+    let change = whole at (row known.take-old.result) in
+    let same : undone change known.borrow-take.new ≡ it.grid =
+      ap₂ (λ old new. undone (whole at old) new) known.take-old.ensures.old known.take-old.ensures.new
+      ∙ whole_undone it.grid at nothing in
+    known.end-self
+    ∙ changed it.undo known.borrow-push.new (reverse it.marks) change it.grid known.borrow-take.new (update it.grid at nothing)
+        same known.invariant_of-self.ordered known.push.ensures.value known.take-old.ensures.new
+    ∙ ap (λ (j : Journal generics.V.Value). make (update j.now at nothing) j.saved) (sym it.is)
+
+pub journal-impl-Journal-V-checkpoint-invariant_of-self {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-checkpoint-invariant_of-self-goal {𝓁}
+journal-impl-Journal-V-checkpoint-invariant_of-self generics known =
+    let it = known.fields_of-self in
+    let marks : reverse known.borrow-push.new ≡ length it.undo ∷ reverse it.marks =
+      ap reverse known.push.ensures.value ∙ reverse-push it.marks known.len.result ∙ ap (λ n. n ∷ reverse it.marks) known.len.ensures.value in
+    record { ordered = subst (Below (length it.undo)) (sym marks) (omega only, known.invariant_of-self.ordered) }
+
+pub journal-impl-Journal-V-checkpoint-returns {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-checkpoint-returns-goal {𝓁}
+journal-impl-Journal-V-checkpoint-returns generics known =
+    let it = known.fields_of-self in
+    let size = length it.undo in
+    let marks : reverse known.borrow-push.new ≡ size ∷ reverse it.marks =
+      ap reverse known.push.ensures.value ∙ reverse-push it.marks known.len.result ∙ ap (λ n. n ∷ reverse it.marks) known.len.ensures.value in
+    known.end-self
+    ∙ ap (λ list. make it.grid (saved size (reverse it.undo) list it.grid)) marks
+    ∙ ap (λ n. make it.grid (back n (reverse it.undo) it.grid ∷ saved size (reverse it.undo) (reverse it.marks) it.grid))
+        {x = size - size} {y = 0} (omega only)
+    ∙ ap checkpoint (sym it.is)
+
+pub journal-impl-Journal-V-commit-invariant_of-self {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-commit-invariant_of-self-goal {𝓁}
+journal-impl-Journal-V-commit-invariant_of-self generics known =
+    let it = known.fields_of-self in
+    let popped = reverse-pop it.marks known.pop.result known.borrow-pop.new known.pop.ensures.last known.pop.ensures.rest in
+    record { ordered = below_rest {V = generics.V.Value} (length it.undo) (reverse it.marks) (reverse known.borrow-pop.new) known.pop.result popped known.invariant_of-self.ordered }
+
+pub journal-impl-Journal-V-commit-returns {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-commit-returns-goal {𝓁}
+journal-impl-Journal-V-commit-returns generics known =
+    let it = known.fields_of-self in
+    let popped = reverse-pop it.marks known.pop.result known.borrow-pop.new known.pop.ensures.last known.pop.ensures.rest in
+    known.end-self
+    ∙ committed (length it.undo) (reverse it.undo) (reverse it.marks) (reverse known.borrow-pop.new) known.pop.result it.grid popped
+    ∙ ap commit (sym it.is)
+
+pub journal-impl-Journal-V-revert-loop-self-init {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-revert-loop-self-init-goal {𝓁}
+journal-impl-Journal-V-revert-loop-self-init generics known =
+    let it = known.fields_of-self in
+    let popped = reverse-pop it.marks known.pop-mark.result known.borrow-pop.new known.pop-mark.ensures.last known.pop-mark.ensures.rest in
+    let marks = popped_some (reverse it.marks) (reverse known.borrow-pop.new) known.pop-mark.result known.in-Some.field-0 popped known.in-Some.is in
+    (subst (Below (length it.undo)) marks known.invariant_of-self.ordered, refl)
+
+pub journal-impl-Journal-V-revert-loop-self-preserved {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-revert-loop-self-preserved-goal {𝓁}
+journal-impl-Journal-V-revert-loop-self-preserved generics known =
+    let undo = known.loop-self.self-undo in
+    let left = known.borrow-pop-2.new in
+    let mark = known.in-Some.field-0 in
+    let marks = reverse known.borrow-pop.new in
+    let before = known.loop-self.invariant in
+    let some_left : mark < length undo = omega only (known.loop-self-test.is, known.len.ensures.value) in
+    let popped = reverse-pop undo known.pop.result left known.pop.ensures.last known.pop.ensures.rest in
+    let less : length undo ≡ suc (length left) =
+      omega only (ap length known.pop.ensures.rest, length-take (length undo - 1) undo, some_left) in
+    elim known.after-match-pop-2.branch [
+      | inl way ↦
+          let change = way.in-Some-pop.field-0 in
+          let list = popped_some (reverse undo) (reverse left) known.pop.result change popped way.in-Some-pop.is in
+          let below : Below (length left) (mark ∷ marks) = (omega only (less, some_left), before.0.1) in
+          let grid : known.after-match-pop-2.self-grid ≡ undone change known.loop-self.self-grid = way.self-grid-is ∙ way.put_back.ensures.value in
+          (below,
+            ap (saved (length left) (reverse left) (mark ∷ marks)) grid
+            ∙ sym (saved_step (length left) (mark ∷ marks) change (reverse left) known.loop-self.self-grid below)
+            ∙ sym (ap₂ (λ n list. saved n list (mark ∷ marks) known.loop-self.self-grid) less list)
+            ∙ before.1)
+      | inr way ↦ absurd (omega only (some_left, known.pop.ensures.some way.in-None-pop.is))
+    ]
+
+pub journal-impl-Journal-V-revert-returns-else-pop {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-revert-returns-else-pop-goal {𝓁}
+journal-impl-Journal-V-revert-returns-else-pop generics known =
+    let it = known.fields_of-self in
+    let popped = reverse-pop it.marks known.pop-mark.result known.borrow-pop.new known.pop-mark.ensures.last known.pop-mark.ensures.rest in
+    let both = popped_none (reverse it.marks) (reverse known.borrow-pop.new) known.pop-mark.result popped known.in-None.is in
+    let state : List ℕ → Journal generics.V.Value = λ list. make it.grid (saved (length it.undo) (reverse it.undo) list it.grid) in
+    known.end-self ∙ ap state both.1 ∙ ap (λ list. revert (state list)) (sym both.0) ∙ ap revert (sym it.is)
+
+pub journal-impl-Journal-V-revert-loop-self-bounded {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-revert-loop-self-bounded-goal {𝓁}
+journal-impl-Journal-V-revert-loop-self-bounded generics known = omega only (known.ranges-fields_of-self.self-undo-facts.0, known.wide_words.address_space)
+
+pub journal-impl-Journal-V-revert-returns {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    needs.journal-impl-Journal-V-revert-returns-goal {𝓁}
+journal-impl-Journal-V-revert-returns generics known =
+    let it = known.fields_of-self in
+    let now = known.loop-self in
+    let mark = known.in-Some.field-0 in
+    let left = reverse known.borrow-pop.new in
+    let popped = reverse-pop it.marks known.pop-mark.result known.borrow-pop.new known.pop-mark.ensures.last known.pop-mark.ensures.rest in
+    let marks = popped_some (reverse it.marks) left known.pop-mark.result mark popped known.in-Some.is in
+    let none_left : length now.self-undo - mark ≡ 0 = omega only (known.loop-self-test.is, known.len.ensures.value) in
+    known.end-self
+    ∙ reverted (length now.self-undo) (length it.undo) (reverse now.self-undo) (reverse it.undo) mark left now.self-grid it.grid none_left now.invariant.1
+    ∙ ap (λ list. revert (make it.grid (saved (length it.undo) (reverse it.undo) list it.grid))) (sym marks)
+    ∙ ap revert (sym it.is)

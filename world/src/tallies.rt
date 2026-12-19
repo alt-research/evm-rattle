@@ -1,0 +1,99 @@
+//! Logs and the refund
+
+use std::marker::Model;
+use word::U256;
+
+#[derive(Drop)]
+pub struct Log {
+    pub address: U256,
+    pub topics: Vec<U256>,
+    pub bytes: Vec<u8>,
+}
+
+impl Model for Log {
+    ghost Value = { specs.Log };
+    ghost Log = { λ address topics bytes. record { address = address; topics = topics; bytes = bytes } };
+}
+
+#[derive(Drop)]
+pub struct Tallies {
+    logs: Vec<Log>,
+    refund: u64,
+    /// How many logs there were at each checkpoint, and the refund
+    marks: Vec<(usize, u64)>,
+    ghost ordered: { specs.Before (length logs) (reverse marks) },
+}
+
+ghost { from std.List use reverse };
+
+impl Model for Tallies {
+    ghost Value = { specs.Tallies };
+    ghost Tallies = {
+        λ logs refund marks.
+        record { now = record { logs = logs; refund = refund }; saved = specs.at_marks logs (reverse marks) }
+    };
+}
+
+impl Tallies {
+    pub fn new() -> Tallies
+        ensures { result ≡ record { now = record { logs = []; refund = 0 }; saved = [] } }
+    {
+        Tallies { logs: Vec::new(), refund: 0, marks: Vec::new() }
+    }
+
+    pub fn logs(&self) -> &[Log]
+        ensures { result.now ≡ self.now.now.logs }
+    {
+        &self.logs
+    }
+
+    pub fn refund(&self) -> u64
+        ensures { result ≡ self.now.now.refund }
+    {
+        self.refund
+    }
+
+    #[inline]
+    pub fn add_log(&mut self, entry: Log)
+        ensures {
+            self.new ≡ record self.old { now = record (self.old.now) { logs = self.old.now.logs ++ [ entry ] } }
+        }
+    {
+        self.logs.push(entry);
+    }
+
+    /// Adds to the refund, modulo 2^64.
+    #[inline]
+    pub fn add_refund(&mut self, amount: u64)
+        ensures {
+            self.new
+            ≡ record self.old { now = record (self.old.now) { refund = (self.old.now.refund + amount) % 2 ^ 64 } }
+        }
+    {
+        self.refund = self.refund.wrapping_add(amount);
+    }
+
+    #[inline]
+    pub fn checkpoint(&mut self)
+        ensures { self.new ≡ specs.mark self.old }
+    {
+        self.marks.push((self.logs.len(), self.refund));
+    }
+
+    #[inline]
+    pub fn commit(&mut self)
+        ensures { self.new ≡ specs.keep self.old }
+    {
+        self.marks.pop();
+    }
+
+    #[inline]
+    pub fn revert(&mut self)
+        ensures { self.new ≡ specs.go_back self.old }
+    {
+        if let Some((len, refund)) = self.marks.pop() {
+            self.logs.truncate(len);
+            self.refund = refund;
+        }
+    }
+}

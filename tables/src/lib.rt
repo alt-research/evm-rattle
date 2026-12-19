@@ -4,8 +4,10 @@
 #![total]
 
 mod grid;
+mod journal;
 
 pub use grid::Grid;
+pub use journal::Journal;
 use std::collections::HashMap;
 use std::marker::Model;
 use word::U256;

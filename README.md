@@ -5,7 +5,7 @@
 <h1 align="center">evm-rattle</h1>
 
 <p align="center">
-  <strong>The Ethereum Virtual Machine in Rattle, with each opcode proved to do what its specification says</strong>
+  <strong>An Ethereum Virtual Machine in Rattle, with opcodes proved to do what their specification says</strong>
 </p>
 
 <p align="center">
@@ -50,8 +50,8 @@ fork, function by function.
 
 ## Highlights
 
-- 🧮 **Proved to be right, not only safe.** 143 of the 149 opcodes, the table
-  that picks one by its byte, and the loop that runs a contract.
+- 🧮 **Proved to follow a specification, not only to be safe.** That holds for 143
+  of the 149 opcodes, the table that picks one by its byte, and the loop.
 - 📖 **A specification you can read.** 900 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
 - ⚖️ **Compared with Ethereum's own.** 81,000 random contracts give the same
@@ -60,8 +60,8 @@ fork, function by function.
 - ⏪ **Undo without copies.** execution-specs copies the state before each call.
   Here a list of changes does the same job, and a proof says that nobody can
   tell the difference.
-- 🧱 **Nothing to trust on the side.** No dependencies, no `unsafe`, no assembly,
-  no added axioms, and no part left unproved.
+- 🧱 **Nothing to trust beyond Rattle.** No dependencies, no `unsafe`, no assembly,
+  no added axioms and no skipped proofs.
 
 ## What is proved, and what is tested
 
@@ -79,9 +79,9 @@ fork, function by function.
 
 ### Is it proved against the EIPs?
 
-No, and it can't be. The EIPs are prose and execution-specs is Python, so a proof
-has nothing to hold on to there. The proofs are about our own specification, which
-follows both. If it has the same mistake as the code, the proof is happy.
+No. The EIPs are prose and execution-specs is Python, so there is nothing formal to
+prove against. The proofs are about our own specification, which follows both. If it
+has the same mistake as the code, the proof is happy.
 
 That happened. Our first version charged `EXTCODECOPY` 3 gas too much, in the code
 and in the specification, and the proof passed. Only the comparison with
@@ -157,7 +157,9 @@ unless the promise is proved:
 
 ```rust
 pub fn load_slot(&mut self, world: &mut World) -> Option<()>
-    ensures { specs.after result (self.new, world.new) ≡ specs.shared.load_slot self.old world.old }
+    ensures {
+        specs.after result (self.new, world.new) ≡ specs.shared.load_slot self.old world.old
+    }
     ensures kept { result ≡ None → world.new ≡ world.old }
 ```
 
@@ -172,8 +174,8 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Most goals need nobody's help. Rattle's tactics close them, and the rest took
-about 2,600 lines of lemmas, for 2,900 lines of code and 900 of specification.
+Rattle's tactics close most goals by themselves. The rest took about 2,600 lines of
+lemmas, for 2,900 lines of code and 900 of specification.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
 a jump without its condition, a wrong rotation and a wrong padding byte in
@@ -267,7 +269,7 @@ sources and papers but did not rebuild their proofs.
 | [Verifereum](https://github.com/verifereum/verifereum), [Jaune](https://github.com/skbaek/jaune) | Models in HOL4 and Lean that pass the official tests |
 | [rocq-of-rust](https://github.com/formal-land/rocq-of-rust) | Instructions of revm, proved equal to versions in Rocq |
 | [evm-asm](https://github.com/Verified-zkEVM/evm-asm), [eita](https://github.com/valeryz/eita-evm) | Opcodes as proved machine code, from Lean |
-| [evm-interpreter-verified](https://github.com/yihuang/evm-interpreter-verified) | An interpreter in EVM bytecode, proved in Lean for most opcodes without calls, but not for their gas |
+| [evm-interpreter-verified](https://github.com/yihuang/evm-interpreter-verified) | An interpreter in EVM bytecode, proved in Lean for most opcodes, without calls and gas |
 | [rattlesnake](https://github.com/BastianMIllan/rattlesnake) | Not an EVM but Solana's virtual machine, also in Rattle, proved from start to end and compared with Agave |
 
 We found no finished EVM that is proved, as a whole, to follow a specification

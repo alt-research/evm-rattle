@@ -7,7 +7,7 @@ has the details of the tools.
 
 ## What is proved
 
-**The opcodes.** `evm/specs` has a function for each of 143 opcodes. It takes a frame
+**The opcodes.** `evm/specs` has a function for each of the 149 opcodes. It takes a frame
 (code, input, stack, memory, gas, program counter) and a world (accounts, storage,
 transient storage, warm accounts and slots, logs, refund). It gives the next ones, or
 says that the frame stops with an error. For every frame, world and block, the code
@@ -17,11 +17,18 @@ before that opcode.
 **The table.** Each byte runs the opcode that `evm/specs/Running.antt` lists for it. A
 byte that is no opcode stops the frame.
 
-**The loop.** When `run` returns, the contract has ended, stopped with an error, or
-wants to call or create another. And there is a number of steps after which the
-specification has come to the same outcome, with the same frame and the same world.
-After an error, or a `REVERT`, what the earlier opcodes did to the world is still
-there. Whoever called `run` has to undo it, with a checkpoint taken before.
+**Calls and creations.** The six opcodes that call or create start a new frame, and the
+one that called waits below it. The specification says which frame starts, with which
+code, gas, ether and address, and what the caller gets back: the gas that is left, the
+output, and whether it went well. Each frame takes a checkpoint when
+it starts. One that fails goes back to the last checkpoint, and one that ends well drops
+it. The rules for 1,024 frames, static calls, the code of new contracts and
+accounts that delegate to others (EIP-7702) are part of this.
+
+**The loop.** When `run` returns, the message has ended, or a frame on top belongs to a
+precompiled contract. And there is a number of steps after which the specification has
+come to the same outcome, with the same frames and the same world. `Machine::call` and
+`Machine::create` start a message as the specification says.
 
 **The parts below.** 256-bit arithmetic equals arithmetic on whole numbers modulo
 2^256. Keccak-256 equals the sponge of FIPS 202 with Keccak's own padding. Memory
@@ -41,9 +48,10 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 
 | Question | What we have instead |
 |---|---|
-| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 81,000 random contracts gave the same result in both |
+| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 100,000 random messages gave the same result in both |
+| Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
 | Does `run` always end? | Every opcode that goes on costs gas, so it should. Nobody has written that proof yet |
-| Do calls, creations, precompiled contracts and transactions work? | They are not here yet |
+| Do precompiled contracts and transactions work? | They are not here yet. At a call of a precompiled contract, `run` returns `Turn::Asks`, and whoever runs the machine has to work out the answer |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |
 | Is it fast? | It isn't measured |
@@ -58,7 +66,17 @@ on paper, and not a proof.
   checks its gas, its stack and the rest doesn't matter either.
 - **Gas in parts.** execution-specs adds up what an opcode costs and charges it at once.
   Here memory and the rest are charged one after the other.
-- **Warm accounts and slots** are part of the world here, and of the frame there.
+- **Warm accounts and slots** are part of the world here, and of the frame there. A list of
+  changes undoes them, like the rest of the world, when a frame fails.
+- **The answer of a call** is pushed as 0 when the call starts, and replaced if it goes well.
+  execution-specs pushes it at the end. Nobody sees the stack in between.
+- **Gas that comes back** is capped, so that a frame's gas and what it paid for memory stay
+  below 2^64. The cap is never reached, since a frame gets back no more than it lent. That
+  isn't proved.
+- **Accounts that delegate to a precompiled contract** run the code at that address. We take
+  it to be empty, so whoever loads a world must not put code there.
+- **A message without enough ether**, or a creation at an address that is taken, fails at
+  once. execution-specs refuses the first as a transaction, before it gets here.
 - **An account that isn't there** is the same as an empty one. EIP-7523 says that no
   state has empty accounts, so whoever loads one must not either.
 - **The refund** counts modulo 2^64, since a single step may make it smaller. Its final

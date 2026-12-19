@@ -1,0 +1,500 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Calls ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ⊤
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+use Rattle.evm.crate.needs as needs
+from Rattle.evm.specs.Calls use
+    Entered, Entry, address_bytes, begin_creation, builtin_at, call, call_cost, called, code_at, create, created_address,
+    delegate_cost, delegate_of, deploy, enters, give, most, pop_salt, rlp, salted_address, send, stays, warm_both
+from Rattle.evm.specs.Frames use Frame, pay, pop, push, reach, start
+from Rattle.evm.specs.Options use then
+from Rattle.evm.specs.Shared use to_address, when
+from Rattle.evm.specs.Stack use Pops
+from Rattle.keccak.specs use keccak256
+from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
+use Rattle.memory.specs as memory
+from Rattle.memory.specs use IsPlace, Meter, after, words
+from Rattle.word.specs use byte_length
+from Rattle.word.specs.Reading use found
+from Rattle.world.specs use World, account, bump_nonce, checkpoint, is_deployable, touch
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, length-append, length-drop, take, take_of_length-le
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- The encoding of a number that is its own encoding
+rlp-short : (n : ℕ) → 1 ≤ n → n ≤ 0x7f → rlp n ≡ [ n ]
+rlp-short n some_bits small = grind only (some_bits, small)
+
+rlp-long : (n : ℕ) → (n < 1) ⊎ (0x7f < n) → rlp n ≡ (0x80 + byte_length n) ∷ drop (32 - byte_length n) (big_endian 32 n)
+rlp-long n (inl none_) = grind only (none_)
+rlp-long n (inr large) = grind only (large)
+
+-- A digest is all that is read from its start on.
+whole_digest : (bytes : List ℕ) → take 32 (drop 0 (keccak256 bytes)) ≡ keccak256 bytes
+whole_digest bytes = take_of_length-le (keccak256 bytes) {i = 32} (omega only (length-keccak256 bytes))
+
+pub calls-salted_address-returns {𝓁} : needs.calls-salted_address-returns-goal {𝓁}
+calls-salted_address-returns known =
+    let creator : known.index.result.now ≡ address_bytes known.args.creator =
+      grind (with_elements, known.index.ensures.value, known.to_be_bytes.ensures.value) in
+    let salt : known.to_be_bytes-2.result ≡ big_endian 32 known.args.salt = known.to_be_bytes-2.ensures.value in
+    let code : known.keccak256.result ≡ keccak256 known.args.code.now = known.keccak256.ensures.value in
+    let first : known.borrow-push.new ≡ [ 0xff ] = grind only (known.with_capacity-bytes.ensures.value, known.push.ensures.value) in
+    let one : known.borrow-extend_from_slice.new ≡ known.borrow-push.new ++ known.index.result.now =
+      grind (with_elements, known.extend_from_slice.ensures.value) in
+    let two : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ known.to_be_bytes-2.result =
+      grind (with_elements, known.extend_from_slice-2.ensures.value) in
+    let three : known.borrow-extend_from_slice-3.new ≡ known.borrow-extend_from_slice-2.new ++ known.keccak256.result =
+      grind (with_elements, known.extend_from_slice-3.ensures.value) in
+    let all : known.deref.result.now
+        ≡ 0xff ∷ address_bytes known.args.creator ++ big_endian 32 known.args.salt ++ keccak256 known.args.code.now =
+      grind (with_elements, append_assoc, first, one, two, three, creator, salt, code, known.deref.ensures.value) in
+    let digest : known.read.result ≡ of_big_endian (keccak256 known.deref.result.now) =
+      known.read.ensures.value ∙ ap (λ it. of_big_endian (take 32 (drop 0 it))) known.keccak256-2.ensures.value
+      ∙ ap of_big_endian (whole_digest known.deref.result.now) in
+    grind only (known.to_address.ensures.value, digest, all)
+
+pub calls-created_address-returns {𝓁} : needs.calls-created_address-returns-goal {𝓁}
+calls-created_address-returns known =
+    let nonce = known.args.nonce in
+    let me = address_bytes known.args.creator in
+    let size = byte_length nonce in
+    let is_short = known.after-if-nonce-ge1.is_short in
+    let start = known.borrow-extend_from_slice.new in
+    let bytes = known.if-is_short-2.bytes in
+    let number : known.from_u64-number.result ≡ nonce = known.from_u64-number.ensures.value in
+    let size_is : known.size.result ≡ size =
+      known.size.is ∙ known.byte_length.ensures.value ∙ ap byte_length number in
+    let fits : size ≤ 32 = omega only (size_is, known.size.is, known.byte_length.ensures.small) in
+    let creator : known.index.result.now ≡ me = grind (with_elements, known.index.ensures.value, known.to_be_bytes.ensures.value) in
+    let length_me : length me ≡ 20 =
+      omega only (length-drop 12 (big_endian 32 known.args.creator), ap length known.to_be_bytes.ensures.value,
+        known.to_be_bytes.range-length) in
+    let started : start ≡ (0xc0 + 22 + known.if-is_short.rest) ∷ 0x94 ∷ me =
+      grind (with_elements, known.with_capacity-bytes.ensures.value, known.push.ensures.value, known.push-2.ensures.value,
+        known.extend_from_slice.ensures.value, creator) in
+    let cases : ((1 ≤ nonce) × (nonce ≤ 0x7f) × (is_short ≡ true)) ⊎ (((nonce < 1) ⊎ (0x7f < nonce)) × (is_short ≡ false)) =
+      elim known.after-if-nonce-ge1.branch [
+      | inl way ↦ inl (way.if-nonce-ge1.is, way.if-nonce-le127.is, way.is_short-is)
+      | inr way ↦ inr (elim way.not-then-nonce-ge1.branch [
+        | inl it ↦ inl it.if-nonce-ge1.is
+        | inr it ↦ inr it.if-nonce-le127.is
+        ], way.is_short-is)
+      ] in
+    let items = 0x94 ∷ me ++ rlp nonce in
+    let all : bytes ≡ (0xc0 + length items) ∷ items =
+      elim cases [
+      | inl it ↦
+          let encoded : rlp nonce ≡ [ nonce ] = rlp-short nonce it.0 it.1 in
+          let count : length items ≡ 22 = omega only (length_me, length-append me (rlp nonce), ap length encoded) in
+          let rest : known.if-is_short.rest ≡ 0 = grind only (known.if-is_short.branch, it.2) in
+          let built : bytes ≡ start ++ [ nonce ] = grind (with_elements, known.if-is_short-2.branch, it.2) in
+          grind (with_elements, append_assoc, built, started, encoded, count, rest)
+      | inr it ↦
+          let encoded = rlp-long nonce it.0 in
+          let digits = drop (32 - size) (big_endian 32 nonce) in
+          let rest : known.if-is_short.rest ≡ size = grind only (known.if-is_short.branch, it.1, size_is) in
+          elim known.if-is_short-2.branch [
+          | inl way ↦ absurd (grind only (way.if-is_short-2.is, it.1))
+          | inr way ↦
+              let whole : way.to_be_bytes-else-is_short.result ≡ big_endian 32 nonce =
+                way.to_be_bytes-else-is_short.ensures.value ∙ ap (big_endian 32) number in
+              let length_digits : length digits ≡ size =
+                omega only (length-drop (32 - size) (big_endian 32 nonce), ap length whole,
+                  way.to_be_bytes-else-is_short.range-length, fits) in
+              let count : length items ≡ 22 + size =
+                omega only (length_me, length-append me (rlp nonce), ap length encoded, length_digits) in
+              let picked : way.index-else-is_short.result.now ≡ digits =
+                grind (with_elements, way.index-else-is_short.ensures.value, whole, size_is) in
+              let built : bytes ≡ start ++ (0x80 + size) ∷ digits =
+                grind (with_elements, append_assoc, way.bytes-is, way.push-else-is_short.ensures.value,
+                  way.extend_from_slice-else-is_short.ensures.value, picked, size_is) in
+              grind (with_elements, append_assoc, built, started, encoded, count, rest)
+          ]
+      ] in
+    let hashed : known.deref.result.now ≡ (0xc0 + length items) ∷ items =
+      grind (with_elements, known.deref.ensures.value, all) in
+    let digest : known.read.result ≡ of_big_endian (keccak256 known.deref.result.now) =
+      known.read.ensures.value ∙ ap (λ it. of_big_endian (take 32 (drop 0 it))) known.keccak256.ensures.value
+      ∙ ap of_big_endian (whole_digest known.deref.result.now) in
+    grind only (known.to_address.ensures.value, digest, hashed)
+
+-- ---- Places in memory
+
+-- What is read at a place that was paid for is what was asked for, also once the memory has grown further.
+found-asked : (start size : ℕ) (at : ℕ × ℕ) (paid memory : List ℕ) → IsPlace start size at paid
+    → found memory at.0 at.1 ≡ found memory start size
+found-asked start size at paid memory place =
+    let cases : (size ≡ 0) ⊎ (0 < size) = omega only in
+    elim cases [
+    | inl nothing ↦ ap (found memory at.0) (place.0 ∙ nothing) ∙ sym (ap (found memory start) nothing)
+    | inr some_bytes ↦ ap₂ (found memory) (place.1 some_bytes) place.0
+    ]
+
+-- A place of no size starts at 0.
+place_is : (start size : ℕ) (at : ℕ × ℕ) (paid : List ℕ) → IsPlace start size at paid
+    → at ≡ (cond (eqb size 0) 0 start, size)
+place_is start size at paid place =
+    let cases : (size ≡ 0) ⊎ (0 < size) = omega only in
+    let first : at.0 ≡ cond (eqb size 0) 0 start =
+      elim cases [
+      | inl nothing ↦ grind only (place.2 nothing, nothing)
+      | inr some_bytes ↦ grind only (place.1 some_bytes, some_bytes)
+      ] in
+    ap₂ (λ a b. (a, b)) first place.0
+
+popped : (stack : List ℕ) (result : Option ℕ) (left : List ℕ) (word : ℕ)
+    → Pops stack result left → result ≡ some word → stack ≡ word ∷ left
+popped [] _ _ word pops is = absurd (none-ne-some word (sym pops ∙ is))
+popped (top ∷ rest) _ _ word pops is = ap₂ ◌∷◌ (some-injective _ _ (sym pops.0 ∙ is)) (sym pops.1)
+
+-- A place in memory that was paid for, as the spec says it
+reached : (start size : ℕ) (old new : Meter) (result : Option (ℕ × ℕ)) (at : ℕ × ℕ)
+    → after result new ≡ memory.reach start size old → result ≡ some at → memory.reach start size old ≡ some new
+reached start size old new result at is found_it = sym is ∙ ap (λ it. after it new) found_it
+
+paid : (cost : ℕ) (old new : Meter) (result : Option ⊤)
+    → after result new ≡ memory.pay cost old → result ≡ some tt → memory.pay cost old ≡ some new
+paid cost old new result is done = sym is ∙ ap (λ it. after it new) done
+
+-- The spec's way through a call, once each step's result is known
+call_enters : (op : ℕ) (is_full : Bool) (f : Frame) (w : World)
+    (asked word value in_start in_size out_start out_size : ℕ) (two rest left : List ℕ) (m1 m2 m3 m4 : Meter) (lent gas : ℕ)
+    → f.stack ≡ asked ∷ word ∷ two
+    → (op ≤ 0xf2) × (two ≡ value ∷ rest) ⊎ (0xf2 < op) × (value ≡ 0) × (two ≡ rest)
+    → rest ≡ in_start ∷ in_size ∷ out_start ∷ out_size ∷ left
+    → memory.reach in_start in_size f.meter ≡ some m1
+    → memory.reach out_start out_size m1 ≡ some m2
+    → memory.pay (call_cost op (to_address word) value w) m2 ≡ some m3
+    → (eqb op 0xf1 && (f.is_static && not (eqb value 0))) ≡ false
+    → lent ≡ min asked (most m3.gas)
+    → gas ≡ lent + when (not (eqb value 0)) 2300
+    → memory.pay lent m3 ≡ some m4
+    → length left < 1024
+    → (is_full || ltb (account w f.address).balance value) ≡ false
+    → let to = to_address word in
+    call op is_full f w ≡ some (
+      enters (called op to value gas (found m4.memory in_start in_size) f w)
+        (cond (eqb out_size 0) 0 out_start, out_size) none (builtin_at w to),
+      record f { returned = []; meter = m4; stack = 0 ∷ left },
+      send f.address (cond (eqb op 0xf2 || eqb op 0xf4) f.address to) value (checkpoint (warm_both to w)))
+call_enters op is_full f w asked word value in_start in_size out_start out_size two rest left m1 m2 m3 m4 lent gas
+    stack_is value_is rest_is first second cost allowed lent_is gas_is handed room goes = grind_qf
+
+pub calls-impl-Frame-call-returns {𝓁} : needs.calls-impl-Frame-call-returns-goal {𝓁}
+calls-impl-Frame-call-returns known =
+    let self = known.fields_of-self in
+    let old = known.args.self.old in
+    let w = known.args.world.old in
+    let op = known.args.op in
+    let word = known.in_ok-pop.field-0 in
+    let to = known.to_address-to.result in
+    let value = known.if-op-le242.value in
+    let from = known.in_ok-from.field-0 in
+    let place = known.in_ok-place.field-0 in
+    let bytes = known.borrow-pay-2.new.memory in
+    let asked = known.in_ok-asked.field-0 in
+    let in_start = known.in_ok-in_start.field-0 in
+    let in_size = known.in_ok-in_size.field-0 in
+    let out_start = known.in_ok-out_start.field-0 in
+    let out_size = known.in_ok-out_size.field-0 in
+    let two = known.borrow-pop-2.new in
+    let rest = known.if-op-le242.self-stack in
+    let left = known.borrow-pop-6.new in
+    let lent = known.match-to_u64.lent in
+    let gas = known.if-sends-2.gas in
+    let target = known.fields_of-target in
+    let to_is : to ≡ to_address word = known.to_address-to.ensures.value in
+    -- ---- The stack
+    let stack_is : old.stack ≡ asked ∷ word ∷ two =
+      ap (λ (it : Frame). it.stack) self.is
+      ∙ popped self.stack known.pop-asked.result known.borrow-pop.new asked known.pop-asked.ensures.value known.in_ok-asked.is
+      ∙ ap (λ it. asked ∷ it) (popped known.borrow-pop.new known.pop.result two word known.pop.ensures.value known.in_ok-pop.is) in
+    let value_is : (op ≤ 0xf2) × (two ≡ value ∷ rest) ⊎ (0xf2 < op) × (value ≡ 0) × (two ≡ rest) =
+      elim known.if-op-le242.branch [
+      | inl way ↦ inl (way.if-op-le242.is,
+          popped two way.pop-value.result way.borrow-pop-then-op-le242.new way.in_ok-value.field-0
+            way.pop-value.ensures.value way.in_ok-value.is
+          ∙ ap₂ ◌∷◌ (sym way.value-is) (sym way.self-stack-is))
+      | inr way ↦ inr (way.if-op-le242.is, way.value-is ∙ way.zero-value.ensures.value, sym way.self-stack-is)
+      ] in
+    let rest_is : rest ≡ in_start ∷ in_size ∷ out_start ∷ out_size ∷ left =
+      popped rest _ _ in_start known.pop-in_start.ensures.value known.in_ok-in_start.is
+      ∙ ap (λ it. in_start ∷ it) (popped _ _ _ in_size known.pop-in_size.ensures.value known.in_ok-in_size.is
+        ∙ ap (λ it. in_size ∷ it) (popped _ _ _ out_start known.pop-out_start.ensures.value known.in_ok-out_start.is
+          ∙ ap (λ it. out_start ∷ it) (popped _ _ _ out_size known.pop-out_size.ensures.value known.in_ok-out_size.is))) in
+    let room : length left < 1024 = grind only (known.push.ensures.value, known.in_ok-push.is) in
+    let pushed : known.borrow-push.new ≡ 0 ∷ left =
+      grind only (known.push.ensures.value, known.in_ok-push.is, known.zero.ensures.value) in
+    -- ---- Gas
+    let sends_is : known.sends.result ≡ not (eqb value 0) = known.sends.is ∙ ap not known.is_zero.ensures.value in
+    let target_is = known.fields_of-target.is in
+    let code_is : target.code ≡ code_at w to = grind only (target_is, known.target-target.ensures.code) in
+    let extra : target.cost ≡ delegate_cost w to = grind only (target_is, known.target-target.ensures.cost) in
+    let delegate_is : target.delegate ≡ delegate_of (account w to).code =
+      grind only (target_is, known.target-target.ensures.delegate) in
+    let cost_is : known.if-sends.cost ≡ call_cost op to value w =
+      grind only (known.if-sends.branch, sends_is, known.access_cost.ensures.value, known.cost.is, extra) in
+    let lent_is : lent ≡ min asked (most known.borrow-pay.new.gas) =
+      grind only (known.match-to_u64.branch, known.to_u64.ensures.value, known.most-most.ensures.value,
+        known.most-most.range, known.gas.ensures.value) in
+    let gas_is : gas ≡ lent + when (not (eqb value 0)) 2300 = grind only (known.if-sends-2.branch, sends_is) in
+    let meter_is : old.meter ≡ self.meter = ap (λ (it : Frame). it.meter) self.is in
+    let first : memory.reach in_start in_size old.meter ≡ some known.borrow-reach.new =
+      ap (memory.reach in_start in_size) meter_is
+      ∙ reached in_start in_size _ _ _ from known.reach-from.ensures.value known.in_ok-from.is in
+    let second = reached out_start out_size _ _ _ place known.reach-place.ensures.value known.in_ok-place.is in
+    let costs : memory.pay (call_cost op (to_address word) value w) known.borrow-reach-2.new ≡ some known.borrow-pay.new =
+      ap (λ n. memory.pay n known.borrow-reach-2.new) (ap (λ it. call_cost op it value w) (sym to_is) ∙ sym cost_is)
+      ∙ paid known.if-sends.cost _ _ _ known.pay.ensures.value known.in_ok-pay.is in
+    let handed = paid lent _ _ _ known.pay-2.ensures.value known.in_ok-pay-2.is in
+    -- ---- What is refused
+    let static_is : old.is_static ≡ self.is_static = ap (λ (it : Frame). it.is_static) self.is in
+    let me : old.address ≡ self.address = ap (λ (it : Frame). it.address) self.is in
+    let allowed : (eqb op 0xf1 && (old.is_static && not (eqb value 0))) ≡ false =
+      grind only (known.not-then-op-eq241-2.branch, sends_is, static_is) in
+    let goes : (known.args.is_full || ltb (account w old.address).balance value) ≡ false =
+      grind only (known.if-is_full.is, known.if-is_poor.is, known.is_below-is_poor.ensures.value, known.balance.ensures.value, me) in
+    -- ---- What runs
+    let input : known.to_vec.result ≡ found bytes in_start in_size =
+      grind (with_elements, known.to_vec.ensures.value, known.read.ensures.value, known.memory.ensures.value,
+        found-asked in_start in_size from known.borrow-reach.new.memory bytes
+          (known.reach-from.ensures.place from known.in_ok-from.is)) in
+    let output : place ≡ (cond (eqb out_size 0) 0 out_start, out_size) =
+      place_is out_start out_size place known.borrow-reach-2.new.memory
+        (known.reach-place.ensures.place place known.in_ok-place.is) in
+    let address_is : known.if-is_own.address ≡ cond (eqb op 0xf2 || eqb op 0xf4) old.address to =
+      grind only (known.if-is_own.branch, known.after-if-op-eq242.branch, me) in
+    let builtin_is : known.builtin-builtin.result ≡ builtin_at w to =
+      known.builtin-builtin.ensures.value w delegate_is in
+    let child_is : known.new-child.result ≡ called op to value gas (found bytes in_start in_size) old w =
+      grind only (known.new-child.ensures.value, known.if-op-eq244-2.branch, known.if-op-eq244-3.branch,
+        known.after-if-is_static.branch, code_is, input, address_is, self.is) in
+    let world_is : known.args.world.new
+        ≡ send old.address (cond (eqb op 0xf2 || eqb op 0xf4) old.address to) value (checkpoint (warm_both to w)) =
+      grind only (known.send.ensures.value, known.checkpoint.ensures.value, known.warm_both.ensures.value, address_is, me) in
+    let frame_is : known.args.self.new
+        ≡ record old { returned = []; meter = known.borrow-pay-2.new; stack = 0 ∷ left } =
+      grind only (known.end-self, known.new-returned.ensures.value, pushed, self.is) in
+    let through = call_enters op known.args.is_full old w asked word value in_start in_size out_start out_size two rest left
+      known.borrow-reach.new known.borrow-reach-2.new known.borrow-pay.new known.borrow-pay-2.new lent gas
+      stack_is value_is rest_is first second costs allowed lent_is gas_is handed room goes in
+    grind only (through, child_is, output, builtin_is, frame_is, world_is, to_is)
+
+-- ---- Creations
+
+-- What a creation comes to, once it is known whether it is refused and what the new address is
+abbrev deployed : (refused : Bool) (address value gas : ℕ) (code : List ℕ) → Frame → World → Entry × Frame × World
+deployed refused address value gas code f w =
+    let next = bump_nonce f.address (touch address w) in
+    cond refused (stays, give gas f, w)
+      (cond (is_deployable (account w address))
+        (enters (start code [] address f.address value false gas) (0, 0) (some address) none,
+          f,
+          begin_creation f.address address value next)
+        (stays, f, next))
+
+deploys : (op : ℕ) (is_full : Bool) (value salt gas : ℕ) (code : List ℕ) (f : Frame) (w : World) (refused : Bool) (address : ℕ)
+    → (is_full || (ltb (account w f.address).balance value || eqb (account w f.address).nonce (2 ^ 64 - 1))) ≡ refused
+    → cond (eqb op 0xf5) (salted_address f.address salt code) (created_address f.address (account w f.address).nonce) ≡ address
+    → deploy op is_full value salt gas code f w ≡ deployed refused address value gas code f w
+deploys op is_full value salt gas code f w refused address refused_is address_is =
+    ap₂ (λ refused address. deployed refused address value gas code f w) refused_is address_is
+
+-- The address that the code chose
+chosen : (op : ℕ) (code seen : List ℕ) (me salt nonce new : ℕ)
+    → seen ≡ code
+    → ((op ≡ 0xf5) × (new ≡ salted_address me salt seen)) ⊎ (¬ (op ≡ 0xf5) × (new ≡ created_address me nonce))
+    → cond (eqb op 0xf5) (salted_address me salt code) (created_address me nonce) ≡ new
+chosen op code seen me salt nonce new same (inl it) =
+    let is : eqb op 0xf5 ≡ true = grind only (it.0) in
+    ap (λ b. cond b (salted_address me salt code) (created_address me nonce)) is
+    ∙ ap (salted_address me salt) (sym same) ∙ sym it.1
+chosen op code seen me salt nonce new same (inr it) =
+    let is : eqb op 0xf5 ≡ false = grind only (it.0) in
+    ap (λ b. cond b (salted_address me salt code) (created_address me nonce)) is ∙ sym it.1
+
+pub calls-impl-Frame-deploy-returns-then-not-is_free {𝓁} : needs.calls-impl-Frame-deploy-returns-then-not-is_free-goal {𝓁}
+calls-impl-Frame-deploy-returns-then-not-is_free known =
+    let old = known.args.self.old in
+    let w = known.args.world.old in
+    let address = known.if-op-eq245.address in
+    let me : old.address ≡ known.fields_of-self.address = ap (λ (it : Frame). it.address) known.fields_of-self.is in
+    let nonce : (account w old.address).nonce ≡ known.nonce-nonce.result =
+      ap (λ it. (account w it).nonce) me ∙ sym known.nonce-nonce.ensures.value in
+    let refused : (known.args.is_full || (ltb (account w old.address).balance known.args.value
+          || eqb (account w old.address).nonce (2 ^ 64 - 1))) ≡ false =
+      grind only (known.if-is_full.is, known.if-is_below.is, known.is_below.ensures.value, known.balance.ensures.value,
+        known.if-nonce-eq18446744073709551615.is, nonce, me) in
+    let chooses : cond (eqb known.args.op 0xf5) (salted_address old.address known.args.salt known.args.code)
+          (created_address old.address (account w old.address).nonce) ≡ address =
+      ap₂ (λ me nonce. cond (eqb known.args.op 0xf5) (salted_address me known.args.salt known.args.code) (created_address me nonce)) me nonce
+      ∙ elim known.if-op-eq245.branch [
+        | inl way ↦ chosen _ known.args.code way.deref.result.now known.fields_of-self.address known.args.salt known.nonce-nonce.result address (grind (with_elements, way.deref.ensures.value))
+            (inl (way.if-op-eq245.is, way.address-is ∙ way.salted_address-address.ensures.value))
+        | inr way ↦ chosen _ _ known.args.code known.fields_of-self.address known.args.salt known.nonce-nonce.result address refl
+            (inr (way.if-op-eq245.is, way.address-is ∙ way.created_address-address.ensures.value))
+        ] in
+    let taken : is_deployable (account w address) ≡ false = sym known.is_deployable-is_free.ensures.value ∙ known.if-not-is_free.is in
+    let spec = deploys known.args.op known.args.is_full known.args.value known.args.salt known.args.gas known.args.code old w
+      false address refused chooses in
+    let world_is : known.args.world.new ≡ bump_nonce old.address (touch address w) =
+      known.end-world ∙ known.bump_nonce.ensures.value ∙ ap₂ bump_nonce (sym me) known.touch.ensures.value in
+    ap₂ (λ f w. (stays, f, w)) known.end-self world_is
+    ∙ sym (spec ∙ ap (λ free. cond free
+        (enters (start known.args.code [] address old.address known.args.value false known.args.gas) (0, 0) (some address) none,
+          old, begin_creation old.address address known.args.value (bump_nonce old.address (touch address w)))
+        (stays, old, bump_nonce old.address (touch address w))) taken)
+
+pub calls-impl-Frame-deploy-returns {𝓁} : needs.calls-impl-Frame-deploy-returns-goal {𝓁}
+calls-impl-Frame-deploy-returns known =
+    let old = known.args.self.old in
+    let w = known.args.world.old in
+    let address = known.if-op-eq245.address in
+    let value = known.args.value in
+    let me : old.address ≡ known.fields_of-self.address = ap (λ (it : Frame). it.address) known.fields_of-self.is in
+    let nonce : (account w old.address).nonce ≡ known.nonce-nonce.result =
+      ap (λ it. (account w it).nonce) me ∙ sym known.nonce-nonce.ensures.value in
+    let refused : (known.args.is_full || (ltb (account w old.address).balance value
+          || eqb (account w old.address).nonce (2 ^ 64 - 1))) ≡ false =
+      grind only (known.if-is_full.is, known.if-is_below.is, known.is_below.ensures.value, known.balance.ensures.value,
+        known.if-nonce-eq18446744073709551615.is, nonce, me) in
+    let chooses : cond (eqb known.args.op 0xf5) (salted_address old.address known.args.salt known.args.code)
+          (created_address old.address (account w old.address).nonce) ≡ address =
+      ap₂ (λ me nonce. cond (eqb known.args.op 0xf5) (salted_address me known.args.salt known.args.code) (created_address me nonce)) me nonce
+      ∙ elim known.if-op-eq245.branch [
+        | inl way ↦ chosen _ known.args.code way.deref.result.now known.fields_of-self.address known.args.salt known.nonce-nonce.result address (grind (with_elements, way.deref.ensures.value))
+            (inl (way.if-op-eq245.is, way.address-is ∙ way.salted_address-address.ensures.value))
+        | inr way ↦ chosen _ _ known.args.code known.fields_of-self.address known.args.salt known.nonce-nonce.result address refl
+            (inr (way.if-op-eq245.is, way.address-is ∙ way.created_address-address.ensures.value))
+        ] in
+    let free : is_deployable (account w address) ≡ true = sym known.is_deployable-is_free.ensures.value ∙ known.if-not-is_free.is in
+    let spec = deploys known.args.op known.args.is_full value known.args.salt known.args.gas known.args.code old w
+      false address refused chooses in
+    let next : known.borrow-bump_nonce.new ≡ bump_nonce old.address (touch address w) =
+      known.bump_nonce.ensures.value ∙ ap₂ bump_nonce (sym me) known.touch.ensures.value in
+    let world_is : known.args.world.new ≡ begin_creation old.address address value (bump_nonce old.address (touch address w)) =
+      known.begin_creation.ensures.value ∙ ap₂ (λ me w. begin_creation me address value w) (sym me) next in
+    let code_is : known.new-2.result ≡ known.args.code = known.new-2.ensures.value ∙ known.new.ensures.value in
+    let child : known.new-child.result ≡ start known.args.code [] address old.address value false known.args.gas =
+      known.new-child.ensures.value
+      ∙ ap₂ (λ code input. start code input address known.fields_of-self.address value false known.args.gas) code_is known.new-3.ensures.value
+      ∙ ap (λ me. start known.args.code [] address me value false known.args.gas) (sym me) in
+    ap (λ child. (enters child (0, 0) (some address) none, known.args.self.new, known.args.world.new)) child
+    ∙ ap₂ (λ f w. (enters (start known.args.code [] address old.address value false known.args.gas) (0, 0) (some address) none, f, w))
+        known.end-self world_is
+    ∙ sym (spec ∙ ap (λ free. cond free
+        (enters (start known.args.code [] address old.address value false known.args.gas) (0, 0) (some address) none,
+          old, begin_creation old.address address value (bump_nonce old.address (touch address w)))
+        (stays, old, bump_nonce old.address (touch address w))) free)
+
+-- A frame that has paid, with the place for the answer on its stack
+abbrev frame_of : Frame → Meter → List ℕ → Frame
+frame_of f meter stack = record f { returned = []; meter = meter; stack = stack }
+
+-- What `create` does before it deploys, whatever comes next
+abbrev create_then : (op : ℕ) → Frame → ((value salt gas : ℕ) → List ℕ → Frame → Entered) → Entered
+create_then op f next =
+    pop f λ value f. pop f λ start_at f. pop f λ size f. pop_salt op f λ salt f.
+    then (reach start_at size f) λ f.
+    then (pay (32000 + cond (eqb op 0xf5) 8 2 * words size) f) λ f.
+    cond (f.is_static || ltb 49152 size) none (
+      let code = found f.meter.memory start_at size in
+      let gas = most f.meter.gas in
+      then (pay gas f) λ f. then (push 0 (record f { returned = [] })) λ f.
+      next value salt gas code f)
+
+-- The spec's way through a creation that can be paid for
+create_pays : (op : ℕ) (f : Frame) (next : (value salt gas : ℕ) → List ℕ → Frame → Entered)
+    (value start_at size salt gas : ℕ) (three left : List ℕ) (m1 m2 m3 : Meter)
+    → f.stack ≡ value ∷ start_at ∷ size ∷ three
+    → (op ≡ 0xf5) × (three ≡ salt ∷ left) ⊎ (¬ (op ≡ 0xf5)) × (salt ≡ 0) × (three ≡ left)
+    → memory.reach start_at size f.meter ≡ some m1
+    → memory.pay (32000 + cond (eqb op 0xf5) 8 2 * words size) m1 ≡ some m2
+    → (f.is_static || ltb 49152 size) ≡ false
+    → gas ≡ most m2.gas
+    → memory.pay gas m2 ≡ some m3
+    → length left < 1024
+    → create_then op f next ≡ next value salt gas (found m2.memory start_at size) (frame_of f m3 (0 ∷ left))
+create_pays op f next value start_at size salt gas three left m1 m2 m3
+    stack_is salt_is first cost allowed gas_is handed room = grind_qf
+
+same_memory : (cost : ℕ) (old new : Meter) → memory.pay cost old ≡ some new → new.memory ≡ old.memory
+same_memory cost old new is = grind_qf
+
+pub calls-impl-Frame-create-returns {𝓁} : needs.calls-impl-Frame-create-returns-goal {𝓁}
+calls-impl-Frame-create-returns known =
+    let self = known.fields_of-self in
+    let old = known.args.self.old in
+    let op = known.args.op in
+    let value = known.in_ok-value.field-0 in
+    let start_at = known.in_ok-start.field-0 in
+    let size = known.in_ok-size.field-0 in
+    let salt = known.if-op-eq245.salt in
+    let at = known.in_ok-at.field-0 in
+    let three = known.borrow-pop-3.new in
+    let left = known.if-op-eq245.self-stack in
+    let gas = known.most-gas.result in
+    let m1 = known.borrow-reach.new in
+    let m2 = known.borrow-pay.new in
+    let m3 = known.borrow-pay-2.new in
+    let code = known.to_vec-code.result in
+    let stack_is : old.stack ≡ value ∷ start_at ∷ size ∷ three =
+      ap (λ (it : Frame). it.stack) self.is
+      ∙ popped self.stack known.pop-value.result known.borrow-pop.new value known.pop-value.ensures.value known.in_ok-value.is
+      ∙ ap (λ it. value ∷ it) (popped _ _ _ start_at known.pop-start.ensures.value known.in_ok-start.is
+        ∙ ap (λ it. start_at ∷ it) (popped _ _ _ size known.pop-size.ensures.value known.in_ok-size.is)) in
+    let salt_is : (op ≡ 0xf5) × (three ≡ salt ∷ left) ⊎ (¬ (op ≡ 0xf5)) × (salt ≡ 0) × (three ≡ left) =
+      elim known.if-op-eq245.branch [
+      | inl way ↦ inl (way.if-op-eq245.is,
+          popped three way.pop-salt.result way.borrow-pop-then-op-eq245.new way.in_ok-salt.field-0
+            way.pop-salt.ensures.value way.in_ok-salt.is
+          ∙ ap₂ ◌∷◌ (sym way.salt-is) (sym way.self-stack-is))
+      | inr way ↦ inr (way.if-op-eq245.is, way.salt-is ∙ way.zero-salt.ensures.value, sym way.self-stack-is)
+      ] in
+    let place = known.reach-at.ensures.place at known.in_ok-at.is in
+    let first : memory.reach start_at size old.meter ≡ some m1 =
+      ap (memory.reach start_at size) (ap (λ (it : Frame). it.meter) self.is)
+      ∙ reached start_at size _ _ _ at known.reach-at.ensures.value known.in_ok-at.is in
+    let cost_is : 32000 + known.if-op-eq245-2.value ≡ 32000 + cond (eqb op 0xf5) 8 2 * words size =
+      grind only (known.if-op-eq245-2.branch, known.div_ceil-words.ensures.value, place.0) in
+    let cost : memory.pay (32000 + cond (eqb op 0xf5) 8 2 * words size) m1 ≡ some m2 =
+      ap (λ n. memory.pay n m1) (sym cost_is) ∙ paid _ _ _ _ known.pay.ensures.value known.in_ok-pay.is in
+    let static_is : old.is_static ≡ false = ap (λ (it : Frame). it.is_static) self.is ∙ known.if-is_static.is in
+    let allowed : (old.is_static || ltb 49152 size) ≡ false = grind only (static_is, known.if-at-gt49152.is, place.0) in
+    let gas_is : gas ≡ most m2.gas = known.most-gas.ensures.value ∙ ap most known.gas.ensures.value in
+    let handed = paid gas _ _ _ known.pay-2.ensures.value known.in_ok-pay-2.is in
+    let room : length left < 1024 = grind only (known.push.ensures.value, known.in_ok-push.is) in
+    let pushed : known.borrow-push.new ≡ 0 ∷ left =
+      grind only (known.push.ensures.value, known.in_ok-push.is, known.zero.ensures.value) in
+    let code_is : code ≡ found m2.memory start_at size =
+      grind only (with_elements, known.to_vec-code.ensures.value, known.read.ensures.value, known.memory.ensures.value)
+      ∙ found-asked start_at size at m1.memory m3.memory place
+      ∙ ap (λ it. found it start_at size) (same_memory gas m2 m3 handed) in
+    let spec : create op known.args.is_full old known.args.world.old
+        ≡ some (deploy op known.args.is_full value salt gas (found m2.memory start_at size) (frame_of old m3 (0 ∷ left))
+            known.args.world.old) =
+      create_pays op old (λ value salt gas code f. some (deploy op known.args.is_full value salt gas code f known.args.world.old))
+        value start_at size salt gas three left m1 m2 m3 stack_is salt_is first cost allowed gas_is handed room in
+    let frame_is : record old { returned = known.new-returned.result; meter = m3; stack = known.borrow-push.new }
+        ≡ frame_of old m3 (0 ∷ left) =
+      ap₂ (λ returned stack. record old { returned = returned; meter = m3; stack = stack }) known.new-returned.ensures.value pushed in
+    let before : Frame = record {
+      code = self.code; input = self.input; address = self.address; caller = self.caller; value = self.value;
+      is_static = self.is_static; returned = known.new-returned.result; pc = self.pc; meter = m3;
+      stack = known.borrow-push.new
+    } in
+    let before_is : before ≡ frame_of old m3 (0 ∷ left) =
+      ap (λ (it : Frame). record it { returned = known.new-returned.result; meter = m3; stack = known.borrow-push.new }) (sym self.is)
+      ∙ frame_is in
+    ap (λ f. some (known.deploy.result, f, known.args.world.new)) known.end-self
+    ∙ ap some (known.deploy.ensures.value
+      ∙ ap₂ (λ code f. deploy op known.args.is_full value salt gas code f known.args.world.old) code_is before_is)
+    ∙ sym spec

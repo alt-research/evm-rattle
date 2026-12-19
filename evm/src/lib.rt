@@ -4,15 +4,16 @@
 
 mod accounts;
 mod arithmetic;
+mod calls;
 mod control;
 mod copying;
 mod env;
 mod frame;
+mod machine;
 mod running;
 mod stack;
 mod storage;
 
+pub use calls::created_address;
 pub use env::Env;
-pub use frame::Frame;
-pub use running::Outcome;
-pub use stack::Stack;
+pub use machine::{Ending, Machine, Turn};

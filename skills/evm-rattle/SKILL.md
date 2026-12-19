@@ -7,9 +7,10 @@ description: Run Ethereum contracts from a Rattle program with the evm-rattle cr
 
 ## What it can do today
 
-It runs one contract that doesn't call or create another. `CALL`, `CALLCODE`,
-`DELEGATECALL`, `STATICCALL`, `CREATE` and `CREATE2` end the run with `Outcome::Leaves`.
-There are no precompiled contracts, no transactions and no RPC. The fork is Osaka. It is
+It runs one message, a call or a creation, with all the calls and creations that this leads to.
+There are no transactions and no RPC. There are no precompiled contracts either: when a
+contract calls one, `run` stops with `Turn::Asks(address)`, and your program has to work out
+the answer. The fork is Osaka. It is
 research, and unaudited: say so to whoever wants to depend on it.
 
 ## Only to try a contract
@@ -20,7 +21,8 @@ bazel-bin/examples/run/run CODE [INPUT [GAS]]       # both in hexadecimal
 ```
 
 CODE is what runs, not what a compiler gives for creation: for `solc`, take
-`--bin-runtime`. The world is empty apart from the contract, and the block is all zeros.
+`--bin-runtime`. The world is empty apart from the contract, and the block is all zeros. A call of
+a precompiled contract ends the program, which names the address.
 
 ## In a program of your own
 
@@ -56,7 +58,6 @@ rattle_binary(
     o3 = True,
     whole_program = True,
     deps = [
-        "@evm_rattle//code",
         "@evm_rattle//evm",
         "@evm_rattle//tables",
         "@evm_rattle//word",
@@ -69,10 +70,7 @@ rattle_binary(
 `src/main.rs`. This contract adds 1 to its slot 0, and returns nothing:
 
 ```rust
-use std::rc::Rc;
-
-use code::Code;
-use evm::{Env, Frame, Outcome};
+use evm::{Ending, Env, Machine, Turn};
 use tables::Table;
 use word::U256;
 use world::{Account, World};
@@ -85,9 +83,10 @@ fn main() {
     let code = vec![0x5f, 0x54, 0x60, 0x01, 0x01, 0x5f, 0x55];
 
     let mut world = World::new();
-    world.set_account(contract, Account::new(1, zero, code.clone()));
+    world.set_account(contract, Account::new(1, zero, code));
     world.start_storage(contract, zero, U256::from_u64(41));
     world.warm_up(contract);
+    world.warm_up(caller);
 
     let env = Env {
         origin: caller,
@@ -104,17 +103,17 @@ fn main() {
         hashes: Table::new(),
     };
 
-    world.checkpoint();
-    let mut frame = Frame::new(Rc::new(Code::new(code)), Vec::new(), contract, caller, zero, false, 100_000);
-    let outcome = frame.run(&env, &mut world);
-    let is_ok = matches!(outcome, Outcome::Ends { is_ok: true, .. });
-    if is_ok {
-        world.commit();
-    } else {
-        world.revert();
-    }
+    let (mut machine, mut turn) = Machine::call(&mut world, caller, contract, zero, Vec::new(), 100_000);
+    let ending = loop {
+        turn = match turn {
+            Turn::GoesOn => machine.run(&env, &mut world),
+            // No precompiled contracts: each call of one fails.
+            Turn::Asks(_) => machine.finish(Ending { is_ok: false, gas: 0, output: Vec::new() }, &mut world),
+            Turn::Done(ending) => break ending,
+        };
+    };
     let now = world.storage(contract, zero).to_u64();
-    println!("ok: {is_ok}, gas left: {}, slot 0: {:?}", frame.meter.gas(), now);
+    println!("ok: {}, gas left: {}, slot 0: {:?}", ending.is_ok, ending.gas, now);
 }
 ```
 
@@ -129,20 +128,26 @@ of undefined behaviour too, and fails if it can't.
 
 ## What you have to take care of
 
-- **Undo a failed run yourself.** `run` leaves the world as the failing opcode found it.
-  Take a `checkpoint` first, then `commit` after success, and `revert` after `Halts` or an
-  `Ends` with `is_ok: false`.
-- **Gas.** After `Halts`, count all gas as used, whatever `frame.meter.gas()` says. The cost
-  of a transaction itself (21,000 and more) and the refund are yours to work out.
+- **Precompiled contracts.** After `Turn::Asks(address)`, read `machine.input()` and
+  `machine.gas()`, work out the output and the gas that is left, and pass them to
+  `machine.finish`. One that fails leaves no gas and no output. If you don't have a contract,
+  stop, as the example program does. Saying that it failed, as above, isn't what Ethereum does.
+- **Undoing.** `Machine` undoes what a failed call or creation did, also for the first message.
+  Don't take a `checkpoint` of your own for that.
+- **The transaction around it is yours:** its cost (21,000 and more), the refund, the nonce of the
+  sender, the fee, and deleting the accounts in `world.is_destroyed`.
+- **To create a contract**, take its address from `created_address(creator, nonce)`, with the nonce
+  from before the transaction, and start with `Machine::create`.
 - **`start_storage`** gives a slot its value from before the transaction, with no
   checkpoint open. `set_storage` writes during one, which changes what `SSTORE` costs.
 - **`warm_up`** the sender, the contract, the coinbase and the access list, as a transaction
   does. Otherwise they cost more.
-- **Addresses** are `U256` below 2^160.
+- **Addresses** are `U256` below 2^160. Don't put code at those of precompiled contracts, 1 to 0x11
+  and 0x100.
 - **No empty accounts.** An account with no nonce, balance or code counts as absent.
 
 ## Proving something about your program
 
-A contract of yours can use what `run` promises: see its `ensures` in `evm/src/running.rt`, and
-`specs.running.steps` in `evm/specs/Running.antt`. Claims about one opcode are easier: each
+A contract of yours can use what `Machine::run` promises: see its `ensures` in
+`evm/src/machine.rt`, and `specs.machines.turns` in `evm/specs/Machines.antt`. Claims about one opcode are easier: each
 function in `evm/src` promises what the function of the same name in `evm/specs` says.

@@ -18,7 +18,9 @@ that come with Rattle.
 | Accounts, storage, logs, refunds | `world/specs/Lib.antt` | `world/src` | `world/proofs`, `tables/proofs` |
 | An opcode that only needs the frame | `evm/specs/Opcodes.antt` | `evm/src/{arithmetic,control,copying}.rt` | `evm/proofs` |
 | An opcode that needs the world | `evm/specs/Shared.antt` | `evm/src/{storage,accounts}.rt` | `evm/proofs` |
-| Which byte is which opcode | `evm/specs/Running.antt` | `evm/src/running.rt` | `evm/proofs/Running.antt` |
+| Which byte is which opcode | `evm/specs/Running.antt` | `evm/src/running.rt` | None needed |
+| What a call or creation costs, and the frame that it starts | `evm/specs/Calls.antt` | `evm/src/calls.rt` | `evm/proofs/Calls.antt` |
+| Frames that wait, how one ends, the loop | `evm/specs/Machines.antt` | `evm/src/machine.rt` | `evm/proofs/Machine.antt` |
 
 ## The order of work
 
@@ -34,13 +36,14 @@ that come with Rattle.
    prefix of a goal, such as `storage-impl-Frame-load_slot`. Most opcodes need no proof by hand.
 5. **Add the byte** to both tables, in `evm/specs/Running.antt` and `evm/src/running.rt`.
 6. **Compare with execution-specs.** Let `tests/frames/make.py` use the opcode often, with
-   operands that reach each branch. It prints the opcodes that no contract contained.
+   operands that reach each branch. It prints the opcodes that never ran, and how many calls and
+   creations ended well. If most fail, the contracts are too wild to test much.
 7. **Break it on purpose**, in the code only: another cost, a missing check. The build has to
    refuse it. If it doesn't, the contract is too weak.
 
 ## When the comparison finds a difference
 
-`frames` prints the contract and both results. The proof holds, so the mistake is in our
+`frames` prints the accounts, the message and both results. The proof holds, so the mistake is in our
 specification, in `make.py`, or in how `main.rs` sets up the world. Read the specification beside
 execution-specs again. Fix the specification first, see the proof fail, and then fix the code.
 
@@ -54,6 +57,8 @@ with the others that differ.
   to its result, and zero steps would have done. Ask what the laziest code could get away with.
 - A planted mistake that fails because a goal's name is gone proves nothing. Look for an open
   goal that says what is wrong.
+- If `grind_qf` runs out of steps, prove the specification's side as a lemma of its own, which
+  doesn't mention the code, and use that in one typed step.
 - A whole frame in a goal makes it slow. Put the part that needs thought into a small function
   on numbers or lists, with its own `ensures`.
 - EELS charges an opcode's gas at once, and changes the sets of warm accounts before it fails.
@@ -63,6 +68,6 @@ with the others that differ.
 ## Before a pull request
 
 - [ ] `bazel build //...` exits with 0
-- [ ] `tests/frames` with a new seed and at least 10,000 contracts: 0 differ
+- [ ] `tests/frames` with a new seed and at least 10,000 messages: 0 differ
 - [ ] The README's table and numbers, and `SOUNDNESS.md`, still say the truth
 - [ ] No new `proved = False`, `unproved`, axiom or `unsafe`

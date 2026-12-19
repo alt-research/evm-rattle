@@ -1,0 +1,262 @@
+//! The frame that runs, and those that wait for it
+
+use crate::calls::{Entry, begin_creation, builtin, send, target, warm_both};
+use crate::env::Env;
+use crate::frame::Frame;
+use crate::running::Outcome;
+use code::Code;
+use std::marker::Model;
+use std::rc::Rc;
+use word::U256;
+use world::World;
+
+ghost { from native.List use length };
+ghost { from std.List use reverse };
+
+/// How a frame ended
+#[derive(Drop)]
+pub struct Ending {
+    pub is_ok: bool,
+    /// What is left of its gas
+    pub gas: u64,
+    pub output: Vec<u8>,
+}
+
+impl Model for Ending {
+    ghost Value = { specs.calls.Ending };
+    ghost Ending = { λ is_ok gas output. record { is_ok = is_ok; gas = gas; output = output } };
+}
+
+/// A frame that waits for the one above it
+#[derive(Drop)]
+struct Waiting {
+    frame: Frame,
+    /// The contract that this frame creates, if it creates one
+    creates: Option<U256>,
+    /// Where in its memory the output of its call goes, and how much of it at most
+    place: (usize, usize),
+    ghost fits: { place.0 + place.1 ≤ length frame.meter.memory },
+}
+
+impl Model for Waiting {
+    ghost Value = { specs.machines.Waiting };
+    ghost Waiting = { λ frame creates place. record { frame = frame; creates = creates; place = place } };
+}
+
+/// The EVM at work on one message, with all the calls and creations that this leads to
+#[derive(Drop)]
+pub struct Machine {
+    frame: Frame,
+    creates: Option<U256>,
+    below: Vec<Waiting>,
+}
+
+impl Model for Machine {
+    ghost Value = { specs.machines.Machine };
+    ghost Machine = { λ frame creates below. record { frame = frame; creates = creates; below = reverse below } };
+}
+
+/// What a turn, or a run, came to
+#[derive(Drop)]
+pub enum Turn {
+    GoesOn,
+    /// The frame on top belongs to the precompiled contract at this address. Work out from the machine's `input` and
+    /// `gas` how it ends, then call `finish`.
+    Asks(U256),
+    Done(Ending),
+}
+
+impl Model for Turn {
+    ghost Value = { specs.machines.Kind };
+    ghost GoesOn = { specs.machines.going };
+    ghost Asks = { λ address. specs.machines.asking address };
+    ghost Done = { λ ending. specs.machines.ended ending };
+}
+
+/// An error leaves no gas and no output.
+fn failed() -> Ending
+    ensures { result ≡ specs.calls.failed }
+{
+    Ending { is_ok: false, gas: 0, output: Vec::new() }
+}
+
+/// Keeps the code that a new contract's first code has given.
+fn deposit(address: U256, ending: Ending, world: &mut World) -> Ending
+    ensures { (result, world.new) ≡ specs.calls.deposit address ending world.old }
+{
+    let size = ending.output.len();
+    if size > 24576 || size > 0 && ending.output[0] == 0xef {
+        return failed();
+    }
+    let cost = 200 * size as u64;
+    if ending.gas < cost {
+        return failed();
+    }
+    world.set_code(address, ending.output.to_vec());
+    Ending { is_ok: ending.is_ok, gas: ending.gas - cost, output: ending.output }
+}
+
+/// Keeps what a frame did to the world, or undoes it.
+fn settle(creates: Option<U256>, ending: Ending, world: &mut World) -> Ending
+    ensures { (result, world.new) ≡ specs.calls.settle creates ending world.old }
+{
+    let ending = match creates {
+        Some(address) => if ending.is_ok { deposit(address, ending, world) } else { ending },
+        None => ending,
+    };
+    if ending.is_ok { world.commit() } else { world.revert() }
+    ending
+}
+
+/// The frame that waited, once the one above it has ended
+fn resume(creates: Option<U256>, place: (usize, usize), ending: Ending, mut frame: Frame) -> Frame
+    requires { place.0 + place.1 ≤ length frame.meter.memory }
+    ensures { result ≡ specs.calls.resume creates place ending frame }
+{
+    frame.meter.give(ending.gas);
+    if ending.is_ok {
+        frame.stack.set_top(match creates {
+            Some(address) => address,
+            None => U256::from_u64(1),
+        });
+    }
+    let len = ending.output.len();
+    let size = if place.1 < len { place.1 } else { len };
+    frame.meter.write(place.0, &ending.output, U256::from_u64(0), size);
+    frame.returned = if ending.is_ok && creates.is_some() { Vec::new() } else { ending.output };
+    frame
+}
+
+impl Machine {
+    /// Starts a message that calls an account. Without enough ether it fails at once.
+    pub fn call(world: &mut World, caller: U256, to: U256, value: U256, input: Vec<u8>, gas: u64) -> (Machine, Turn)
+        ensures {
+            specs.machines.with_machine result.1 result.0 world.new
+            ≡ specs.machines.message_call caller to value input gas world.old
+        }
+    {
+        let target = target(world, to);
+        let builtin = builtin(to, target.delegate);
+        let is_poor = world.balance(caller).is_below(value);
+        let frame = Frame::new(target.code, input, to, caller, value, false, gas);
+        let machine = Machine { frame, creates: None, below: Vec::new() };
+        if is_poor {
+            return (machine, Turn::Done(failed()));
+        }
+        warm_both(world, to, target.delegate);
+        world.checkpoint();
+        send(world, caller, to, value);
+        match builtin {
+            None => (machine, Turn::GoesOn),
+            Some(address) => (machine, Turn::Asks(address)),
+        }
+    }
+
+    /// Starts a message that creates a contract, whose address `created_address` gives. It fails at once without enough
+    /// ether, or if a contract is already there.
+    pub fn create(world: &mut World, creator: U256, address: U256, value: U256, code: Vec<u8>, gas: u64) -> (Machine, Turn)
+        ensures {
+            specs.machines.with_machine result.1 result.0 world.new
+            ≡ specs.machines.message_create creator address value code gas world.old
+        }
+    {
+        let is_poor = world.balance(creator).is_below(value);
+        let is_free = world.is_deployable(address);
+        let frame = Frame::new(Rc::new(Code::new(code)), Vec::new(), address, creator, value, false, gas);
+        let machine = Machine { frame, creates: Some(address), below: Vec::new() };
+        if is_poor || !is_free {
+            return (machine, Turn::Done(failed()));
+        }
+        world.touch(address);
+        begin_creation(world, creator, address, value);
+        (machine, Turn::GoesOn)
+    }
+
+    /// The gas that the frame on top has left
+    #[inline]
+    pub fn gas(&self) -> u64
+        ensures { result ≡ self.now.frame.meter.gas }
+    {
+        self.frame.meter.gas()
+    }
+
+    /// The input of the frame on top
+    #[inline]
+    pub fn input(&self) -> &[u8]
+        ensures { result.now ≡ self.now.frame.input }
+    {
+        &self.frame.input
+    }
+
+    /// Ends the frame on top. The one below it goes on.
+    pub fn finish(&mut self, ending: Ending, world: &mut World) -> Turn
+        ensures { specs.machines.with_machine result self.new world.new ≡ specs.machines.finish ending self.old world.old }
+    {
+        let ending = settle(self.creates, ending, world);
+        match self.below.pop() {
+            None => Turn::Done(ending),
+            Some(Waiting { frame, creates, place }) => {
+                self.frame = resume(self.creates, place, ending, frame);
+                self.creates = creates;
+                Turn::GoesOn
+            }
+        }
+    }
+
+    /// Runs an opcode that calls or creates, up to where the new frame starts.
+    fn enter(&mut self, op: u8, world: &mut World) -> Turn
+        ensures { specs.machines.with_machine result self.new world.new ≡ specs.machines.enter op self.old world.old }
+    {
+        let is_full = self.below.len() >= 1024;
+        let entry = if op == 0xf0 || op == 0xf5 {
+            self.frame.create(op, is_full, world)
+        } else {
+            self.frame.call(op, is_full, world)
+        };
+        match entry {
+            None => self.finish(failed(), world),
+            Some(Entry::Stays) => Turn::GoesOn,
+            Some(Entry::Enters { child, place, creates, builtin }) => {
+                let frame = std::mem::replace(&mut self.frame, child);
+                let creates = std::mem::replace(&mut self.creates, creates);
+                self.below.push(Waiting { frame, creates, place });
+                match builtin {
+                    None => Turn::GoesOn,
+                    Some(address) => Turn::Asks(address),
+                }
+            }
+        }
+    }
+
+    /// Runs one opcode.
+    pub fn turn(&mut self, env: &Env, world: &mut World) -> Turn
+        ensures { specs.machines.with_machine result self.new world.new ≡ specs.machines.turn env.now self.old world.old }
+    {
+        match self.frame.step(env, world) {
+            Outcome::GoesOn => Turn::GoesOn,
+            Outcome::Halts => self.finish(failed(), world),
+            Outcome::Ends { is_ok, output } => {
+                let gas = self.frame.meter.gas();
+                self.finish(Ending { is_ok, gas, output }, world)
+            }
+            Outcome::Leaves(op) => self.enter(op, world),
+        }
+    }
+
+    /// Runs until the first frame ends, or a precompiled contract is called.
+    #[partial]
+    pub fn run(&mut self, env: &Env, world: &mut World) -> Turn
+        ensures {
+            (n : ℕ)
+            × (specs.machines.with_machine result self.new world.new ≡ specs.machines.turns n env.now self.old world.old)
+        }
+        ensures finished { result ≢ specs.machines.going }
+    {
+        loop {
+            match self.turn(env, world) {
+                Turn::GoesOn => {}
+                turn => return turn,
+            }
+        }
+    }
+}

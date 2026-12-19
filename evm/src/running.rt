@@ -1,4 +1,4 @@
-//! Which opcode a byte is, and the loop that runs a contract
+//! Which opcode a byte is
 
 use crate::env::Env;
 use crate::frame::Frame;
@@ -6,7 +6,7 @@ use std::marker::Model;
 use word::U256;
 use world::World;
 
-/// What a step, or a run, came to
+/// What a step came to
 #[derive(Drop)]
 pub enum Outcome {
     GoesOn,
@@ -194,23 +194,6 @@ impl Frame {
                 None => Outcome::Halts,
             },
             _ => Outcome::Halts,
-        }
-    }
-
-    /// Runs the frame until it ends, stops with an error, or wants to call or create a contract.
-    #[partial]
-    pub fn run(&mut self, env: &Env, world: &mut World) -> Outcome
-        ensures {
-            (n : ℕ)
-            × (specs.running.with_state result self.new world.new ≡ specs.running.steps n env.now self.old world.old)
-        }
-        ensures finished { result ≢ specs.running.going }
-    {
-        loop {
-            match self.step(env, world) {
-                Outcome::GoesOn => {}
-                outcome => return outcome,
-            }
         }
     }
 }

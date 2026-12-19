@@ -1,0 +1,123 @@
+-- The frame that runs, and those that wait for it. EELS does this by calling `process_message` from within an opcode.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.evm.specs.Calls use
+    Ending, Entered, begin_creation, builtin_at, call, code_at, create, enters, failed, resume, send, settle, stays,
+    warm_both
+from Rattle.evm.specs.Frames use Env, Frame, start
+use Rattle.evm.specs.Running as running
+from Rattle.world.specs use World, account, checkpoint, is_deployable, touch
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- A frame that waits for the one above it
+pub record Waiting : Type 0 where
+  pub frame : Frame
+  -- The contract that this frame creates, if it creates one
+  pub creates : Option ℕ
+  -- Where in its memory the output of its call goes, and how much of it at most
+  pub place : ℕ × ℕ
+
+pub record Machine : Type 0 where
+  pub frame : Frame
+  pub creates : Option ℕ
+  -- The last one to call comes first.
+  pub below : List Waiting
+
+-- What a turn can come to
+pub data Turn : Type 0 where
+  goes_on : Machine → World → Turn
+  -- The frame on top belongs to a precompiled contract. Whoever runs the machine has to work out how that ends.
+  asks : (address : ℕ) → Machine → World → Turn
+  done : Ending → World → Turn
+
+-- What the code's turns give, with the machine and the world that they leave behind
+pub data Kind : Type 0 where
+  going : Kind
+  asking : (address : ℕ) → Kind
+  ended : Ending → Kind
+
+abbrev pub with_machine : Kind → Machine → World → Turn
+with_machine going m w = goes_on m w
+with_machine (asking address) m w = asks address m w
+with_machine (ended ending) _ w = done ending w
+
+-- A frame has ended, and the one below it goes on.
+abbrev pub finish : Ending → Machine → World → Turn
+finish ending m w =
+    let it = settle m.creates ending w in
+    elim m.below [
+    | [] ↦ done it.0 it.1
+    | under ∷ rest ↦
+        goes_on (record {
+          frame = resume m.creates under.place it.0 under.frame; creates = under.creates; below = rest
+        }) it.1
+    ]
+
+-- EELS: `vm/interpreter.py` (STACK_DEPTH_LIMIT). The first frame's depth is 0.
+abbrev pub is_full : Machine → Bool
+is_full m = leb 1024 (length m.below)
+
+-- CREATE (0xf0) and CREATE2 (0xf5) create a contract. The others call one.
+abbrev pub enter_op : (op : ℕ) → (is_full : Bool) → Frame → World → Entered
+enter_op op is_full f w = cond (eqb op 0xf0 || eqb op 0xf5) (create op is_full f w) (call op is_full f w)
+
+abbrev pub entered : Entered → Machine → World → Turn
+entered none m w = finish failed m w
+entered (some (stays, f, w)) m _ = goes_on (record m { frame = f }) w
+entered (some (enters child place creates builtin, f, w)) m _ =
+    let m : Machine = record {
+      frame = child; creates = creates; below = record { frame = f; creates = m.creates; place = place } ∷ m.below
+    } in
+    elim builtin [ none ↦ goes_on m w | some address ↦ asks address m w ]
+
+-- EELS: an opcode that calls or creates, up to where `process_message` starts to run the code
+abbrev pub enter : (op : ℕ) → Machine → World → Turn
+enter op m w = entered (enter_op op (is_full m) m.frame w) m w
+
+-- What a machine makes of what one step of its frame came to
+abbrev pub after_step : running.Outcome → Machine → World → Turn
+after_step (running.goes_on f w) m _ = goes_on (record m { frame = f }) w
+after_step running.halts m w = finish failed m w
+after_step (running.ends is_ok output f w) m _ =
+    finish (record { is_ok = is_ok; gas = f.meter.gas; output = output }) m w
+after_step (running.leaves op f w) m _ = enter op (record m { frame = f }) w
+
+-- ---- Messages from outside, which no frame waits for. EELS: `vm/interpreter.py` (process_message_call),
+-- `utils/message.py` (prepare_message)
+--
+-- EELS turns a transaction away before this if its sender has too little ether. Here such a message fails.
+
+abbrev pub message_call : (caller to value : ℕ) → (input : List ℕ) → (gas : ℕ) → World → Turn
+message_call caller to value input gas w =
+    let m : Machine = record { frame = start (code_at w to) input to caller value false gas; creates = none; below = [] } in
+    let next = send caller to value (checkpoint (warm_both to w)) in
+    cond (ltb (account w caller).balance value) (done failed w)
+      (elim (builtin_at w to) [ none ↦ goes_on m next | some address ↦ asks address m next ])
+
+abbrev pub message_create : (creator address value : ℕ) → (code : List ℕ) → (gas : ℕ) → World → Turn
+message_create creator address value code gas w =
+    let m : Machine = record {
+      frame = start code [] address creator value false gas; creates = some address; below = []
+    } in
+    cond (ltb (account w creator).balance value || not (is_deployable (account w address))) (done failed w)
+      (goes_on m (begin_creation creator address value (touch address w)))
+
+-- ---- Turns
+
+abbrev pub turn : Env → Machine → World → Turn
+turn env m w = after_step (running.step env m.frame w) m w
+
+-- Another turn, if the machine goes on
+abbrev pub then_turn : Env → Turn → Turn
+then_turn env (goes_on m w) = turn env m w
+then_turn _ (asks address m w) = asks address m w
+then_turn _ (done ending w) = done ending w
+
+-- `n` turns, or fewer if the machine stops before
+abbrev pub turns : (n : ℕ) → Env → Machine → World → Turn
+turns zero _ m w = goes_on m w
+turns (suc n) env m w = then_turn env (turns n env m w)

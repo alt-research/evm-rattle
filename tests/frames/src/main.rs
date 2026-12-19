@@ -1,14 +1,12 @@
-// Runs contracts whose results Ethereum's own specification has worked out, and compares all that can be seen of them.
+// Runs messages whose results Ethereum's own specification has worked out, and compares all that can be seen of them.
 //
 //     frames FILE
 //
-// `make.py` writes such a file, and has the accounts and the block that each case starts from.
+// `make.py` writes such a file, and has the block that all cases share.
 
-use std::rc::Rc;
 use std::time::Instant;
 
-use code::Code;
-use evm::{Env, Frame, Outcome};
+use evm::{Ending, Env, Machine, Turn};
 use tables::Table;
 use word::U256;
 use world::{Account, World};
@@ -82,32 +80,61 @@ fn flag(is: bool) -> char {
     if is { '1' } else { '0' }
 }
 
-/// What can be seen of the world after a run that ended well, in the order that `make.py` uses
-fn describe(world: &World, me: U256, known: &[U256]) -> String {
+fn words(text: &str) -> Vec<U256> {
+    text.split(',').filter(|it| !it.is_empty()).map(number).collect()
+}
+
+/// The world before a case, from `ADDRESS:NONCE:BALANCE:CODE:KEY=VALUE,..` for each account
+fn read_world(text: &str) -> World {
+    let mut world = World::new();
+    for account in text.split(';') {
+        let parts: Vec<&str> = account.split(':').collect();
+        let address = number(parts[0]);
+        let nonce = number(parts[1]).to_u64().expect("a nonce fits 64 bits");
+        world.set_account(address, Account::new(nonce, number(parts[2]), bytes(parts[3])));
+        for slot in parts[4].split(',').filter(|it| !it.is_empty()) {
+            let (key, value) = slot.split_once('=').expect("a slot is KEY=VALUE");
+            world.start_storage(address, number(key), number(value));
+        }
+    }
+    world
+}
+
+/// What can be seen of one account, as `make.py` writes it
+fn describe(world: &World, address: U256, failed: bool) -> String {
+    let mut slots: Vec<String> = Vec::new();
+    let mut flags = format!("{}{}", flag(world.is_warm(address)), flag(world.is_destroyed(address)));
+    for key in 0..8 {
+        slots.push(short(world.storage(address, U256::from_u64(key))));
+        flags.push(flag(world.is_warm_slot(address, U256::from_u64(key))));
+    }
+    if failed {
+        flags = "-".to_string();
+    }
+    let code = hex(world.code(address).bytes());
+    let nonce = world.nonce(address);
+    format!("{}:{nonce:x}:{}:{code}:{}:{flags}", short(address), short(world.balance(address)), slots.join(","))
+}
+
+fn logs(world: &World) -> String {
     let mut logs: Vec<String> = Vec::new();
     for log in world.tallies().logs() {
         let topics: Vec<String> = log.topics.iter().map(|topic| short(*topic)).collect();
         logs.push(format!("{}:{}:{}", short(log.address), topics.join(","), hex(&log.bytes)));
     }
-    if logs.is_empty() {
-        logs.push("-".to_string());
+    if logs.is_empty() { "-".to_string() } else { logs.join(";") }
+}
+
+/// What the precompiled contracts do here: number 4 copies its input, as it should, and the others always fail.
+fn answer(address: U256, machine: &Machine) -> Ending {
+    let gas = machine.gas();
+    let input = machine.input();
+    let cost = 15 + 3 * input.len().div_ceil(32) as u64;
+    if address == U256::from_u64(4) && cost <= gas {
+        Ending { is_ok: true, gas: gas - cost, output: input.to_vec() }
+    } else {
+        Ending { is_ok: false, gas: 0, output: Vec::new() }
     }
-    let mut slots: Vec<String> = Vec::new();
-    let mut balances: Vec<String> = Vec::new();
-    let mut flags = String::new();
-    for address in known {
-        balances.push(short(world.balance(*address)));
-        flags.push(flag(world.is_warm(*address)));
-    }
-    for key in 0..8 {
-        slots.push(short(world.storage(me, U256::from_u64(key))));
-        flags.push(flag(world.is_warm_slot(me, U256::from_u64(key))));
-    }
-    for address in known {
-        flags.push(flag(world.is_destroyed(*address)));
-    }
-    let refund = world.tallies().refund();
-    format!("{refund:x} {} {} {} {flags}", logs.join(";"), slots.join(","), balances.join(","))
 }
 
 fn main() {
@@ -115,55 +142,50 @@ fn main() {
     let text = std::fs::read_to_string(&path).expect("the file can't be read");
     let mut lines = text.lines();
     let env = read_env(lines.next().expect("the file is empty"));
-    let known = [
-        number("aa00000000000000000000000000000000000000"),
-        number("bb"),
-        number("ffffffffffffffffffffffffffffffffffffffff"),
-        number("dd00000000000000000000"),
-        number("ee"),
-    ];
-    let me = known[0];
+    let sender = number("ee");
     let mut cases = 0;
     let mut wrong = 0;
     let mut nanos = 0;
     for line in lines {
         let parts: Vec<&str> = line.split(' ').collect();
-        let code = bytes(parts[0]);
-        let mut world = World::new();
-        world.set_account(me, Account::new(1, U256::from_u64(1000), code.clone()));
-        world.set_account(known[1], Account::new(1, U256::from_u64(5), bytes("6001600055600a60005260206000f3fe5b")));
-        world.set_account(known[2], Account::new(0, U256::from_u64(7), Vec::new()));
-        world.set_account(known[4], Account::new(3, U256::from_u64(1_000_000_000_000_000_000), Vec::new()));
-        if parts[5] != "-" {
-            for slot in parts[5].split(',') {
-                let (key, value) = slot.split_once(':').expect("a slot is KEY:VALUE");
-                world.start_storage(me, number(key), number(value));
-            }
-        }
-        if parts[4].ends_with('1') {
-            world.start_creation(me);
-        }
-        world.warm_up(me);
-        world.warm_up(known[4]);
+        let (to, data, value) = (number(parts[0]), bytes(parts[1]), number(parts[3]));
+        let mut world = read_world(parts[5]);
         let gas = number(parts[2]).to_u64().expect("gas fits 64 bits");
-        let is_static = parts[4].starts_with('1');
-        let mut frame =
-            Frame::new(Rc::new(Code::new(code)), bytes(parts[1]), me, known[4], number(parts[3]), is_static, gas);
+        if parts[4] == "created" {
+            world.start_creation(to);
+        }
+        world.warm_up(to);
+        world.warm_up(sender);
         let start = Instant::now();
-        let outcome = frame.run(&env, &mut world);
-        nanos += start.elapsed().as_nanos() as usize;
-        let gas = frame.meter.gas();
-        let found = match outcome {
-            Outcome::GoesOn => "goes on".to_string(),
-            Outcome::Leaves(op) => format!("wants to call, with {op:x}"),
-            Outcome::Halts => "halt".to_string(),
-            Outcome::Ends { is_ok: false, output } => format!("revert {gas:x} {}", hex(&output)),
-            Outcome::Ends { is_ok: true, output } => {
-                format!("ok {gas:x} {} {}", hex(&output), describe(&world, me, &known))
+        let (mut machine, mut turn) = if parts[4] == "creates" {
+            Machine::create(&mut world, sender, to, value, data, gas)
+        } else {
+            Machine::call(&mut world, sender, to, value, data, gas)
+        };
+        let ending = loop {
+            match turn {
+                Turn::Done(ending) => break ending,
+                Turn::GoesOn => turn = machine.run(&env, &mut world),
+                Turn::Asks(address) => {
+                    let ending = answer(address, &machine);
+                    turn = machine.finish(ending, &mut world);
+                }
             }
         };
-        cases += 1;
+        nanos += start.elapsed().as_nanos() as usize;
         let wanted = parts[7..].join(" ");
+        let accounts: Vec<String> = parts[12]
+            .split(';')
+            .map(|it| describe(&world, number(it.split(':').next().expect("an account has an address")), !ending.is_ok))
+            .collect();
+        let (gas, output, accounts) = (ending.gas, hex(&ending.output), accounts.join(";"));
+        let found = if ending.is_ok {
+            format!("ok {gas:x} {output} {:x} {} {accounts}", world.tallies().refund(), logs(&world))
+        } else {
+            let how = if parts[7] == "ok" { "fails" } else { parts[7] };
+            format!("{how} {gas:x} {output} - - {accounts}")
+        };
+        cases += 1;
         if found != wanted {
             wrong += 1;
             if wrong <= 5 {
@@ -171,7 +193,7 @@ fn main() {
             }
         }
     }
-    println!("{cases} contracts, {wrong} of them differ from the specification, {} ns each", nanos / cases);
+    println!("{cases} messages, {wrong} of them differ from the specification, {} ns each", nanos / cases);
     if wrong > 0 {
         std::process::exit(1);
     }

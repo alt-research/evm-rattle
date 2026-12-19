@@ -1,0 +1,177 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Machine ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+use Rattle.evm.crate.needs as needs
+from Rattle.evm.specs.Calls use Ending, Entered, Entry, answer, enters, failed, resume, settle, stays, told, with_entry
+from Rattle.evm.specs.Frames use Frame
+from Rattle.evm.specs.Machines use
+    Machine, Turn, Waiting, asks, done, enter, enter_op, entered, finish, goes_on, is_full, then_turn, with_machine
+from Rattle.evm.specs.Stack use set_top
+from Rattle.memory.specs use written
+from Rattle.word.specs.Lemmas.Ends use Popped, popped_none, popped_some, reverse-pop, reverse-push
+from Rattle.word.specs.Lemmas.Reading use padded-enough
+from Rattle.word.specs.Reading use found, padded
+from Rattle.world.specs use World
+from native.Bool use eqb, leb
+from native.List use length, length-reverse, take, take_of_length-le
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], reverse, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub machine-impl-Machine-run-loop-self-init {𝓁} : needs.machine-impl-Machine-run-loop-self-init-goal {𝓁}
+machine-impl-Machine-run-loop-self-init known = (zero, refl)
+
+pub machine-impl-Machine-run-loop-self-preserved {𝓁} : needs.machine-impl-Machine-run-loop-self-preserved-goal {𝓁}
+machine-impl-Machine-run-loop-self-preserved known =
+    let before = known.loop-self.invariant in
+    (suc before.0, ap (then_turn known.args.env.now) before.1 ∙ sym known.turn.ensures.value
+      ∙ ap (λ kind. with_machine kind known.borrow-turn-2.new known.borrow-turn.new) known.in-GoesOn.is)
+
+pub machine-impl-Machine-run-returns-in_default {𝓁} : needs.machine-impl-Machine-run-returns-in_default-goal {𝓁}
+machine-impl-Machine-run-returns-in_default known =
+    let before = known.loop-self.invariant in
+    (suc before.0,
+      ap₂ (with_machine known.turn.result) known.end-self known.end-world
+      ∙ known.turn.ensures.value ∙ ap (then_turn known.args.env.now) (sym before.1))
+
+-- ---- A frame that goes on
+
+-- The bytes of an output that its place has room for
+fitting : (output : List ℕ) (room size : ℕ)
+    → (size ≡ room) × (room < length output) ⊎ (size ≡ length output) × (length output ≤ room)
+    → padded output 0 size ≡ take room output
+fitting output room size (inl it) =
+    padded-enough output 0 size (omega only (it.0, it.1)) ∙ ap (λ n. take n output) it.0
+fitting output room size (inr it) =
+    padded-enough output 0 size (omega only (it.0)) ∙ ap (λ n. take n output) it.0
+    ∙ take_of_length-le output (omega only) ∙ sym (take_of_length-le output it.1)
+
+pub machine-resume-returns {𝓁} : needs.machine-resume-returns-goal {𝓁}
+machine-resume-returns known =
+    let creates = known.args.creates in
+    let frame = known.fields_of-frame in
+    let ending = known.fields_of-ending in
+    let output = ending.output in
+    let room = known.args.place.1 in
+    let seen : known.deref.result.now ≡ output = grind only (with_elements, known.deref.ensures.value) in
+    let bytes : padded known.deref.result.now known.from_u64-2.result known.if-place-len.size ≡ take room output =
+      ap₂ (λ bytes from. padded bytes from known.if-place-len.size) seen known.from_u64-2.ensures.value
+      ∙ fitting output room known.if-place-len.size
+          (elim known.if-place-len.branch [
+          | inl way ↦ inl (way.size-is, omega only (way.if-place-len.is, known.len-len.ensures.value))
+          | inr way ↦ inr (way.size-is ∙ known.len-len.ensures.value, omega only (way.if-place-len.is, known.len-len.ensures.value))
+          ]) in
+    let stack : known.if-is_ok.frame-stack ≡ cond ending.is_ok (set_top (answer creates) frame.stack) frame.stack =
+      grind only (known.if-is_ok.branch) in
+    let returned : known.after-if-is_ok.value ≡ told creates known.args.ending =
+      grind only (known.after-if-is_ok.branch, ending.is) in
+    grind only (known.write.ensures.value, known.give.ensures.value, bytes, stack, returned, ending.is, frame.is)
+
+-- What the end of a frame comes to, once the world is settled
+abbrev finish_with : (creates : Option ℕ) → Ending × World → List Waiting → Turn
+finish_with creates it [] = done it.0 it.1
+finish_with creates it (under ∷ rest) =
+    goes_on (record { frame = resume creates under.place it.0 under.frame; creates = under.creates; below = rest }) it.1
+
+finishes : (ending : Ending) (m : Machine) (w : World)
+    → finish ending m w ≡ finish_with m.creates (settle m.creates ending w) m.below
+finishes ending record { frame = _; creates = _; below = [] } w = refl
+finishes ending record { frame = _; creates = _; below = _ ∷ _ } w = refl
+
+pub machine-impl-Machine-finish-returns {𝓁} : needs.machine-impl-Machine-finish-returns-goal {𝓁}
+machine-impl-Machine-finish-returns known =
+    let self = known.fields_of-self in
+    let w = known.args.world.new in
+    let ended = known.settle-ending.result in
+    let left = known.borrow-pop.new in
+    let pops = reverse-pop self.below known.pop.result left known.pop.ensures.last known.pop.ensures.rest in
+    let spec : finish known.args.ending known.args.self.old known.args.world.old
+        ≡ finish_with self.creates (ended, w) (reverse self.below) =
+      finishes known.args.ending known.args.self.old known.args.world.old
+      ∙ ap (λ (m : Machine). finish_with m.creates (settle m.creates known.args.ending known.args.world.old) m.below) self.is
+      ∙ ap (λ it. finish_with self.creates it (reverse self.below)) (sym known.settle-ending.ensures.value) in
+    let now : Machine = record {
+      frame = known.match-pop.self-frame; creates = known.match-pop.self-creates; below = reverse left
+    } in
+    ap (λ m. with_machine known.match-pop.value-2 m w) known.end-self
+    ∙ elim known.match-pop.branch [
+      | inl way ↦
+          ap (λ turn. with_machine turn now w) way.value-2-is
+          ∙ sym (spec ∙ ap (finish_with self.creates (ended, w)) (popped_none (reverse self.below) (reverse left) _ pops way.in-None.is).0)
+      | inr way ↦
+          let under = way.in-Some.field-0 in
+          let below : reverse self.below ≡ under ∷ reverse left =
+            popped_some (reverse self.below) (reverse left) _ under pops way.in-Some.is in
+          let frame : known.match-pop.self-frame ≡ resume self.creates under.place ended under.frame =
+            way.self-frame-is ∙ way.resume-frame.ensures.value
+            ∙ ap (λ (it : Waiting). resume self.creates it.place ended it.frame) (sym way.fields_of-value-field-0.is) in
+          let own : known.match-pop.self-creates ≡ under.creates =
+            way.self-creates-is ∙ ap (λ (it : Waiting). it.creates) (sym way.fields_of-value-field-0.is) in
+          ap (λ turn. with_machine turn now w) way.value-2-is
+          ∙ ap₂ (λ frame creates. goes_on (record { frame = frame; creates = creates; below = reverse left }) w) frame own
+          ∙ sym (spec ∙ ap (finish_with self.creates (ended, w)) below)
+      ]
+
+pub machine-impl-Machine-enter-returns {𝓁} : needs.machine-impl-Machine-enter-returns-goal {𝓁}
+machine-impl-Machine-enter-returns known =
+    let self = known.fields_of-self in
+    let m = known.args.self.old in
+    let w = known.args.world.old in
+    let op = known.args.op in
+    let after = known.after-if-op-eq240 in
+    let full : known.is_full.result ≡ leb 1024 (length (reverse self.below)) =
+      known.is_full.is ∙ ap (leb 1024) (known.len.ensures.value ∙ sym (length-reverse self.below)) in
+    let came : with_entry after.entry after.self-frame after.world ≡ enter_op op (leb 1024 (length (reverse self.below))) self.frame w =
+      elim after.branch [
+      | inl way ↦
+          let is : (eqb op 0xf0 || eqb op 0xf5) ≡ true = grind only (way.after-if-op-eq240-2.branch) in
+          grind only (way.self-frame-is, way.world-is, way.entry-is, way.create-entry.ensures.value, is, full)
+      | inr way ↦
+          let is : (eqb op 0xf0 || eqb op 0xf5) ≡ false = grind only (way.if-op-eq240.is, way.if-op-eq245.is) in
+          grind only (way.self-frame-is, way.world-is, way.entry-is, way.call-entry.ensures.value, is, full)
+      ] in
+    let was : Machine = record { frame = self.frame; creates = self.creates; below = reverse self.below } in
+    let spec : enter op m w ≡ entered (with_entry after.entry after.self-frame after.world) was w =
+      ap (λ m. enter op m w) self.is ∙ ap (λ it. entered it was w) (sym came) in
+    let kept : after.entry ≡ none → after.world ≡ w =
+      λ is. elim after.branch [
+      | inl way ↦ way.world-is ∙ way.create-entry.ensures.kept (sym way.entry-is ∙ is)
+      | inr way ↦ way.world-is ∙ way.call-entry.ensures.kept (sym way.entry-is ∙ is)
+      ] in
+    elim known.match-entry.branch [
+    | inl way ↦
+        ap₂ (λ turn m. with_machine turn m known.args.world.new) way.value-is (known.end-self ∙ way.self-is)
+        ∙ way.finish.ensures.value
+        ∙ ap₂ (λ ending w. finish ending was w) way.failed.ensures.value (kept way.in-None.is)
+        ∙ sym (spec ∙ ap (λ it. entered (with_entry it after.self-frame after.world) was w) way.in-None.is)
+    | inr way ↦
+        let inner = way.match-entry-in-Some in
+        let now : Machine = record {
+          frame = inner.self-frame; creates = inner.self-creates; below = reverse inner.self-below
+        } in
+        let goal : enter op m w ≡ entered (some (way.in-Some.field-0, after.self-frame, after.world)) was w =
+          spec ∙ ap (λ it. entered (with_entry it after.self-frame after.world) was w) way.in-Some.is in
+        ap₂ (λ turn m. with_machine turn m known.args.world.new) way.value-is (known.end-self ∙ way.self-is)
+        ∙ ap (with_machine inner.value now) way.end-world
+        ∙ elim inner.branch [
+          | inl it ↦
+              grind only (goal, it.in-Stays.is, it.value-is, it.self-frame-is, it.self-creates-is, it.self-below-is)
+          | inr it ↦
+              let new = it.in-Enters in
+              let under : Waiting = record { frame = after.self-frame; creates = self.creates; place = new.place } in
+              let frame : inner.self-frame ≡ new.child = it.self-frame-is ∙ it.replace-frame.ensures.unnamed-2 in
+              let creates : inner.self-creates ≡ new.creates = it.self-creates-is ∙ it.replace-creates.ensures.unnamed-2 in
+              let below : reverse inner.self-below ≡ under ∷ reverse self.below =
+                ap reverse (it.self-below-is ∙ it.push.ensures.value) ∙ reverse-push self.below _
+                ∙ ap₂ (λ f c. record { frame = f; creates = c; place = new.place } ∷ reverse self.below)
+                    it.replace-frame.ensures.value it.replace-creates.ensures.value in
+              let entering : enter op m w
+                  ≡ entered (some (enters new.child new.place new.creates new.builtin, after.self-frame, after.world)) was w =
+                goal ∙ ap (λ entry. entered (some (entry, after.self-frame, after.world)) was w) new.is in
+              grind only (entering, it.value-is, it.match-builtin.branch, frame, creates, below)
+          ]
+    ]

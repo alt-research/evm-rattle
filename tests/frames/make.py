@@ -1,13 +1,15 @@
-"""Writes random contracts, and what Ethereum's own specification says that each one does.
+"""Writes random contracts that call and create each other, and what Ethereum's own specification says that they do.
 
     python make.py OUT [COUNT [SEED]]
 
 It runs the Osaka fork of https://github.com/ethereum/execution-specs, whose `src` folder has to be on PYTHONPATH, with
-its dependencies installed. No contract here calls or creates another, since `evm` can't do that yet.
+its dependencies installed. Of the precompiled contracts only the one that copies its input runs here. The others always
+fail, in `src/main.rs` too, since `evm` leaves them to whoever runs it.
 """
 
 import random
 import sys
+import threading
 
 from ethereum.crypto.hash import Hash32, keccak256
 from ethereum.forks.osaka.state_tracker import (
@@ -15,29 +17,32 @@ from ethereum.forks.osaka.state_tracker import (
     TransactionState,
     destroy_storage,
     get_account,
+    get_code,
     get_storage,
     mark_account_created,
 )
+from ethereum.forks.osaka.utils.address import compute_contract_address
 from ethereum.forks.osaka.vm import BlockEnvironment, Message, TransactionEnvironment
-from ethereum.forks.osaka.vm.exceptions import Revert
+from ethereum.forks.osaka.vm.exceptions import InvalidParameter, Revert
 from ethereum.forks.osaka.vm.gas import calculate_blob_gas_price
-from ethereum.forks.osaka.vm.instructions import Ops
-from ethereum.forks.osaka.vm.interpreter import process_message
+from ethereum.forks.osaka.vm.instructions import Ops, op_implementation
+from ethereum.forks.osaka.vm.interpreter import process_message_call
+from ethereum.forks.osaka.vm.precompiled_contracts.mapping import PRE_COMPILED_CONTRACTS
 from ethereum.state import Account
-from ethereum_types.bytes import Bytes, Bytes20, Bytes32
+from ethereum_types.bytes import Bytes, Bytes0, Bytes20, Bytes32
 from ethereum_types.numeric import U64, U256, Uint
 
 out = sys.argv[1]
-count = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
+messages = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
 random.seed(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 
-# The accounts: the contract, one with code, one with only a balance, one that isn't there, and the sender
-SELF, CODED, RICH, ABSENT, ORIGIN = 0xAA << 152, 0xBB, 2**160 - 1, 0xDD << 80, 0xEE
-KNOWN = [SELF, CODED, RICH, ABSENT, ORIGIN]
-OTHER_CODE = bytes.fromhex("6001600055600a60005260206000f3fe5b")
+# Three contracts, accounts that delegate to one of them, to a precompiled contract and to another such account, one with
+# only a balance, one that isn't there, the sender, two precompiled contracts, and where the first contract creates
+A, B, C = 0xAA << 152, 0xBB, 0xCC << 40
+TO_B, TO_COPY, TO_TO_B = 0xD1, 0xD2 << 100, 0xD3
+RICH, ABSENT, ORIGIN, COPY, FAILS = 2**160 - 1, 0xDD << 80, 0xEE, 4, 5
 NUMBER, EXCESS = 1000, 90_000_000
 KEYS = range(8)
-CALLS = {0xF0, 0xF1, 0xF2, 0xF4, 0xF5, 0xFA}
 
 
 def address(n):
@@ -48,27 +53,36 @@ def word(n):
     return Bytes32(n.to_bytes(32, "big"))
 
 
+NEXT = [int.from_bytes(compute_contract_address(address(A), Uint(n)), "big") for n in (1, 2)]
+KNOWN = [A, B, C, TO_B, TO_COPY, TO_TO_B, RICH, ABSENT, ORIGIN, COPY, FAILS, *NEXT]
+
+
+def always_fails(evm):
+    raise InvalidParameter
+
+
+for place in PRE_COMPILED_CONTRACTS:
+    if place != address(COPY):
+        PRE_COMPILED_CONTRACTS[place] = always_fails
+
+
 class Before:
     """The state before the transaction"""
 
-    def __init__(self, code, storage):
-        self.codes, self.accounts, self.storage = {}, {}, storage
-        for name, nonce, balance, its in [
-            (SELF, 1, 1000, code),
-            (CODED, 1, 5, OTHER_CODE),
-            (RICH, 0, 7, b""),
-            (ORIGIN, 3, 10**18, b""),
-        ]:
-            self.codes[keccak256(its)] = Bytes(its)
+    def __init__(self, accounts):
+        self.codes, self.accounts, self.slots = {}, {}, {}
+        for name, (nonce, balance, code, slots) in accounts.items():
+            self.codes[keccak256(code)] = Bytes(code)
             self.accounts[address(name)] = Account(
-                nonce=Uint(nonce), balance=U256(balance), code_hash=keccak256(its)
+                nonce=Uint(nonce), balance=U256(balance), code_hash=keccak256(code)
             )
+            self.slots[address(name)] = slots
 
     def get_account_optional(self, a):
         return self.accounts.get(a)
 
     def get_storage(self, a, key):
-        return U256(self.storage.get(int.from_bytes(key, "big"), 0) if a == address(SELF) else 0)
+        return U256(self.slots.get(a, {}).get(int.from_bytes(key, "big"), 0))
 
     def get_code(self, code_hash):
         return self.codes[code_hash]
@@ -102,13 +116,13 @@ def number():
 
 def start():
     """A place in memory or in some bytes, now and then far past their end"""
-    if random.random() < 0.03:
+    if random.random() < 0.003:
         return number()
     return random.choice([0, 1, 31, 32, 64, random.randrange(200), random.randrange(200), random.randrange(5000)])
 
 
 def size():
-    return number() if random.random() < 0.03 else random.choice([0, 1, 32, 33, random.randrange(100)])
+    return number() if random.random() < 0.003 else random.choice([0, 1, 32, 33, random.randrange(100)])
 
 
 def account():
@@ -117,9 +131,12 @@ def account():
 
 
 class Program:
-    def __init__(self):
+    """A random contract. `nested` counts the contracts whose first code contains this one."""
+
+    def __init__(self, nested=0):
         self.bytes = bytearray()
         self.depth = 0
+        self.nested = nested
 
     def op(self, name, takes=0, gives=0):
         self.bytes.append(Ops[name].value)
@@ -137,8 +154,12 @@ class Program:
         self.op(name, len(operands), gives)
 
     def step(self):
-        kind = random.randrange(100)
-        if kind < 34:
+        kind = random.randrange(118)
+        if kind >= 106:
+            self.call()
+        elif kind >= 100:
+            self.create()
+        elif kind < 34:
             name = random.choice(list(SHAPE))
             takes, gives = SHAPE[name]
             while self.depth < takes or (takes and self.depth < 900 and random.random() < 0.5):
@@ -160,7 +181,13 @@ class Program:
         elif kind < 69:
             self.run(random.choice(["CALLDATACOPY", "CODECOPY", "MCOPY"]), start(), start(), size())
         elif kind < 70:
-            self.run("RETURNDATACOPY", start(), random.choice([0, 0, 0, 1]), 0)
+            if random.random() < 0.5:
+                self.run("RETURNDATACOPY", start(), 0, random.choice([0] * 9 + [1, 32]))
+            else:
+                self.op("RETURNDATASIZE", 0, 1)
+                self.push(random.choice([0] * 15 + [1]))
+                self.push(start())
+                self.op("RETURNDATACOPY", 3)
         elif kind < 73:
             self.run("KECCAK", start(), size(), gives=1)
         elif kind < 77:
@@ -187,13 +214,64 @@ class Program:
         else:
             self.loop()
 
+    def call(self, created=False):
+        """A call, of the contract whose address is on top of the stack if `created` is set"""
+        name = random.choice(["CALL", "CALL", "CALL", "CALLCODE", "DELEGATECALL", "STATICCALL", "STATICCALL"])
+        places = [start(), size(), start(), size()]
+        for n in reversed(places):
+            self.push(n)
+        has_value = name in ("CALL", "CALLCODE")
+        if has_value:
+            self.push(random.choice([0, 0, 0, 1, 5, 900, 2000, number()]))
+        if created:
+            self.bytes.append(0x80 + 4 + has_value)
+            self.depth += 1
+        else:
+            self.push(account())
+        if random.random() < 0.25:
+            self.op("GAS", 0, 1)
+        else:
+            self.push(random.choice([0, 2300, random.randrange(5000), *[random.randrange(200_000)] * 3, number()]))
+        self.op(name, 6 + has_value, 1)
+
+    def write(self, code):
+        """Puts some code at the start of memory."""
+        for place in range(0, len(code), 32):
+            self.push(int.from_bytes(code[place : place + 32].ljust(32, b"\0"), "big"), 32)
+            self.push(place, 2)
+            self.op("MSTORE", 2)
+
+    def create(self):
+        kind = random.random()
+        if kind < 0.08:
+            # Around the largest first code, and the largest code that a contract can have
+            length = random.choice([49152, 49153])
+        elif kind < 0.15:
+            length = random.choice([0, 0, 1, 1, 33, number()])
+        elif kind < 0.3 or self.nested > 1:
+            length = len(FIRST)
+            self.write(FIRST)
+        else:
+            code = first_code(self.nested + 1)
+            length = len(code)
+            self.write(code)
+        salted = random.random() < 0.5
+        if salted:
+            self.push(random.choice([0, 1]))
+        self.push(length)
+        self.push(0)
+        self.push(random.choice([0, 0, 0, 1, 5, 2000]))
+        self.op("CREATE2" if salted else "CREATE", 3 + salted, 1)
+        if random.random() < 0.6:
+            self.call(created=True)
+
     def jump(self):
         """A jump forward, with a condition or over some random bytes, and rarely to a wrong place"""
         conditional = random.random() < 0.5
         skipped = b"" if conditional else random.randbytes(random.randrange(6))
         if conditional:
             self.push(random.choice([0, 1, number()]))
-        self.push(len(self.bytes) + 4 + len(skipped) + (random.random() < 0.03), 2)
+        self.push(len(self.bytes) + 4 + len(skipped) + (random.random() < 0.01), 2)
         self.op("JUMPI" if conditional else "JUMP", 2 if conditional else 1)
         self.bytes += skipped
         self.op("JUMPDEST")
@@ -211,8 +289,11 @@ class Program:
         self.op("JUMPI", 2)
 
     def end(self):
-        kind = random.randrange(20)
-        if kind < 14:
+        kind = random.randrange(23)
+        if kind >= 20:
+            # What calls have left in memory
+            self.run("RETURN" if kind < 22 else "REVERT", 0, random.choice([64, 320]))
+        elif kind < 14:
             # What is left on the stack goes into the output.
             kept = min(self.depth, 12)
             for i in range(kept):
@@ -229,32 +310,93 @@ class Program:
             self.op("STOP")
 
 
-def opcodes(code):
-    """The places of the opcodes, without the bytes that PUSH1 to PUSH32 push"""
-    place = 0
-    while place < len(code):
-        yield place
-        place += code[place] - 0x5E if 0x60 <= code[place] <= 0x7F else 1
+def returns(code, length=None):
+    """First code that gives this code, with zeros up to a length"""
+    program = Program()
+    program.write(code)
+    program.run("RETURN", 0, len(code) if length is None else length)
+    return bytes(program.bytes)
 
 
-def contract():
+# Stores 5 at 3, and gives code that adds 1 to what is there.
+FIRST = bytes.fromhex("6005600355") + returns(bytes.fromhex("60035460010160035560035460005260206000f3"))
+
+
+def first_code(nested):
+    """The code that runs when a contract is created"""
+    kind = random.random()
+    if kind < 0.4:
+        return returns(contract(nested)[:300])
+    if kind < 0.45:
+        return returns(b"\xef" + random.randbytes(random.randrange(3)))
+    if kind < 0.5:
+        return returns(b"", random.choice([24576, 24577]))
+    return contract(nested)
+
+
+def deep():
+    """Calls itself until that fails, and then creates a contract at each depth. It counts both."""
+    program = Program()
+    for key, name in [(0, "CALL"), (1, "CREATE")]:
+        for n in [0] * (5 if name == "CALL" else 3):
+            program.push(n)
+        if name == "CALL":
+            program.op("ADDRESS", 0, 1)
+            program.op("GAS", 0, 1)
+        program.op(name, 7 if name == "CALL" else 3, 1)
+        program.op("ISZERO", 1, 1)
+        program.run("SLOAD", key, gives=1)
+        program.push(3)
+        program.op("MUL", 2, 1)
+        program.op("ADD", 2, 1)
+        program.push(key)
+        program.op("SSTORE", 2)
+    program.run("RETURN", 0, 32)
+    return bytes(program.bytes)
+
+
+def contract(nested=0):
     kind = random.random()
     if kind < 0.03:
-        code = random.randbytes(random.randrange(1, 60))
-    elif kind < 0.04:
+        return random.randbytes(random.randrange(1, 60))
+    if kind < 0.04:
         # A full stack, or one word too many
-        code = bytes([0x5F] * random.choice([1023, 1024, 1025]) + [0x80, 0x00])
-    else:
-        program = Program()
-        for _ in range(random.randrange(1, 60)):
-            program.step()
-        program.end()
-        code = bytes(program.bytes)
-    changed = bytearray(code)
-    for place in opcodes(code):
-        if code[place] in CALLS:
-            changed[place] = 0xFE
-    return bytes(changed)
+        return bytes([0x5F] * random.choice([1023, 1024, 1025]) + [0x80, 0x00])
+    program = Program(nested)
+    for _ in range(random.randrange(1, 12 if nested else 45)):
+        program.step()
+    program.end()
+    return bytes(program.bytes)
+
+
+def slots(chance=0.4):
+    found = {k: random.choice([1, 2, number()]) for k in KEYS if random.random() < chance}
+    return {k: v for k, v in found.items() if v}
+
+
+def accounts(is_deep):
+    """The nonce, balance, code and storage of each account before a case"""
+    delegates = lambda to: b"\xef\x01\x00" + address(to)  # noqa: E731
+    found = {
+        A: (1, 1000, deep() if is_deep else contract(), {} if is_deep else slots()),
+        B: (random.choice([1, 1, 1, 2**64 - 2, 2**64 - 1]), random.choice([0, 5]), contract(), slots()),
+        C: (1, 2**90, contract(), slots(0.1)),
+        TO_B: (7, 50, delegates(B), slots(0.1)),
+        TO_COPY: (1, 0, delegates(COPY), {}),
+        TO_TO_B: (1, 3, delegates(TO_B), {}),
+        RICH: (0, 7, b"", {}),
+        ORIGIN: (3, 10**18, b"", {}),
+    }
+    # What is already where the first contract creates others
+    for place in NEXT:
+        kind = random.random()
+        if kind < 0.1:
+            found[place] = (1, 0, b"", {})
+        elif kind < 0.2:
+            found[place] = (0, 3, contract(), {})
+        elif kind < 0.4:
+            found[place] = (0, 3, b"", slots())
+    return found
 
 
 # ---- What the specification makes of them
@@ -264,10 +406,10 @@ def hexes(b):
     return bytes(b).hex() or "-"
 
 
-def run(code, data, gas, value, is_static, created, storage):
+def run(before, to, creates, data, gas, value, created):
     """The result as `frames` prints it"""
-    state = TransactionState(parent=BlockState(pre_state=Before(code, storage)))
-    me = address(SELF)
+    state = TransactionState(parent=BlockState(pre_state=Before(before)))
+    me = address(to)
     if created:
         destroy_storage(state, me)
         mark_account_created(state, me)
@@ -296,70 +438,130 @@ def run(code, data, gas, value, is_static, created, storage):
         index_in_block=None,
         tx_hash=None,
     )
-    evm = process_message(
+    warm, warm_slots = {me, address(ORIGIN)}, set()
+    end = process_message_call(
         Message(
             block_env=block,
             tx_env=transaction,
             caller=address(ORIGIN),
-            target=me,
+            target=Bytes0(b"") if creates else me,
             current_target=me,
             gas=Uint(gas),
             value=U256(value),
-            data=Bytes(data),
-            code_address=None,
-            code=Bytes(code),
+            data=Bytes(b"" if creates else data),
+            code_address=None if creates else me,
+            code=Bytes(data if creates else before[to][2] if to in before else b""),
             depth=Uint(0),
-            should_transfer_value=False,
-            is_static=is_static,
-            accessed_addresses={me, address(ORIGIN)},
-            accessed_storage_keys=set(),
+            should_transfer_value=True,
+            is_static=False,
+            accessed_addresses=warm,
+            accessed_storage_keys=warm_slots,
             disable_precompiles=False,
             parent_evm=None,
         )
     )
-    if isinstance(evm.error, Revert):
-        return ["revert", f"{int(evm.gas_left):x}", hexes(evm.output)]
-    if evm.error is not None:
-        return ["halt"]
+    failed = end.error is not None
     logs = []
-    for log in evm.logs:
+    for log in end.logs:
         topics = ",".join(f"{int.from_bytes(topic, 'big'):x}" for topic in log.topics)
         logs.append(f"{int.from_bytes(log.address, 'big'):x}:{topics}:{hexes(log.data)}")
-    flags = [address(a) in evm.accessed_addresses for a in KNOWN]
-    flags += [(me, word(k)) in evm.accessed_storage_keys for k in KEYS]
-    flags += [address(a) in evm.accounts_to_delete for a in KNOWN]
+    touched = {int.from_bytes(a, "big") for a in state.account_writes} | {int.from_bytes(a, "big") for a in warm}
+    seen = []
+    for name in sorted({*KNOWN, to, *touched}):
+        a = address(name)
+        account = get_account(state, a)
+        flags = [a in warm, a in end.accounts_to_delete]
+        flags += [(a, word(k)) in warm_slots for k in KEYS]
+        seen.append(
+            ":".join(
+                [
+                    f"{name:x}",
+                    f"{int(account.nonce):x}",
+                    f"{int(account.balance):x}",
+                    hexes(get_code(state, account.code_hash)),
+                    ",".join(f"{int(get_storage(state, a, word(k))):x}" for k in KEYS),
+                    "-" if failed else "".join(str(int(flag)) for flag in flags),
+                ]
+            )
+        )
     return [
-        "ok",
-        f"{int(evm.gas_left):x}",
-        hexes(evm.output),
-        f"{evm.refund_counter % 2**64:x}",
+        "revert" if isinstance(end.error, Revert) else "halt" if failed else "ok",
+        f"{int(end.gas_left):x}",
+        hexes(end.return_data),
+        "-" if failed else f"{int(end.refund_counter):x}",
         ";".join(logs) or "-",
-        ",".join(f"{int(get_storage(state, me, word(k))):x}" for k in KEYS),
-        ",".join(f"{int(get_account(state, address(a)).balance):x}" for a in KNOWN),
-        "".join(str(int(flag)) for flag in flags),
+        ";".join(seen),
     ]
 
 
-ends = {"ok": 0, "revert": 0, "halt": 0}
-used = set()
-blob_base_fee = int(calculate_blob_gas_price(U64(EXCESS)))
-with open(out, "w") as file:
-    env = [ORIGIN, 12, NUMBER, 0xC0FFEE, 1_700_000_000, 2**255 + 12345, 60_000_000, 1, 9, blob_base_fee]
-    file.write(" ".join(f"{n:x}" for n in env) + "\n")
-    for _ in range(count):
-        code = contract()
-        data = random.randbytes(random.choice([0, 4, 36, random.randrange(200)]))
-        gas = random.choice([random.randrange(3000), random.randrange(60_000), 1_000_000, 1_000_000, 1_000_000])
-        value = random.choice([0, 1, number()])
-        is_static, created = random.random() < 0.08, random.random() < 0.15
-        storage = {k: random.choice([1, 2, number()]) for k in KEYS if random.random() < 0.4}
-        storage = {k: v for k, v in storage.items() if v}
-        answer = run(code, data, gas, value, is_static, created, storage)
-        ends[answer[0]] += 1
-        used.update(code[place] for place in opcodes(code))
-        slots = ",".join(f"{k:x}:{v:x}" for k, v in storage.items()) or "-"
-        case = [hexes(code), hexes(data), f"{gas:x}", f"{value:x}", f"{int(is_static)}{int(created)}", slots, "|"]
-        file.write(" ".join(case + answer) + "\n")
+def main():
+    ends = {"ok": 0, "revert": 0, "halt": 0}
+    blob_base_fee = int(calculate_blob_gas_price(U64(EXCESS)))
+    with open(out, "w") as file:
+        env = [ORIGIN, 12, NUMBER, 0xC0FFEE, 1_700_000_000, 2**255 + 12345, 60_000_000, 1, 9, blob_base_fee]
+        file.write(" ".join(f"{n:x}" for n in env) + "\n")
+        for _ in range(messages):
+            is_deep = random.random() < 0.002
+            before = accounts(is_deep)
+            creates = not is_deep and random.random() < 0.1
+            others = [B, *NEXT] if creates else KNOWN
+            to = NEW if creates else A
+            if not is_deep and random.random() < 0.08:
+                to = random.choice(others)
+            data = first_code(1) if creates else random.randbytes(random.choice([0, 4, 36, random.randrange(200)]))
+            gas = random.choice([random.randrange(60_000), *[1_000_000] * 5, 12_000_000, 12_000_000])
+            if is_deep:
+                gas = 10**13
+            value = random.choice([0, 1, 300])
+            created = not creates and random.random() < 0.15
+            answer = run(before, to, creates, data, gas, value, created)
+            ends[answer[0]] += 1
+            state = ";".join(
+                f"{name:x}:{nonce:x}:{balance:x}:{hexes(code)}:" + ",".join(f"{k:x}={v:x}" for k, v in its.items())
+                for name, (nonce, balance, code, its) in before.items()
+            )
+            how = "creates" if creates else "created" if created else "calls"
+            case = [f"{to:x}", hexes(data), f"{gas:x}", f"{value:x}", how, state, "|"]
+            file.write(" ".join(case + answer) + "\n")
+    missing = [op.name for op in Ops if op not in COUNTS]
+    print(f"{messages} messages: {ends}. Opcodes run: {sum(COUNTS.values())}. Never run: {missing or 'none'}")
+    for name in ENTERING:
+        print(f"  {name}: {COUNTS.get(Ops[name], 0)}, of which {WELL.get(Ops[name], 0)} ended well")
+    print("  errors: " + ", ".join(f"{n} {name}" for name, n in sorted(ERRORS.items(), key=lambda it: -it[1])))
 
-missing = [op.name for op in Ops if op.value not in used | CALLS]
-print(f"{count} contracts: {ends}. Opcodes in none of them: {missing or 'only calls and creations'}")
+
+# Where the first message creates a contract
+NEW = 0xF1 << 120
+
+# How often each opcode ran, how often a call or a creation ended well, and the errors
+ENTERING = ("CALL", "CALLCODE", "DELEGATECALL", "STATICCALL", "CREATE", "CREATE2")
+COUNTS, WELL, ERRORS = {}, {}, {}
+
+
+def count(counts, key):
+    counts[key] = counts.get(key, 0) + 1
+
+
+def counting(op, run_op):
+    def counted(evm):
+        count(COUNTS, op)
+        try:
+            run_op(evm)
+        except Exception as error:
+            count(ERRORS, type(error).__name__)
+            raise
+        if op.name in ENTERING and evm.stack[-1] != 0:
+            count(WELL, op)
+
+    return counted
+
+
+for op, run_op in list(op_implementation.items()):
+    op_implementation[op] = counting(op, run_op)
+
+# EELS runs a call from within another, up to 1024 of them.
+sys.setrecursionlimit(50_000)
+threading.stack_size(512 * 2**20)
+thread = threading.Thread(target=main)
+thread.start()
+thread.join()

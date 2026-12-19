@@ -1,0 +1,215 @@
+//! Which opcode a byte is, and the loop that runs a contract
+
+use crate::env::Env;
+use crate::frame::Frame;
+use std::marker::Model;
+use word::U256;
+use world::World;
+
+/// What a step, or a run, came to
+#[derive(Drop)]
+pub enum Outcome {
+    GoesOn,
+    /// An error, which takes all gas and undoes all changes
+    Halts,
+    Ends { is_ok: bool, output: Vec<u8> },
+    /// The opcode calls or creates a contract.
+    Leaves(u8),
+}
+
+impl Model for Outcome {
+    ghost Value = { specs.running.Kind };
+    ghost GoesOn = { specs.running.going };
+    ghost Halts = { specs.running.halted };
+    ghost Ends = { λ is_ok output. specs.running.ended is_ok output };
+    ghost Leaves = { λ op. specs.running.leaving op };
+}
+
+impl Frame {
+    fn arithmetic_op(&mut self, op: u8) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.running.arithmetic_op op self.old }
+    {
+        match op {
+            0x01 => self.add(),
+            0x02 => self.mul(),
+            0x03 => self.sub(),
+            0x04 => self.div(),
+            0x05 => self.sdiv(),
+            0x06 => self.rem(),
+            0x07 => self.smod(),
+            0x08 => self.add_mod(),
+            0x09 => self.mul_mod(),
+            0x0a => self.exp(),
+            0x0b => self.sign_extend(),
+            _ => None,
+        }
+    }
+
+    fn bit_op(&mut self, op: u8) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.running.bit_op op self.old }
+    {
+        match op {
+            0x10 => self.lt(),
+            0x11 => self.gt(),
+            0x12 => self.slt(),
+            0x13 => self.sgt(),
+            0x14 => self.eq(),
+            0x15 => self.is_zero(),
+            0x16 => self.and(),
+            0x17 => self.or(),
+            0x18 => self.xor(),
+            0x19 => self.not(),
+            0x1a => self.byte(),
+            0x1b => self.shl(),
+            0x1c => self.shr(),
+            0x1d => self.sar(),
+            0x1e => self.clz(),
+            0x20 => self.hash_memory(),
+            _ => None,
+        }
+    }
+
+    fn frame_op(&mut self, op: u8, env: &Env) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.running.frame_op env.now op self.old }
+    {
+        match op {
+            0x30 => self.known(2, self.address),
+            0x32 => self.known(2, env.origin),
+            0x33 => self.known(2, self.caller),
+            0x34 => self.known(2, self.value),
+            0x35 => self.input_word(),
+            0x36 => self.known(2, U256::from_u64(self.input.len() as u64)),
+            0x37 => self.copy_input(),
+            0x38 => self.known(2, U256::from_u64(self.code.len() as u64)),
+            0x39 => self.copy_code(),
+            0x3a => self.known(2, env.gas_price),
+            0x3d => self.known(2, U256::from_u64(self.returned.len() as u64)),
+            0x3e => self.copy_returned(),
+            _ => None,
+        }
+    }
+
+    fn block_op(&mut self, op: u8, env: &Env) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.running.block_op env.now op self.old }
+    {
+        match op {
+            0x40 => self.block_hash(env),
+            0x41 => self.known(2, env.coinbase),
+            0x42 => self.known(2, env.timestamp),
+            0x43 => self.known(2, env.number),
+            0x44 => self.known(2, env.prev_randao),
+            0x45 => self.known(2, env.gas_limit),
+            0x46 => self.known(2, env.chain_id),
+            0x48 => self.known(2, env.base_fee),
+            0x49 => self.blob_hash(env),
+            0x4a => self.known(2, env.blob_base_fee),
+            _ => None,
+        }
+    }
+
+    fn flow_op(&mut self, op: u8) -> Option<()>
+        requires { 0 < self.old.pc }
+        ensures { specs.after result self.new ≡ specs.running.flow_op op self.old }
+    {
+        match op {
+            0x50 => self.drop_top(),
+            0x51 => self.load(),
+            0x52 => self.store(),
+            0x53 => self.store_byte(),
+            0x56 => self.jump(),
+            0x57 => self.jump_if(),
+            0x58 => self.place(),
+            0x59 => self.known(2, U256::from_u64(self.meter.memory().size() as u64)),
+            0x5a => self.gas_left(),
+            0x5b => self.jumpdest(),
+            0x5e => self.copy_within(),
+            0x5f => self.push_zero(),
+            _ => None,
+        }
+    }
+
+    fn world_op(&mut self, op: u8, world: &mut World) -> Option<()>
+        ensures { specs.after result (self.new, world.new) ≡ specs.running.world_op op self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        match op {
+            0x31 => self.balance(world),
+            0x3b => self.code_size(world),
+            0x3c => self.copy_code_of(world),
+            0x3f => self.code_hash_of(world),
+            0x47 => self.own_balance(world),
+            0x54 => self.load_slot(world),
+            0x55 => self.store_slot(world),
+            0x5c => self.load_transient(world),
+            0x5d => self.store_transient(world),
+            _ => None,
+        }
+    }
+
+    /// Every opcode that goes on in the same frame
+    #[inline]
+    fn simple_op(&mut self, op: u8, env: &Env, world: &mut World) -> Option<()>
+        requires { (0 < self.old.pc) × (self.old.pc ≤ length self.old.code) }
+        ensures { specs.after result (self.new, world.new) ≡ specs.running.simple_op env.now op self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        match op {
+            0x00..=0x0b => self.arithmetic_op(op),
+            0x0c..=0x20 => self.bit_op(op),
+            0x31 | 0x3b | 0x3c | 0x3f | 0x47 | 0x54 | 0x55 | 0x5c | 0x5d => self.world_op(op, world),
+            0x21..=0x3f => self.frame_op(op, env),
+            0x40..=0x4f => self.block_op(op, env),
+            0x50..=0x5f => self.flow_op(op),
+            0x60..=0x7f => self.push_bytes((op - 0x5f) as usize),
+            0x80..=0x8f => self.dup((op - 0x7f) as usize),
+            0x90..=0x9f => self.swap((op - 0x8f) as usize),
+            0xa0..=0xa4 => self.log((op - 0xa0) as usize, world),
+            _ => None,
+        }
+    }
+
+    /// Runs the opcode that the frame stands at.
+    pub fn step(&mut self, env: &Env, world: &mut World) -> Outcome
+        ensures { specs.running.with_state result self.new world.new ≡ specs.running.step env.now self.old world.old }
+        ensures kept { result ≡ specs.running.halted → world.new ≡ world.old }
+    {
+        if self.pc >= self.code.len() {
+            return Outcome::Ends { is_ok: true, output: Vec::new() };
+        }
+        let op = self.code.byte_at(self.pc);
+        self.pc += 1;
+        match op {
+            0x00 => Outcome::Ends { is_ok: true, output: Vec::new() },
+            0x01..=0xa4 => match self.simple_op(op, env, world) {
+                Some(()) => Outcome::GoesOn,
+                None => Outcome::Halts,
+            },
+            0xf0 | 0xf1 | 0xf2 | 0xf4 | 0xf5 | 0xfa => Outcome::Leaves(op),
+            0xf3 | 0xfd => match self.output() {
+                Some(output) => Outcome::Ends { is_ok: op == 0xf3, output },
+                None => Outcome::Halts,
+            },
+            0xff => match self.self_destruct(world) {
+                Some(()) => Outcome::Ends { is_ok: true, output: Vec::new() },
+                None => Outcome::Halts,
+            },
+            _ => Outcome::Halts,
+        }
+    }
+
+    /// Runs the frame until it ends, stops with an error, or wants to call or create a contract.
+    #[partial]
+    pub fn run(&mut self, env: &Env, world: &mut World) -> Outcome
+        ensures {
+            (n : ℕ)
+            × (specs.running.with_state result self.new world.new ≡ specs.running.steps n env.now self.old world.old)
+        }
+    {
+        loop {
+            match self.step(env, world) {
+                Outcome::GoesOn => {}
+                outcome => return outcome,
+            }
+        }
+    }
+}

@@ -8,5 +8,11 @@ mod control;
 mod copying;
 mod env;
 mod frame;
+mod running;
 mod stack;
 mod storage;
+
+pub use env::Env;
+pub use frame::Frame;
+pub use running::Outcome;
+pub use stack::Stack;

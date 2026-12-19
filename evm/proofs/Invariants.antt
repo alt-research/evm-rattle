@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ
-from Rattle.evm.crate.given use stack-impl-Stack-pop_many-given
+from Rattle.evm.crate.given use running-impl-Frame-run-given, stack-impl-Stack-pop_many-given
+from Rattle.evm.specs.Running use goes_on, steps
 from native.List use length
 from std.List use List, reverse, ◌++◌
 from std.Path use ◌≡◌
@@ -13,4 +14,11 @@ stack-impl-Stack-pop_many = record {
   loop-self = λ now.
     (length now.words ≡ now.for-counter)
     × (now.words ++ reverse now.fields_of-self.items ≡ reverse now.fields_of-self-initial.items);
+}
+
+-- The frame and the world are those after some number of steps, none of which stopped the frame.
+abbrev pub running-impl-Frame-run {𝓁} : running-impl-Frame-run-given {𝓁, _}
+running-impl-Frame-run = record {
+  loop-self = λ now.
+    (n : ℕ) × (steps n now.args.env.now now.args.self.old now.args.world.old ≡ goes_on now.self.old now.world.old);
 }

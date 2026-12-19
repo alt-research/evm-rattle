@@ -102,7 +102,7 @@ own_balance f w = then (pay 5 f) λ f. then (push (account w f.address).balance 
 abbrev pub copy_code_of : Frame → World → Both
 copy_code_of f w = pop f λ word f.
     then (pay (access_cost w (to_address word)) f) λ f.
-    then (copy_padded (account w (to_address word)).code f) λ f. some (f, touch (to_address word) w)
+    then (copy_padded 0 (account w (to_address word)).code f) λ f. some (f, touch (to_address word) w)
 
 -- ---- Logs and the end of an account
 

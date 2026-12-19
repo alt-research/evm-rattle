@@ -109,10 +109,11 @@ copy_within f = pop f λ to f. pop f λ from_place f. pop f λ size f.
     then (reach (max to from_place) size f) λ f. then (pay (copy_cost size) f) λ f.
     some (with_memory (written f.meter.memory to (found f.meter.memory from_place size)) f)
 
--- CALLDATACOPY, CODECOPY and the last part of EXTCODECOPY. Bytes past the source's end are zeros.
-abbrev pub copy_padded : (source : List ℕ) → Frame → Option Frame
-copy_padded source f = pop f λ to f. pop f λ from_place f. pop f λ size f.
-    then (reach to size f) λ f. then (pay (copy_cost size) f) λ f.
+-- CALLDATACOPY, CODECOPY and the last part of EXTCODECOPY, which has paid for the account instead of the first 3 gas.
+-- Bytes past the source's end are zeros.
+abbrev pub copy_padded : (base : ℕ) → (source : List ℕ) → Frame → Option Frame
+copy_padded base source f = pop f λ to f. pop f λ from_place f. pop f λ size f.
+    then (reach to size f) λ f. then (pay (base + 3 * words size) f) λ f.
     some (with_memory (written f.meter.memory to (padded source from_place size)) f)
 
 -- EELS: environment.py (returndatacopy). EIP-211. Reading past the end stops the frame, even for no bytes.

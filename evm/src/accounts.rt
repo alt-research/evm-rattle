@@ -59,7 +59,7 @@ impl Frame {
     {
         let address = self.stack.pop()?.to_address();
         self.meter.pay(access_cost(world, address))?;
-        self.copy_padded(world.code(address).bytes())?;
+        self.copy_padded(0, world.code(address).bytes())?;
         world.touch(address);
         Some(())
     }

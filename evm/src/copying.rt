@@ -67,31 +67,32 @@ impl Frame {
         Some(())
     }
 
-    /// CODECOPY and EXTCODECOPY, once it has paid for the account
+    /// CODECOPY with a base of 3, or EXTCODECOPY with 0, once it has paid for the account
     #[inline]
-    pub fn copy_padded(&mut self, source: &[u8]) -> Option<()>
-        ensures { specs.after result self.new ≡ specs.op.copy_padded source.now self.old }
+    pub fn copy_padded(&mut self, base: u64, source: &[u8]) -> Option<()>
+        requires { base ≤ 3 }
+        ensures { specs.after result self.new ≡ specs.op.copy_padded base source.now self.old }
     {
         let to = self.stack.pop()?;
         let from = self.stack.pop()?;
         let size = self.stack.pop()?;
         let at = self.meter.reach(to, size)?;
-        self.meter.pay(copy_cost(at.1))?;
+        self.meter.pay(base + 3 * (at.1 as u64).div_ceil(32))?;
         self.meter.write(at.0, source, from, at.1);
         Some(())
     }
 
     #[inline]
     pub fn copy_code(&mut self) -> Option<()>
-        ensures { specs.after result self.new ≡ specs.op.copy_padded self.old.code self.old }
+        ensures { specs.after result self.new ≡ specs.op.copy_padded 3 self.old.code self.old }
     {
         let code = self.code.clone();
-        self.copy_padded(code.bytes())
+        self.copy_padded(3, code.bytes())
     }
 
     #[inline]
     pub fn copy_input(&mut self) -> Option<()>
-        ensures { specs.after result self.new ≡ specs.op.copy_padded self.old.input self.old }
+        ensures { specs.after result self.new ≡ specs.op.copy_padded 3 self.old.input self.old }
     {
         let to = self.stack.pop()?;
         let from = self.stack.pop()?;

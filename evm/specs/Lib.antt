@@ -3,9 +3,11 @@ pub from Options use *
 pub mod Stack
 pub use Rattle.evm.specs.Stack as stack
 pub mod Frames
-pub from Frames use Env, Frame
+pub from Frames use Env, Frame, start
 pub mod Opcodes
 pub use Rattle.evm.specs.Opcodes as op
 pub mod Shared
 pub use Rattle.evm.specs.Shared as shared
+pub mod Running
+pub use Rattle.evm.specs.Running as running
 pub use Rattle.word.specs as word

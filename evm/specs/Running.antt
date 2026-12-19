@@ -1,0 +1,204 @@
+-- Which opcode a byte is, what one step does, and what many do. EELS: `vm/instructions/__init__.py` (Ops,
+-- op_implementation), `vm/interpreter.py` (process_message)
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.code.specs use byte_at
+from Rattle.evm.specs.Frames use Env, Frame
+from Rattle.evm.specs.Opcodes use
+    binary, blob_hash, block_hash, copy_padded, copy_returned, copy_within, drop_top, dup, exp, gas_left, hash_memory,
+    input_word, jump, jump_if, jumpdest, known, load, output, place, push_bytes, push_zero, store, store_byte, swap,
+    ternary, unary
+from Rattle.evm.specs.Options use both
+from Rattle.evm.specs.Shared use
+    Both, balance, code_hash_of, code_size, copy_code_of, load_slot, load_transient, log, own_balance, self_destruct,
+    store_slot, store_transient
+use Rattle.word.specs as word
+from Rattle.world.specs use World
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- The entry of an opcode in a table, or an error if it has none
+abbrev pub pick : {A : Type 0} → (op : ℕ) → List (ℕ × Option A) → Option A
+pick _ [] = none
+pick op (row ∷ rows) = cond (eqb op row.0) row.1 (pick op rows)
+
+-- ---- The opcodes by their bytes
+abbrev pub arithmetic_op : (op : ℕ) → Frame → Option Frame
+arithmetic_op op f = pick op (
+    (0x01, binary 3 word.add f) ∷ -- ADD
+    (0x02, binary 5 word.mul f) ∷ -- MUL
+    (0x03, binary 3 word.sub f) ∷ -- SUB
+    (0x04, binary 5 word.div f) ∷ -- DIV
+    (0x05, binary 5 word.sdiv f) ∷ -- SDIV
+    (0x06, binary 5 word.rem f) ∷ -- MOD
+    (0x07, binary 5 word.smod f) ∷ -- SMOD
+    (0x08, ternary 8 word.add_mod f) ∷ -- ADDMOD
+    (0x09, ternary 8 word.mul_mod f) ∷ -- MULMOD
+    (0x0a, exp f) ∷ -- EXP
+    (0x0b, binary 5 word.sign_extend f) ∷ -- SIGNEXTEND
+    [])
+
+-- Comparisons, bits and the hash
+abbrev pub bit_op : (op : ℕ) → Frame → Option Frame
+bit_op op f = pick op (
+    (0x10, binary 3 word.lt f) ∷ -- LT
+    (0x11, binary 3 word.gt f) ∷ -- GT
+    (0x12, binary 3 word.slt f) ∷ -- SLT
+    (0x13, binary 3 word.sgt f) ∷ -- SGT
+    (0x14, binary 3 word.eq f) ∷ -- EQ
+    (0x15, unary 3 word.is_zero f) ∷ -- ISZERO
+    (0x16, binary 3 bit_and f) ∷ -- AND
+    (0x17, binary 3 bit_or f) ∷ -- OR
+    (0x18, binary 3 bit_xor f) ∷ -- XOR
+    (0x19, unary 3 word.not f) ∷ -- NOT
+    (0x1a, binary 3 word.byte f) ∷ -- BYTE
+    (0x1b, binary 3 word.shl f) ∷ -- SHL
+    (0x1c, binary 3 word.shr f) ∷ -- SHR
+    (0x1d, binary 3 word.sar f) ∷ -- SAR
+    (0x1e, unary 5 word.clz f) ∷ -- CLZ
+    (0x20, hash_memory f) ∷ -- KECCAK256
+    [])
+
+-- What the frame and its transaction are
+abbrev pub frame_op : Env → (op : ℕ) → Frame → Option Frame
+frame_op env op f = pick op (
+    (0x30, known 2 f.address f) ∷ -- ADDRESS
+    (0x32, known 2 env.origin f) ∷ -- ORIGIN
+    (0x33, known 2 f.caller f) ∷ -- CALLER
+    (0x34, known 2 f.value f) ∷ -- CALLVALUE
+    (0x35, input_word f) ∷ -- CALLDATALOAD
+    (0x36, known 2 (length f.input) f) ∷ -- CALLDATASIZE
+    (0x37, copy_padded 3 f.input f) ∷ -- CALLDATACOPY
+    (0x38, known 2 (length f.code) f) ∷ -- CODESIZE
+    (0x39, copy_padded 3 f.code f) ∷ -- CODECOPY
+    (0x3a, known 2 env.gas_price f) ∷ -- GASPRICE
+    (0x3d, known 2 (length f.returned) f) ∷ -- RETURNDATASIZE
+    (0x3e, copy_returned f) ∷ -- RETURNDATACOPY
+    [])
+
+-- What the block is
+abbrev pub block_op : Env → (op : ℕ) → Frame → Option Frame
+block_op env op f = pick op (
+    (0x40, block_hash env f) ∷ -- BLOCKHASH
+    (0x41, known 2 env.coinbase f) ∷ -- COINBASE
+    (0x42, known 2 env.timestamp f) ∷ -- TIMESTAMP
+    (0x43, known 2 env.number f) ∷ -- NUMBER
+    (0x44, known 2 env.prev_randao f) ∷ -- PREVRANDAO
+    (0x45, known 2 env.gas_limit f) ∷ -- GASLIMIT
+    (0x46, known 2 env.chain_id f) ∷ -- CHAINID
+    (0x48, known 2 env.base_fee f) ∷ -- BASEFEE
+    (0x49, blob_hash env f) ∷ -- BLOBHASH
+    (0x4a, known 2 env.blob_base_fee f) ∷ -- BLOBBASEFEE
+    [])
+
+-- The stack, memory and jumps
+abbrev pub flow_op : (op : ℕ) → Frame → Option Frame
+flow_op op f = pick op (
+    (0x50, drop_top f) ∷ -- POP
+    (0x51, load f) ∷ -- MLOAD
+    (0x52, store f) ∷ -- MSTORE
+    (0x53, store_byte f) ∷ -- MSTORE8
+    (0x56, jump f) ∷ -- JUMP
+    (0x57, jump_if f) ∷ -- JUMPI
+    (0x58, place f) ∷ -- PC
+    (0x59, known 2 (length f.meter.memory) f) ∷ -- MSIZE
+    (0x5a, gas_left f) ∷ -- GAS
+    (0x5b, jumpdest f) ∷ -- JUMPDEST
+    (0x5e, copy_within f) ∷ -- MCOPY
+    (0x5f, push_zero f) ∷ -- PUSH0
+    [])
+
+-- Accounts and storage
+abbrev pub world_op : (op : ℕ) → Frame → World → Both
+world_op op f w = pick op (
+    (0x31, balance f w) ∷ -- BALANCE
+    (0x3b, code_size f w) ∷ -- EXTCODESIZE
+    (0x3c, copy_code_of f w) ∷ -- EXTCODECOPY
+    (0x3f, code_hash_of f w) ∷ -- EXTCODEHASH
+    (0x47, own_balance f w) ∷ -- SELFBALANCE
+    (0x54, load_slot f w) ∷ -- SLOAD
+    (0x55, store_slot f w) ∷ -- SSTORE
+    (0x5c, load_transient f w) ∷ -- TLOAD
+    (0x5d, store_transient f w) ∷ -- TSTORE
+    [])
+
+abbrev pub is_world_op : (op : ℕ) → Bool
+is_world_op op =
+    eqb op 0x31 || (eqb op 0x3b || (eqb op 0x3c || (eqb op 0x3f || (eqb op 0x47 || (eqb op 0x54 || (eqb op 0x55
+    || (eqb op 0x5c || eqb op 0x5d)))))))
+
+-- Every opcode that goes on in the same frame
+abbrev pub simple_op : Env → (op : ℕ) → Frame → World → Both
+simple_op env op f w =
+    cond (leb op 0x0b) (both (arithmetic_op op f) w)
+    (cond (leb op 0x20) (both (bit_op op f) w)
+    (cond (leb op 0x5f)
+      (cond (is_world_op op) (world_op op f w)
+      (cond (leb op 0x3f) (both (frame_op env op f) w)
+      (cond (leb op 0x4f) (both (block_op env op f) w) (both (flow_op op f) w))))
+    (cond (leb op 0x7f) (both (push_bytes (op - 0x5f) f) w) -- PUSH1 to PUSH32
+    (cond (leb op 0x8f) (both (dup (op - 0x7f) f) w) -- DUP1 to DUP16
+    (cond (leb op 0x9f) (both (swap (op - 0x8f) f) w) -- SWAP1 to SWAP16
+    (cond (leb op 0xa4) (log (op - 0xa0) f w) none)))))) -- LOG0 to LOG4
+
+-- ---- A step, and the loop
+
+-- What a step can come to: the frame goes on, it stops with an error, it ends with an output, or it runs a contract
+-- or creates one, which are not here yet. A frame that stops with an error loses its gas, and all that it did to the
+-- world is undone, so nothing more is said of either.
+pub data Outcome : Type 0 where
+  goes_on : Frame → World → Outcome
+  halts : Outcome
+  ends : (is_ok : Bool) → (output : List ℕ) → Frame → World → Outcome
+  leaves : (op : ℕ) → Frame → World → Outcome
+
+-- An outcome without the frame and the world, which the code keeps apart
+pub data Kind : Type 0 where
+  going : Kind
+  halted : Kind
+  ended : (is_ok : Bool) → (output : List ℕ) → Kind
+  leaving : (op : ℕ) → Kind
+
+abbrev pub with_state : Kind → Frame → World → Outcome
+with_state going f w = goes_on f w
+with_state halted _ _ = halts
+with_state (ended is_ok output) f w = ends is_ok output f w
+with_state (leaving op) f w = leaves op f w
+
+abbrev pub or_halts : Both → (Frame → World → Outcome) → Outcome
+or_halts none _ = halts
+or_halts (some it) next = next it.0 it.1
+
+-- CREATE, CALL, CALLCODE, DELEGATECALL, CREATE2 and STATICCALL
+abbrev pub is_leaving : (op : ℕ) → Bool
+is_leaving op = leb 0xf0 op && leb op 0xf2 || (eqb op 0xf4 || (eqb op 0xf5 || eqb op 0xfa))
+
+abbrev pub run_op : Env → (op : ℕ) → Frame → World → Outcome
+run_op env op f w =
+    cond (eqb op 0x00) (ends true [] f w) -- STOP
+    (cond (leb op 0xa4) (or_halts (simple_op env op f w) goes_on)
+    (cond (eqb op 0xf3) (elim (output f) [ none ↦ halts | some it ↦ ends true it.0 it.1 w ]) -- RETURN
+    (cond (eqb op 0xfd) (elim (output f) [ none ↦ halts | some it ↦ ends false it.0 it.1 w ]) -- REVERT
+    (cond (eqb op 0xff) (or_halts (self_destruct f w) (ends true [])) -- SELFDESTRUCT
+    (cond (is_leaving op) (leaves op f w) halts)))))
+
+-- Past the end of the code, a frame stops as if by STOP.
+abbrev pub step : Env → Frame → World → Outcome
+step env f w =
+    cond (leb (length f.code) f.pc) (ends true [] f w)
+      (run_op env (byte_at f.code f.pc) (record f { pc = f.pc + 1 }) w)
+
+-- Another step, if the frame goes on
+abbrev pub then_step : Env → Outcome → Outcome
+then_step env (goes_on f w) = step env f w
+then_step _ halts = halts
+then_step _ (ends is_ok output f w) = ends is_ok output f w
+then_step _ (leaves op f w) = leaves op f w
+
+-- `n` steps, or fewer if the frame stops before
+abbrev pub steps : (n : ℕ) → Env → Frame → World → Outcome
+steps zero _ f w = goes_on f w
+steps (suc n) env f w = then_step env (steps n env f w)

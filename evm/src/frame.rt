@@ -33,3 +33,22 @@ impl Model for Frame {
         }
     };
 }
+
+impl Frame {
+    pub fn new(code: Rc<Code>, input: Vec<u8>, address: U256, caller: U256, value: U256, is_static: bool, gas: u64) -> Frame
+        ensures { result ≡ specs.start code input address caller value is_static gas }
+    {
+        Frame {
+            code,
+            input,
+            address,
+            caller,
+            value,
+            is_static,
+            returned: Vec::new(),
+            pc: 0,
+            meter: Meter::new(gas),
+            stack: Stack::new(),
+        }
+    }
+}

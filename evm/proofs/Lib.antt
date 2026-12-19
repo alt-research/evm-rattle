@@ -5,6 +5,8 @@ from Rattle.core.specs.Lemmas.Auto use with_elements
 
 pub mod Copying
 pub from Copying use *
+pub mod Running
+pub from Running use *
 pub mod Stack
 pub from Stack use *
 pub ruleset default_tactic = with_elements

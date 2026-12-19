@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "run",
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//code",
+        "//evm",
+        "//tables",
+        "//word",
+        "//world",
+        "@rattle//library/std",
+    ],
+)

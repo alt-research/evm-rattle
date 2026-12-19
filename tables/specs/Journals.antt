@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
 from RattleGenerated.Prelude use ⊤
-from Rattle.tables.specs.Grids use put, update
+from Rattle.tables.specs.Grids use empty_grid, put, update
 from std.List use List, [], ◌∷◌
 from std.Option use Option
 
@@ -10,6 +10,9 @@ from std.Option use Option
 pub record Journal (V : Type 0) : Type 0 where
   pub now : ℕ → ℕ → Option V
   pub saved : List (ℕ → ℕ → Option V)
+
+abbrev pub empty_journal : {V : Type 0} → Journal V
+empty_journal = record { now = empty_grid; saved = [] }
 
 abbrev pub checkpoint : {V : Type 0} → Journal V → Journal V
 checkpoint it = record it { saved = it.now ∷ it.saved }

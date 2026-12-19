@@ -51,6 +51,28 @@ fn zero() -> U256
 }
 
 impl World {
+    pub fn new() -> World
+        ensures { result ≡ specs.nothing_yet }
+    {
+        World {
+            accounts: Journal::new(),
+            slots: Journal::new(),
+            transient: Journal::new(),
+            warm: Journal::new(),
+            warm_slots: Journal::new(),
+            destroyed: Journal::new(),
+            tallies: Tallies::new(),
+            created: Table::new(),
+        }
+    }
+
+    /// Sets what a slot held before the transaction.
+    pub fn start_storage(&mut self, address: U256, key: U256, value: U256)
+        ensures { self.new ≡ specs.start_storage address key value self.old }
+    {
+        self.slots.set(address, key, Slot { now: value, original: value });
+    }
+
     #[inline]
     pub fn account(&self, address: U256) -> Account
         ensures { result ≡ specs.account self.now address }
@@ -272,6 +294,12 @@ impl World {
         ensures { self.new ≡ specs.destroy address self.old }
     {
         self.destroyed.set(zero(), address, ());
+    }
+
+    pub fn is_destroyed(&self, address: U256) -> bool
+        ensures { result ≡ specs.is_destroyed self.now address }
+    {
+        self.destroyed.get(zero(), address).is_some()
     }
 
     /// Moves all that an account has to another, and deletes it if this transaction created it.

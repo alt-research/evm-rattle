@@ -28,6 +28,13 @@ pub record Frame : Type 0 where
   pub meter : Meter
   pub stack : List ℕ
 
+-- A frame at its first opcode
+abbrev pub start : (code input : List ℕ) (address caller value : ℕ) (is_static : Bool) (gas : ℕ) → Frame
+start code input address caller value is_static gas = record {
+  code = code; input = input; address = address; caller = caller; value = value; is_static = is_static;
+  returned = []; pc = 0; meter = record { gas = gas; memory = [] }; stack = []
+}
+
 -- What contracts can read of their block and transaction. EELS: `vm/__init__.py` (BlockEnvironment,
 -- TransactionEnvironment)
 pub record Env : Type 0 where

@@ -97,6 +97,19 @@ pub record World : Type 0 where
   -- The accounts that this transaction created, also if that was undone
   pub created : ℕ → Option ⊤
 
+-- No accounts and no storage
+abbrev pub nothing_yet : World
+nothing_yet = record {
+  accounts = tables.empty_journal;
+  slots = tables.empty_journal;
+  transient = tables.empty_journal;
+  warm = tables.empty_journal;
+  warm_slots = tables.empty_journal;
+  destroyed = tables.empty_journal;
+  tallies = record { now = record { logs = []; refund = 0 }; saved = [] };
+  created = λ _. none
+}
+
 abbrev pub is_in : Option ⊤ → Bool
 is_in none = false
 is_in (some _) = true
@@ -156,6 +169,11 @@ abbrev pub set_storage : (address key value : ℕ) → World → World
 set_storage address key value w =
     record w { slots = set address key (record (or_zero (w.slots.now address key)) { now = value }) w.slots }
 
+-- Storage from before the transaction
+abbrev pub start_storage : (address key value : ℕ) → World → World
+start_storage address key value w =
+    record w { slots = set address key (record { now = value; original = value }) w.slots }
+
 abbrev pub transient : World → (address key : ℕ) → ℕ
 transient w address key = or_no_word (w.transient.now address key)
 
@@ -195,6 +213,9 @@ was_created w address = is_in (w.created address)
 
 abbrev pub destroy : ℕ → World → World
 destroy address w = record w { destroyed = set 0 address tt w.destroyed }
+
+abbrev pub is_destroyed : World → ℕ → Bool
+is_destroyed w address = is_in (w.destroyed.now 0 address)
 
 -- Moves all that an account has to another, and deletes it if this transaction created it, with what it has by then
 -- (which is something only if both are the same account). EELS: `vm/instructions/system.py` (selfdestruct). EIP-6780

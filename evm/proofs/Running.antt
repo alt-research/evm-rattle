@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Running ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ
+use Rattle.evm.crate.needs as needs
+from Rattle.evm.specs.Running use then_step, with_state
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub running-impl-Frame-run-loop-self-init {𝓁} : needs.running-impl-Frame-run-loop-self-init-goal {𝓁}
+running-impl-Frame-run-loop-self-init known = (zero, refl)
+
+pub running-impl-Frame-run-loop-self-preserved {𝓁} : needs.running-impl-Frame-run-loop-self-preserved-goal {𝓁}
+running-impl-Frame-run-loop-self-preserved known =
+    let before = known.loop-self.invariant in
+    (suc before.0, ap (then_step known.args.env.now) before.1 ∙ sym known.step.ensures.value
+      ∙ ap (λ kind. with_state kind known.borrow-step-2.new known.borrow-step.new) known.in-GoesOn.is)
+
+pub running-impl-Frame-run-returns-in_default {𝓁} : needs.running-impl-Frame-run-returns-in_default-goal {𝓁}
+running-impl-Frame-run-returns-in_default known =
+    let before = known.loop-self.invariant in
+    (suc before.0,
+      ap₂ (with_state known.step.result) known.end-self known.end-world
+      ∙ known.step.ensures.value ∙ ap (then_step known.args.env.now) (sym before.1))

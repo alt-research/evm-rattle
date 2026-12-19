@@ -4,9 +4,11 @@ mod Stack ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.evm.crate.needs as needs
 from Rattle.evm.specs.Options use then
-from Rattle.evm.specs.Stack use Pops, dup, push, swap
-from native.List use get_elem?, get_elem?-eq-none, length, length-append, length-reverse, length-set, set, take, take_left
-from std.List use List, [], reverse, reverse-append, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
+from Rattle.evm.specs.Options use both
+from Rattle.evm.specs.Stack use Pops, dup, push, split, swap
+from Rattle.word.specs.Lemmas.Ends use popped_none, popped_some, reverse-pop, reverse-push
+from native.List use drop, drop_left, get_elem?, get_elem?-eq-none, length, length-append, length-reverse, length-set, set, take, take_left
+from std.List use List, [], append_assoc, reverse, reverse-append, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -51,9 +53,6 @@ set_reversed (x ∷ xs) (suc i) j v is =
     ∙ sym (set_before (reverse xs) x j v (omega only (is, length-reverse xs)))
     ∙ ap (λ it. set it j v) (sym (reverse-cons x xs))
 
-reversed_end : (xs : List ℕ) (x : ℕ) → reverse (xs ++ [ x ]) ≡ x ∷ reverse xs
-reversed_end xs x = reverse-append xs [ x ]
-
 pops : (stack : List ℕ)
     → let xs = reverse stack in Pops stack (get_elem? xs (length xs - 1)) (reverse (take (length xs - 1) xs))
 pops [] = refl
@@ -82,7 +81,7 @@ stack-impl-Stack-push-returns known =
     let word = known.args.word in
     let was : known.args.self.old ≡ reverse xs = known.fields_of-self.is in
     let is : known.args.self.new ≡ word ∷ reverse xs =
-      known.end-self ∙ ap reverse known.push.ensures.value ∙ reversed_end xs word in
+      known.end-self ∙ ap reverse known.push.ensures.value ∙ reverse-push xs word in
     let room : length (reverse xs) < 1024 =
       omega only (known.if-len-ge1024.is, known.len.ensures.value, length-reverse xs) in
     let pushed : push word (reverse xs) ≡ some (word ∷ reverse xs) = grind only (room) in
@@ -149,3 +148,42 @@ stack-impl-Stack-swap-returns known =
       ∙ set_reversed (set xs (len - 1) b) (len - 1 - n) n a (omega only (known.if-n-len.is, size, length-set xs (len - 1) b))
       ∙ ap (λ it. set it n a) first in
     ap some last ∙ sym (ap₂ (λ x y. then x λ top. then y λ below. some (set (set stack 0 below) n top)) top below)
+
+-- ---- Popping many
+
+pub stack-impl-Stack-pop_many-loop-self-preserved {𝓁} : needs.stack-impl-Stack-pop_many-loop-self-preserved-goal {𝓁}
+stack-impl-Stack-pop_many-loop-self-preserved known =
+    let items = known.loop-self.self-items in
+    let words = known.loop-self.words in
+    let word = known.in_ok-pop.field-0 in
+    let left = reverse known.borrow-pop.new in
+    let popped = reverse-pop items known.pop.result known.borrow-pop.new known.pop.ensures.last known.pop.ensures.rest in
+    let top = popped_some (reverse items) left known.pop.result word popped known.in_ok-pop.is in
+    let before = known.loop-self.invariant in
+    (ap length known.push.ensures.value ∙ length-append words [ word ] ∙ grind (before.0, known.loop-self-test.is, known.ranges.n, known.wide_words.address_space),
+      ap (λ it. it ++ left) known.push.ensures.value ∙ append_assoc words [ word ] left
+      ∙ ap (λ it. words ++ it) (sym top) ∙ before.1)
+
+pub stack-impl-Stack-pop_many-returns-in_err-pop {𝓁} : needs.stack-impl-Stack-pop_many-returns-in_err-pop-goal {𝓁}
+stack-impl-Stack-pop_many-returns-in_err-pop known =
+    let items = known.loop-self.self-items in
+    let popped = reverse-pop items known.pop.result known.borrow-pop.new known.pop.ensures.last known.pop.ensures.rest in
+    let none_left = (popped_none (reverse items) (reverse known.borrow-pop.new) known.pop.result popped known.in_err-pop.is).0 in
+    let before = known.loop-self.invariant in
+    absurd (omega only (ap length before.1, length-append known.loop-self.words (reverse items), ap length none_left,
+      before.0, length-reverse known.fields_of-self.items, known.len.ensures.value, known.if-n-len.is, known.loop-self-test.is))
+
+pub stack-impl-Stack-pop_many-returns {𝓁} : needs.stack-impl-Stack-pop_many-returns-goal {𝓁}
+stack-impl-Stack-pop_many-returns known =
+    let n = known.args.n in
+    let stack = known.args.self.old in
+    let words = known.loop-self.words in
+    let left = reverse known.loop-self.self-items in
+    let before = known.loop-self.invariant in
+    let was : stack ≡ words ++ left = known.fields_of-self.is ∙ sym before.1 in
+    let count : n ≡ length words = omega only (before.0, known.loop-self-test.is, known.loop-self.is-between) in
+    let first : take n stack ≡ words = ap₂ take count was ∙ take_left words left in
+    let rest : drop n stack ≡ left = ap₂ drop count was ∙ drop_left words left in
+    let enough : n ≤ length stack = omega only (ap length was, length-append words left, count) in
+    let splits : split n stack ≡ some (take n stack, drop n stack) = grind only (enough) in
+    ap (both (some words)) known.end-self ∙ sym (splits ∙ ap₂ (λ a b. some (a, b)) first rest)

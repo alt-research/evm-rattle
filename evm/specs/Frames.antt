@@ -28,6 +28,24 @@ pub record Frame : Type 0 where
   pub meter : Meter
   pub stack : List ℕ
 
+-- What contracts can read of their block and transaction. EELS: `vm/__init__.py` (BlockEnvironment,
+-- TransactionEnvironment)
+pub record Env : Type 0 where
+  pub origin : ℕ
+  pub gas_price : ℕ
+  pub blobs : List ℕ
+  pub coinbase : ℕ
+  pub timestamp : ℕ
+  pub number : ℕ
+  pub prev_randao : ℕ
+  pub gas_limit : ℕ
+  pub chain_id : ℕ
+  pub base_fee : ℕ
+  -- What `vm/gas.py` (calculate_blob_gas_price) gives. Whoever starts the EVM works it out.
+  pub blob_base_fee : ℕ
+  -- The hashes of earlier blocks, by their numbers
+  pub hashes : ℕ → Option ℕ
+
 -- EELS: `vm/gas.py` (charge_gas)
 abbrev pub pay : (cost : ℕ) → Frame → Option Frame
 pay cost f = then (memory.pay cost f.meter) λ meter. some (record f { meter = meter })
@@ -40,7 +58,7 @@ abbrev pub push : (word : ℕ) → Frame → Option Frame
 push word f = then (stack.push word f.stack) λ it. some (record f { stack = it })
 
 -- Goes on with the word at the top of the stack, and without it on the stack
-abbrev pub pop : Frame → (ℕ → Frame → Option Frame) → Option Frame
+abbrev pub pop : {B : Type 0} → Frame → (ℕ → Frame → Option B) → Option B
 pop f next = elim f.stack [ [] ↦ none | top ∷ rest ↦ next top (record f { stack = rest }) ]
 
 abbrev pub with_memory : List ℕ → Frame → Frame

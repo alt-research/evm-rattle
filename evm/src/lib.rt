@@ -2,8 +2,11 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod accounts;
 mod arithmetic;
 mod control;
 mod copying;
+mod env;
 mod frame;
 mod stack;
+mod storage;

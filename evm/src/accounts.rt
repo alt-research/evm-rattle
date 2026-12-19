@@ -1,0 +1,100 @@
+//! Opcodes about accounts, and logs
+
+use crate::frame::Frame;
+use word::U256;
+use world::{Log, World};
+
+#[inline]
+pub fn access_cost(world: &World, address: U256) -> u64
+    ensures { result ≡ specs.shared.access_cost world.now address }
+{
+    if world.is_warm(address) { 100 } else { 2600 }
+}
+
+impl Frame {
+    pub fn balance(&mut self, world: &mut World) -> Option<()>
+        ensures { specs.after result (self.new, world.new) ≡ specs.shared.balance self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        let address = self.stack.pop()?.to_address();
+        self.meter.pay(access_cost(world, address))?;
+        self.stack.push(world.balance(address))?;
+        world.touch(address);
+        Some(())
+    }
+
+    pub fn code_size(&mut self, world: &mut World) -> Option<()>
+        ensures { specs.after result (self.new, world.new) ≡ specs.shared.code_size self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        let address = self.stack.pop()?.to_address();
+        self.meter.pay(access_cost(world, address))?;
+        self.stack.push(U256::from_u64(world.code(address).len() as u64))?;
+        world.touch(address);
+        Some(())
+    }
+
+    pub fn code_hash_of(&mut self, world: &mut World) -> Option<()>
+        ensures { specs.after result (self.new, world.new) ≡ specs.shared.code_hash_of self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        let address = self.stack.pop()?.to_address();
+        self.meter.pay(access_cost(world, address))?;
+        self.stack.push(world.code_hash(address))?;
+        world.touch(address);
+        Some(())
+    }
+
+    #[inline]
+    pub fn own_balance(&mut self, world: &World) -> Option<()>
+        ensures { specs.after result (self.new, world.now) ≡ specs.shared.own_balance self.old world.now }
+    {
+        self.meter.pay(5)?;
+        self.stack.push(world.balance(self.address))
+    }
+
+    pub fn copy_code_of(&mut self, world: &mut World) -> Option<()>
+        ensures { specs.after result (self.new, world.new) ≡ specs.shared.copy_code_of self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        let address = self.stack.pop()?.to_address();
+        self.meter.pay(access_cost(world, address))?;
+        self.copy_padded(world.code(address).bytes())?;
+        world.touch(address);
+        Some(())
+    }
+
+    pub fn log(&mut self, n: usize, world: &mut World) -> Option<()>
+        requires { n ≤ 4 }
+        ensures { specs.after result (self.new, world.new) ≡ specs.shared.log n self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        let start = self.stack.pop()?;
+        let size = self.stack.pop()?;
+        let topics = self.stack.pop_many(n)?;
+        let at = self.meter.reach(start, size)?;
+        self.meter.pay(375 + 8 * at.1 as u64 + 375 * n as u64)?;
+        if self.is_static {
+            return None;
+        }
+        let bytes = self.meter.memory().read(at.0, at.1).to_vec();
+        world.add_log(Log { address: self.address, topics, bytes });
+        Some(())
+    }
+
+    pub fn self_destruct(&mut self, world: &mut World) -> Option<()>
+        ensures { specs.after result (self.new, world.new) ≡ specs.shared.self_destruct self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        let to = self.stack.pop()?.to_address();
+        let cold = if world.is_warm(to) { 0 } else { 2600 };
+        let new = if world.is_empty(to) && !world.balance(self.address).is_zero() { 25000 } else { 0 };
+        self.meter.pay(5000 + cold + new)?;
+        if self.is_static {
+            return None;
+        }
+        world.touch(to);
+        world.retire(self.address, to);
+        Some(())
+    }
+}

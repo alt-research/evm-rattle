@@ -1,6 +1,7 @@
 //! Opcodes that read and write memory
 
 use crate::frame::Frame;
+use keccak::keccak256;
 use std::rc::Rc;
 use word::U256;
 
@@ -126,5 +127,27 @@ impl Frame {
         self.meter.pay(3)?;
         let start = self.stack.pop()?;
         self.stack.push(U256::read_padded(&self.input, start))
+    }
+
+    pub fn hash_memory(&mut self) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.op.hash_memory self.old }
+    {
+        self.meter.pay(30)?;
+        let start = self.stack.pop()?;
+        let size = self.stack.pop()?;
+        let at = self.meter.reach(start, size)?;
+        self.meter.pay(6 * (at.1 as u64).div_ceil(32))?;
+        let digest = keccak256(self.meter.memory().read(at.0, at.1));
+        self.stack.push(U256::read(&digest, 0))
+    }
+
+    /// What RETURN and REVERT give back
+    pub fn output(&mut self) -> Option<Vec<u8>>
+        ensures { specs.both result self.new ≡ specs.op.output self.old }
+    {
+        let start = self.stack.pop()?;
+        let size = self.stack.pop()?;
+        let at = self.meter.reach(start, size)?;
+        Some(self.meter.memory().read(at.0, at.1).to_vec())
     }
 }

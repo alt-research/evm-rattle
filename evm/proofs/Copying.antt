@@ -4,14 +4,17 @@ mod Copying ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use max, ℕ, ◌+◌, ◌<◌, ◌≤◌
 use Rattle.evm.crate.needs as needs
 from Rattle.memory.specs use written
+from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
+from Rattle.memory.specs use IsPlace
 from Rattle.memory.specs.Lemmas.Writing use written-place, written-nothing
 from Rattle.word.specs.Lemmas.Reading use padded-enough, padded-size
 from Rattle.word.specs.Reading use found, padded
 from native.Bool use leb, ltb
-from native.List use drop, length, length-drop, length-take
+from native.List use drop, length, length-drop, length-take, take, take_of_length-le
 from std.Bool use Bool, false, true
-from std.Logic use inl, inr
-from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
 below : (a b : ℕ) (is : Bool) → is ≡ ltb a b → is ≡ true → a < b
 below a b is same holds = grind only (same, holds)
@@ -86,3 +89,26 @@ copying-impl-Frame-copy_within-returns known =
               (omega only (length-take size (drop from_place memory), size_is, way.if-at-gt0.is)) in
           grind_qf
     ]
+
+found-place : (start size : ℕ) (at : ℕ × ℕ) (memory : List ℕ) → IsPlace start size at memory
+    → found memory at.0 at.1 ≡ found memory start size
+found-place start size at memory place =
+    let cases : (size ≡ 0) ⊎ (0 < size) = omega only in
+    elim cases [
+      | inl none_read ↦ ap (λ n. found memory at.0 n) (place.0 ∙ none_read) ∙ sym (ap (λ n. found memory start n) none_read)
+      | inr some_read ↦ ap₂ (λ a b. found memory a b) (place.1 some_read) place.0
+    ]
+
+pub copying-impl-Frame-hash_memory-returns {𝓁} : needs.copying-impl-Frame-hash_memory-returns-goal {𝓁}
+copying-impl-Frame-hash_memory-returns known =
+    let at = known.in_ok-at.field-0 in
+    let size = known.in_ok-size.field-0 in
+    let start = known.in_ok-start.field-0 in
+    let place = known.reach-at.ensures.place at known.in_ok-at.is in
+    let size_is : at.1 ≡ size = place.0 in
+    let bytes_are : found known.borrow-reach.new.memory at.0 at.1 ≡ found known.borrow-reach.new.memory start size =
+      found-place start size at known.borrow-reach.new.memory place in
+    let all : take 32 known.keccak256-digest.result ≡ known.keccak256-digest.result =
+      take_of_length-le known.keccak256-digest.result {i = 32}
+        (omega only (ap length known.keccak256-digest.ensures.value, length-keccak256 known.read.result.now)) in
+    grind_qf

@@ -244,6 +244,24 @@ impl World {
     }
 
     #[inline]
+    pub fn touch(&mut self, address: U256)
+        ensures { self.new ≡ specs.touch address self.old }
+    {
+        if !self.is_warm(address) {
+            self.warm_up(address);
+        }
+    }
+
+    #[inline]
+    pub fn touch_slot(&mut self, address: U256, key: U256)
+        ensures { self.new ≡ specs.touch_slot address key self.old }
+    {
+        if !self.is_warm_slot(address, key) {
+            self.warm_up_slot(address, key);
+        }
+    }
+
+    #[inline]
     pub fn was_created(&self, address: U256) -> bool
         ensures { result ≡ specs.was_created self.now address }
     {
@@ -254,6 +272,20 @@ impl World {
         ensures { self.new ≡ specs.destroy address self.old }
     {
         self.destroyed.set(zero(), address, ());
+    }
+
+    /// Moves all that an account has to another, and deletes it if this transaction created it.
+    pub fn retire(&mut self, address: U256, to: U256)
+        ensures { self.new ≡ specs.retire address to self.old }
+    {
+        let all = self.balance(address);
+        self.transfer(address, to, all);
+        if self.was_created(address) {
+            let mut account = self.account(address);
+            account.set_balance(zero());
+            self.set_account(address, account);
+            self.destroy(address);
+        }
     }
 
     #[inline]

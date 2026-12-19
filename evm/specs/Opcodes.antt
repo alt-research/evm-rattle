@@ -6,15 +6,17 @@
 from Prim.Native.Nat use max, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Rattle.code.specs use is_jumpdest, push_data
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
-from Rattle.evm.specs.Frames use Frame, pay, pop, push, reach, with_memory
+from Rattle.evm.specs.Frames use Env, Frame, pay, pop, push, reach, with_memory
 from Rattle.evm.specs.Options use then
 use Rattle.evm.specs.Stack as stack
+from Rattle.keccak.specs use keccak256
 from Rattle.memory.specs use words, written
 use Rattle.word.specs as word
 from Rattle.word.specs.Reading use found, padded
-from native.Bool use eqb, leb
-from native.List use length
-from std.Bool use cond
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from Rattle.world.specs use or_no_word
+from std.Bool use cond, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 
@@ -123,3 +125,27 @@ copy_returned f = pop f λ to f. pop f λ from_place f. pop f λ size f.
 -- EELS: environment.py (calldataload)
 abbrev pub input_word : Frame → Option Frame
 input_word f = then (pay 3 f) λ f. pop f λ start f. push (of_big_endian (padded f.input start 32)) f
+
+-- EELS: keccak.py
+abbrev pub hash_memory : Frame → Option Frame
+hash_memory f = then (pay 30 f) λ f. pop f λ start f. pop f λ size f.
+    then (reach start size f) λ f. then (pay (6 * words size) f) λ f.
+    push (of_big_endian (keccak256 (found f.meter.memory start size))) f
+
+-- What RETURN and REVERT give back. EELS: system.py (return_, revert). EIP-140
+abbrev pub output : Frame → Option (List ℕ × Frame)
+output f = pop f λ start f. pop f λ size f. then (reach start size f) λ f. some (found f.meter.memory start size, f)
+
+-- ---- The block and the transaction. EELS: block.py, environment.py
+
+-- EIP-4844
+abbrev pub blob_hash : Env → Frame → Option Frame
+blob_hash env f = then (pay 3 f) λ f. pop f λ index f. push (get_or env.blobs index 0) f
+
+-- Only the last 256 blocks have a hash.
+abbrev pub hash_of : Env → (number : ℕ) → ℕ
+hash_of env number =
+    cond (ltb number env.number && leb env.number (number + 256)) (or_no_word (env.hashes number)) 0
+
+abbrev pub block_hash : Env → Frame → Option Frame
+block_hash env f = then (pay 20 f) λ f. pop f λ number f. push (hash_of env number) f

@@ -1,0 +1,104 @@
+//! Opcodes that read or change storage
+
+use crate::frame::Frame;
+use word::U256;
+use world::World;
+
+/// What a write costs, apart from a cold slot
+#[inline]
+fn write_cost(original: U256, now: U256, new: U256) -> u64
+    ensures { result ≡ specs.shared.write_cost original now new }
+{
+    if original != now || now == new {
+        100
+    } else if original.is_zero() {
+        20000
+    } else {
+        2900
+    }
+}
+
+/// How a write changes the refund, modulo 2^64
+fn write_refund(original: U256, now: U256, new: U256) -> u64
+    ensures { result ≡ specs.shared.write_refund original now new }
+{
+    if now == new {
+        return 0;
+    }
+    let back = original == new;
+    if original.is_zero() {
+        return if back { 19900 } else { 0 };
+    }
+    let mut change: u64 = 0;
+    if now.is_zero() {
+        change = 0u64.wrapping_sub(4800);
+    } else if new.is_zero() {
+        change = 4800;
+    }
+    if back { change.wrapping_add(2800) } else { change }
+}
+
+impl Frame {
+    #[inline]
+    pub fn load_slot(&mut self, world: &mut World) -> Option<()>
+        ensures { specs.after result (self.new, world.new) ≡ specs.shared.load_slot self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        let key = self.stack.pop()?;
+        let is_warm = world.is_warm_slot(self.address, key);
+        self.meter.pay(if is_warm { 100 } else { 2100 })?;
+        self.stack.push(world.storage(self.address, key))?;
+        if !is_warm {
+            world.warm_up_slot(self.address, key);
+        }
+        Some(())
+    }
+
+    pub fn store_slot(&mut self, world: &mut World) -> Option<()>
+        ensures { specs.after result (self.new, world.new) ≡ specs.shared.store_slot self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        let key = self.stack.pop()?;
+        let new = self.stack.pop()?;
+        if self.meter.gas() <= 2300 {
+            return None;
+        }
+        let slot = world.slot(self.address, key);
+        let is_warm = world.is_warm_slot(self.address, key);
+        let cold = if is_warm { 0 } else { 2100 };
+        self.meter.pay(cold + write_cost(slot.original, slot.now, new))?;
+        if self.is_static {
+            return None;
+        }
+        if !is_warm {
+            world.warm_up_slot(self.address, key);
+        }
+        world.add_refund(write_refund(slot.original, slot.now, new));
+        world.set_storage(self.address, key, new);
+        Some(())
+    }
+
+    #[inline]
+    pub fn load_transient(&mut self, world: &World) -> Option<()>
+        ensures { specs.after result (self.new, world.now) ≡ specs.shared.load_transient self.old world.now }
+    {
+        self.meter.pay(100)?;
+        let key = self.stack.pop()?;
+        self.stack.push(world.transient(self.address, key))
+    }
+
+    #[inline]
+    pub fn store_transient(&mut self, world: &mut World) -> Option<()>
+        ensures { specs.after result (self.new, world.new) ≡ specs.shared.store_transient self.old world.old }
+        ensures kept { result ≡ None → world.new ≡ world.old }
+    {
+        self.meter.pay(100)?;
+        let key = self.stack.pop()?;
+        let new = self.stack.pop()?;
+        if self.is_static {
+            return None;
+        }
+        world.set_transient(self.address, key, new);
+        Some(())
+    }
+}

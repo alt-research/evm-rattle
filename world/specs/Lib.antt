@@ -183,11 +183,25 @@ is_warm_slot w address key = is_in (w.warm_slots.now address key)
 abbrev pub warm_up_slot : (address key : ℕ) → World → World
 warm_up_slot address key w = record w { warm_slots = set address key tt w.warm_slots }
 
+-- Accounts and slots are warm once something used them.
+abbrev pub touch : ℕ → World → World
+touch address w = cond (is_warm w address) w (warm_up address w)
+
+abbrev pub touch_slot : (address key : ℕ) → World → World
+touch_slot address key w = cond (is_warm_slot w address key) w (warm_up_slot address key w)
+
 abbrev pub was_created : World → ℕ → Bool
 was_created w address = is_in (w.created address)
 
 abbrev pub destroy : ℕ → World → World
 destroy address w = record w { destroyed = set 0 address tt w.destroyed }
+
+-- Moves all that an account has to another, and deletes it if this transaction created it, with what it has by then
+-- (which is something only if both are the same account). EELS: `vm/instructions/system.py` (selfdestruct). EIP-6780
+abbrev pub retire : (address to : ℕ) → World → World
+retire address to w =
+    let w = transfer address to (account w address).balance w in
+    cond (was_created w address) (destroy address (set_account address (with_balance 0 (account w address)) w)) w
 
 abbrev pub add_log : Log → World → World
 add_log entry w =

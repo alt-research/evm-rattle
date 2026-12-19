@@ -23,6 +23,14 @@ impl U256 {
         if self.w1 | self.w2 | self.w3 == 0 { self.w0 } else { u64::MAX }
     }
 
+    /// The lowest 160 bits, which can name an account
+    #[inline]
+    pub fn to_address(&self) -> U256
+        ensures { result ≡ self.now % 2 ^ 160 }
+    {
+        U256 { w0: self.w0, w1: self.w1, w2: self.w2 % (1 << 32), w3: 0 }
+    }
+
     /// The lowest byte
     #[inline]
     pub fn low_byte(&self) -> u8

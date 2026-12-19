@@ -41,6 +41,20 @@ impl Stack {
         Some(())
     }
 
+    /// Pops `n` words. Nothing changes if there aren't that many.
+    pub fn pop_many(&mut self, n: usize) -> Option<Vec<U256>>
+        ensures { specs.both result self.new ≡ specs.stack.split n self.old }
+    {
+        if n > self.items.len() {
+            return None;
+        }
+        let mut words = Vec::with_capacity(n);
+        for _ in 0..n {
+            words.push(self.items.pop()?);
+        }
+        Some(words)
+    }
+
     /// Pushes a copy of the nth word from the top, counted from 1.
     #[inline]
     pub fn dup(&mut self, n: usize) -> Option<()>

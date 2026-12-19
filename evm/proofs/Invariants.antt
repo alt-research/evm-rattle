@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.evm.crate.given use stack-impl-Stack-pop_many-given
+from native.List use length
+from std.List use List, reverse, ◌++◌
+from std.Path use ◌≡◌
+
+-- What was popped and what is left make up the stack as it was.
+abbrev pub stack-impl-Stack-pop_many {𝓁} : stack-impl-Stack-pop_many-given {𝓁, _}
+stack-impl-Stack-pop_many = record {
+  loop-self = λ now.
+    (length now.words ≡ now.for-counter)
+    × (now.words ++ reverse now.fields_of-self.items ≡ reverse now.fields_of-self-initial.items);
+}

@@ -1,0 +1,280 @@
+// Runs Ethereum's official state tests: one transaction each, and then all that can be seen of the world.
+//
+//     official [--only TEXT] [--all] FILE..
+//
+// `make.py` writes such files and describes them. Each file has a thread of its own. `--only` takes just the cases with
+// TEXT in their names, and `--all` shows all failures instead of the first few.
+
+use std::thread;
+use std::time::Instant;
+
+use evm::Env;
+use tables::Table;
+use transactions::{Access, Authorization, Blobs, Transaction, Used, execute};
+use word::U256;
+use world::{Account, World};
+
+/// How many failures are shown without `--all`
+const FEW: usize = 10;
+
+fn digit(byte: u8) -> u8 {
+    match byte {
+        b'0'..=b'9' => byte - b'0',
+        _ => byte - b'a' + 10,
+    }
+}
+
+fn number(text: &str) -> U256 {
+    let mut digits = [0u64; 4];
+    let bytes = text.as_bytes();
+    let mut place = 0;
+    while place < bytes.len() {
+        let value = digit(bytes[bytes.len() - 1 - place]);
+        digits[place / 16] |= (value as u64) << (4 * (place % 16) as u32);
+        place += 1;
+    }
+    U256::new(digits[0], digits[1], digits[2], digits[3])
+}
+
+fn small(text: &str) -> u64 {
+    number(text).to_u64().expect("a number with at most 64 bits")
+}
+
+fn maybe(text: &str) -> Option<U256> {
+    if text == "-" { None } else { Some(number(text)) }
+}
+
+fn bytes(text: &str) -> Vec<u8> {
+    let mut found = Vec::new();
+    if text != "-" {
+        for pair in text.as_bytes().chunks(2) {
+            found.push(digit(pair[0]) * 16 + digit(pair[1]));
+        }
+    }
+    found
+}
+
+/// The parts of a list, where `-` is one without any
+fn parts(text: &str, by: char) -> Vec<&str> {
+    if text == "-" { Vec::new() } else { text.split(by).filter(|it| !it.is_empty()).collect() }
+}
+
+fn numbers(text: &str) -> Vec<U256> {
+    parts(text, ',').into_iter().map(number).collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut text = String::new();
+    for byte in bytes {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    if text.is_empty() { "-".to_string() } else { text }
+}
+
+fn short(word: U256) -> String {
+    let text = hex(&word.to_be_bytes());
+    let rest = text.trim_start_matches('0');
+    if rest.is_empty() { "0".to_string() } else { rest.to_string() }
+}
+
+fn read_block(text: &str, hashes: &str) -> Env {
+    let n = numbers(text);
+    let mut table = Table::new();
+    for pair in parts(hashes, ',') {
+        let (block, hash) = pair.split_once('=').expect("a hash is NUMBER=HASH");
+        table.insert(number(block), number(hash));
+    }
+    Env {
+        // These three are the transaction's.
+        origin: U256::from_u64(0),
+        gas_price: U256::from_u64(0),
+        blobs: Vec::new(),
+        number: n[0],
+        timestamp: n[1],
+        coinbase: n[2],
+        gas_limit: n[3],
+        base_fee: n[4],
+        prev_randao: n[5],
+        blob_base_fee: n[6],
+        chain_id: n[7],
+        hashes: table,
+    }
+}
+
+/// The transaction from its five fields
+fn read_transaction(fields: &[&str]) -> Transaction {
+    let head: Vec<&str> = fields[0].split(',').collect();
+    let mut access_list = Vec::new();
+    for item in parts(fields[2], ';') {
+        let (address, keys) = item.split_once(':').expect("an access is ADDRESS:KEYS");
+        access_list.push(Access { address: number(address), keys: numbers(keys) });
+    }
+    let blobs = if fields[3] == "-" {
+        None
+    } else {
+        let (max_fee, hashes) = fields[3].split_once(':').expect("blobs are MAX_FEE:HASHES");
+        Some(Blobs { hashes: numbers(hashes), max_fee: number(max_fee) })
+    };
+    let authorizations = if fields[4] == "-" {
+        None
+    } else {
+        let mut list = Vec::new();
+        for item in parts(fields[4], ';') {
+            let its: Vec<&str> = item.split(':').collect();
+            list.push(Authorization {
+                chain_id: number(its[0]),
+                address: number(its[1]),
+                nonce: small(its[2]),
+                authority: maybe(its[3]),
+            });
+        }
+        Some(list)
+    };
+    Transaction {
+        sender: number(head[0]),
+        nonce: small(head[1]),
+        gas: small(head[2]),
+        to: maybe(head[3]),
+        value: number(head[4]),
+        input: bytes(fields[1]),
+        max_fee: number(head[5]),
+        max_tip: number(head[6]),
+        chain_id: maybe(head[7]),
+        access_list,
+        blobs,
+        authorizations,
+    }
+}
+
+fn read_world(text: &str) -> World {
+    let mut world = World::new();
+    for account in parts(text, ';') {
+        let its: Vec<&str> = account.split(':').collect();
+        let address = number(its[0]);
+        world.set_account(address, Account::new(small(its[1]), number(its[2]), bytes(its[3])));
+        for slot in parts(its[4], ',') {
+            let (key, value) = slot.split_once('=').expect("a slot is KEY=VALUE");
+            world.start_storage(address, number(key), number(value));
+        }
+    }
+    world
+}
+
+fn logs(world: &World) -> String {
+    let mut logs: Vec<String> = Vec::new();
+    for log in world.tallies().logs() {
+        let topics: Vec<String> = log.topics.iter().map(|topic| short(*topic)).collect();
+        logs.push(format!("{}:{}:{}", short(log.address), topics.join(","), hex(&log.bytes)));
+    }
+    if logs.is_empty() { "-".to_string() } else { logs.join(";") }
+}
+
+/// Long values, such as code, are cut.
+fn compare(what: &str, wanted: &str, found: &str, wrong: &mut Vec<String>) {
+    if wanted != found {
+        wrong.push(format!("{what}: wanted {wanted:.200}, found {found:.200}"));
+    }
+}
+
+/// Compares each account and slot that a line lists with the world.
+fn compare_world(world: &World, wanted: &str, wrong: &mut Vec<String>) {
+    for account in parts(wanted, ';') {
+        let its: Vec<&str> = account.split(':').collect();
+        let address = number(its[0]);
+        let name = its[0];
+        compare(&format!("nonce of {name}"), its[1], &format!("{:x}", world.nonce(address)), wrong);
+        compare(&format!("balance of {name}"), its[2], &short(world.balance(address)), wrong);
+        compare(&format!("code of {name}"), its[3], &hex(world.code(address).bytes()), wrong);
+        for slot in parts(its[4], ',') {
+            let (key, value) = slot.split_once('=').expect("a slot is KEY=VALUE");
+            let found = short(world.storage(address, number(key)));
+            compare(&format!("slot {key} of {name}"), value, &found, wrong);
+        }
+    }
+}
+
+/// Runs the case of a line. Says what is wrong, and how long the transaction took.
+fn run(fields: &[&str]) -> (Vec<String>, u128) {
+    let mut block = read_block(fields[0], fields[1]);
+    let transaction = read_transaction(&fields[2..7]);
+    let mut world = read_world(fields[9]);
+    let start = Instant::now();
+    let receipt = execute(&mut world, &mut block, &Used { gas: 0, blob_gas: 0 }, transaction);
+    let nanos = start.elapsed().as_nanos();
+    let result = match receipt {
+        None => "invalid".to_string(),
+        Some(receipt) => format!("{}:{:x}", if receipt.is_ok { "ok" } else { "fails" }, receipt.gas_used),
+    };
+    let mut wrong = Vec::new();
+    compare("result", fields[7], &result, &mut wrong);
+    compare("logs", fields[8], &logs(&world), &mut wrong);
+    compare_world(&world, fields[10], &mut wrong);
+    (wrong, nanos)
+}
+
+#[derive(Drop)]
+struct Report {
+    cases: usize,
+    nanos: u128,
+    /// The failures, each with its name and what is wrong
+    failures: Vec<(String, Vec<String>)>,
+}
+
+fn run_file(path: &str, only: &str) -> Report {
+    let text = std::fs::read_to_string(path).expect("the file can't be read");
+    let mut report = Report { cases: 0, nanos: 0, failures: Vec::new() };
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let name = fields[11];
+        if !name.contains(only) {
+            continue;
+        }
+        let (wrong, nanos) = run(&fields);
+        report.cases += 1;
+        report.nanos += nanos;
+        if !wrong.is_empty() {
+            report.failures.push((name.to_string(), wrong));
+        }
+    }
+    report
+}
+
+fn main() {
+    let mut paths: Vec<String> = Vec::new();
+    let mut only = String::new();
+    let mut shown = FEW;
+    let mut arguments = std::env::args().skip(1);
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--only" => only = arguments.next().expect("--only needs a text"),
+            "--all" => shown = usize::MAX,
+            _ => paths.push(argument),
+        }
+    }
+    assert!(!paths.is_empty(), "usage: official [--only TEXT] [--all] FILE..");
+    let mut threads = Vec::new();
+    for path in paths {
+        let only = only.clone();
+        threads.push(thread::spawn(move || run_file(&path, &only)));
+    }
+    let mut cases = 0;
+    let mut nanos = 0;
+    let mut failures = Vec::new();
+    for thread in threads {
+        let mut report = thread.join().expect("a thread has panicked");
+        cases += report.cases;
+        nanos += report.nanos;
+        failures.append(&mut report.failures);
+    }
+    failures.sort();
+    for (name, wrong) in failures.iter().take(shown) {
+        println!("{name}");
+        for what in wrong {
+            println!("    {what}");
+        }
+    }
+    println!("{} passed, {} failed, {} ns each", cases - failures.len(), failures.len(), nanos / cases.max(1) as u128);
+    if !failures.is_empty() || cases == 0 {
+        std::process::exit(1);
+    }
+}

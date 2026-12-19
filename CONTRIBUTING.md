@@ -49,6 +49,19 @@ bazel-bin/tests/contracts/contracts contracts.txt
 They should end with `0 of them differ from the specification`, and with `0 differ` for each contract. Pick a seed of your
 own. A run prints the first contracts that differ, with both results.
 
+Ethereum's official state tests take 400 MB to fetch and 8 GB unpacked:
+
+```sh
+curl -LO https://github.com/ethereum/execution-spec-tests/releases/download/v5.4.0/fixtures_develop.tar.gz
+echo 3e2b02d49fe903eda4fd8caca5cbf0d139c470e97e1de9a85299b1b034f97099  fixtures_develop.tar.gz | sha256sum -c
+tar xf fixtures_develop.tar.gz
+
+PYTHONPATH=../execution-specs/src python3 tests/official/make.py official fixtures/state_tests    # OUT FIXTURES
+bazel-bin/tests/official/official official/*.txt
+```
+
+They should end with `19517 passed, 0 failed`.
+
 ## The specification comes first
 
 A proof is worth as much as the specification that it is about, and that is where

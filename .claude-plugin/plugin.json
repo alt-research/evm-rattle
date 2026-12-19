@@ -1,7 +1,7 @@
 {
   "name": "evm-rattle",
   "version": "0.1.0",
-  "description": "Skills for the evm-rattle crates: run Ethereum contracts from a Rattle program, or add and prove an opcode",
+  "description": "Skills for the evm-rattle crates: run Ethereum contracts and transactions from a Rattle program, or add and prove an opcode",
   "author": { "name": "jiayaoqijia", "url": "https://github.com/jiayaoqijia" },
   "homepage": "https://github.com/jiayaoqijia/evm-rattle",
   "repository": "https://github.com/jiayaoqijia/evm-rattle",

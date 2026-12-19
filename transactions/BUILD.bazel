@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "transactions",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//code",
+        "//evm",
+        "//memory",
+        "//precompiles",
+        "//tables",
+        "//word",
+        "//world",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.tables.specs use has
+from Rattle.world.crate.given use world-impl-World-delete_destroyed-given
+from Rattle.world.specs use cleared, is_in, without
+from std.Path use ◌≡◌
+
+-- Once the accounts that are left in the list are deleted too, all are.
+abbrev pub world-impl-World-delete_destroyed {𝓁} : world-impl-World-delete_destroyed-given {𝓁, _}
+world-impl-World-delete_destroyed = record {
+  loop-address = λ now.
+    let first = now.fields_of-self-initial in
+    (without (λ address. has address now.address-iterator) now.fields_of-self.accounts
+      ≡ without (λ address. is_in (first.destroyed.now 0 address)) first.accounts)
+    × (cleared (λ address. has address now.address-iterator) now.fields_of-self.slots
+      ≡ cleared (λ address. is_in (first.destroyed.now 0 address)) first.slots);
+}

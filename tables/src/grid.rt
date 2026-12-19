@@ -50,6 +50,16 @@ impl<V> Grid<V> {
         self.rows.get_mut(&row)?.remove(key)
     }
 
+    /// The keys in a row that hold something, in any order
+    pub fn keys(&self, row: U256) -> Vec<U256>
+        ensures { (key : ℕ) → specs.has key result ≡ specs.is_held (self.now row key) }
+    {
+        match self.rows.get(&row) {
+            Some(table) => table.keys(),
+            None => Vec::new(),
+        }
+    }
+
     /// Takes a row out, and leaves nothing in it.
     #[inline]
     pub fn take(&mut self, row: U256) -> Option<Table<V>>

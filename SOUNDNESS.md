@@ -46,17 +46,26 @@ behind them.
 start of the message to the same ending and the same world, in turns of the machine and
 answers of precompiled contracts. The answer of one on a curve is any that fits its price.
 
+**Whole transactions.** `transactions/specs` says which transactions are valid in a block,
+what they cost before anything runs, what the sender pays at first, which accounts and slots
+are warm, which accounts delegate, which message starts, and what happens to the gas that is
+left, the refund, the tip and the accounts to delete. When `execute` returns, an invalid
+transaction has changed nothing, and a valid one has come to the receipt and the world that the
+specification gives. `execute` is told the sender and who signed each authorization. Finding
+them from the signatures is not part of this. `World::next_transaction` forgets what the
+specification says that a new transaction forgets.
+
 **The parts below.** 256-bit arithmetic equals arithmetic on whole numbers modulo
 2^256. Keccak-256 equals the sponge of FIPS 202 with Keccak's own padding. Memory
 costs what the formula says. Going back to a checkpoint gives back exactly the
 tables of that moment.
 
 **No crash and no endless work in a step.** Functions are total: they neither
-panic nor run forever. The exceptions are the two loops, `run` and `complete`, and the crate
-`curves`.
+panic nor run forever. The exceptions are the two loops, `run` and `complete`, then `execute`, which uses them, and the
+crate `curves`.
 
 **No undefined behaviour in the programs.** For `examples/run`, `tests/frames`,
-`tests/contracts` and `tests/words`, Rattle has checked a proof about the executable itself.
+`tests/contracts`, `tests/official` and `tests/words`, Rattle has checked a proof about the executable itself.
 
 Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, uses
 `unsafe` or calls foreign code.
@@ -65,11 +74,12 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 
 | Question | What we have instead |
 |---|---|
-| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 100,000 random messages gave the same result in both |
+| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 100,000 random messages gave the same result in both. Ethereum's 19,517 official state tests for Osaka pass, 14 of them with the result of today's execution-specs instead of the published one |
 | Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
 | Does `run` always end? | Every opcode that goes on costs gas, so it should. Nobody has written that proof yet |
 | Do the contracts on elliptic curves compute the right thing? | 13 contracts gave the same as execution-specs in 6,000 cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
-| Do transactions work? | They are not here yet |
+| Do several transactions in a row work? | The official state tests have one each, in a fresh world. Nothing but the proof of `next_transaction` covers what comes between two |
+| Are the signatures right, and what does a block do around its transactions? | Neither is here yet |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |
 | Is it fast? | It isn't measured |
@@ -97,6 +107,11 @@ on paper, and not a proof.
   once. execution-specs refuses the first as a transaction, before it gets here.
 - **An account that isn't there** is the same as an empty one. EIP-7523 says that no
   state has empty accounts, so whoever loads one must not either.
+- **One kind of transaction.** execution-specs has five types. Here there is one, whose parts may
+  be missing. A legacy transaction has its gas price as highest fee and as highest tip.
+- **Blobs or authorizations in a transaction that creates a contract** are refused as invalid.
+  In execution-specs, such a transaction can't even be decoded.
+- **What a transaction costs** is capped at 2^64 - 1, which is more than any may pay.
 - **The refund** counts modulo 2^64, since a single step may make it smaller. Its final
   value is never below zero.
 - **The base fee for blobs** is an input. Whoever starts the EVM works it out.

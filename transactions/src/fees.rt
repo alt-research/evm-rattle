@@ -1,0 +1,73 @@
+//! What a transaction pays
+
+use crate::Transaction;
+use evm::Env;
+use word::U256;
+
+/// a * b + c, if a word can hold it
+#[total]
+fn times_plus(a: U256, b: u64, c: U256) -> Option<U256>
+    ensures { result ≡ specs.costs.as_word (a * b + c) }
+{
+    let (sum, over) = a.mul_digit(b, c);
+    if over == 0 { Some(sum) } else { None }
+}
+
+/// The gas that its blobs use
+#[total]
+pub fn blob_gas(tx: &Transaction) -> u64
+    requires { length (specs.blob_hashes tx.now) ≤ 6 }
+    ensures { result ≡ specs.blob_gas tx.now }
+{
+    match &tx.blobs {
+        Some(blobs) => (1 << 17) * blobs.hashes.len() as u64,
+        None => 0,
+    }
+}
+
+/// What the sender may have to pay, if a word can hold it
+#[total]
+pub fn most_cost(tx: &Transaction) -> Option<U256>
+    requires { length (specs.blob_hashes tx.now) ≤ 6 }
+    ensures { result ≡ specs.costs.as_word (specs.most_cost tx.now) }
+{
+    let rest = match &tx.blobs {
+        Some(blobs) => times_plus(blobs.max_fee, blob_gas(tx), tx.value)?,
+        None => tx.value,
+    };
+    times_plus(tx.max_fee, tx.gas, rest)
+}
+
+#[total]
+pub fn gas_price(tx: &Transaction, env: &Env) -> U256
+    requires { env.now.base_fee ≤ tx.now.max_fee }
+    ensures { result ≡ specs.gas_price env.now tx.now }
+{
+    tx.max_fee.bounded();
+    env.base_fee.bounded();
+    let room = tx.max_fee.sub(env.base_fee);
+    let tip = if tx.max_tip.is_below(room) { tx.max_tip } else { room };
+    tip.add(env.base_fee)
+}
+
+/// What the sender pays at first
+#[total]
+pub fn paid(tx: &Transaction, env: &Env, price: U256) -> Option<U256>
+    requires { length (specs.blob_hashes tx.now) ≤ 6 }
+    requires { price ≡ specs.gas_price env.now tx.now }
+    ensures { result ≡ specs.costs.as_word (specs.paid env.now tx.now) }
+{
+    let blobs = times_plus(env.blob_base_fee, blob_gas(tx), U256::from_u64(0))?;
+    times_plus(price, tx.gas, blobs)
+}
+
+/// The gas that the sender pays for in the end
+#[total]
+pub fn spent(gas: u64, left: u64, refund: u64, floor: u64) -> u64
+    ensures { result ≡ specs.costs.spent_of gas left refund floor }
+{
+    let before = gas.saturating_sub(left);
+    let back = if refund < before / 5 { refund } else { before / 5 };
+    let after = before - back;
+    if after < floor { floor } else { after }
+}

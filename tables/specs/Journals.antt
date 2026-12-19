@@ -24,6 +24,10 @@ commit it = elim it.saved [ [] ↦ it | _ ∷ rest ↦ record it { saved = rest 
 abbrev pub revert : {V : Type 0} → Journal V → Journal V
 revert it = elim it.saved [ [] ↦ it | was ∷ rest ↦ record { now = was; saved = rest } ]
 
+-- The table as it is, with no checkpoint open
+abbrev pub settle : {V : Type 0} → Journal V → Journal V
+settle it = record { now = it.now; saved = [] }
+
 -- ---- How the code keeps them. Nothing here matters to a caller.
 
 pub data Undo (V : Type 0) : Type 0 where

@@ -1,0 +1,107 @@
+//! What goes into a transaction, and what comes out
+
+use std::marker::Model;
+use word::U256;
+
+/// An account and slots of it that the transaction says it will use. EIP-2930
+#[derive(Drop)]
+pub struct Access {
+    pub address: U256,
+    pub keys: Vec<U256>,
+}
+
+impl Model for Access {
+    ghost Value = { specs.Access };
+    ghost Access = { λ address keys. record { address = address; keys = keys } };
+}
+
+/// EIP-4844
+#[derive(Drop)]
+pub struct Blobs {
+    /// Their versioned hashes
+    pub hashes: Vec<U256>,
+    /// For each unit of blob gas
+    pub max_fee: U256,
+}
+
+impl Model for Blobs {
+    ghost Value = { specs.Blobs };
+    ghost Blobs = { λ hashes max_fee. record { hashes = hashes; max_fee = max_fee } };
+}
+
+/// Lets the code at an address run as the code of the account that signed this. EIP-7702
+#[derive(Drop)]
+pub struct Authorization {
+    pub chain_id: U256,
+    pub address: U256,
+    pub nonce: u64,
+    /// The account that signed it, if the signature is valid
+    pub authority: Option<U256>,
+}
+
+impl Model for Authorization {
+    ghost Value = { specs.Authorization };
+    ghost Authorization = {
+        λ chain_id address nonce authority.
+        record { chain_id = chain_id; address = address; nonce = nonce; authority = authority }
+    };
+}
+
+/// A transaction of any type, with what its type doesn't have left out. Whoever makes one has checked its signature,
+/// and found the sender from it.
+#[derive(Drop)]
+pub struct Transaction {
+    pub sender: U256,
+    pub nonce: u64,
+    pub gas: u64,
+    /// Nothing here means that it creates a contract.
+    pub to: Option<U256>,
+    pub value: U256,
+    /// What the contract reads, or the first code of a new one
+    pub input: Vec<u8>,
+    /// For each unit of gas. In a legacy transaction, this and `max_tip` are both the gas price.
+    pub max_fee: U256,
+    pub max_tip: U256,
+    pub chain_id: Option<U256>,
+    pub access_list: Vec<Access>,
+    pub blobs: Option<Blobs>,
+    pub authorizations: Option<Vec<Authorization>>,
+}
+
+impl Model for Transaction {
+    ghost Value = { specs.Transaction };
+    ghost Transaction = {
+        λ sender nonce gas to value input max_fee max_tip chain_id access_list blobs authorizations.
+        record {
+            sender = sender; nonce = nonce; gas = gas; to = to; value = value; input = input; max_fee = max_fee;
+            max_tip = max_tip; chain_id = chain_id; access_list = access_list; blobs = blobs;
+            authorizations = authorizations
+        }
+    };
+}
+
+/// What the transactions before one in its block used
+#[derive(Drop)]
+pub struct Used {
+    pub gas: u64,
+    pub blob_gas: u64,
+}
+
+impl Model for Used {
+    ghost Value = { specs.Used };
+    ghost Used = { λ gas blob_gas. record { gas = gas; blob_gas = blob_gas } };
+}
+
+/// The logs are in `World::tallies`.
+#[derive(Drop)]
+pub struct Receipt {
+    pub is_ok: bool,
+    pub gas_used: u64,
+    /// What the message returned. For a creation, this is the new contract's code.
+    pub output: Vec<u8>,
+}
+
+impl Model for Receipt {
+    ghost Value = { specs.Receipt };
+    ghost Receipt = { λ is_ok gas_used output. record { is_ok = is_ok; gas_used = gas_used; output = output } };
+}

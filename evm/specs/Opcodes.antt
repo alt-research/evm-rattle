@@ -15,7 +15,7 @@ use Rattle.word.specs as word
 from Rattle.word.specs.Reading use found, padded
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
-from Rattle.world.specs use or_no_word
+from Rattle.world.specs use or_zero
 from std.Bool use cond, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
@@ -146,7 +146,7 @@ blob_hash env f = then (pay 3 f) λ f. pop f λ index f. push (get_or env.blobs 
 -- Only the last 256 blocks have a hash.
 abbrev pub hash_of : Env → (number : ℕ) → ℕ
 hash_of env number =
-    cond (ltb number env.number && leb env.number (number + 256)) (or_no_word (env.hashes number)) 0
+    cond (ltb number env.number && leb env.number (number + 256)) (or_zero (env.hashes number)) 0
 
 abbrev pub block_hash : Env → Frame → Option Frame
 block_hash env f = then (pay 20 f) λ f. pop f λ number f. push (hash_of env number) f

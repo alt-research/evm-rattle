@@ -5,11 +5,12 @@
 <h1 align="center">evm-rattle</h1>
 
 <p align="center">
-  <strong>An Ethereum Virtual Machine in Rattle, with opcodes proved to do what their specification says</strong>
+  <strong>An Ethereum Virtual Machine in Rattle, proved to do what its specification says, from opcodes to whole transactions</strong>
 </p>
 
 <p align="center">
   <a href="#formal-verification"><img src="https://img.shields.io/badge/opcodes_proved-149_of_149-brightgreen.svg" alt="Opcodes proved: 149 of 149"></a>
+  <a href="#testing"><img src="https://img.shields.io/badge/official_state_tests-19%2C517_of_19%2C517-brightgreen.svg?logo=ethereum&logoColor=white" alt="Ethereum's official state tests: 19,517 of 19,517"></a>
   <a href="#testing"><img src="https://img.shields.io/badge/same_as_execution--specs-100%2C000_messages-627eea.svg?logo=ethereum&logoColor=white" alt="Same result as execution-specs on 100,000 random messages"></a>
   <a href="#security"><img src="https://img.shields.io/badge/status-research%2C_unaudited-orange.svg" alt="Status: research, unaudited"></a>
   <a href="#licence"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
@@ -37,27 +38,31 @@ evm-rattle is an Ethereum Virtual Machine written in
 [Rattle](https://github.com/anthropics/rattle), a Rust-like language whose
 compiler checks proofs about the programs it builds. Its proofs go beyond
 memory safety: for every input, an opcode leaves exactly the stack, memory,
-gas, storage, logs and refund that a short specification says. That
-specification follows Ethereum's own
+gas, storage, logs and refund that a short specification says, and a transaction
+the receipt, balances, nonces and code. That specification follows Ethereum's own
 [execution-specs](https://github.com/ethereum/execution-specs) for the Osaka
 fork, function by function.
 
 > [!WARNING]
-> **This is an experiment, and not finished.** It has every opcode and every
-> precompiled contract, and runs a message with all the calls and creations that
-> it leads to. Whole transactions are still to come, and the contracts on
-> elliptic curves are tested but not proved. Nobody has audited it, and Rattle is
-> itself a research preview with known holes.
+> **This is an experiment, and not finished.** It runs whole transactions, with
+> every opcode and every precompiled contract. Whole blocks and the signatures of
+> transactions are still to come, and the contracts on elliptic curves are tested
+> but not proved. Nobody has audited it, and Rattle is itself a research preview
+> with known holes.
 
 ## Highlights
 
 - 🧮 **Proved to follow a specification, not only to be safe.** That holds for all
   149 opcodes, the table that picks one by its byte, the loop, and the frames that
   wait while others run.
+- 🧾 **Whole transactions.** Which ones are valid, what they cost, access lists, blobs,
+  delegations (EIP-7702), refunds and fees are proved to follow the specification too.
+- 🏁 **Passes Ethereum's official state tests** for Osaka, all 19,517 of them, with a
+  [note on 14](#testing).
 - 🧩 **All 18 precompiled contracts.** SHA-256, RIPEMD-160, modular exponentiation,
   BLAKE2 and the identity are proved too. The 13 on elliptic curves are tested, with
   proved prices.
-- 📖 **A specification you can read.** 1,580 lines. Comments name the functions in
+- 📖 **A specification you can read.** 1,810 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
 - ⚖️ **Compared with Ethereum's own.** 100,000 random messages give the same
   result here and in execution-specs.
@@ -76,12 +81,13 @@ fork, function by function.
 | ✅ A message with all its calls and creations is some number of the specification's steps, one after another | **Proved** |
 | ✅ Five precompiled contracts, 0x02 to 0x05 and 0x09, answer what our specification says, and all 18 take the gas that it says | **Proved** |
 | 🧪 The 13 contracts on elliptic curves compute the right thing | **Tested** against execution-specs, also with the official inputs |
+| ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**, if it ends |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
 | ✅ No step panics or runs forever. The arithmetic on elliptic curves isn't covered | **Proved** |
 | ✅ The programs have no undefined behaviour, down to the executable | **Proved** |
-| 🧪 Our specification says what Ethereum does | **Tested** against execution-specs, and read beside it |
+| 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official state tests and against execution-specs, and read beside it |
 | ❌ A whole run always ends | Not proved yet. Each opcode that goes on costs gas, so it should |
-| ⏳ Whole transactions | Not here yet |
+| ⏳ Signatures of transactions, RLP, and whole blocks | Not here yet |
 
 [SOUNDNESS.md](SOUNDNESS.md) says what each of these is worth.
 
@@ -193,21 +199,22 @@ flowchart LR
   spec["<b>Specification</b><br/>specs/*.antt"]
   code["<b>Code</b><br/>src/*.rt"]
   exe["x86-64 executable"]
-  eels -- "read side by side,<br/>100,000 messages compared" --> spec
+  eels -- "read side by side,<br/>and compared on<br/>100,000 messages" --> spec
   spec <== "proved equal,<br/>for every input" ==> code
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 7,000 lines of
-lemmas, for 5,300 lines of code and 1,580 of specification. The arithmetic on elliptic
+Rattle's tactics close most goals by themselves. The rest took about 7,200 lines of
+lemmas, for 5,900 lines of code and 1,810 of specification. The arithmetic on elliptic
 curves, 2,400 lines, isn't counted, since only its safety is proved.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
 a jump without its condition, a wrong rotation and a wrong padding byte in
 Keccak, a warm slot that survives a revert, an original value that outlives a
 creation, a static call that sends ether, a failed call that keeps its changes,
-one frame too many, a loop that stops early, wrong prices, and swapped words in
-BLAKE2. Rattle refused each one.
+one frame too many, a loop that stops early, wrong prices, swapped words in
+BLAKE2, a sender whose nonce stays, a refund of more than a fifth, and a base fee that
+goes to the block's author. Rattle refused each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
@@ -222,15 +229,26 @@ output, storage, logs, the refund, balances, nonces, code, the sets of warm acco
 and slots, and the accounts to delete. The random messages reach every line of
 execution-specs' call and creation opcodes.
 
+[`tests/official`](tests/official) runs Ethereum's own
+[state tests](https://github.com/ethereum/execution-spec-tests), release 5.4.0, for the
+fork Osaka. Each is one transaction, valid or not. It compares the gas used, the logs,
+and all balances, nonces, code and storage.
+
 | Test | What it compares | Result |
 |---|---|---|
+| [`tests/official`](tests/official) | whole transactions, with Ethereum's official state tests | 19,517 of 19,517 pass |
 | [`tests/frames`](tests/frames) | whole messages, with execution-specs | 100,000 messages, 0 differ |
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 968 official inputs and 20,850 random ones, each with several amounts of gas | 31,186 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
 | [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp) | known answers | all pass |
 
-[CONTRIBUTING.md](CONTRIBUTING.md#testing) says how to run them. The official
-tests run whole transactions and blocks, so they come later. There is no CI, to
+For 14 of the official tests, we compare with execution-specs instead of the published
+result. They expect a creation to fail where an address has storage but no code
+([EIP-7610](https://eips.ethereum.org/EIPS/eip-7610)), and execution-specs has since
+[dropped that rule](https://github.com/ethereum/execution-specs/pull/3508). We don't run
+the official tests of whole blocks yet.
+
+[CONTRIBUTING.md](CONTRIBUTING.md#testing) says how to run them all. There is no CI, to
 save its cost. Run the build yourself before you rely on a commit.
 
 ## Design
@@ -253,6 +271,19 @@ flowchart TB
   settle -- "none waits" --> done["message is done"]
 ```
 
+A transaction goes around that. An invalid one changes nothing:
+
+```mermaid
+flowchart LR
+  check{"valid?"} -- "no" --> none["nothing happens"]
+  check -- "yes" --> pay["sender pays<br/>for all its gas"]
+  pay --> warm["warm accounts<br/>and delegations"]
+  warm --> message["the message,<br/>as above"]
+  message --> back["unused gas and<br/>refund go back"]
+  back --> tip["tip to the<br/>block's author"]
+  tip --> delete["delete what<br/>is destroyed"]
+```
+
 | Crate | What it is |
 |---|---|
 | [`word/`](word) | 256-bit words and their arithmetic |
@@ -265,6 +296,7 @@ flowchart TB
 | [`sha256/`](sha256), [`ripemd160/`](ripemd160), [`blake2/`](blake2), [`modexp/`](modexp) | What four of the precompiled contracts compute |
 | [`curves/`](curves) | Elliptic curves and pairings. Tested, not proved |
 | [`precompiles/`](precompiles) | The precompiled contracts with their prices, and messages from start to end |
+| [`transactions/`](transactions) | Whole transactions: their checks, costs and fees |
 | [`examples/run`](examples/run) | The program of the quick start |
 
 ```mermaid
@@ -277,6 +309,8 @@ flowchart BT
   world --> evm
   hashes["sha256, ripemd160,<br/>blake2, modexp, curves"] --> precompiles
   evm --> precompiles
+  precompiles --> transactions
+  transactions --> official["tests/official"]
   precompiles --> run["examples/run"]
   precompiles --> tests["tests/frames,<br/>tests/contracts"]
 ```
@@ -291,7 +325,7 @@ and the contracts.
 
 | Skill | For |
 |---|---|
-| [`evm-rattle`](skills/evm-rattle/SKILL.md) | Running contracts from your own Rattle program |
+| [`evm-rattle`](skills/evm-rattle/SKILL.md) | Running contracts and transactions from your own Rattle program |
 | [`evm-rattle-dev`](skills/evm-rattle-dev/SKILL.md) | Adding or changing an opcode here, proving it and testing it |
 
 In Claude Code, install both with:

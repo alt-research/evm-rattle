@@ -43,7 +43,7 @@ fn zero() -> U256
 }
 
 /// Where an account's code says that another one's code is to run
-fn delegate_of(code: &Code) -> Option<U256>
+pub fn delegate_of(code: &Code) -> Option<U256>
     ensures { result ≡ specs.calls.delegate_of code.now }
 {
     if code.len() != 23 || code.push_data(0, 3) != U256::from_u64(0xef0100) {

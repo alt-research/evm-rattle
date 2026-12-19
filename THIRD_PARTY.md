@@ -17,7 +17,8 @@ what they follow:
 | `[s]G2` in the same file | The [KZG ceremony](https://github.com/ethereum/kzg-ceremony), as in the [consensus specs](https://github.com/ethereum/consensus-specs) | CC0 1.0 |
 | `word/src/division.rt` | Niels Möller and Torbjörn Granlund, *Improved division by invariant integers* | a published algorithm |
 
-`tests/frames/make.py` and `tests/contracts/make.py` run execution-specs, which you fetch yourself. Building needs
+The `make.py` in `tests/frames`, `tests/contracts` and `tests/official` run execution-specs, and the last one reads
+Ethereum's official tests. You fetch both yourself. Building needs
 [Rattle](https://github.com/anthropics/rattle), which is not part of this repository and has
 its own licence.
 

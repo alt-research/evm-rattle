@@ -38,18 +38,9 @@ abbrev pub has_no_code : List ℕ → Bool
 has_no_code [] = true
 has_no_code (_ ∷ _) = false
 
--- What a storage slot holds, and what it held when the transaction began
-pub record Slot : Type 0 where
-  pub now : ℕ
-  pub original : ℕ
-
-abbrev pub or_zero : Option Slot → Slot
-or_zero none = record { now = 0; original = 0 }
-or_zero (some slot) = slot
-
-abbrev pub or_no_word : Option ℕ → ℕ
-or_no_word none = 0
-or_no_word (some value) = value
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero none = 0
+or_zero (some value) = value
 
 -- ---- What a transaction adds up
 
@@ -85,7 +76,9 @@ pub record World : Type 0 where
   -- In row 0
   pub accounts : Journal Account
   -- In the account's row
-  pub slots : Journal Slot
+  pub slots : Journal ℕ
+  -- What each slot held before this transaction first wrote to it
+  pub originals : ℕ → ℕ → Option ℕ
   -- EIP-1153. In the account's row
   pub transient : Journal ℕ
   -- EIP-2929. Accounts are in row 0, and slots in their account's row.
@@ -102,6 +95,7 @@ abbrev pub nothing_yet : World
 nothing_yet = record {
   accounts = tables.empty_journal;
   slots = tables.empty_journal;
+  originals = tables.empty_grid;
   transient = tables.empty_journal;
   warm = tables.empty_journal;
   warm_slots = tables.empty_journal;
@@ -157,25 +151,31 @@ set_code address code w = set_account address (record (account w address) { code
 
 -- EELS: `state_tracker.py` (get_storage)
 abbrev pub storage : World → (address key : ℕ) → ℕ
-storage w address key = (or_zero (w.slots.now address key)).now
+storage w address key = or_zero (w.slots.now address key)
 
 -- EELS: `state_tracker.py` (get_storage_original)
 abbrev pub original : World → (address key : ℕ) → ℕ
 original w address key =
-    cond (is_in (w.created address)) 0 (or_zero (w.slots.now address key)).original
+    cond (is_in (w.created address)) 0
+      (elim (w.originals address key) [ none ↦ storage w address key | some value ↦ value ])
+
+abbrev pub keep_first : (row key value : ℕ) → (ℕ → ℕ → Option ℕ) → ℕ → ℕ → Option ℕ
+keep_first row key value it = elim (it row key) [ none ↦ put it row key (some value) | some _ ↦ it ]
 
 -- EELS: `state_tracker.py` (set_storage)
 abbrev pub set_storage : (address key value : ℕ) → World → World
 set_storage address key value w =
-    record w { slots = set address key (record (or_zero (w.slots.now address key)) { now = value }) w.slots }
+    record w {
+      slots = set address key value w.slots;
+      originals = keep_first address key (storage w address key) w.originals
+    }
 
 -- Storage from before the transaction
 abbrev pub start_storage : (address key value : ℕ) → World → World
-start_storage address key value w =
-    record w { slots = set address key (record { now = value; original = value }) w.slots }
+start_storage address key value w = record w { slots = set address key value w.slots }
 
 abbrev pub transient : World → (address key : ℕ) → ℕ
-transient w address key = or_no_word (w.transient.now address key)
+transient w address key = or_zero (w.transient.now address key)
 
 abbrev pub set_transient : (address key value : ℕ) → World → World
 set_transient address key value w = record w { transient = set address key value w.transient }
@@ -217,6 +217,28 @@ destroy address w = record w { destroyed = set 0 address tt w.destroyed }
 abbrev pub is_destroyed : World → ℕ → Bool
 is_destroyed w address = is_in (w.destroyed.now 0 address)
 
+abbrev pub without : (is_gone : ℕ → Bool) → Journal Account → Journal Account
+without is_gone it =
+    record it { now = λ row address. cond (eqb row 0 && is_gone address) (some empty) (it.now row address) }
+
+abbrev pub cleared : (is_gone : ℕ → Bool) → Journal ℕ → Journal ℕ
+cleared is_gone it = record it { now = λ address. cond (is_gone address) tables.nothing (it.now address) }
+
+-- The accounts to delete are gone, with their storage. EELS: `state_tracker.py` (destroy_account)
+abbrev pub delete_destroyed : World → World
+delete_destroyed w =
+    record w { accounts = without (is_destroyed w) w.accounts; slots = cleared (is_destroyed w) w.slots }
+
+-- EELS: `state_tracker.py` (create_ether)
+abbrev pub pay_in : (address amount : ℕ) → World → World
+pay_in address amount w =
+    let a = account w address in set_account address (with_balance (word.add a.balance amount) a) w
+
+-- Only accounts and their storage last longer than a transaction. EELS: `state_tracker.py` (incorporate_tx_into_block)
+abbrev pub next_transaction : World → World
+next_transaction w =
+    record nothing_yet { accounts = tables.settle w.accounts; slots = tables.settle w.slots }
+
 -- Moves all that an account has to another, and deletes it if this transaction created it, with what it has by then
 -- (which is something only if both are the same account). EELS: `vm/instructions/system.py` (selfdestruct). EIP-6780
 abbrev pub retire : (address to : ℕ) → World → World
@@ -250,6 +272,7 @@ abbrev pub checkpoint : World → World
 checkpoint w = record {
   accounts = tables.checkpoint w.accounts;
   slots = tables.checkpoint w.slots;
+  originals = w.originals;
   transient = tables.checkpoint w.transient;
   warm = tables.checkpoint w.warm;
   warm_slots = tables.checkpoint w.warm_slots;
@@ -263,6 +286,7 @@ abbrev pub commit : World → World
 commit w = record {
   accounts = tables.commit w.accounts;
   slots = tables.commit w.slots;
+  originals = w.originals;
   transient = tables.commit w.transient;
   warm = tables.commit w.warm;
   warm_slots = tables.commit w.warm_slots;
@@ -277,6 +301,7 @@ abbrev pub revert : World → World
 revert w = record {
   accounts = tables.revert w.accounts;
   slots = tables.revert w.slots;
+  originals = w.originals;
   transient = tables.revert w.transient;
   warm = tables.revert w.warm;
   warm_slots = tables.revert w.warm_slots;

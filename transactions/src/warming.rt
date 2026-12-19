@@ -1,0 +1,96 @@
+//! What a transaction does to the world before its message
+
+use crate::{Access, Authorization};
+use evm::delegate_of;
+use word::U256;
+use world::World;
+
+#[total]
+fn touch_slots(world: &mut World, address: U256, keys: &[U256])
+    ensures { world.new ≡ specs.touch_slots address keys.now world.old }
+{
+    for key in keys {
+        world.touch_slot(address, *key);
+    }
+}
+
+#[total]
+fn touch_listed(world: &mut World, list: &[Access])
+    ensures { world.new ≡ specs.touch_listed list.now world.old }
+{
+    for access in list {
+        world.touch(access.address);
+        touch_slots(world, access.address, &access.keys);
+    }
+}
+
+#[total]
+fn touch_builtins(world: &mut World)
+    ensures { world.new ≡ specs.touch_each specs.builtins world.old }
+{
+    for address in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 0x100] {
+        world.touch(U256::from_u64(address));
+    }
+}
+
+/// Warms what is warm from the start.
+#[total]
+pub fn warm(world: &mut World, sender: U256, coinbase: U256, list: &[Access])
+    ensures {
+        world.new
+        ≡ specs.touch_listed list.now (specs.touch_each (sender ∷ coinbase ∷ specs.builtins) world.old)
+    }
+{
+    world.touch(sender);
+    world.touch(coinbase);
+    touch_builtins(world);
+    touch_listed(world, list);
+}
+
+#[total]
+fn designation(address: U256) -> Vec<u8>
+    ensures { result ≡ specs.designation address }
+{
+    if address.is_zero() {
+        return Vec::new();
+    }
+    let mut code = vec![0xef, 0x01, 0x00];
+    code.extend_from_slice(&address.to_be_bytes()[12..]);
+    code
+}
+
+#[total]
+fn may_delegate(world: &World, authority: U256, nonce: u64) -> bool
+    ensures { result ≡ specs.may_delegate nonce (specs.account world.now authority) }
+{
+    let code = world.code(authority);
+    (code.len() == 0 || delegate_of(&code).is_some()) && world.nonce(authority) == nonce
+}
+
+#[total]
+fn delegate(world: &mut World, chain_id: U256, it: &Authorization)
+    ensures { world.new ≡ specs.delegate chain_id it.now world.old }
+{
+    if !it.chain_id.is_zero() && !it.chain_id.is(&chain_id) || it.nonce == u64::MAX {
+        return;
+    }
+    let Some(authority) = it.authority else {
+        return;
+    };
+    world.touch(authority);
+    if !may_delegate(world, authority, it.nonce) {
+        return;
+    }
+    world.add_refund(if world.is_empty(authority) { 0 } else { 12500 });
+    world.set_code(authority, designation(it.address));
+    world.bump_nonce(authority);
+}
+
+#[total]
+pub fn delegate_each(world: &mut World, chain_id: U256, list: &[Authorization])
+    ensures { world.new ≡ specs.delegate_each chain_id list.now world.old }
+{
+    for it in list {
+        delegate(world, chain_id, it);
+    }
+}

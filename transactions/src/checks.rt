@@ -1,0 +1,112 @@
+//! Which transactions are valid
+
+use crate::fees::{blob_gas, most_cost};
+use crate::{Transaction, Used};
+use evm::{Env, delegate_of};
+use word::U256;
+use world::World;
+
+#[total]
+fn is_well_formed(tx: &Transaction, base: u64, floor: u64) -> bool
+    requires { base ≡ specs.costs.capped (specs.base_cost tx.now) }
+    requires { floor ≡ specs.costs.capped (specs.floor_cost tx.now) }
+    ensures { result ≡ specs.is_well_formed tx.now }
+{
+    tx.gas <= 1 << 24
+        && (base <= tx.gas && floor <= tx.gas)
+        && (tx.to.is_some() || tx.input.len() <= 49152)
+        && tx.nonce < u64::MAX
+        && !tx.max_fee.is_below(tx.max_tip)
+}
+
+#[total]
+fn is_chain(tx: &Transaction, env: &Env) -> bool
+    ensures { result ≡ specs.is_chain env.now tx.now.chain_id }
+{
+    match &tx.chain_id {
+        Some(chain_id) => chain_id.is(&env.chain_id),
+        None => true,
+    }
+}
+
+#[total]
+fn are_versioned(hashes: &[U256]) -> bool
+    ensures { result ≡ specs.are_versioned hashes.now }
+{
+    for hash in hashes {
+        if !hash.shift_right(248).is(&U256::from_u64(1)) {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn has_valid_blobs(tx: &Transaction, env: &Env) -> bool
+    ensures { result ≡ specs.has_valid_blobs env.now tx.now }
+{
+    match &tx.blobs {
+        Some(blobs) => {
+            tx.to.is_some()
+                && blobs.hashes.len() > 0
+                && blobs.hashes.len() <= 6
+                && !blobs.max_fee.is_below(env.blob_base_fee)
+                && are_versioned(&blobs.hashes)
+        }
+        None => true,
+    }
+}
+
+#[total]
+fn has_valid_authorizations(tx: &Transaction) -> bool
+    ensures { result ≡ specs.has_valid_authorizations tx.now }
+{
+    match &tx.authorizations {
+        Some(list) => tx.to.is_some() && list.len() > 0,
+        None => true,
+    }
+}
+
+#[total]
+fn fits_block(tx: &Transaction, env: &Env, used: &Used) -> bool
+    requires { length (specs.blob_hashes tx.now) ≤ 6 }
+    ensures { result ≡ specs.fits_block env.now used.now tx.now }
+{
+    let gas = U256::from_u64(used.gas).add(U256::from_u64(tx.gas));
+    !env.gas_limit.is_below(gas) && used.blob_gas as u128 + blob_gas(tx) as u128 <= 9 << 17
+}
+
+#[total]
+fn is_sender(tx: &Transaction, world: &World) -> bool
+    requires { length (specs.blob_hashes tx.now) ≤ 6 }
+    ensures { result ≡ specs.is_sender tx.now (specs.account world.now tx.now.sender) }
+{
+    if world.nonce(tx.sender) != tx.nonce {
+        return false;
+    }
+    let balance = world.balance(tx.sender);
+    balance.bounded();
+    let Some(cost) = most_cost(tx) else {
+        return false;
+    };
+    if balance.is_below(cost) {
+        return false;
+    }
+    let code = world.code(tx.sender);
+    code.len() == 0 || delegate_of(&code).is_some()
+}
+
+#[total]
+pub fn is_valid(tx: &Transaction, base: u64, floor: u64, env: &Env, used: &Used, world: &World) -> bool
+    requires { base ≡ specs.costs.capped (specs.base_cost tx.now) }
+    requires { floor ≡ specs.costs.capped (specs.floor_cost tx.now) }
+    ensures { result ≡ specs.is_valid env.now used.now tx.now world.now }
+{
+    is_well_formed(tx, base, floor)
+        && is_chain(tx, env)
+        && !tx.max_fee.is_below(env.base_fee)
+        && has_valid_blobs(tx, env)
+        && has_valid_authorizations(tx)
+        && fits_block(tx, env, used)
+        && is_sender(tx, world)
+}

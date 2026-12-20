@@ -11,12 +11,15 @@ use std::thread;
 use std::time::Instant;
 
 use blocks::{Block, Executed, Withdrawal, execute_block};
+use chain::Schedule;
 use evm::{Env, Fork};
-use lines::{hex, number, numbers, parts, read_block, read_transaction, read_world, short, small};
+use lines::{bytes, hex, number, numbers, parts, read_block, read_transaction, read_world, short, small};
 use receipts::{bloom, receipt};
 use state::{places, state_root};
+use tables::Table;
 use transactions::{Receipt, Used, execute};
 use trie::ordered_root;
+use whole::{Rules, apply};
 use world::{AccountAccess, Log, World};
 
 /// How many failures are shown without `--all`
@@ -150,6 +153,37 @@ fn run_whole(fields: &[&str]) -> (Vec<String>, u128) {
     (wrong, nanos)
 }
 
+/// Applies the block of a line from its bytes. Says what is wrong, and how long it took.
+fn run_bytes(fields: &[&str]) -> (Vec<String>, u128) {
+    let its: Vec<&str> = fields[1].split(':').collect();
+    assert!(its.len() == 4, "the rules are FORK:SCHEDULE:CHAIN:PARENT");
+    let (fork, is_amsterdam) = if its[0] == "a" { (Fork::Amsterdam, true) } else { (Fork::Osaka, false) };
+    let schedule = match its[1] {
+        "0" => Schedule::osaka(),
+        "1" => Schedule::bpo1(),
+        _ => Schedule::bpo2(),
+    };
+    let rules = Rules { fork, parent_is_amsterdam: its[3] == "1", schedule, chain_id: number(its[2]) };
+    let parent = headers::decode(&bytes(fields[2]), rules.parent_is_amsterdam).expect("the header before is none");
+    let mut hashes = Table::new();
+    for pair in parts(fields[3], ',') {
+        let (block, hash) = pair.split_once('=').expect("a hash is NUMBER=HASH");
+        hashes.insert(number(block), number(hash));
+    }
+    let encoded = bytes(fields[4]);
+    let mut world = read_world(fields[6]);
+    let start = Instant::now();
+    let header = apply(&mut world, &rules, &parent, hashes, &encoded);
+    let nanos = start.elapsed().as_nanos();
+    let found = match header {
+        Some(header) => format!("valid:{}", hex(&headers::hash(&header, is_amsterdam))),
+        None => "invalid".to_string(),
+    };
+    let mut wrong = Vec::new();
+    compare("block", fields[5], &found, &mut wrong);
+    (wrong, nanos)
+}
+
 /// A block whose transactions have a line each
 #[derive(Drop)]
 struct Open {
@@ -208,12 +242,15 @@ fn run_file(path: &str, only: &str) -> Report {
                 block.world.next_transaction();
             }
         } else {
-            block = if fields[0] != "=" && name.contains(only) { Some(Open::new(&fields)) } else { None };
+            let has_lines = fields[0] != "=" && fields[0] != "@";
+            block = if has_lines && name.contains(only) { Some(Open::new(&fields)) } else { None };
         }
         let (wrong, nanos) = if let Some(block) = &mut block {
             block.run(&fields)
         } else if fields[0] == "=" && name.contains(only) {
             run_whole(&fields)
+        } else if fields[0] == "@" && name.contains(only) {
+            run_bytes(&fields)
         } else {
             continue;
         };

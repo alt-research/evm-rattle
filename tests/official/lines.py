@@ -39,6 +39,18 @@ or a whole block:
     after          as above, and nothing if the block is invalid
     name
 
+or a whole block as it is sent:
+
+    @
+    rules          FORK:SCHEDULE:CHAIN_ID:PARENT with `o` for Osaka and `a` for Amsterdam, 0, 1 or 2 for the blobs of
+                   Osaka, BPO1 or BPO2, which are also Amsterdam's, and 1 if the header before is one of Amsterdam
+    parent         the bytes of the header before
+    hashes         as above, and all that there are
+    bytes          the block
+    valid          `valid:` and the hash of the block's header, or `invalid`
+    before         as above
+    name
+
 For blocks from a node, the output in each receipt, the field `requests` and the root of the state are `?`, which agrees
 with everything: such a line has only the accounts that the block touches.
 """

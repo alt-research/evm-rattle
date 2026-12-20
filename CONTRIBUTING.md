@@ -87,6 +87,17 @@ bazel-bin/tests/roots/roots roots.txt
 
 That should end with `0 differ`, too.
 
+Every block of these tests from its bytes alone, valid or not, and then also twice with one bit changed:
+
+```sh
+python3 tests/official/make.py --bytes bytes fixtures/blockchain_tests          # OUT FIXTURES
+bazel-bin/tests/official/official bytes/*.txt
+python3 tests/official/make.py --mutated 2 changed fixtures/blockchain_tests    # COUNT OUT FIXTURES
+bazel-bin/tests/official/official changed/*.txt
+```
+
+Both should end with `0 failed`. Add `--amsterdam` in front for the tests of Amsterdam.
+
 The headers of every block in these tests, read as a header of Osaka and as one of Amsterdam, and 100,000 random
 headers of each fork, and as many with a mistake:
 

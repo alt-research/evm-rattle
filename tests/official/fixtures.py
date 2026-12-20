@@ -5,6 +5,8 @@ import functools
 import itertools
 import json
 import linecache
+import os
+import random
 import traceback
 from types import SimpleNamespace
 
@@ -290,17 +292,104 @@ def convert_chain(name, test):
     return found
 
 
+# ---- Blocks from their bytes
+
+# Which of the three schedules of blobs a fork has
+SCHEDULES = {"osaka": 0, "bpo1": 1, "bpo2": 2, "amsterdam": 2}
+# How many times each block is also taken with one bit changed. `make.py` sets it.
+MUTATED = int(os.environ.get("EVM_MUTATED", "0"))
+
+
+def judge(spec, chain, encoded):
+    """`valid` and the hash of the block's header, or `invalid` and why the specification refuses these bytes.
+    `chain` goes on."""
+    try:
+        block = rlp.decode_to(spec.Block, encoded)
+        with lines.unchanged():
+            spec.fork.state_transition(chain, block)
+        return f"valid:{keccak256(rlp.encode(block.header)).hex()}", None
+    except (AssertionError, EthereumException, DecodingError, OverflowError) as error:
+        return "invalid", refusal(error)[0]
+
+
+def bytes_block(name, item, chain, forks, fork_before):
+    """The line of a block from its bytes, what is wrong with it, why the specification refuses it, and its fork.
+    `chain` goes on."""
+    encoded = bytes.fromhex(item["rlp"][2:])
+    try:
+        timestamp = whole(rlp.decode(encoded)[0][11])
+        name_of_fork = forks[-1] if timestamp >= 15_000 else forks[0]
+    except Exception:
+        # These bytes are no block of any fork.
+        name_of_fork = fork_before
+    spec, parent = specification(name_of_fork), chain.blocks[-1].header
+    held = read(chain.state)
+    before = lines.show_accounts(held)
+    hashes = fork.get_last_256_block_hashes(chain)[-(int(parent.number) + 1) :]
+    first = int(parent.number) + 1 - len(hashes)
+    given = ",".join(f"{first + i:x}={whole(it):x}" for i, it in enumerate(hashes))
+    rules = f"{'a' if name_of_fork == 'amsterdam' else 'o'}:{SCHEDULES.get(name_of_fork)}"
+    rules += f":{int(chain.chain_id):x}:{int(fork_before == 'amsterdam')}"
+    start = ["@", rules, rlp.encode(parent).hex(), given or "-"]
+    texts = []
+    # The same block with one bit changed, each time on a copy of the chain
+    rng = random.Random(name)
+    for i in range(MUTATED if name_of_fork in SCHEDULES else 0):
+        other = bytearray(encoded)
+        other[rng.randrange(len(other))] ^= 1 << rng.randrange(8)
+        trial = fork.BlockChain(blocks=list(chain.blocks), state=trie(held), chain_id=chain.chain_id)
+        wanted, _ = judge(spec, trial, bytes(other))
+        texts.append(" ".join([*start, other.hex(), wanted, before, f"{name.replace(' ', '_')}~{i}"]))
+    wanted, reason = judge(spec, chain, encoded)
+    wrong = []
+    if (reason is not None) != ("expectException" in item):
+        wrong.append(f"the specification refuses it: {reason}" if reason else "the specification doesn't refuse it")
+    if name_of_fork not in SCHEDULES:
+        return None, wrong, f"block of the fork {name_of_fork}", name_of_fork
+    texts.append(" ".join([*start, encoded.hex(), wanted, before, name.replace(" ", "_")]))
+    return "\n".join(texts), wrong, reason, name_of_fork if reason is None else fork_before
+
+
+def bytes_chain(name, test):
+    """For each block its name, its line, what is wrong with it, and why it is refused"""
+    forks = NETWORKS[test["network"]]
+    genesis = rlp.decode_to(specification(forks[0]).Block, bytes.fromhex(test["genesisRLP"][2:]))
+    state, its_id = trie(accounts(test["pre"])), U64(number(test["config"]["chainid"]))
+    chain = fork.BlockChain(blocks=[genesis], state=state, chain_id=its_id)
+    if state_root(chain.state) != genesis.header.state_root:
+        return [(name, None, ["the first state"], None)]
+    found, fork_before = [], forks[0]
+    for i, item in enumerate(test["blocks"]):
+        full = name if len(test["blocks"]) == 1 else f"{name}#{i}"
+        try:
+            line, wrong, reason, fork_before = bytes_block(full, item, chain, forks, fork_before)
+        except Exception as error:
+            line, wrong, reason = None, [repr(error)], None
+        if reason and "expectException" in item:
+            reason += f" ({item['expectException']})"
+        found.append((full, line, wrong, None if wrong else reason))
+        if wrong:
+            return found
+    if read(chain.state) != clean(accounts(test["postState"])):
+        found[-1][2].append("last state")
+    if keccak256(rlp.encode(chain.blocks[-1].header)) != bytes.fromhex(test["lastblockhash"][2:]):
+        found[-1][2].append("last hash")
+    return found
+
+
 # ---- Both
 
 
 def convert_file(task):
     """For each case in a part of a file its name, its line, what is wrong with it, and why its block is refused"""
-    path, only, part, parts = task
+    path, only, part, parts, as_bytes = task
     found = []
     for name, test in list(json.loads(path.read_text()).items())[part::parts]:
         if "blocks" in test:
             if test["network"] in NETWORKS and only in name:
-                found += convert_chain(name, test)
+                found += (bytes_chain if as_bytes else convert_chain)(name, test)
+            continue
+        if as_bytes:
             continue
         entries = test["post"].get(FORK.capitalize(), [])
         for i, entry in enumerate(entries):

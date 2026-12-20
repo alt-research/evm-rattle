@@ -1,0 +1,32 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "whole",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//blocks",
+        "//bodies",
+        "//chain",
+        "//code",
+        "//evm",
+        "//headers",
+        "//keccak",
+        "//receipts",
+        "//requests",
+        "//rlp",
+        "//signed",
+        "//state",
+        "//tables",
+        "//transactions",
+        "//trie",
+        "//word",
+        "//world",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "whole_test",
+    size = "small",
+    crate = ":whole",
+)

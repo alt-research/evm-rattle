@@ -1,0 +1,36 @@
+-- Lemmas on lists that say nothing about the hash
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from native.List use drop_of_length-le, get_elem?, get_or, length
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+pub read : (list : List ℕ) (i : ℕ) {x : ℕ} → get_elem? list i ≡ some x → get_or list i 0 ≡ x
+read [] i is = absurd cc
+read (y ∷ rest) zero is = cc
+read (y ∷ rest) (suc i) is = read rest i is
+
+-- A list of 8 elements, from what the code reads of it
+pub eight : (a : List ℕ) {a0 a1 a2 a3 a4 a5 a6 a7 : ℕ} → length a ≡ 8
+    → get_elem? a 0 ≡ some a0 → get_elem? a 1 ≡ some a1 → get_elem? a 2 ≡ some a2 → get_elem? a 3 ≡ some a3
+    → get_elem? a 4 ≡ some a4 → get_elem? a 5 ≡ some a5 → get_elem? a 6 ≡ some a6 → get_elem? a 7 ≡ some a7
+    → a ≡ [ a0, a1, a2, a3, a4, a5, a6, a7 ]
+eight a size e0 e1 e2 e3 e4 e5 e6 e7 =
+    rw (
+      drop_at a 0 e0, drop_at a 1 e1, drop_at a 2 e2, drop_at a 3 e3, drop_at a 4 e4, drop_at a 5 e5, drop_at a 6 e6,
+      drop_at a 7 e7, drop_of_length-le a (omega only size))
+
+-- The same of 16 elements
+pub sixteen : (a : List ℕ) {a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 : ℕ} → length a ≡ 16
+    → get_elem? a 0 ≡ some a0 → get_elem? a 1 ≡ some a1 → get_elem? a 2 ≡ some a2 → get_elem? a 3 ≡ some a3
+    → get_elem? a 4 ≡ some a4 → get_elem? a 5 ≡ some a5 → get_elem? a 6 ≡ some a6 → get_elem? a 7 ≡ some a7
+    → get_elem? a 8 ≡ some a8 → get_elem? a 9 ≡ some a9 → get_elem? a 10 ≡ some a10 → get_elem? a 11 ≡ some a11
+    → get_elem? a 12 ≡ some a12 → get_elem? a 13 ≡ some a13 → get_elem? a 14 ≡ some a14 → get_elem? a 15 ≡ some a15
+    → a ≡ [ a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15 ]
+sixteen a size e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 e15 =
+    rw (
+      drop_at a 0 e0, drop_at a 1 e1, drop_at a 2 e2, drop_at a 3 e3, drop_at a 4 e4, drop_at a 5 e5, drop_at a 6 e6,
+      drop_at a 7 e7, drop_at a 8 e8, drop_at a 9 e9, drop_at a 10 e10, drop_at a 11 e11, drop_at a 12 e12,
+      drop_at a 13 e13, drop_at a 14 e14, drop_at a 15 e15, drop_of_length-le a (omega only size))

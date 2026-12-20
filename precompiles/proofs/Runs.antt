@@ -1,0 +1,54 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Runs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Machines use Turn, with_machine
+use Rattle.precompiles.crate.needs as needs
+from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs.Runs use Comes, answered, later, over
+from Rattle.world.specs use World
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+-- Where a message ends from a turn, it ends from any turn that is the same.
+same : {env : Env} {a b : Turn} {ending : Ending} {after : World}
+    → a ≡ b → Comes Answers env b ending after → Comes Answers env a ending after
+same {env = env} {ending = ending} {after = after} is =
+    subst (λ turn. Comes Answers env turn ending after) (sym is)
+
+pub run-complete-returns-in-Done {𝓁} : needs.run-complete-returns-in-Done-goal {𝓁}
+run-complete-returns-in-Done known =
+    let ending = known.in-Done.field-0 in
+    let start = known.args.start in
+    subst (λ w. Comes Answers known.args.env.now (with_machine start.1 start.0 known.args.world.old) ending w) (sym known.end-world)
+      (known.loop-turn.invariant ending known.loop-turn.world
+        (same (ap (λ turn. with_machine turn known.loop-turn.machine known.loop-turn.world) known.in-Done.is)
+          (over ending known.loop-turn.world)))
+
+pub run-complete-loop-turn-preserved {𝓁} : needs.run-complete-loop-turn-preserved-goal {𝓁}
+run-complete-loop-turn-preserved known ending after rest =
+    let machine = known.loop-turn.machine in
+    let world = known.loop-turn.world in
+    known.loop-turn.invariant ending after (elim known.match-turn.branch [
+    | inl way ↦
+        let ran = way.run-turn.ensures.value in
+        same (ap (λ turn. with_machine turn machine world) way.in-GoesOn.is)
+          (later ran.0 machine world
+            (same (sym ran.1 ∙ ap₂ (λ turn m. with_machine turn m way.borrow-run.new) (sym way.turn-is) (sym way.machine-is)
+                ∙ ap (with_machine known.match-turn.turn known.match-turn.machine) (sym way.world-is))
+              rest))
+    | inr way ↦
+        let address = way.in-Asks.field-0 in
+        let answer = way.answer-ending.result in
+        let allowed : Answers address machine.frame.input machine.frame.meter.gas answer =
+          subst (λ gas. Answers address machine.frame.input gas answer) way.gas.ensures.value
+            (subst (λ input. Answers address input way.gas.result answer) way.input.ensures.value
+              way.answer-ending.ensures.value) in
+        same (ap (λ turn. with_machine turn machine world) way.in-Asks.is)
+          (answered address machine world answer allowed
+            (same (sym way.finish-turn.ensures.value
+                ∙ ap₂ (λ turn m. with_machine turn m way.borrow-finish.new) (sym way.turn-is) (sym way.machine-is)
+                ∙ ap (with_machine known.match-turn.turn known.match-turn.machine) (sym way.world-is))
+              rest))
+    ])

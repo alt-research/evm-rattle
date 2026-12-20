@@ -1,0 +1,30 @@
+-- Modular exponentiation, as the precompiled contract at address 0x05 computes it.
+--
+-- EELS: `vm/precompiled_contracts/modexp.py` (modexp), the part from `# OPERATION` on. EIP-198 is where the
+-- contract comes from. What it costs, how long the operands may be (EIP-7823), and how they are cut out of
+-- the input aren't here.
+--
+-- Each operand is a list of bytes. `of_big_endian` is the number that they spell with the highest byte
+-- first, as `Uint.from_be_bytes`, and `big_endian count n` is n in `count` bytes, as `n.to_bytes(count, "big")`.
+-- That would keep only the lowest bytes of a number that doesn't fit, but a remainder fits in the bytes of
+-- its divisor.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond
+from std.List use List
+
+-- A reviewer can skip `Limbs`, which says how the code stores its numbers.
+pub mod Limbs
+
+-- Python's `pow(b, e, m)`, or 0 if m is 0. A power of 0 is 1, also that of 0, so for m = 1 it is 0.
+abbrev pub power_mod : (b e m : ℕ) → ℕ
+power_mod b e m = cond (eqb m 0) 0 (b ^ e % m)
+
+-- The result has as many bytes as the modulus, also if that is 0, and none if the modulus has none.
+abbrev pub modexp : (base exponent modulus : List ℕ) → List ℕ
+modexp base exponent modulus =
+  big_endian (length modulus)
+    (power_mod (of_big_endian base) (of_big_endian exponent) (of_big_endian modulus))

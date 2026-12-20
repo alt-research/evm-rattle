@@ -1,0 +1,60 @@
+//! Padding, the loop over the blocks, and the digest
+
+use crate::compression::compress;
+use core::slice::chunk_at_mut;
+
+/// How many bytes are in a block
+const BLOCK: usize = 64;
+
+/// The initial hash value
+const INITIAL: [u32; 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+
+/// What is left of the message after its whole blocks, and the padding. It fills the first `size` bytes, which
+/// are one block or two.
+fn last_blocks(data: &[u8], at: usize, size: usize) -> [u8; 128]
+    requires { at ≤ length «data».now }
+    requires { size ≤ 128 }
+    requires { length (drop at «data».now ++ specs.padding (length «data».now)) ≡ size }
+    ensures { take size result ≡ drop at «data».now ++ specs.padding (length «data».now) }
+{
+    let rest = data.split_at(at).1;
+    let mut last = [0; 2 * BLOCK];
+    last.split_at_mut(rest.len()).0.copy_from_slice(rest);
+    last[rest.len()] = 0x80;
+    *chunk_at_mut::<u8, 8>(&mut last, size - 8) = (data.len() as u64).wrapping_mul(8).to_le_bytes();
+    last
+}
+
+/// The hash value as bytes
+fn digest(state: &[u32; 5]) -> [u8; 20]
+    ensures { result ≡ specs.to_bytes state.now }
+{
+    let mut bytes = [0; 20];
+    let mut i = 0;
+    while i < 5 {
+        *chunk_at_mut::<u8, 4>(&mut bytes, 4 * i) = state[i].to_le_bytes();
+        i += 1;
+    }
+    bytes
+}
+
+/// The RIPEMD-160 digest of `data`
+pub fn ripemd160(data: &[u8]) -> [u8; 20]
+    ensures { result ≡ specs.ripemd160 «data».now }
+{
+    let blocks = data.len() / BLOCK;
+    let mut state = INITIAL;
+    let mut i = 0;
+    while i < blocks {
+        state = compress(state, data, BLOCK * i);
+        i += 1;
+    }
+    // The bit 1 and the length need nine bytes. If they don't fit into the last block, there is one more.
+    let size = if data.len() % BLOCK < 56 { BLOCK } else { 2 * BLOCK };
+    let last = last_blocks(data, BLOCK * blocks, size);
+    state = compress(state, &last, 0);
+    if size == 2 * BLOCK {
+        state = compress(state, &last, BLOCK);
+    }
+    digest(&state)
+}

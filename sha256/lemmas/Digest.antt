@@ -1,0 +1,79 @@
+-- What a caller may use without opening the spec: a digest has 32 elements, and each is a byte.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.sha256.specs use K, add, hash, pad, round, rounds, schedule, sha256, to_bytes
+from native.List use get_elem?, get_or, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+-- ---- How many there are
+
+length-round : (k w : ℕ) (state : List ℕ) → length (round k w state) ≡ length state
+length-round k w [] = refl
+length-round k w [ a ] = refl
+length-round k w [ a, b ] = refl
+length-round k w [ a, b, c ] = refl
+length-round k w [ a, b, c, d ] = refl
+length-round k w [ a, b, c, d, e ] = refl
+length-round k w [ a, b, c, d, e, f ] = refl
+length-round k w [ a, b, c, d, e, f, g ] = refl
+length-round k w [ a, b, c, d, e, f, g, h ] = refl
+length-round k w (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ rest) = refl
+
+length-rounds : (count : ℕ) (words state : List ℕ) → length (rounds count words state) ≡ length state
+length-rounds zero words state = refl
+length-rounds (suc t) words state =
+    length-round (get_or K t 0) (get_or words t 0) (rounds t words state) ∙ length-rounds t words state
+
+length-add : (xs ys : List ℕ) → length xs ≡ length ys → length (add xs ys) ≡ length ys
+length-add [] [] same = refl
+length-add [] (y ∷ ys) same = same
+length-add (x ∷ xs) [] same = absurd (omega only same)
+length-add (x ∷ xs) (y ∷ ys) same = omega only (length-add xs ys (omega only same))
+
+length-hash : (count : ℕ) (bytes : List ℕ) → length (hash count bytes) ≡ 8
+length-hash zero bytes = refl
+length-hash (suc i) bytes =
+    let before = hash i bytes in
+    let after = rounds 64 (schedule 64 _) before in
+    length-add after before (length-rounds 64 (schedule 64 _) before) ∙ length-hash i bytes
+
+length-to_bytes : (words : List ℕ) → length (to_bytes words) ≡ 4 * length words
+length-to_bytes [] = refl
+length-to_bytes (word ∷ rest) = omega only (length-to_bytes rest)
+
+pub length-sha256 : (message : List ℕ) → length (sha256 message) ≡ 32
+length-sha256 message =
+    let last = hash (length (pad message) / 64) (pad message) in
+    omega only (length-to_bytes last, length-hash (length (pad message) / 64) (pad message))
+
+-- ---- Each is a byte
+
+abbrev pub Bytes : List ℕ → Type 0
+Bytes list = (i byte : ℕ) → get_elem? list i ≡ some byte → byte < 256
+
+none : Bytes []
+none i byte is = absurd cc
+
+one_more : (first : ℕ) (rest : List ℕ) → first < 256 → Bytes rest → Bytes (first ∷ rest)
+one_more first rest small others zero byte is = grind_qf only (small, is)
+one_more first rest small others (suc i) byte is = others i byte is
+
+both : (front back : List ℕ) → Bytes front → Bytes back → Bytes (front ++ back)
+both [] back _ others = others
+both (byte ∷ front) back these others =
+    one_more byte (front ++ back) (these 0 byte refl) (both front back (λ i. these (suc i)) others)
+
+bytes_of_number : (count n : ℕ) → Bytes (big_endian count n)
+bytes_of_number zero n = none
+bytes_of_number (suc count) n =
+    one_more (n / 2 ^ (8 * count) % 256) (big_endian count n) (omega only) (bytes_of_number count n)
+
+bytes_of_words : (words : List ℕ) → Bytes (to_bytes words)
+bytes_of_words [] = none
+bytes_of_words (word ∷ rest) = both (big_endian 4 word) (to_bytes rest) (bytes_of_number 4 word) (bytes_of_words rest)
+
+pub sha256-byte : (message : List ℕ) → Bytes (sha256 message)
+sha256-byte message = bytes_of_words (hash (length (pad message) / 64) (pad message))

@@ -1,0 +1,41 @@
+//! Modular exponentiation as Ethereum's precompiled contract 0x05 needs it, proved to compute what
+//! `specs/Lib.antt` defines
+//!
+//! Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod division;
+mod limbs;
+mod montgomery;
+mod power;
+#[cfg(test)]
+mod tests;
+
+use division::{Top, remainder};
+use limbs::{significant, to_bytes, to_limbs};
+use montgomery::{negative_inverse, power_odd};
+use power::power;
+
+/// `base ^ exponent % modulus`, where each is a number in bytes, the highest first. The result has as many
+/// bytes as the modulus. They are zeros if the modulus is 0.
+pub fn modexp(base: &[u8], exponent: &[u8], modulus: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.modexp base.now exponent.now modulus.now }
+{
+    let m = to_limbs(modulus, 0);
+    let n = significant(&m);
+    if n == 0 {
+        return to_bytes(&m, modulus.len());
+    }
+    let m = &m[..n];
+    let top = Top::of(m);
+    let mut b = to_limbs(base, n);
+    remainder(&mut b, m, top);
+    let b = &b[..n];
+    let e = to_limbs(exponent, 0);
+    let inverse = negative_inverse(m[0]);
+    let odd = m[0].wrapping_mul(inverse) == u64::MAX;
+    let result = if odd { power_odd(b, &e, m, top, inverse) } else { power(b, &e, m, top) };
+    to_bytes(&result, modulus.len())
+}

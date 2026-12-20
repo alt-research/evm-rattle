@@ -1,0 +1,155 @@
+-- RIPEMD-160, as its authors define it: H. Dobbertin, A. Bosselaers and B. Preneel, "RIPEMD-160: A Strengthened
+-- Version of RIPEMD", 1996. The names are those of the pseudo-code in its appendix A, and a prime marks the right
+-- line there too.
+--
+-- A message is a list of bytes, and a word is a number below 2 ^ 32. This file is all that a reader has to
+-- compare with the paper. `little_endian` and `of_little_endian` turn a number into bytes and back, the lowest
+-- byte first.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from native.Bool use ltb
+from native.List use drop, get_or, length, replicate, take
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub mod Lemmas
+
+-- ---- Operations on words. Addition is modulo 2 ^ 32.
+
+-- Turns the word to the left by `n` bits.
+abbrev pub rol : ℕ → ℕ → ℕ
+rol n x = bit_or (x * 2 ^ n % 2 ^ 32) (x / 2 ^ (32 - n))
+
+-- Flips all 32 bits.
+abbrev pub complement : ℕ → ℕ
+complement x = 2 ^ 32 - 1 - x
+
+-- The nonlinear functions, with j from 0 to 79
+abbrev pub f : ℕ → ℕ → ℕ → ℕ → ℕ
+f j x y z =
+  cond (ltb j 16) (bit_xor (bit_xor x y) z)
+    (cond (ltb j 32) (bit_or (bit_and x y) (bit_and (complement x) z))
+      (cond (ltb j 48) (bit_xor (bit_or x (complement y)) z)
+        (cond (ltb j 64) (bit_or (bit_and x z) (bit_and y (complement z)))
+          (bit_xor x (bit_or y (complement z))))))
+
+-- ---- Tables
+
+-- The added constants. Each one is for 16 steps.
+
+abbrev pub K : List ℕ
+K = [ 0x00000000, 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xa953fd4e ]
+
+abbrev pub K' : List ℕ
+K' = [ 0x50a28be6, 0x5c4dd124, 0x6d703ef3, 0x7a6d76e9, 0x00000000 ]
+
+-- Which word of the block each step takes
+
+abbrev pub r : List ℕ
+r = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    7, 4, 13, 1, 10, 6, 15, 3, 12, 0, 9, 5, 2, 14, 11, 8,
+    3, 10, 14, 4, 9, 15, 8, 1, 2, 7, 0, 6, 13, 11, 5, 12,
+    1, 9, 11, 10, 0, 8, 12, 4, 13, 3, 7, 15, 14, 5, 6, 2,
+    4, 0, 5, 9, 7, 12, 2, 10, 14, 1, 3, 8, 11, 6, 15, 13 ]
+
+abbrev pub r' : List ℕ
+r' = [
+    5, 14, 7, 0, 9, 2, 11, 4, 13, 6, 15, 8, 1, 10, 3, 12,
+    6, 11, 3, 7, 0, 13, 5, 10, 14, 15, 8, 12, 4, 9, 1, 2,
+    15, 5, 1, 3, 7, 14, 6, 9, 11, 8, 12, 2, 10, 0, 4, 13,
+    8, 6, 4, 1, 3, 11, 15, 0, 5, 12, 2, 13, 9, 7, 10, 14,
+    12, 15, 10, 4, 1, 5, 8, 7, 6, 2, 13, 14, 0, 3, 9, 11 ]
+
+-- How far each step turns
+
+abbrev pub s : List ℕ
+s = [
+    11, 14, 15, 12, 5, 8, 7, 9, 11, 13, 14, 15, 6, 7, 9, 8,
+    7, 6, 8, 13, 11, 9, 7, 15, 7, 12, 15, 9, 11, 7, 13, 12,
+    11, 13, 6, 7, 14, 9, 13, 15, 14, 8, 13, 6, 5, 12, 7, 5,
+    11, 12, 14, 15, 14, 15, 9, 8, 9, 14, 5, 6, 8, 6, 5, 12,
+    9, 15, 5, 11, 6, 8, 13, 12, 5, 12, 13, 14, 11, 8, 5, 6 ]
+
+abbrev pub s' : List ℕ
+s' = [
+    8, 9, 9, 11, 13, 15, 15, 5, 7, 7, 8, 11, 14, 14, 12, 6,
+    9, 13, 15, 7, 12, 8, 9, 11, 7, 7, 12, 7, 6, 15, 13, 11,
+    9, 7, 15, 11, 8, 6, 6, 14, 12, 13, 5, 14, 13, 13, 7, 5,
+    15, 5, 8, 11, 14, 14, 6, 14, 6, 9, 12, 9, 12, 5, 15, 8,
+    8, 5, 12, 9, 12, 5, 14, 6, 8, 13, 6, 5, 15, 13, 11, 11 ]
+
+-- The initial value
+
+abbrev pub initial : List ℕ
+initial = [ 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 ]
+
+-- ---- Padding, which is that of MD4 (RFC 1320, sections 3.1 and 3.2)
+
+-- A message of `size` bytes is followed by the bit 1, zeros, and its length in bits as 8 bytes. There are as
+-- few zeros as make the whole a multiple of 64 bytes. The bit 1 and the first seven zeros are the byte 0x80, and
+-- then come `zeros size` bytes of zeros. If the length in bits is 2 ^ 64 or more, only its low 64 bits count.
+
+abbrev pub zeros : ℕ → ℕ
+zeros size = (119 - size % 64) % 64
+
+abbrev pub padding : ℕ → List ℕ
+padding size = 0x80 ∷ replicate (zeros size) 0 ++ little_endian 8 (8 * size)
+
+abbrev pub pad : List ℕ → List ℕ
+pad message = message ++ padding (length message)
+
+-- Block i of 64 bytes, with the first one at 0
+abbrev pub block : List ℕ → ℕ → List ℕ
+block bytes i = take 64 (drop (64 * i) bytes)
+
+-- The first `count` words of a block, little-endian. The paper's X is the list of all 16.
+abbrev pub words : ℕ → List ℕ → List ℕ
+words zero _ = []
+words (suc j) bytes = words j bytes ++ [ of_little_endian (take 4 (drop (4 * j) bytes)) ]
+
+-- ---- One block
+
+-- One step of either line. `x` is the word of the block, `k` the constant, and `n` how far to turn. A state is the
+-- list of the five variables, and other lists never occur.
+abbrev pub step : (j x k n : ℕ) → List ℕ → List ℕ
+step j x k n [ A, B, C, D, E ] =
+    let T = (rol n ((A + f j B C D + x + k) % 2 ^ 32) + E) % 2 ^ 32 in
+    [ E, T, B, rol 10 C, D ]
+step _ _ _ _ state = state
+
+-- The first `count` steps of the left line, from the hash value before
+abbrev pub left : ℕ → List ℕ → List ℕ → List ℕ
+left zero _ h = h
+left (suc j) X h = step j (get_or X (get_or r j 0) 0) (get_or K (j / 16) 0) (get_or s j 0) (left j X h)
+
+-- And those of the right line, which takes the functions in the other order
+abbrev pub right : ℕ → List ℕ → List ℕ → List ℕ
+right zero _ h = h
+right (suc j) X h =
+    step (79 - j) (get_or X (get_or r' j 0) 0) (get_or K' (j / 16) 0) (get_or s' j 0) (right j X h)
+
+abbrev pub combine : List ℕ → List ℕ → List ℕ → List ℕ
+combine [ h0, h1, h2, h3, h4 ] [ A, B, C, D, E ] [ A', B', C', D', E' ] =
+  [ (h1 + C + D') % 2 ^ 32, (h2 + D + E') % 2 ^ 32, (h3 + E + A') % 2 ^ 32, (h4 + A + B') % 2 ^ 32,
+    (h0 + B + C') % 2 ^ 32 ]
+combine _ _ _ = []
+
+abbrev pub compress : List ℕ → List ℕ → List ℕ
+compress h bytes = combine h (left 80 (words 16 bytes) h) (right 80 (words 16 bytes) h)
+
+-- ---- The whole message
+
+-- The hash value after the first `count` blocks
+abbrev pub hash : ℕ → List ℕ → List ℕ
+hash zero _ = initial
+hash (suc i) bytes = compress (hash i bytes) (block bytes i)
+
+-- The digest is the last hash value, little-endian.
+abbrev pub to_bytes : List ℕ → List ℕ
+to_bytes [] = []
+to_bytes (word ∷ rest) = little_endian 4 word ++ to_bytes rest
+
+abbrev pub ripemd160 : List ℕ → List ℕ
+ripemd160 message = to_bytes (hash (length (pad message) / 64) (pad message))

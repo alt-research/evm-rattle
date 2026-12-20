@@ -21,6 +21,7 @@ that come with Rattle.
 | Which byte is which opcode | `evm/specs/Running.antt` | `evm/src/running.rt` | None needed |
 | What a call or creation costs, and the frame that it starts | `evm/specs/Calls.antt` | `evm/src/calls.rt` | `evm/proofs/Calls.antt` |
 | Frames that wait, how one ends, the loop | `evm/specs/Machines.antt` | `evm/src/machine.rt` | `evm/proofs/Machine.antt` |
+| Precompiled contracts: prices, and what they answer | `precompiles/specs`, and the specs of `sha256`, `ripemd160`, `blake2` and `modexp` | `precompiles/src` | `precompiles/proofs` |
 
 ## The order of work
 
@@ -69,5 +70,6 @@ with the others that differ.
 
 - [ ] `bazel build //...` exits with 0
 - [ ] `tests/frames` with a new seed and at least 10,000 messages: 0 differ
+- [ ] `tests/contracts` with a new seed, if you touched a precompiled contract: 0 differ
 - [ ] The README's table and numbers, and `SOUNDNESS.md`, still say the truth
 - [ ] No new `proved = False`, `unproved`, axiom or `unsafe`

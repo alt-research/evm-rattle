@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+
+pub mod Input
+pub from Input use *
+pub mod Output
+pub from Output use *
+pub mod Runs
+pub from Runs use *
+pub ruleset default_tactic = with_elements

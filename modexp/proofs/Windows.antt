@@ -1,0 +1,353 @@
+-- Powers from a table of powers
+from RattleGenerated.Prelude use ThisTarget
+mod Windows ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.modexp.crate.needs as needs
+from Rattle.modexp.crate.proofs.Numbers use
+    bits-in-limb, digit, digit-at, high-below, number-append, number-split, number-zeros, only-one,
+    part-replaced, parts-empty, weight-next, weight-pos
+from Rattle.modexp.crate.proofs.Residues use lowered, undoes
+from Rattle.modexp.specs.Limbs use Stands, number, undo, weight
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from native.List use
+    drop, drop-take, get_or-eq_default, length, length-set, length-take_of_le, take, take-take
+from native.Nat use
+    div-add-mod', div-div-eq-div-mul, div-eq_of_lt, mod-eq_of_lt, mod-lt, mul-le-mul_right,
+    mul-lt-mul_of_pos_right, pow-add, pow-suc, pow-zero
+from std.List use List, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers
+
+pub pow-mul : (b i j : ℕ) → (b ^ i) ^ j ≡ b ^ (i * j)
+pow-mul b i zero = pow-zero (b ^ i) ∙ sym (ap (λ it. b ^ it) {y = 0} (omega only) ∙ pow-zero b)
+pow-mul b i (suc j) =
+    pow-suc (b ^ i) j ∙ ap (λ it. it * b ^ i) (pow-mul b i j) ∙ sym (pow-add b (i * j) i)
+    ∙ ap (λ it. b ^ it) (omega only)
+
+-- One digit of a number in base 2 ^ w more
+one-digit-more : (e left w : ℕ) → e / 2 ^ ((left + 1) * w) * 2 ^ w + e / 2 ^ (left * w) % 2 ^ w ≡ e / 2 ^ (left * w)
+one-digit-more e left w =
+    ap (λ it. it * 2 ^ w + e / 2 ^ (left * w) % 2 ^ w)
+      (ap (λ it. e / it) (ap (λ it. 2 ^ it) {y = left * w + w} (omega only) ∙ pow-add 2 (left * w) w)
+        ∙ sym (div-div-eq-div-mul e (2 ^ (left * w)) (2 ^ w)))
+    ∙ div-add-mod' (e / 2 ^ (left * w)) (2 ^ w)
+
+-- ---- Parts of the table
+
+cut : (xs : List ℕ) (k n : ℕ) → drop (k * n) (take ((k + 1) * n) xs) ≡ take n (drop (k * n) xs)
+cut xs k n = drop-take (k * n) ((k + 1) * n) xs ∙ ap (λ m. take m (drop (k * n) xs)) (omega only)
+
+-- A part below `at` is the same in two lists that agree up to there.
+part-kept : (xs ys : List ℕ) (at i n : ℕ)
+    → take at xs ≡ take at ys
+    → i + n ≤ at
+    → take n (drop i xs) ≡ take n (drop i ys)
+part-kept xs ys at i n same inside = shorter xs ∙ ap (λ it. drop i (take (i + n) it)) same ∙ sym (shorter ys)
+  where
+    shorter : (xs : List ℕ) → take n (drop i xs) ≡ drop i (take (i + n) (take at xs))
+    shorter xs =
+        ap (λ m. take m (drop i xs)) {y = i + n - i} (omega only) ∙ sym (drop-take i (i + n) xs)
+        ∙ ap (drop i) (ap (λ m. take m xs) (grind only inside) ∙ sym (take-take (i + n) at xs))
+
+-- ---- From a number to what stands for it
+
+pub montgomery-one-returns {𝓁} : needs.montgomery-one-returns-goal {𝓁}
+montgomery-one-returns known =
+    let before = known.deref_mut.ensures.before in
+    let now = sym known.deref_mut.ensures.after ∙ known.end-value in
+    let none : number known.deref_mut.result.old ≡ 0 =
+      ap number (before ∙ known.zeroed-one.ensures.elements) ∙ number-zeros _ in
+    (ap number now ∙ only-one known.deref_mut.result.old known.element-value.is none,
+      ap length now ∙ length-set known.deref_mut.result.old 0 1 ∙ ap length before ∙ known.zeroed-one.ensures.len)
+
+-- The number is above n limbs of zeros, and zeros are above it.
+raising {𝓁} : (known : needs.montgomery-raised-at-remainder-requires-clause-unnamed-1 {𝓁})
+    → (number known.deref_mut-2.result.old ≡ number known.args.a.now * weight (length known.args.d.now))
+      × (length known.deref_mut-2.result.old ≡ 2 * length known.args.d.now + 1)
+raising known =
+    let n = known.len-n.result in
+    let width : n ≡ length known.args.d.now = known.len-n.ensures.value in
+    let zeros = known.deref_mut.result.old in
+    let a = known.args.a.now in
+    let before = known.deref_mut.ensures.before in
+    let size : length zeros ≡ 2 * n + 1 = ap length before ∙ known.zeroed-wide.ensures.len in
+    let none : number zeros ≡ 0 = ap number (before ∙ known.zeroed-wide.ensures.elements) ∙ number-zeros _ in
+    let (_, back) = known.index.ensures.value in
+    let front = take n (take (2 * n) zeros) in
+    let rest = drop (2 * n) zeros in
+    let (low, high) = parts-empty zeros (2 * n) (omega only size) none in
+    let few : length (take (2 * n) zeros) ≡ 2 * n = length-take_of_le (2 * n) zeros (omega only size) in
+    let lowest : number front ≡ 0 = (parts-empty (take (2 * n) zeros) n (omega only few) low).0 in
+    let room : length front ≡ n = length-take_of_le n (take (2 * n) zeros) (omega only few) in
+    let whole : known.deref_mut-2.result.old ≡ (front ++ a) ++ rest =
+      known.deref_mut-2.ensures.before ∙ sym known.deref_mut.ensures.after ∙ back
+      ∙ ap (λ it. (front ++ it) ++ rest) known.copy_from_slice.ensures.value in
+    let value : number ((front ++ a) ++ rest) ≡ weight n * number a =
+      number-append (front ++ a) rest
+      ∙ omega only (number-append front a, lowest, ap (λ it. weight it * number a) room,
+        ap (λ it. weight (length (front ++ a)) * it) high) in
+    (ap number whole ∙ value ∙ omega only (ap (λ it. weight it * number a) width),
+      ap length (known.deref_mut-2.ensures.before ∙ sym known.deref_mut.ensures.after)
+      ∙ known.deref_mut.range-last_length ∙ size ∙ omega only width)
+
+pub montgomery-raised-remainder-requires-clause-small {𝓁} :
+    needs.montgomery-raised-remainder-requires-clause-small-goal {𝓁}
+montgomery-raised-remainder-requires-clause-small known =
+    let (value, size) = raising known in
+    let n = length known.args.d.now in
+    let wide = known.deref_mut-2.result.old in
+    let split = number-split (n + 1) wide (omega only size) in
+    let small : number wide < number known.args.d.now * weight (n + 1) =
+      omega only (value, ap (λ it. number known.args.d.now * it) (weight-next n),
+        mul-lt-mul_of_pos_right {k = weight n} known.requires.1 (weight-pos n)) in
+    rw (ap (λ m. drop m wide) {y = n + 1} (omega only size)) (high-below split small)
+
+pub montgomery-raised-returns {𝓁} : needs.montgomery-raised-returns-goal {𝓁}
+montgomery-raised-returns known =
+    let (value, size) = raising known.at-remainder-requires-clause-unnamed-1 in
+    let n = known.len-n.result in
+    let wide = known.deref_mut-2.result.new in
+    let part : known.borrow-deref_mut-3.new ≡ take n wide =
+      sym known.deref_mut-3.ensures.after ∙ known.copy_from_slice-2.ensures.value ∙ known.index-2.ensures.value
+      ∙ ap (take n) (known.deref.ensures.value ∙ sym known.deref_mut-2.ensures.after) in
+    (ap number (part ∙ ap (λ m. take m wide) known.len-n.ensures.value) ∙ known.remainder.ensures.value
+      ∙ ap (λ it. it % number known.args.d.now) value,
+      ap length (sym known.deref_mut-3.ensures.after) ∙ known.deref_mut-3.range-last_length
+      ∙ ap length known.deref_mut-3.ensures.before ∙ known.zeroed-result.ensures.len ∙ known.len-n.ensures.value)
+
+-- ---- Digits
+
+pub montgomery-digit-returns {𝓁} : needs.montgomery-digit-returns-goal {𝓁}
+montgomery-digit-returns known =
+    let limbs = known.args.exponent.now in
+    let place = known.args.place in
+    let w = known.args.width in
+    let limb : known.if-place-len.limb ≡ number limbs / weight (place / 64) % 2 ^ 64 =
+      elim known.if-place-len.branch [
+        | inl way ↦ way.limb-is ∙ digit-at limbs (place / 64) known.ranges.exponent-items way.element-exponent.is
+        | inr way ↦
+          way.limb-is
+          ∙ sym (get_or-eq_default limbs 0 (omega only (way.if-place-len.is, known.len.ensures.value)))
+          ∙ digit limbs (place / 64) known.ranges.exponent-items
+      ] in
+    let few : 2 ^ w ≤ 2 ^ 4 = two-pow-le-two-pow w 4 known.requires.0 in
+    let mask : 1 * 2 ^ w % 2 ^ 64 ≡ 2 ^ w = mod-eq_of_lt {n = 1 * 2 ^ w} (omega only few) ∙ omega only in
+    ap₂ (λ it m. it / 2 ^ (place % 64) % m) limb mask ∙ bits-in-limb (number limbs) place w known.requires.1
+
+-- ---- The table
+
+pub montgomery-powers-loop-k-preserved {𝓁} : needs.montgomery-powers-loop-k-preserved-goal {𝓁}
+montgomery-powers-loop-k-preserved known =
+    let base = number known.args.base.now in
+    let d = known.args.d.now in
+    let n = known.len-n.result in
+    let k = known.loop-k.k in
+    let count = known.args.count in
+    let table = known.loop-k.table in
+    let now = known.loop-k.now in
+    let (_, size, size_now, size_spare, is_now, so_far) = known.loop-k.invariant in
+    let next : known.k.result ≡ k + 1 = known.k.is in
+    let end : (k + 1) * n ≡ k * n + n = omega only in
+    let inside : k * n + n ≤ length table =
+      omega only (size, end, mul-le-mul_right n (known.loop-k-test.is)) in
+    let old = known.deref_mut.ensures.before in
+    let part : known.index.result.new ≡ now =
+      known.copy_from_slice.ensures.value ∙ known.deref-2.ensures.value in
+    let whole : known.borrow-deref_mut.new
+        ≡ (take (k * n) (take (k * n + n) table) ++ now) ++ drop (k * n + n) table =
+      sym known.deref_mut.ensures.after ∙ known.index.ensures.value.1
+      ∙ ap₂ (λ xs m. (take (k * n) (take m xs) ++ known.index.result.new) ++ drop m xs) old end
+      ∙ ap (λ it. (take (k * n) (take (k * n + n) table) ++ it) ++ drop (k * n + n) table) part in
+    let (front, middle) = part-replaced table now (k * n) n inside size_now in
+    (omega only (next, known.loop-k-test.is),
+      ap length (sym known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length ∙ ap length old ∙ size,
+      ap length (sym known.deref_mut-2.ensures.after) ∙ known.deref_mut-2.range-last_length
+      ∙ ap length known.deref_mut-2.ensures.before ∙ size_now,
+      ap length (sym known.deref_mut-3.ensures.after) ∙ known.deref_mut-3.range-last_length
+      ∙ ap length known.deref_mut-3.ensures.before ∙ size_spare,
+      ap number (sym known.deref_mut-2.ensures.after)
+      ∙ known.times.ensures.value (base ^ k) base (ap number known.deref_mut-2.ensures.before ∙ is_now)
+        (ap number known.deref-3.ensures.value ∙ known.raised-first.ensures.value.0)
+      ∙ ap (λ it. it * weight (length d) % number d) (sym (pow-suc base k) ∙ ap (λ m. base ^ m) (omega only next)),
+      λ j below.
+        let cases : (j ≡ k) ⊎ (j < k) = omega only (below, next) in
+        elim cases [
+          | inl same ↦
+            ap (λ m. number (take n (drop (m * n) known.borrow-deref_mut.new))) same
+            ∙ ap (λ xs. number (take n (drop (k * n) xs))) whole ∙ ap number middle ∙ is_now
+            ∙ ap (λ m. base ^ m * weight (length d) % number d) (sym same)
+          | inr less ↦
+            ap number (part-kept known.borrow-deref_mut.new table (k * n) (j * n) n
+              (ap (take (k * n)) whole ∙ front) (omega only (mul-le-mul_right n less)))
+            ∙ so_far j less
+        ])
+
+pub montgomery-raise-loop-done-preserved {𝓁} : needs.montgomery-raise-loop-done-preserved-goal {𝓁}
+montgomery-raise-loop-done-preserved known =
+    let done = known.loop-done.done in
+    let d = known.args.d.now in
+    let (_, size, size_spare, _, so_far) = known.loop-done.invariant in
+    let twice : 2 ^ done + 2 ^ done ≡ 2 ^ known.done.result =
+      sym (ap (λ m. 2 ^ m) {y = suc done} (omega only known.done.is) ∙ pow-suc 2 done ∙ omega only) in
+    (omega only (known.done.is, known.loop-done-test.is),
+      known.borrow-square.length ∙ size,
+      known.borrow-square-2.length ∙ size_spare,
+      known.square.ensures.below,
+      λ x is_x.
+        known.square.ensures.value (x ^ 2 ^ done) (so_far x is_x)
+        ∙ ap (λ it. it * weight (length d) % number d)
+          (sym (pow-add x (2 ^ done) (2 ^ done)) ∙ ap (λ m. x ^ m) twice))
+
+-- ---- The whole exponent
+
+-- What `power_odd` works with. The table has the first 2 ^ width powers.
+pub record Table (d table : List ℕ) (base width n : ℕ) : Type 0 where
+  pub narrow : (width ≡ 1) ⊎ (width ≡ 4)
+  pub is_n : n ≡ length d
+  pub some_d : 0 < number d
+  pub powers : (k : ℕ) → k < 2 ^ width → Stands d (take n (drop (k * n) table)) (base ^ k)
+
+tabled {𝓁} : (known : needs.montgomery-power_odd-at-index-requires {𝓁})
+    → Table known.args.d.now known.powers-table.result (number known.args.base.now) known.window-width.result
+      known.len-n.result
+tabled known =
+    let w = known.window-width.result in
+    let narrow = known.window-width.ensures.value.0 in
+    let is_n = known.len-n.ensures.value in
+    let few : 2 ^ w ≤ 2 ^ 4 =
+      two-pow-le-two-pow w 4 (elim narrow [ inl is ↦ omega only is | inr is ↦ omega only is ]) in
+    let count : 1 * 2 ^ w % 2 ^ 64 ≡ 2 ^ w = mod-eq_of_lt {n = 1 * 2 ^ w} (omega only few) ∙ omega only in
+    record {
+      narrow = narrow;
+      is_n = is_n;
+      some_d = omega only known.requires.unnamed-1.1;
+      powers = λ k below.
+        ap (λ m. number (take m (drop (k * m) known.powers-table.result))) is_n
+        ∙ known.powers-table.ensures.value k (rw (known.wide_words.address_space, count) below);
+    }
+
+entry : {d table part : List ℕ} {base width n : ℕ} (k : ℕ)
+    → Table d table base width n
+    → part ≡ drop (k * n) (take ((k + 1) * n) table)
+    → k < 2 ^ width
+    → Stands d part (base ^ k)
+entry {table} {n} k it is below = ap number (is ∙ cut table k n) ∙ it.powers k below
+
+-- There are enough digits for all bits.
+enough : (bits w : ℕ) → (w ≡ 1) ⊎ (w ≡ 4) → (bits ≤ (bits / w + 1) * w) × ((bits / w + 1) * w ≤ bits + 4)
+enough bits w (inl is) = rw is (omega only, omega only)
+enough bits w (inr is) = rw is (omega only, omega only)
+
+pub montgomery-power_odd-loop-left-init {𝓁} : needs.montgomery-power_odd-loop-left-init-goal {𝓁}
+montgomery-power_odd-loop-left-init known =
+    let it = tabled known.at-index-requires in
+    let n = known.len-n.result in
+    let w = known.window-width.result in
+    let bits = known.bit_length-bits.result in
+    let e = number known.args.exponent.now in
+    let base = number known.args.base.now in
+    let (all, close) = enough bits w it.narrow in
+    let count : known.left.result * w ≡ (bits / w + 1) * w = ap (λ m. m * w) known.left.is in
+    let none : e / 2 ^ (known.left.result * w) ≡ 0 =
+      div-eq_of_lt (omega only (known.bit_length-bits.ensures.value,
+        two-pow-le-two-pow bits (known.left.result * w) (omega only (all, count)))) in
+    let first : known.borrow-deref_mut.new ≡ take n (drop (0 * n) known.powers-table.result) =
+      sym known.deref_mut.ensures.after ∙ known.copy_from_slice.ensures.value ∙ known.index.ensures.value
+      ∙ ap (take n) (known.deref.ensures.value ∙ ap (λ m. drop m known.powers-table.result) {x = 0} (omega only)) in
+    (omega only (count, close, known.bit_length-bits.ensures.small, known.ranges.exponent-length,
+        known.wide_words.address_space),
+      ap length (sym known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length
+      ∙ ap length known.deref_mut.ensures.before ∙ known.zeroed-now.ensures.len,
+      known.zeroed-spare.ensures.len,
+      ap number first ∙ it.powers 0 (two-pow-pos w)
+      ∙ ap (λ m. base ^ m * weight (length known.args.d.now) % number known.args.d.now) (sym none))
+
+digit-below : (e place w k : ℕ) → k ≡ e / 2 ^ place % 2 ^ w → k < 2 ^ w
+digit-below e place w k is = rw is (mod-lt (e / 2 ^ place) (two-pow-pos w))
+
+pub montgomery-power_odd-times-requires-clause-small {𝓁} :
+    needs.montgomery-power_odd-times-requires-clause-small-goal {𝓁}
+montgomery-power_odd-times-requires-clause-small known =
+    let it = tabled known.at-index-requires in
+    let n = known.len-n.result in
+    let k = known.digit-k.result in
+    let is : Stands known.args.d.now known.index-then-k-gt0.result.now (number known.args.base.now ^ k) =
+      entry k it
+        (known.index-then-k-gt0.ensures.value
+          ∙ ap (λ xs. drop (k * n) (take ((k + 1) * n) xs)) known.deref-then-k-gt0.ensures.value)
+        (digit-below _ _ _ _ known.digit-k.ensures.value) in
+    rw is (mod-lt _ it.some_d)
+
+pub montgomery-power_odd-loop-left-preserved {𝓁} : needs.montgomery-power_odd-loop-left-preserved-goal {𝓁}
+montgomery-power_odd-loop-left-preserved known =
+    let it = tabled known.at-index-requires in
+    let d = known.args.d.now in
+    let n = known.len-n.result in
+    let w = known.window-width.result in
+    let e = number known.args.exponent.now in
+    let base = number known.args.base.now in
+    let left = known.left-2.result in
+    let k = known.digit-k.result in
+    let h = e / 2 ^ ((left + 1) * w) in
+    let (few, size, size_spare, so_far) = known.loop-left.invariant in
+    let next : known.loop-left.left ≡ left + 1 = omega only (known.left-2.is, known.loop-left-test.is) in
+    let place : known.loop-left.left * w ≡ left * w + w = ap (λ m. m * w) next ∙ omega only in
+    let squared : Stands d known.borrow-deref_mut-2.new ((base ^ h) ^ (2 ^ w)) =
+      ap number (sym known.deref_mut-2.ensures.after)
+      ∙ known.raise.ensures.value (base ^ h)
+        (ap number known.deref_mut-2.ensures.before ∙ so_far
+          ∙ ap (λ m. base ^ (e / 2 ^ (m * w)) * weight (length d) % number d) next) in
+    let size-2 : length known.borrow-deref_mut-2.new ≡ n =
+      ap length (sym known.deref_mut-2.ensures.after) ∙ known.deref_mut-2.range-last_length
+      ∙ ap length known.deref_mut-2.ensures.before ∙ size in
+    let size-3 : length known.borrow-deref_mut-3.new ≡ n =
+      ap length (sym known.deref_mut-3.ensures.after) ∙ known.deref_mut-3.range-last_length
+      ∙ ap length known.deref_mut-3.ensures.before ∙ size_spare in
+    let all : h * 2 ^ w + k ≡ e / 2 ^ (left * w) =
+      ap (λ m. h * 2 ^ w + m) known.digit-k.ensures.value ∙ one-digit-more e left w in
+    let still : left * w ≤ 2 ^ 70 = omega only (few, place) in
+    elim known.if-k-gt0.branch [
+      | inl way ↦
+        let a = way.deref_mut-then-k-gt0 in
+        let spare = way.deref_mut-then-k-gt0-2 in
+        let part : Stands d way.index-then-k-gt0.result.now (base ^ k) =
+          entry k it
+            (way.index-then-k-gt0.ensures.value
+              ∙ ap (λ xs. drop (k * n) (take ((k + 1) * n) xs)) way.deref-then-k-gt0.ensures.value)
+            (digit-below _ _ _ _ known.digit-k.ensures.value) in
+        (still,
+          ap length (way.now-is ∙ sym a.ensures.after) ∙ a.range-last_length ∙ ap length a.ensures.before ∙ size-2,
+          ap length (way.spare-is ∙ sym spare.ensures.after) ∙ spare.range-last_length ∙ ap length spare.ensures.before
+          ∙ size-3,
+          ap number (way.now-is ∙ sym a.ensures.after)
+          ∙ way.times.ensures.value ((base ^ h) ^ (2 ^ w)) (base ^ k) (ap number a.ensures.before ∙ squared) part
+          ∙ ap (λ it. it * weight (length d) % number d)
+            (ap (λ it. it * base ^ k) (pow-mul base h (2 ^ w)) ∙ sym (pow-add base (h * 2 ^ w) k)
+              ∙ ap (λ m. base ^ m) all))
+      | inr way ↦
+        (still, ap length way.now-is ∙ size-2, ap length way.spare-is ∙ size-3,
+          ap number way.now-is ∙ squared
+          ∙ ap (λ it. it * weight (length d) % number d)
+            (pow-mul base h (2 ^ w) ∙ ap (λ m. base ^ m) (omega only (all, way.if-k-gt0.is))))
+    ]
+
+pub montgomery-power_odd-returns {𝓁} : needs.montgomery-power_odd-returns-goal {𝓁}
+montgomery-power_odd-returns known =
+    let d = number known.args.d.now in
+    let n = length known.args.d.now in
+    let e = number known.args.exponent.now in
+    let inverse = known.args.inverse in
+    let x = number known.args.base.now ^ e in
+    let end : known.loop-left.left ≡ 0 = omega only known.loop-left-test.is in
+    let last : number known.deref-3.result.now ≡ x * weight n % d =
+      ap number known.deref-3.ensures.value ∙ known.loop-left.invariant.3
+      ∙ ap (λ m. number known.args.base.now ^ m * weight n % d)
+        (ap (λ m. e / 2 ^ m) {y = 0} (omega only (ap (λ m. m * known.window-width.result) end)) ∙ omega only) in
+    let single : number known.deref-2.result.now ≡ 1 =
+      ap number known.deref-2.ensures.value ∙ known.one.ensures.value.0 in
+    ap number (sym known.deref_mut-4.ensures.after) ∙ known.product.ensures.value
+    ∙ ap₂ (λ p q. p * q * undo d inverse n % d) single last
+    ∙ lowered x (weight n) (undo d inverse n) d (undoes d inverse n known.requires.inverse)

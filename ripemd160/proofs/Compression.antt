@@ -1,0 +1,183 @@
+-- The two lines of 80 steps, and their sum
+from RattleGenerated.Prelude use ThisTarget
+mod Compression ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.ripemd160.crate.needs use
+    compression-compress-returns-goal, compression-left-loop-j-preserved-goal, compression-left-returns-goal,
+    compression-left-step-b-requires-goal, compression-right-in_bounds-x-2-goal,
+    compression-right-in_bounds-x-3-goal, compression-right-in_bounds-x-4-goal,
+    compression-right-in_bounds-x-5-goal, compression-right-loop-j-preserved-goal, compression-right-returns-goal,
+    compression-right-step-b-requires-goal, compression-right-step-c-requires-goal
+from Rattle.ripemd160.crate.proofs.Lists use five, in_table, read, within
+from Rattle.ripemd160.specs use K, K', combine, left, r, r', right, s, s', step
+from native.List use drop, get_elem?, get_or, take
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- What is in the tables: places in the block, and amounts to turn by that are no 0 and below 32
+
+place' : (i : ℕ) {x : ℕ} → get_elem? r' i ≡ some x → x < 16
+unfolding within
+place' i is = (in_table 0 16 r' i refl is).1
+
+turn : (i : ℕ) {x : ℕ} → get_elem? s i ≡ some x → (0 < x) × (x < 32)
+unfolding within
+turn i is = in_table 1 32 s i refl is
+
+turn' : (i : ℕ) {x : ℕ} → get_elem? s' i ≡ some x → (0 < x) × (x < 32)
+unfolding within
+turn' i is = in_table 1 32 s' i refl is
+
+pub compression-left-step-b-requires {𝓁} : compression-left-step-b-requires-goal {𝓁}
+compression-left-step-b-requires known =
+    let it = turn (known.loop-j.j + 4) known.element-value-15.is in
+    record { unnamed-1 = it.0; unnamed-2 = it.1; }
+
+pub compression-right-in_bounds-x-2 {𝓁} : compression-right-in_bounds-x-2-goal {𝓁}
+compression-right-in_bounds-x-2 known = place' (known.loop-j.j + 1) known.element-value-4.is
+
+pub compression-right-in_bounds-x-3 {𝓁} : compression-right-in_bounds-x-3-goal {𝓁}
+compression-right-in_bounds-x-3 known = place' (known.loop-j.j + 2) known.element-value-7.is
+
+pub compression-right-in_bounds-x-4 {𝓁} : compression-right-in_bounds-x-4-goal {𝓁}
+compression-right-in_bounds-x-4 known = place' (known.loop-j.j + 3) known.element-value-10.is
+
+pub compression-right-in_bounds-x-5 {𝓁} : compression-right-in_bounds-x-5-goal {𝓁}
+compression-right-in_bounds-x-5 known = place' (known.loop-j.j + 4) known.element-value-13.is
+
+pub compression-right-step-c-requires {𝓁} : compression-right-step-c-requires-goal {𝓁}
+compression-right-step-c-requires known =
+    let it = turn' (known.loop-j.j + 3) known.element-value-12.is in
+    record { unnamed-1 = it.0; unnamed-2 = it.1; }
+
+pub compression-right-step-b-requires {𝓁} : compression-right-step-b-requires-goal {𝓁}
+compression-right-step-b-requires known =
+    let it = turn' (known.loop-j.j + 4) known.element-value-15.is in
+    record { unnamed-1 = it.0; unnamed-2 = it.1; }
+
+-- ---- The left line
+
+next_left : (X h before after : List ℕ) (j next : ℕ) {place x k n : ℕ}
+    → next ≡ suc j
+    → get_elem? r j ≡ some place
+    → get_elem? X place ≡ some x
+    → get_elem? K (j / 16) ≡ some k
+    → get_elem? s j ≡ some n
+    → after ≡ step j x k n before
+    → before ≡ left j X h
+    → after ≡ left next X h
+next_left X h before after j next {place} {x} {k} {n} is_next is_place is_x is_k is_n stepped so_far =
+    let word : x ≡ get_or X (get_or r j 0) 0 = sym (ap (λ i. get_or X i 0) (read r j is_place) ∙ read X place is_x) in
+    stepped ∙ ap (step j x k n) so_far
+    ∙ ap (λ it. step j it k n (left j X h)) word
+    ∙ ap₂ (λ c amount. step j (get_or X (get_or r j 0) 0) c amount (left j X h))
+      (sym (read K (j / 16) is_k)) (sym (read s j is_n))
+    ∙ ap (λ i. left i X h) (sym is_next)
+
+pub compression-left-loop-j-preserved {𝓁} : compression-left-loop-j-preserved-goal {𝓁}
+compression-left-loop-j-preserved known =
+    let h = known.args.h in
+    let X = known.args.x.now in
+    let j = known.loop-j.j in
+    let to_1 = next_left X h _ _ j (j + 1) (omega only) known.element-value.is
+      known.element-x.is known.element-value-2.is known.element-value-3.is
+      known.step-a.ensures.value known.loop-j.invariant.2 in
+    let to_2 = next_left X h _ _ (j + 1) (j + 2) (omega only) known.element-value-4.is
+      known.element-x-2.is known.element-value-5.is known.element-value-6.is
+      known.step-e.ensures.value to_1 in
+    let to_3 = next_left X h _ _ (j + 2) (j + 3) (omega only) known.element-value-7.is
+      known.element-x-3.is known.element-value-8.is known.element-value-9.is
+      known.step-d.ensures.value to_2 in
+    let to_4 = next_left X h _ _ (j + 3) (j + 4) (omega only) known.element-value-10.is
+      known.element-x-4.is known.element-value-11.is known.element-value-12.is
+      known.step-c.ensures.value to_3 in
+    let to_5 = next_left X h _ _ (j + 4) known.j.result (omega only known.j.is) known.element-value-13.is
+      known.element-x-5.is known.element-value-14.is known.element-value-15.is
+      known.step-b.ensures.value to_4 in
+    (omega only (known.j.is, known.loop-j-test.is, known.loop-j.invariant.1),
+      omega only (known.j.is, known.loop-j.invariant.1),
+      to_5)
+
+pub compression-left-returns {𝓁} : compression-left-returns-goal {𝓁}
+compression-left-returns known =
+    let all : known.loop-j.j ≡ 80 = omega only (known.loop-j-test.is, known.loop-j.invariant.0) in
+    known.loop-j.invariant.2 ∙ ap (λ n. left n known.args.x.now known.args.h) all
+
+-- ---- The right line
+
+next_right : (X h before after : List ℕ) (j next from : ℕ) {place x k n : ℕ}
+    → next ≡ suc j
+    → from ≡ 79 - j
+    → get_elem? r' j ≡ some place
+    → get_elem? X place ≡ some x
+    → get_elem? K' (j / 16) ≡ some k
+    → get_elem? s' j ≡ some n
+    → after ≡ step from x k n before
+    → before ≡ right j X h
+    → after ≡ right next X h
+next_right X h before after j next from {place} {x} {k} {n} is_next is_from is_place is_x is_k is_n stepped so_far =
+    let word : x ≡ get_or X (get_or r' j 0) 0 =
+      sym (ap (λ i. get_or X i 0) (read r' j is_place) ∙ read X place is_x) in
+    stepped ∙ ap₂ (λ i it. step i x k n it) is_from so_far
+    ∙ ap (λ it. step (79 - j) it k n (right j X h)) word
+    ∙ ap₂ (λ c amount. step (79 - j) (get_or X (get_or r' j 0) 0) c amount (right j X h))
+      (sym (read K' (j / 16) is_k)) (sym (read s' j is_n))
+    ∙ ap (λ i. right i X h) (sym is_next)
+
+pub compression-right-loop-j-preserved {𝓁} : compression-right-loop-j-preserved-goal {𝓁}
+compression-right-loop-j-preserved known =
+    let h = known.args.h in
+    let X = known.args.x.now in
+    let j = known.loop-j.j in
+    let to_1 = next_right X h _ _ j (j + 1) (79 - j) (omega only) (omega only) known.element-value.is
+      known.element-x.is known.element-value-2.is known.element-value-3.is
+      known.step-a.ensures.value known.loop-j.invariant.2 in
+    let to_2 = next_right X h _ _ (j + 1) (j + 2) (78 - j) (omega only) (omega only) known.element-value-4.is
+      known.element-x-2.is known.element-value-5.is known.element-value-6.is
+      known.step-e.ensures.value to_1 in
+    let to_3 = next_right X h _ _ (j + 2) (j + 3) (77 - j) (omega only) (omega only) known.element-value-7.is
+      known.element-x-3.is known.element-value-8.is known.element-value-9.is
+      known.step-d.ensures.value to_2 in
+    let to_4 = next_right X h _ _ (j + 3) (j + 4) (76 - j) (omega only) (omega only) known.element-value-10.is
+      known.element-x-4.is known.element-value-11.is known.element-value-12.is
+      known.step-c.ensures.value to_3 in
+    let to_5 = next_right X h _ _ (j + 4) known.j.result (75 - j) (omega only known.j.is) (omega only)
+      known.element-value-13.is known.element-x-5.is known.element-value-14.is known.element-value-15.is
+      known.step-b.ensures.value to_4 in
+    (omega only (known.j.is, known.loop-j-test.is, known.loop-j.invariant.1),
+      omega only (known.j.is, known.loop-j.invariant.1),
+      to_5)
+
+pub compression-right-returns {𝓁} : compression-right-returns-goal {𝓁}
+compression-right-returns known =
+    let all : known.loop-j.j ≡ 80 = omega only (known.loop-j-test.is, known.loop-j.invariant.0) in
+    known.loop-j.invariant.2 ∙ ap (λ n. right n known.args.x.now known.args.h) all
+
+-- ---- Their sum
+
+-- Two additions, with the modulus taken after each
+sum : {x y z half all : ℕ} → half ≡ (x + y) % 2 ^ 32 → all ≡ (half + z) % 2 ^ 32 → all ≡ (x + y + z) % 2 ^ 32
+sum first second = omega only (first, second)
+
+pub compression-compress-returns {𝓁} : compression-compress-returns-goal {𝓁}
+compression-compress-returns known =
+    let h = known.args.h in
+    let block : List ℕ = take 64 (drop known.args.at known.args.bytes.now) in
+    let before = five h known.ranges.h-length known.element-h-5.is known.element-h.is known.element-h-2.is
+      known.element-h-3.is known.element-h-4.is in
+    let one = five known.left-one.result known.left-one.range-length known.element-one-4.is known.element-one-5.is
+      known.element-one.is known.element-one-2.is known.element-one-3.is in
+    let two = five known.right-two.result known.right-two.range-length known.element-two-3.is known.element-two-4.is
+      known.element-two-5.is known.element-two.is known.element-two-2.is in
+    let parts : List ℕ = [ known.element-h-5.value, known.element-h.value, known.element-h-2.value,
+      known.element-h-3.value, known.element-h-4.value ] in
+    rw (sum known.wrapping_add.ensures.value known.wrapping_add-2.ensures.value,
+      sum known.wrapping_add-3.ensures.value known.wrapping_add-4.ensures.value,
+      sum known.wrapping_add-5.ensures.value known.wrapping_add-6.ensures.value,
+      sum known.wrapping_add-7.ensures.value known.wrapping_add-8.ensures.value,
+      sum known.wrapping_add-9.ensures.value known.wrapping_add-10.ensures.value)
+      (sym (ap (λ it. combine it known.left-one.result known.right-two.result) before ∙ ap₂ (combine parts) one two))
+    ∙ ap₂ (combine h) (known.left-one.ensures.value ∙ ap (λ X. left 80 X h) known.words-x.ensures.value)
+      (known.right-two.ensures.value ∙ ap (λ X. right 80 X h) known.words-x.ensures.value)

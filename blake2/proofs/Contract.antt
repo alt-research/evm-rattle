@@ -1,0 +1,111 @@
+-- The goals of the contract
+from RattleGenerated.Prelude use ThisTarget
+mod Contract ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+use Rattle.blake2.crate.needs as needs
+from Rattle.blake2.crate.proofs.Bytes use decoded, fails_by_flag, succeeds, written
+from Rattle.blake2.crate.proofs.Lists use eight, read
+from Rattle.blake2.specs use to_bytes, words
+from native.Bool use eqb
+from native.List use drop, drop_of_length-le, length, replicate, take
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub contract-to_bytes-returns {𝓁} : needs.contract-to_bytes-returns-goal {𝓁}
+unfolding replicate
+contract-to_bytes-returns known =
+    let words = known.args.words.now in
+    -- What is written, and the bytes after each write
+    let g1 = known.to_le_bytes-chunk_at_mut in
+    let g2 = known.to_le_bytes-chunk_at_mut-2 in
+    let g3 = known.to_le_bytes-chunk_at_mut-3 in
+    let g4 = known.to_le_bytes-chunk_at_mut-4 in
+    let g5 = known.to_le_bytes-chunk_at_mut-5 in
+    let g6 = known.to_le_bytes-chunk_at_mut-6 in
+    let g7 = known.to_le_bytes-chunk_at_mut-7 in
+    let g8 = known.to_le_bytes-chunk_at_mut-8 in
+    let b0 : List ℕ = replicate 64 0 in
+    let b1 = known.borrow-chunk_at_mut.new in
+    let b2 = known.borrow-chunk_at_mut-2.new in
+    let b3 = known.borrow-chunk_at_mut-3.new in
+    let b4 = known.borrow-chunk_at_mut-4.new in
+    let b5 = known.borrow-chunk_at_mut-5.new in
+    let b6 = known.borrow-chunk_at_mut-6.new in
+    let b7 = known.borrow-chunk_at_mut-7.new in
+    let b8 = known.borrow-chunk_at_mut-8.new in
+    -- The bytes that are done after each write
+    let f0 : List ℕ = [] in
+    let f1 = f0 ++ g1.result in
+    let f2 = f1 ++ g2.result in
+    let f3 = f2 ++ g3.result in
+    let f4 = f3 ++ g4.result in
+    let f5 = f4 ++ g5.result in
+    let f6 = f5 ++ g6.result in
+    let f7 = f6 ++ g7.result in
+    let f8 = f7 ++ g8.result in
+    let s1 = written {old = b0} {front = f0} refl g1.range-length refl
+      (known.chunk_at_mut.ensures.after (ap length known.end-value ∙ g1.range-length)
+        ∙ ap (λ it. take 0 b0 ++ it ++ drop 8 b0) known.end-value) in
+    let s2 = written {old = b1} {front = f1} s1.0 g2.range-length s1.1
+      (known.chunk_at_mut-2.ensures.after (ap length known.end-value-2 ∙ g2.range-length)
+        ∙ ap (λ it. take 8 b1 ++ it ++ drop 16 b1) known.end-value-2) in
+    let s3 = written {old = b2} {front = f2} s2.0 g3.range-length s2.1
+      (known.chunk_at_mut-3.ensures.after (ap length known.end-value-3 ∙ g3.range-length)
+        ∙ ap (λ it. take 16 b2 ++ it ++ drop 24 b2) known.end-value-3) in
+    let s4 = written {old = b3} {front = f3} s3.0 g4.range-length s3.1
+      (known.chunk_at_mut-4.ensures.after (ap length known.end-value-4 ∙ g4.range-length)
+        ∙ ap (λ it. take 24 b3 ++ it ++ drop 32 b3) known.end-value-4) in
+    let s5 = written {old = b4} {front = f4} s4.0 g5.range-length s4.1
+      (known.chunk_at_mut-5.ensures.after (ap length known.end-value-5 ∙ g5.range-length)
+        ∙ ap (λ it. take 32 b4 ++ it ++ drop 40 b4) known.end-value-5) in
+    let s6 = written {old = b5} {front = f5} s5.0 g6.range-length s5.1
+      (known.chunk_at_mut-6.ensures.after (ap length known.end-value-6 ∙ g6.range-length)
+        ∙ ap (λ it. take 40 b5 ++ it ++ drop 48 b5) known.end-value-6) in
+    let s7 = written {old = b6} {front = f6} s6.0 g7.range-length s6.1
+      (known.chunk_at_mut-7.ensures.after (ap length known.end-value-7 ∙ g7.range-length)
+        ∙ ap (λ it. take 48 b6 ++ it ++ drop 56 b6) known.end-value-7) in
+    let s8 = written {old = b7} {front = f7} s7.0 g8.range-length s7.1
+      (known.chunk_at_mut-8.ensures.after (ap length known.end-value-8 ∙ g8.range-length)
+        ∙ ap (λ it. take 56 b7 ++ it ++ drop 64 b7) known.end-value-8) in
+    s8.1
+    ∙ ap (λ it. f8 ++ it) (drop_of_length-le b8 {i = 64} (omega only known.ranges-returned-bytes-8.bytes-length))
+    ∙ append-nil f8
+    ∙ rw (g1.ensures.value, g2.ensures.value, g3.ensures.value, g4.ensures.value, g5.ensures.value,
+      g6.ensures.value, g7.ensures.value, g8.ensures.value)
+      (ap to_bytes (sym (eight words known.ranges.words-length
+        known.element-words.is known.element-words-2.is known.element-words-3.is known.element-words-4.is
+        known.element-words-5.is known.element-words-6.is known.element-words-7.is known.element-words-8.is)))
+
+pub contract-blake2f-returns-then-flag-gt1 {𝓁} : needs.contract-blake2f-returns-then-flag-gt1-goal {𝓁}
+contract-blake2f-returns-then-flag-gt1 known =
+    sym (fails_by_flag known.args.input.now
+      (grind only (read known.args.input.now 212 known.element-input.is, known.if-flag-gt1.is)))
+
+pub contract-blake2f-returns {𝓁} : needs.contract-blake2f-returns-goal {𝓁}
+contract-blake2f-returns known =
+    let input = known.args.input.now in
+    let size : length input ≡ 213 = omega only (known.len.ensures.value, known.if-len-ne213.is) in
+    let is_h : [ known.word.result, known.word-2.result, known.word-3.result, known.word-4.result,
+        known.word-5.result, known.word-6.result, known.word-7.result, known.word-8.result ]
+        ≡ words 8 input 4 =
+      rw (known.word.ensures.value, known.word-2.ensures.value, known.word-3.ensures.value, known.word-4.ensures.value,
+        known.word-5.ensures.value, known.word-6.ensures.value, known.word-7.ensures.value,
+        known.word-8.ensures.value) refl in
+    let is_m : [ known.word-9.result, known.word-10.result, known.word-11.result, known.word-12.result,
+        known.word-13.result, known.word-14.result, known.word-15.result, known.word-16.result,
+        known.word-17.result, known.word-18.result, known.word-19.result, known.word-20.result,
+        known.word-21.result, known.word-22.result, known.word-23.result, known.word-24.result ]
+        ≡ words 16 input 68 =
+      rw (known.word-9.ensures.value, known.word-10.ensures.value, known.word-11.ensures.value,
+        known.word-12.ensures.value, known.word-13.ensures.value, known.word-14.ensures.value,
+        known.word-15.ensures.value, known.word-16.ensures.value, known.word-17.ensures.value,
+        known.word-18.ensures.value, known.word-19.ensures.value, known.word-20.ensures.value,
+        known.word-21.ensures.value, known.word-22.ensures.value, known.word-23.ensures.value,
+        known.word-24.ensures.value) refl in
+    ap some
+      (known.to_bytes.ensures.value ∙ ap to_bytes known.compress-state.ensures.value
+        ∙ decoded (eqb known.element-input.value 1) known.rounds.ensures.value is_h is_m known.word-25.ensures.value
+          known.word-26.ensures.value)
+    ∙ sym (succeeds input size (read input 212 known.element-input.is) (omega only known.if-flag-gt1.is))

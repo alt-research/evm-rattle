@@ -3,8 +3,7 @@
     python make.py OUT [COUNT [SEED]]
 
 It runs the Osaka fork of https://github.com/ethereum/execution-specs, whose `src` folder has to be on PYTHONPATH, with
-its dependencies installed. Of the precompiled contracts only the one that copies its input runs here. The others always
-fail, in `src/main.rs` too, since `evm` leaves them to whoever runs it.
+its dependencies installed.
 """
 
 import random
@@ -23,11 +22,10 @@ from ethereum.forks.osaka.state_tracker import (
 )
 from ethereum.forks.osaka.utils.address import compute_contract_address
 from ethereum.forks.osaka.vm import BlockEnvironment, Message, TransactionEnvironment
-from ethereum.forks.osaka.vm.exceptions import InvalidParameter, Revert
+from ethereum.forks.osaka.vm.exceptions import Revert
 from ethereum.forks.osaka.vm.gas import calculate_blob_gas_price
 from ethereum.forks.osaka.vm.instructions import Ops, op_implementation
 from ethereum.forks.osaka.vm.interpreter import process_message_call
-from ethereum.forks.osaka.vm.precompiled_contracts.mapping import PRE_COMPILED_CONTRACTS
 from ethereum.state import Account
 from ethereum_types.bytes import Bytes, Bytes0, Bytes20, Bytes32
 from ethereum_types.numeric import U64, U256, Uint
@@ -37,10 +35,11 @@ messages = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
 random.seed(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 
 # Three contracts, accounts that delegate to one of them, to a precompiled contract and to another such account, one with
-# only a balance, one that isn't there, the sender, two precompiled contracts, and where the first contract creates
+# only a balance, one that isn't there, the sender, some precompiled contracts, and where the first contract creates
 A, B, C = 0xAA << 152, 0xBB, 0xCC << 40
 TO_B, TO_COPY, TO_TO_B = 0xD1, 0xD2 << 100, 0xD3
-RICH, ABSENT, ORIGIN, COPY, FAILS = 2**160 - 1, 0xDD << 80, 0xEE, 4, 5
+RICH, ABSENT, ORIGIN, COPY = 2**160 - 1, 0xDD << 80, 0xEE, 4
+PRECOMPILED = [1, 2, 3, COPY, 5, 6, 8, 9, 0x100]
 NUMBER, EXCESS = 1000, 90_000_000
 KEYS = range(8)
 
@@ -54,16 +53,7 @@ def word(n):
 
 
 NEXT = [int.from_bytes(compute_contract_address(address(A), Uint(n)), "big") for n in (1, 2)]
-KNOWN = [A, B, C, TO_B, TO_COPY, TO_TO_B, RICH, ABSENT, ORIGIN, COPY, FAILS, *NEXT]
-
-
-def always_fails(evm):
-    raise InvalidParameter
-
-
-for place in PRE_COMPILED_CONTRACTS:
-    if place != address(COPY):
-        PRE_COMPILED_CONTRACTS[place] = always_fails
+KNOWN = [A, B, C, TO_B, TO_COPY, TO_TO_B, RICH, ABSENT, ORIGIN, *PRECOMPILED, *NEXT]
 
 
 class Before:
@@ -127,7 +117,7 @@ def size():
 
 def account():
     """A known address, sometimes with higher bytes that don't count"""
-    return random.choice(KNOWN) + (random.getrandbits(96) << 160 if random.random() < 0.2 else 0)
+    return random.choice([A, B, C, *KNOWN]) + (random.getrandbits(96) << 160 if random.random() < 0.2 else 0)
 
 
 class Program:
@@ -154,8 +144,10 @@ class Program:
         self.op(name, len(operands), gives)
 
     def step(self):
-        kind = random.randrange(118)
-        if kind >= 106:
+        kind = random.randrange(121)
+        if kind >= 118:
+            self.call_precompiled()
+        elif kind >= 106:
             self.call()
         elif kind >= 100:
             self.create()
@@ -234,8 +226,30 @@ class Program:
             self.push(random.choice([0, 2300, random.randrange(5000), *[random.randrange(200_000)] * 3, number()]))
         self.op(name, 6 + has_value, 1)
 
+    def call_precompiled(self):
+        """A call of a precompiled contract with an input that it can work with"""
+        place = random.choice(PRECOMPILED)
+        data = random.randbytes(random.choice([0, 1, 64, random.randrange(150)]))
+        if place == 1:
+            data = random.randbytes(32) + random.choice([27, 28]).to_bytes(32, "big") + random.randbytes(64)
+        elif place == 5:
+            sizes = [random.randrange(40) for _ in range(3)]
+            data = b"".join(size.to_bytes(32, "big") for size in sizes) + random.randbytes(sum(sizes))
+        elif place == 6:
+            point = (1).to_bytes(32, "big") + (2).to_bytes(32, "big")
+            data = random.choice([point, point + point, bytes(64) + point])
+        elif place == 8:
+            data = b""
+        elif place == 9:
+            data = random.randrange(15).to_bytes(4, "big") + random.randbytes(208) + random.choice([b"\0", b"\1"])
+        self.write(data)
+        for n in (random.choice([0, 32, 64]), 0, len(data), 0, place):
+            self.push(n)
+        self.push(random.choice([500, 3000, 6900, 100_000]))
+        self.op("STATICCALL", 6, 1)
+
     def write(self, code):
-        """Puts some code at the start of memory."""
+        """Puts some bytes at the start of memory."""
         for place in range(0, len(code), 32):
             self.push(int.from_bytes(code[place : place + 32].ljust(32, b"\0"), "big"), 32)
             self.push(place, 2)

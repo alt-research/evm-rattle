@@ -1,0 +1,101 @@
+-- One round of the code is the round of the spec, and the loop does them in order.
+
+from Prim.Native.Nat use bit_xor, suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.blake2.specs use G, IV, SIGMA, at, first_rounds, ordered, out, round, start
+from native.List use get_or
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- One round
+
+-- The code's G takes just the four words that it changes. Here each is put back into the vector.
+pub one_round : {v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15
+      x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15
+      a0 b0 c0 d0 a1 b1 c1 d1 a2 b2 c2 d2 a3 b3 c3 d3 e0 f1 g2 h3 e1 f2 g3 h0 e2 f3 g0 h1 e3 f0 g1 h2 : ℕ}
+    → [ a0, b0, c0, d0 ] ≡ G [ v0, v4, v8, v12 ] 0 1 2 3 x0 x1
+    → [ a1, b1, c1, d1 ] ≡ G [ v1, v5, v9, v13 ] 0 1 2 3 x2 x3
+    → [ a2, b2, c2, d2 ] ≡ G [ v2, v6, v10, v14 ] 0 1 2 3 x4 x5
+    → [ a3, b3, c3, d3 ] ≡ G [ v3, v7, v11, v15 ] 0 1 2 3 x6 x7
+    → [ e0, f1, g2, h3 ] ≡ G [ a0, b1, c2, d3 ] 0 1 2 3 x8 x9
+    → [ e1, f2, g3, h0 ] ≡ G [ a1, b2, c3, d0 ] 0 1 2 3 x10 x11
+    → [ e2, f3, g0, h1 ] ≡ G [ a2, b3, c0, d1 ] 0 1 2 3 x12 x13
+    → [ e3, f0, g1, h2 ] ≡ G [ a3, b0, c1, d2 ] 0 1 2 3 x14 x15
+    → [ e0, e1, e2, e3, f0, f1, f2, f3, g0, g1, g2, g3, h0, h1, h2, h3 ]
+      ≡ round [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ]
+        [ x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15 ]
+one_round {v0} {v1} {v2} {v3} {v4} {v5} {v6} {v7} {v8} {v9} {v10} {v11} {v12} {v13} {v14} {v15}
+      {x0} {x1} {x2} {x3} {x4} {x5} {x6} {x7} {x8} {x9} {x10} {x11} {x12} {x13} {x14} {x15}
+      {a0} {b0} {c0} {d0} {a1} {b1} {c1} {d1} {a2} {b2} {c2} {d2} {a3} {b3} {c3} {d3} {e0} {f1} {g2} {h3}
+      {e1} {f2} {g3} {h0} {e2} {f3} {g0} {h1} {e3} {f0} {g1} {h2}
+      s0 s1 s2 s3 s4 s5 s6 s7 =
+    let t0 : [ a0, v1, v2, v3, b0, v5, v6, v7, c0, v9, v10, v11, d0, v13, v14, v15 ]
+        ≡ G [ v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 ] 0 4 8 12 x0 x1 =
+      ap (λ it. [ at it 0, v1, v2, v3, at it 1, v5, v6, v7, at it 2, v9, v10, v11, at it 3, v13, v14, v15 ]) s0 in
+    let t1 : [ a0, a1, v2, v3, b0, b1, v6, v7, c0, c1, v10, v11, d0, d1, v14, v15 ]
+        ≡ G [ a0, v1, v2, v3, b0, v5, v6, v7, c0, v9, v10, v11, d0, v13, v14, v15 ] 1 5 9 13 x2 x3 =
+      ap (λ it. [ a0, at it 0, v2, v3, b0, at it 1, v6, v7, c0, at it 2, v10, v11, d0, at it 3, v14, v15 ]) s1 in
+    let t2 : [ a0, a1, a2, v3, b0, b1, b2, v7, c0, c1, c2, v11, d0, d1, d2, v15 ]
+        ≡ G [ a0, a1, v2, v3, b0, b1, v6, v7, c0, c1, v10, v11, d0, d1, v14, v15 ] 2 6 10 14 x4 x5 =
+      ap (λ it. [ a0, a1, at it 0, v3, b0, b1, at it 1, v7, c0, c1, at it 2, v11, d0, d1, at it 3, v15 ]) s2 in
+    let t3 : [ a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3 ]
+        ≡ G [ a0, a1, a2, v3, b0, b1, b2, v7, c0, c1, c2, v11, d0, d1, d2, v15 ] 3 7 11 15 x6 x7 =
+      ap (λ it. [ a0, a1, a2, at it 0, b0, b1, b2, at it 1, c0, c1, c2, at it 2, d0, d1, d2, at it 3 ]) s3 in
+    let t4 : [ e0, a1, a2, a3, b0, f1, b2, b3, c0, c1, g2, c3, d0, d1, d2, h3 ]
+        ≡ G [ a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3 ] 0 5 10 15 x8 x9 =
+      ap (λ it. [ at it 0, a1, a2, a3, b0, at it 1, b2, b3, c0, c1, at it 2, c3, d0, d1, d2, at it 3 ]) s4 in
+    let t5 : [ e0, e1, a2, a3, b0, f1, f2, b3, c0, c1, g2, g3, h0, d1, d2, h3 ]
+        ≡ G [ e0, a1, a2, a3, b0, f1, b2, b3, c0, c1, g2, c3, d0, d1, d2, h3 ] 1 6 11 12 x10 x11 =
+      ap (λ it. [ e0, at it 0, a2, a3, b0, f1, at it 1, b3, c0, c1, g2, at it 2, at it 3, d1, d2, h3 ]) s5 in
+    let t6 : [ e0, e1, e2, a3, b0, f1, f2, f3, g0, c1, g2, g3, h0, h1, d2, h3 ]
+        ≡ G [ e0, e1, a2, a3, b0, f1, f2, b3, c0, c1, g2, g3, h0, d1, d2, h3 ] 2 7 8 13 x12 x13 =
+      ap (λ it. [ e0, e1, at it 0, a3, b0, f1, f2, at it 1, at it 2, c1, g2, g3, h0, at it 3, d2, h3 ]) s6 in
+    let t7 : [ e0, e1, e2, e3, f0, f1, f2, f3, g0, g1, g2, g3, h0, h1, h2, h3 ]
+        ≡ G [ e0, e1, e2, a3, b0, f1, f2, f3, g0, c1, g2, g3, h0, h1, d2, h3 ] 3 4 9 14 x14 x15 =
+      ap (λ it. [ e0, e1, e2, at it 0, at it 1, f1, f2, f3, g0, at it 2, g2, g3, h0, h1, at it 3, h3 ]) s7 in
+    t7 ∙ ap (λ v. G v 3 4 9 14 x14 x15) (
+      t6 ∙ ap (λ v. G v 2 7 8 13 x12 x13) (
+      t5 ∙ ap (λ v. G v 1 6 11 12 x10 x11) (
+      t4 ∙ ap (λ v. G v 0 5 10 15 x8 x9) (
+      t3 ∙ ap (λ v. G v 3 7 11 15 x6 x7) (
+      t2 ∙ ap (λ v. G v 2 6 10 14 x4 x5) (
+      t1 ∙ ap (λ v. G v 1 5 9 13 x2 x3) t0))))))
+
+-- ---- Before the first round and after the last one
+
+-- v[14], for each value of f
+abbrev pub flag_word : Bool → ℕ
+flag_word f = cond f (2 ^ 64 - 1 - at IV 6) (at IV 6)
+
+pub started : {h0 h1 h2 h3 h4 h5 h6 h7 i0 i1 i2 i3 i4 i5 i7 t0 t1 flags : ℕ} (f : Bool)
+    → at IV 0 ≡ i0 → at IV 1 ≡ i1 → at IV 2 ≡ i2 → at IV 3 ≡ i3 → at IV 4 ≡ i4 → at IV 5 ≡ i5 → at IV 7 ≡ i7
+    → flags ≡ flag_word f
+    → [ h0, h1, h2, h3, h4, h5, h6, h7, i0, i1, i2, i3, bit_xor i4 t0, bit_xor i5 t1, flags, i7 ]
+      ≡ start [ h0, h1, h2, h3, h4, h5, h6, h7 ] t0 t1 f
+started true e0 e1 e2 e3 e4 e5 e7 is = rw (is, ← e0, ← e1, ← e2, ← e3, ← e4, ← e5, ← e7) refl
+started false e0 e1 e2 e3 e4 e5 e7 is = rw (is, ← e0, ← e1, ← e2, ← e3, ← e4, ← e5, ← e7) refl
+
+abbrev pub finish : List ℕ → List ℕ → List ℕ
+finish h v = [ out h v 0, out h v 1, out h v 2, out h v 3, out h v 4, out h v 5, out h v 6, out h v 7 ]
+
+-- ---- The loop
+
+-- After i rounds the code has v, and the next order is row k.
+abbrev pub After : (m start : List ℕ) (i : ℕ) (v : List ℕ) (k : ℕ) → Type 0
+After m start i v k = (i % 10 ≡ k) × (v ≡ first_rounds i m start)
+
+pub next : {m listed start before after : List ℕ} {i next_i k : ℕ}
+    → m ≡ listed
+    → After m start i before k
+    → after ≡ round before (ordered listed (get_or SIGMA k []))
+    → next_i ≡ i + 1
+    → After m start next_i after ((k + 1) % 10)
+next {m} {listed} {start} {before} {after} {i} {next_i} {k} same so_far step one_more =
+    let row : get_or SIGMA k [] ≡ get_or SIGMA (i % 10) [] = ap (λ n. get_or SIGMA n []) (sym so_far.0) in
+    let counted : next_i ≡ suc i = omega only one_more in
+    (omega only (one_more, so_far.0),
+      step
+      ∙ ap (λ it. round before (ordered it (get_or SIGMA k []))) (sym same)
+      ∙ ap (λ it. round before (ordered m it)) row
+      ∙ ap (λ it. round it (ordered m (get_or SIGMA (i % 10) []))) so_far.1
+      ∙ ap (λ n. first_rounds n m start) (sym counted))

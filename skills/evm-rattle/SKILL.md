@@ -8,9 +8,7 @@ description: Run Ethereum contracts from a Rattle program with the evm-rattle cr
 ## What it can do today
 
 It runs one message, a call or a creation, with all the calls and creations that this leads to.
-There are no transactions and no RPC. There are no precompiled contracts either: when a
-contract calls one, `run` stops with `Turn::Asks(address)`, and your program has to work out
-the answer. The fork is Osaka. It is
+The precompiled contracts are here too. There are no transactions and no RPC. The fork is Osaka. It is
 research, and unaudited: say so to whoever wants to depend on it.
 
 ## Only to try a contract
@@ -21,8 +19,7 @@ bazel-bin/examples/run/run CODE [INPUT [GAS]]       # both in hexadecimal
 ```
 
 CODE is what runs, not what a compiler gives for creation: for `solc`, take
-`--bin-runtime`. The world is empty apart from the contract, and the block is all zeros. A call of
-a precompiled contract ends the program, which names the address.
+`--bin-runtime`. The world is empty apart from the contract, and the block is all zeros.
 
 ## In a program of your own
 
@@ -59,6 +56,7 @@ rattle_binary(
     whole_program = True,
     deps = [
         "@evm_rattle//evm",
+        "@evm_rattle//precompiles",
         "@evm_rattle//tables",
         "@evm_rattle//word",
         "@evm_rattle//world",
@@ -70,7 +68,8 @@ rattle_binary(
 `src/main.rs`. This contract adds 1 to its slot 0, and returns nothing:
 
 ```rust
-use evm::{Ending, Env, Machine, Turn};
+use evm::{Env, Machine};
+use precompiles::complete;
 use tables::Table;
 use word::U256;
 use world::{Account, World};
@@ -103,15 +102,8 @@ fn main() {
         hashes: Table::new(),
     };
 
-    let (mut machine, mut turn) = Machine::call(&mut world, caller, contract, zero, Vec::new(), 100_000);
-    let ending = loop {
-        turn = match turn {
-            Turn::GoesOn => machine.run(&env, &mut world),
-            // No precompiled contracts: each call of one fails.
-            Turn::Asks(_) => machine.finish(Ending { is_ok: false, gas: 0, output: Vec::new() }, &mut world),
-            Turn::Done(ending) => break ending,
-        };
-    };
+    let start = Machine::call(&mut world, caller, contract, zero, Vec::new(), 100_000);
+    let ending = complete(start, &env, &mut world);
     let now = world.storage(contract, zero).to_u64();
     println!("ok: {}, gas left: {}, slot 0: {:?}", ending.is_ok, ending.gas, now);
 }
@@ -128,10 +120,9 @@ of undefined behaviour too, and fails if it can't.
 
 ## What you have to take care of
 
-- **Precompiled contracts.** After `Turn::Asks(address)`, read `machine.input()` and
-  `machine.gas()`, work out the output and the gas that is left, and pass them to
-  `machine.finish`. One that fails leaves no gas and no output. If you don't have a contract,
-  stop, as the example program does. Saying that it failed, as above, isn't what Ethereum does.
+- **Your own precompiled contracts.** `complete` answers those of Osaka. To add some, write the
+  loop yourself: `machine.run` stops with `Turn::Asks(address)`, and then `machine.finish` takes
+  how the contract ended. `precompiles/src/run.rt` shows it, with `answer` for the others.
 - **Undoing.** `Machine` undoes what a failed call or creation did, also for the first message.
   Don't take a `checkpoint` of your own for that.
 - **The transaction around it is yours:** its cost (21,000 and more), the refund, the nonce of the

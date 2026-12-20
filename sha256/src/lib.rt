@@ -1,0 +1,13 @@
+//! SHA-256, proved to compute what `specs/Lib.antt` defines
+//!
+//! That file follows FIPS 180-4. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod compression;
+mod message;
+#[cfg(test)]
+mod tests;
+
+pub use message::sha256;

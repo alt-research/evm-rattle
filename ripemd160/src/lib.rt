@@ -1,0 +1,13 @@
+//! RIPEMD-160, proved to compute what `specs/Lib.antt` defines
+//!
+//! That file follows the paper of Dobbertin, Bosselaers and Preneel. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod compression;
+mod message;
+#[cfg(test)]
+mod tests;
+
+pub use message::ripemd160;

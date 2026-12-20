@@ -1,0 +1,101 @@
+-- Facts about remainders that the proofs of `montgomery.rt` need. None of them mentions the code.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.modexp.crate.proofs.Numbers use weight-suc, weight-zero
+from Rattle.modexp.specs.Limbs use undo, weight
+from native.Nat use
+    add-mul-mod_self_right, mod-eq_of_lt, mod-mod, mul-le-mul_left, mul-le-mul_right, mul-mod, pow-suc, pow-zero
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub same-mul : (a a2 b b2 d : ℕ) → a % d ≡ a2 % d → b % d ≡ b2 % d → a * b % d ≡ a2 * b2 % d
+same-mul a a2 b b2 d p q = mul-mod a b d ∙ ap₂ (λ x y. x * y % d) p q ∙ sym (mul-mod a2 b2 d)
+
+-- `undo` is the inverse of a weight.
+pub undoes : (d inverse n : ℕ) → (d * inverse + 1) % 2 ^ 64 ≡ 0 → weight n * undo d inverse n % d ≡ 1 % d
+unfolding undo
+undoes d inverse zero _ =
+    ap (λ it. it % d) (ap₂ ◌*◌ weight-zero (pow-zero ((d * inverse + 1) / 2 ^ 64)))
+undoes d inverse (suc n) whole =
+    let v = (d * inverse + 1) / 2 ^ 64 in
+    let once : 2 ^ 64 * v ≡ 1 + inverse * d = omega only whole in
+    let first : 2 ^ 64 * v % d ≡ 1 % d = ap (λ it. it % d) once ∙ add-mul-mod_self_right 1 inverse d in
+    let parted : weight (suc n) * v ^ suc n ≡ 2 ^ 64 * v * (weight n * v ^ n) =
+      ap₂ ◌*◌ (weight-suc n) (pow-suc v n) ∙ omega only in
+    ap (λ it. it % d) parted ∙ same-mul (2 ^ 64 * v) 1 (weight n * v ^ n) 1 d first (undoes d inverse n whole)
+
+pub taken-out : (t w u p m d : ℕ) → t * w ≡ p + m * d → w * u % d ≡ 1 % d → t % d ≡ p * u % d
+taken-out t w u p m d is one =
+    ap (λ it. it % d) {y = t * 1} (omega only)
+    ∙ sym (same-mul t t (w * u) 1 d refl one)
+    ∙ ap (λ it. it % d) {y = p * u + m * u * d} (omega only (ap (λ it. it * u) is))
+    ∙ add-mul-mod_self_right (p * u) (m * u) d
+
+-- What the rows leave is below twice the divisor.
+pub below-twice : (t w a b m d : ℕ) → t * w ≡ a * b + m * d → a < w → b < d → m < w → t < 2 * d
+below-twice t w a b m d is in_a in_b in_m =
+    let cases : (t < 2 * d) ⊎ (2 * d ≤ t) = omega only in
+    elim cases [
+      | inl below ↦ below
+      | inr above ↦
+        absurd (omega only (is, in_b, mul-le-mul_right w above, mul-le-mul_right b in_a, mul-le-mul_right d in_m,
+          mul-le-mul_left w in_b))
+    ]
+
+-- Taking the divisor away once is enough then.
+pub settled : (t low over w d new borrow : ℕ)
+    → t ≡ low + over * w
+    → t < 2 * d
+    → d < w
+    → low < w
+    → new < w
+    → new + d * 1 ≡ low + borrow * w
+    → (over ≢ 0) ⊎ (d ≤ low)
+    → new ≡ t % d
+settled t low over w d new borrow is small in_d in_low in_new taken more =
+    sym (mod-eq_of_lt (omega only (whole, small))) ∙ sym (add-mul-mod_self_right new 1 d)
+    ∙ ap (λ it. it % d) (omega only whole)
+  where
+    enough : d ≤ t
+    enough = elim more [
+        | inl above ↦
+          let one : 1 ≤ over = grind only above in
+          omega only (is, in_d, mul-le-mul_right w one)
+        | inr large ↦ omega only (is, large)
+      ]
+
+    equal : borrow ≡ over
+    equal =
+        let cases : ((borrow < over) ⊎ (over < borrow)) ⊎ (borrow ≡ over) = omega only in
+        elim cases [
+          | inl (inl less) ↦
+            absurd (omega only (is, small, in_d, in_low, in_new, taken, enough, mul-le-mul_right w less))
+          | inl (inr past) ↦
+            absurd (omega only (is, small, in_d, in_low, in_new, taken, enough, mul-le-mul_right w past))
+          | inr same ↦ same
+        ]
+
+    whole : t ≡ new + d
+    whole = omega only (is, taken, ap (λ it. it * w) equal)
+
+-- The product of what stands for x and y stands for x * y.
+pub stands : (a b x y w u d : ℕ)
+    → a ≡ x * w % d
+    → b ≡ y * w % d
+    → w * u % d ≡ 1 % d
+    → a * b * u % d ≡ x * y * w % d
+stands a b x y w u d is_a is_b one =
+    let both : a * b % d ≡ x * w * (y * w) % d =
+      ap₂ (λ p q. p * q % d) is_a is_b ∙ sym (mul-mod (x * w) (y * w) d) in
+    same-mul (a * b) (x * w * (y * w)) u u d both refl
+    ∙ ap (λ it. it % d) {y = x * y * w * (w * u)} (omega only)
+    ∙ same-mul (x * y * w) (x * y * w) (w * u) 1 d refl one
+    ∙ ap (λ it. it % d) (omega only)
+
+-- The product of 1 and what stands for x is x.
+pub lowered : (x w u d : ℕ) → w * u % d ≡ 1 % d → 1 * (x * w % d) * u % d ≡ x % d
+lowered x w u d one =
+    same-mul (1 * (x * w % d)) (x * w) u u d (ap (λ it. it % d) {y = x * w % d} (omega only) ∙ mod-mod (x * w) d) refl
+    ∙ ap (λ it. it % d) {y = x * (w * u)} (omega only)
+    ∙ same-mul x x (w * u) 1 d refl one
+    ∙ ap (λ it. it % d) (omega only)

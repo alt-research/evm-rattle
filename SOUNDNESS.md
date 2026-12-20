@@ -30,16 +30,33 @@ precompiled contract. And there is a number of steps after which the specificati
 come to the same outcome, with the same frames and the same world. `Machine::call` and
 `Machine::create` start a message as the specification says.
 
+**Precompiled contracts.** `precompiles/specs` has the price of all 18, and the sizes of
+input that they accept. For the identity, SHA-256 (FIPS 180-4), RIPEMD-160, modular
+exponentiation (EIP-198, with the prices of EIP-7883) and BLAKE2 (RFC 7693, EIP-152), it
+also says what they answer, and the code gives the same for every input and every amount
+of gas. For the 13 on elliptic curves, the proof says only this: the contract fails, or it
+leaves the gas that is left after its price.
+
+Nobody has compared our specifications of the hashes with the standards line by line yet.
+They give the known digests and the same as execution-specs in thousands of cases, and
+`proofs/Checks.antt` in both hash crates works out the tables of constants from the rules
+behind them.
+
+**Whole messages.** When `precompiles::complete` returns, the specification can go from the
+start of the message to the same ending and the same world, in turns of the machine and
+answers of precompiled contracts. The answer of one on a curve is any that fits its price.
+
 **The parts below.** 256-bit arithmetic equals arithmetic on whole numbers modulo
 2^256. Keccak-256 equals the sponge of FIPS 202 with Keccak's own padding. Memory
 costs what the formula says. Going back to a checkpoint gives back exactly the
 tables of that moment.
 
-**No crash and no endless work in a step.** All functions in the crates are total: they
-neither panic nor run forever. The one exception is the loop, `run`.
+**No crash and no endless work in a step.** Functions are total: they neither
+panic nor run forever. The exceptions are the two loops, `run` and `complete`, and the crate
+`curves`.
 
-**No undefined behaviour in the programs.** For `examples/run`, `tests/frames` and
-`tests/words`, Rattle has checked a proof about the executable itself.
+**No undefined behaviour in the programs.** For `examples/run`, `tests/frames`,
+`tests/contracts` and `tests/words`, Rattle has checked a proof about the executable itself.
 
 Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, uses
 `unsafe` or calls foreign code.
@@ -51,7 +68,8 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 | Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 100,000 random messages gave the same result in both |
 | Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
 | Does `run` always end? | Every opcode that goes on costs gas, so it should. Nobody has written that proof yet |
-| Do precompiled contracts and transactions work? | They are not here yet. At a call of a precompiled contract, `run` returns `Turn::Asks`, and whoever runs the machine has to work out the answer |
+| Do the contracts on elliptic curves compute the right thing? | 13 contracts gave the same as execution-specs in 6,000 cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
+| Do transactions work? | They are not here yet |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |
 | Is it fast? | It isn't measured |

@@ -1,0 +1,13 @@
+-- The default tactic. The files below have the lemmas, and the goals that it leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub mod Checks
+pub mod Compression
+pub mod Lists
+pub mod Message
+pub mod Words
+
+pub ruleset default_tactic = auto

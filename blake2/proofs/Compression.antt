@@ -1,0 +1,233 @@
+-- The goals of the function F
+from RattleGenerated.Prelude use ThisTarget
+mod Compression ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+use Rattle.blake2.crate.needs as needs
+from Rattle.blake2.crate.proofs.Lists use eight, read, sixteen
+from Rattle.blake2.crate.proofs.Rotations use turned-16, turned-24, turned-32, turned-63
+from Rattle.blake2.crate.proofs.Rounds use After, finish, flag_word, next, one_round, started
+from Rattle.blake2.specs use IV, first_rounds, rotr, round, start
+from native.Bits use bit_xor-lt-two-pow
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The function G
+
+pub compression-g-returns {𝓁} : needs.compression-g-returns-goal {𝓁}
+compression-g-returns known =
+    let a = known.args.a in
+    let b = known.args.b in
+    let c = known.args.c in
+    let d = known.args.d in
+    let a1 = known.wrapping_add-a1 in
+    let d1 = known.rotate_right-d1 in
+    let c1 = known.wrapping_add-c1 in
+    let b1 = known.rotate_right-b1 in
+    let a2 = known.wrapping_add-a2 in
+    let d2 = known.rotate_right-d2 in
+    let c2 = known.wrapping_add-c2 in
+    let b2 = known.rotate_right-b2 in
+    let small : (p q : ℕ) → p < 2 ^ 64 → q < 2 ^ 64 → bit_xor p q < 2 ^ 64 = bit_xor-lt-two-pow 64 in
+    let is_a1 : a1.result ≡ (a + b + known.args.x) % 2 ^ 64 =
+      omega only (a1.ensures.value, known.wrapping_add.ensures.value) in
+    let is_d1 : d1.result ≡ rotr (bit_xor d a1.result) 32 =
+      d1.ensures.value ∙ turned-32 _ (small d a1.result known.ranges.d a1.range) in
+    let is_b1 : b1.result ≡ rotr (bit_xor b c1.result) 24 =
+      b1.ensures.value ∙ turned-24 _ (small b c1.result known.ranges.b c1.range) in
+    let is_a2 : a2.result ≡ (a1.result + b1.result + known.args.y) % 2 ^ 64 =
+      omega only (a2.ensures.value, known.wrapping_add-2.ensures.value) in
+    let is_d2 : d2.result ≡ rotr (bit_xor d1.result a2.result) 16 =
+      d2.ensures.value ∙ turned-16 _ (small d1.result a2.result d1.range a2.range) in
+    let is_b2 : b2.result ≡ rotr (bit_xor b1.result c2.result) 63 =
+      b2.ensures.value ∙ turned-63 _ (small b1.result c2.result b1.range c2.range) in
+    rw (is_b2, c2.ensures.value, is_d2, is_a2, is_b1, c1.ensures.value, is_d1, is_a1) refl
+
+-- ---- One round
+
+pub compression-round-returns {𝓁} : needs.compression-round-returns-goal {𝓁}
+compression-round-returns known =
+    let x : List ℕ = [
+      known.args.x0, known.args.x1, known.args.x2, known.args.x3, known.args.x4, known.args.x5, known.args.x6,
+      known.args.x7, known.args.x8, known.args.x9, known.args.x10, known.args.x11, known.args.x12, known.args.x13,
+      known.args.x14, known.args.x15 ] in
+    known.end-v
+    ∙ one_round known.g-a0.ensures.value known.g-a1.ensures.value known.g-a2.ensures.value known.g-a3.ensures.value
+      known.g-e0.ensures.value known.g-e1.ensures.value known.g-e2.ensures.value known.g-e3.ensures.value
+    ∙ ap (λ v. round v x)
+      (sym (sixteen known.args.v.old known.ranges.v-length
+        known.element-v.is known.element-v-2.is known.element-v-3.is known.element-v-4.is known.element-v-5.is
+        known.element-v-6.is known.element-v-7.is known.element-v-8.is known.element-v-9.is known.element-v-10.is
+        known.element-v-11.is known.element-v-12.is known.element-v-13.is known.element-v-14.is known.element-v-15.is
+        known.element-v-16.is))
+
+-- ---- The loop over the rounds: after each round, the next one's number is one more
+
+pub compression-all_rounds-rounds!returns-then-i-rounds-2 {𝓁}
+    : needs.compression-all_rounds-rounds!returns-then-i-rounds-2-goal {𝓁}
+compression-all_rounds-rounds!returns-then-i-rounds-2 known =
+    let r0 : After known.args.m.now known.args.v.old known.ten.i known.ten.v 0 =
+      (known.ten.invariant.1, known.ten.invariant.2) in
+    let r1 = next known.prove r0 known.rounds!round.ensures.value known.i.is in
+    known.end-v ∙ r1.1
+    ∙ ap (λ n. first_rounds n known.args.m.now known.args.v.old) known.rounds!if-i-rounds-2.is
+
+pub compression-all_rounds-rounds!returns-then-i-rounds-3 {𝓁}
+    : needs.compression-all_rounds-rounds!returns-then-i-rounds-3-goal {𝓁}
+compression-all_rounds-rounds!returns-then-i-rounds-3 known =
+    let r0 : After known.args.m.now known.args.v.old known.ten.i known.ten.v 0 =
+      (known.ten.invariant.1, known.ten.invariant.2) in
+    let r1 = next known.prove r0 known.rounds!round.ensures.value known.i.is in
+    let r2 = next known.prove r1 known.rounds!round-2.ensures.value known.i-2.is in
+    known.end-v ∙ r2.1
+    ∙ ap (λ n. first_rounds n known.args.m.now known.args.v.old) known.rounds!if-i-rounds-3.is
+
+pub compression-all_rounds-rounds!returns-then-i-rounds-4 {𝓁}
+    : needs.compression-all_rounds-rounds!returns-then-i-rounds-4-goal {𝓁}
+compression-all_rounds-rounds!returns-then-i-rounds-4 known =
+    let r0 : After known.args.m.now known.args.v.old known.ten.i known.ten.v 0 =
+      (known.ten.invariant.1, known.ten.invariant.2) in
+    let r1 = next known.prove r0 known.rounds!round.ensures.value known.i.is in
+    let r2 = next known.prove r1 known.rounds!round-2.ensures.value known.i-2.is in
+    let r3 = next known.prove r2 known.rounds!round-3.ensures.value known.i-3.is in
+    known.end-v ∙ r3.1
+    ∙ ap (λ n. first_rounds n known.args.m.now known.args.v.old) known.rounds!if-i-rounds-4.is
+
+pub compression-all_rounds-rounds!returns-then-i-rounds-5 {𝓁}
+    : needs.compression-all_rounds-rounds!returns-then-i-rounds-5-goal {𝓁}
+compression-all_rounds-rounds!returns-then-i-rounds-5 known =
+    let r0 : After known.args.m.now known.args.v.old known.ten.i known.ten.v 0 =
+      (known.ten.invariant.1, known.ten.invariant.2) in
+    let r1 = next known.prove r0 known.rounds!round.ensures.value known.i.is in
+    let r2 = next known.prove r1 known.rounds!round-2.ensures.value known.i-2.is in
+    let r3 = next known.prove r2 known.rounds!round-3.ensures.value known.i-3.is in
+    let r4 = next known.prove r3 known.rounds!round-4.ensures.value known.i-4.is in
+    known.end-v ∙ r4.1
+    ∙ ap (λ n. first_rounds n known.args.m.now known.args.v.old) known.rounds!if-i-rounds-5.is
+
+pub compression-all_rounds-rounds!returns-then-i-rounds-6 {𝓁}
+    : needs.compression-all_rounds-rounds!returns-then-i-rounds-6-goal {𝓁}
+compression-all_rounds-rounds!returns-then-i-rounds-6 known =
+    let r0 : After known.args.m.now known.args.v.old known.ten.i known.ten.v 0 =
+      (known.ten.invariant.1, known.ten.invariant.2) in
+    let r1 = next known.prove r0 known.rounds!round.ensures.value known.i.is in
+    let r2 = next known.prove r1 known.rounds!round-2.ensures.value known.i-2.is in
+    let r3 = next known.prove r2 known.rounds!round-3.ensures.value known.i-3.is in
+    let r4 = next known.prove r3 known.rounds!round-4.ensures.value known.i-4.is in
+    let r5 = next known.prove r4 known.rounds!round-5.ensures.value known.i-5.is in
+    known.end-v ∙ r5.1
+    ∙ ap (λ n. first_rounds n known.args.m.now known.args.v.old) known.rounds!if-i-rounds-6.is
+
+pub compression-all_rounds-rounds!returns-then-i-rounds-7 {𝓁}
+    : needs.compression-all_rounds-rounds!returns-then-i-rounds-7-goal {𝓁}
+compression-all_rounds-rounds!returns-then-i-rounds-7 known =
+    let r0 : After known.args.m.now known.args.v.old known.ten.i known.ten.v 0 =
+      (known.ten.invariant.1, known.ten.invariant.2) in
+    let r1 = next known.prove r0 known.rounds!round.ensures.value known.i.is in
+    let r2 = next known.prove r1 known.rounds!round-2.ensures.value known.i-2.is in
+    let r3 = next known.prove r2 known.rounds!round-3.ensures.value known.i-3.is in
+    let r4 = next known.prove r3 known.rounds!round-4.ensures.value known.i-4.is in
+    let r5 = next known.prove r4 known.rounds!round-5.ensures.value known.i-5.is in
+    let r6 = next known.prove r5 known.rounds!round-6.ensures.value known.i-6.is in
+    known.end-v ∙ r6.1
+    ∙ ap (λ n. first_rounds n known.args.m.now known.args.v.old) known.rounds!if-i-rounds-7.is
+
+pub compression-all_rounds-rounds!returns-then-i-rounds-8 {𝓁}
+    : needs.compression-all_rounds-rounds!returns-then-i-rounds-8-goal {𝓁}
+compression-all_rounds-rounds!returns-then-i-rounds-8 known =
+    let r0 : After known.args.m.now known.args.v.old known.ten.i known.ten.v 0 =
+      (known.ten.invariant.1, known.ten.invariant.2) in
+    let r1 = next known.prove r0 known.rounds!round.ensures.value known.i.is in
+    let r2 = next known.prove r1 known.rounds!round-2.ensures.value known.i-2.is in
+    let r3 = next known.prove r2 known.rounds!round-3.ensures.value known.i-3.is in
+    let r4 = next known.prove r3 known.rounds!round-4.ensures.value known.i-4.is in
+    let r5 = next known.prove r4 known.rounds!round-5.ensures.value known.i-5.is in
+    let r6 = next known.prove r5 known.rounds!round-6.ensures.value known.i-6.is in
+    let r7 = next known.prove r6 known.rounds!round-7.ensures.value known.i-7.is in
+    known.end-v ∙ r7.1
+    ∙ ap (λ n. first_rounds n known.args.m.now known.args.v.old) known.rounds!if-i-rounds-8.is
+
+pub compression-all_rounds-rounds!returns-then-i-rounds-9 {𝓁}
+    : needs.compression-all_rounds-rounds!returns-then-i-rounds-9-goal {𝓁}
+compression-all_rounds-rounds!returns-then-i-rounds-9 known =
+    let r0 : After known.args.m.now known.args.v.old known.ten.i known.ten.v 0 =
+      (known.ten.invariant.1, known.ten.invariant.2) in
+    let r1 = next known.prove r0 known.rounds!round.ensures.value known.i.is in
+    let r2 = next known.prove r1 known.rounds!round-2.ensures.value known.i-2.is in
+    let r3 = next known.prove r2 known.rounds!round-3.ensures.value known.i-3.is in
+    let r4 = next known.prove r3 known.rounds!round-4.ensures.value known.i-4.is in
+    let r5 = next known.prove r4 known.rounds!round-5.ensures.value known.i-5.is in
+    let r6 = next known.prove r5 known.rounds!round-6.ensures.value known.i-6.is in
+    let r7 = next known.prove r6 known.rounds!round-7.ensures.value known.i-7.is in
+    let r8 = next known.prove r7 known.rounds!round-8.ensures.value known.i-8.is in
+    known.end-v ∙ r8.1
+    ∙ ap (λ n. first_rounds n known.args.m.now known.args.v.old) known.rounds!if-i-rounds-9.is
+
+pub compression-all_rounds-rounds!returns-then-i-rounds-10 {𝓁}
+    : needs.compression-all_rounds-rounds!returns-then-i-rounds-10-goal {𝓁}
+compression-all_rounds-rounds!returns-then-i-rounds-10 known =
+    let r0 : After known.args.m.now known.args.v.old known.ten.i known.ten.v 0 =
+      (known.ten.invariant.1, known.ten.invariant.2) in
+    let r1 = next known.prove r0 known.rounds!round.ensures.value known.i.is in
+    let r2 = next known.prove r1 known.rounds!round-2.ensures.value known.i-2.is in
+    let r3 = next known.prove r2 known.rounds!round-3.ensures.value known.i-3.is in
+    let r4 = next known.prove r3 known.rounds!round-4.ensures.value known.i-4.is in
+    let r5 = next known.prove r4 known.rounds!round-5.ensures.value known.i-5.is in
+    let r6 = next known.prove r5 known.rounds!round-6.ensures.value known.i-6.is in
+    let r7 = next known.prove r6 known.rounds!round-7.ensures.value known.i-7.is in
+    let r8 = next known.prove r7 known.rounds!round-8.ensures.value known.i-8.is in
+    let r9 = next known.prove r8 known.rounds!round-9.ensures.value known.i-9.is in
+    known.end-v ∙ r9.1
+    ∙ ap (λ n. first_rounds n known.args.m.now known.args.v.old) known.rounds!if-i-rounds-10.is
+
+pub compression-all_rounds-ten-preserved {𝓁} : needs.compression-all_rounds-ten-preserved-goal {𝓁}
+compression-all_rounds-ten-preserved known =
+    let r0 : After known.args.m.now known.args.v.old known.ten.i known.ten.v 0 =
+      (known.ten.invariant.1, known.ten.invariant.2) in
+    let r1 = next known.prove r0 known.rounds!round.ensures.value known.i.is in
+    let r2 = next known.prove r1 known.rounds!round-2.ensures.value known.i-2.is in
+    let r3 = next known.prove r2 known.rounds!round-3.ensures.value known.i-3.is in
+    let r4 = next known.prove r3 known.rounds!round-4.ensures.value known.i-4.is in
+    let r5 = next known.prove r4 known.rounds!round-5.ensures.value known.i-5.is in
+    let r6 = next known.prove r5 known.rounds!round-6.ensures.value known.i-6.is in
+    let r7 = next known.prove r6 known.rounds!round-7.ensures.value known.i-7.is in
+    let r8 = next known.prove r7 known.rounds!round-8.ensures.value known.i-8.is in
+    let r9 = next known.prove r8 known.rounds!round-9.ensures.value known.i-9.is in
+    let r10 = next known.prove r9 known.rounds!round-10.ensures.value known.i-10.is in
+    (omega only (known.ten.invariant.0,
+        known.rounds!if-i-rounds.is, known.rounds!if-i-rounds-2.is, known.rounds!if-i-rounds-3.is,
+        known.rounds!if-i-rounds-4.is, known.rounds!if-i-rounds-5.is, known.rounds!if-i-rounds-6.is,
+        known.rounds!if-i-rounds-7.is, known.rounds!if-i-rounds-8.is, known.rounds!if-i-rounds-9.is,
+        known.rounds!if-i-rounds-10.is, known.i.is, known.i-2.is, known.i-3.is, known.i-4.is, known.i-5.is,
+        known.i-6.is, known.i-7.is, known.i-8.is, known.i-9.is, known.i-10.is),
+      r10.0, r10.1)
+
+-- ---- The function F
+
+pub compression-compress-returns {𝓁} : needs.compression-compress-returns-goal {𝓁}
+compression-compress-returns known =
+    let t0 = known.args.t0 in
+    let t1 = known.args.t1 in
+    let f = known.args.is_last in
+    let m = known.args.m.now in
+    let is_h = eight known.args.h.now known.ranges.h-length
+      known.element-h.is known.element-h-2.is known.element-h-3.is known.element-h-4.is known.element-h-5.is
+      known.element-h-6.is known.element-h-7.is known.element-h-8.is in
+    let is_v = sixteen known.borrow-all_rounds.new known.ranges-returned-v.v-length
+      known.element-v.is known.element-v-2.is known.element-v-3.is known.element-v-4.is known.element-v-5.is
+      known.element-v-6.is known.element-v-7.is known.element-v-8.is known.element-v-9.is known.element-v-10.is
+      known.element-v-11.is known.element-v-12.is known.element-v-13.is known.element-v-14.is known.element-v-15.is
+      known.element-v-16.is in
+    let flags : known.if-is_last.flags ≡ flag_word f = elim known.if-is_last.branch [
+      | inl way ↦ way.flags-is ∙ way.flags.is ∙ ap (λ w. 2 ^ 64 - 1 - w) (sym (read IV 6 way.element-value.is))
+        ∙ sym (ap flag_word way.if-is_last.is)
+      | inr way ↦ way.flags-is ∙ sym (read IV 6 way.element-value.is) ∙ sym (ap flag_word way.if-is_last.is)
+    ] in
+    let begun = started f
+      (read IV 0 known.element-value.is) (read IV 1 known.element-value-2.is) (read IV 2 known.element-value-3.is)
+      (read IV 3 known.element-value-4.is) (read IV 4 known.element-value-5.is) (read IV 5 known.element-value-6.is)
+      (read IV 7 known.element-value-7.is) flags in
+    ap₂ finish (sym is_h)
+      (sym is_v ∙ known.all_rounds.ensures.value
+        ∙ ap (first_rounds known.args.rounds m) (begun ∙ ap (λ h. start h t0 t1 f) (sym is_h)))

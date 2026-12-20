@@ -1,0 +1,227 @@
+//! Powers modulo an odd number, by Montgomery's multiplication and four bits of the exponent at a time
+//!
+//! Where the divisor d has n limbs, a number x is kept as x * 2^(64 * n) % d. The product of two such numbers has
+//! that factor twice, and to take one out needs no division: adding the right multiple of d makes the lowest
+//! limb 0, so it can be dropped, and that n times.
+
+use crate::division::{Top, remainder};
+use crate::limbs::{is_below, sub_scaled};
+use crate::power::bit_length;
+
+ghost { from Rattle.modexp.specs.Limbs use Stands, number, undo, weight };
+
+/// Has twice as many of the lowest bits of 1 / d as x, by Newton's method.
+#[inline]
+fn closer(d: u64, x: u64) -> u64 {
+    x.wrapping_mul(2u64.wrapping_sub(d.wrapping_mul(x)))
+}
+
+/// -1 / d modulo 2^64, where `d` is the lowest limb of an odd number. Nothing is proved about it, since
+/// `modexp` checks it. No even number has one.
+pub(crate) fn negative_inverse(d: u64) -> u64 {
+    let x = d.wrapping_mul(3) ^ 2;
+    0u64.wrapping_sub(closer(d, closer(d, closer(d, closer(d, x)))))
+}
+
+/// Adds x * b, and then the multiple of d that makes the lowest limb 0. It drops that limb. `over` is the limb
+/// above `t`, and the result is what is there afterwards.
+#[inline(always)]
+fn row(t: &mut [u64], over: u64, x: u64, b: &[u64], d: &[u64], inverse: u64, n: usize) -> u64
+    requires { (length t.old ≡ n) × (length b.now ≡ n) × (length d.now ≡ n) × (0 < n) }
+    requires inverse { (number d.now * inverse + 1) % 2 ^ 64 ≡ 0 }
+    ensures value {
+        (m : ℕ) × (m < 2 ^ 64)
+        × (2 ^ 64 * (number t.new + result * weight n)
+            ≡ number t.old + over * weight n + x * number b.now + m * number d.now)
+    }
+{
+    let (low, high) = x.carrying_mul_add(b[0], t[0], 0);
+    let times = low.wrapping_mul(inverse);
+    let (_, more) = times.carrying_mul_add(d[0], low, 0);
+    let mut carry = high;
+    let mut more = more;
+    let mut j = 1;
+    while j < n {
+        let (low, high) = x.carrying_mul_add(b[j], t[j], carry);
+        let (sum, above) = times.carrying_mul_add(d[j], low, more);
+        t[j - 1] = sum;
+        carry = high;
+        more = above;
+        j += 1;
+    }
+    let sum = over as u128 + carry as u128 + more as u128;
+    t[n - 1] = (sum % 0x1_0000_0000_0000_0000) as u64;
+    (sum >> 64) as u64
+}
+
+/// Puts a * b / 2^(64 * n) modulo d into `out`.
+#[inline(always)]
+fn product_of(out: &mut [u64], a: &[u64], b: &[u64], d: &[u64], inverse: u64, n: usize)
+    requires {
+        (length out.old ≡ n) × (length a.now ≡ n) × (length b.now ≡ n) × (length d.now ≡ n)
+        × (number b.now < number d.now)
+    }
+    requires inverse { (number d.now * inverse + 1) % 2 ^ 64 ≡ 0 }
+    ensures { number out.new ≡ number a.now * number b.now * undo (number d.now) inverse n % number d.now }
+{
+    let mut i = 0;
+    'clear: while i < n {
+        out[i] = 0;
+        i += 1;
+    }
+    let mut over = 0;
+    let mut i = 0;
+    'rows: while i < n {
+        over = row(out, over, a[i], b, d, inverse, n);
+        i += 1;
+    }
+    if over != 0 || !is_below(out, d) {
+        sub_scaled(out, d, 1);
+    }
+}
+
+/// The same. A length that the compiler knows makes it faster.
+fn product(out: &mut [u64], a: &[u64], b: &[u64], d: &[u64], inverse: u64)
+    requires {
+        (length out.old ≡ length d.now) × (length a.now ≡ length d.now) × (length b.now ≡ length d.now)
+        × (number b.now < number d.now)
+    }
+    requires inverse { (number d.now * inverse + 1) % 2 ^ 64 ≡ 0 }
+    ensures { number out.new ≡ number a.now * number b.now * undo (number d.now) inverse (length d.now) % number d.now }
+{
+    if d.len() == 4 {
+        product_of(out, a, b, d, inverse, 4);
+    } else {
+        product_of(out, a, b, d, inverse, d.len());
+    }
+}
+
+/// Multiplies a number by itself.
+fn square(a: &mut [u64], spare: &mut [u64], d: &[u64], inverse: u64)
+    requires { (length a.old ≡ length d.now) × (length spare.old ≡ length d.now) }
+    requires small { number a.old < number d.now }
+    requires inverse { (number d.now * inverse + 1) % 2 ^ 64 ≡ 0 }
+    ensures value { (x : ℕ) → Stands d.now a.old x → Stands d.now a.new (x * x) }
+    ensures below { number a.new < number d.now }
+{
+    product(spare, a, a, d, inverse);
+    a.copy_from_slice(spare);
+}
+
+/// Multiplies a number by another.
+fn times(a: &mut [u64], b: &[u64], spare: &mut [u64], d: &[u64], inverse: u64)
+    requires { (length a.old ≡ length d.now) × (length b.now ≡ length d.now) × (length spare.old ≡ length d.now) }
+    requires small { number b.now < number d.now }
+    requires inverse { (number d.now * inverse + 1) % 2 ^ 64 ≡ 0 }
+    ensures { (x y : ℕ) → Stands d.now a.old x → Stands d.now b.now y → Stands d.now a.new (x * y) }
+{
+    product(spare, a, b, d, inverse);
+    a.copy_from_slice(spare);
+}
+
+/// What stands for a number
+fn raised(a: &[u64], d: &[u64], top: Top) -> Vec<u64>
+    requires { (length a.now ≡ length d.now) × (number a.now < 2 ^ 64 * number d.now) }
+    ensures { Stands d.now result (number a.now) × (length result ≡ length d.now) }
+{
+    let n = d.len();
+    let mut wide = Vec::zeroed(2 * n + 1);
+    wide[n..2 * n].copy_from_slice(a);
+    remainder(&mut wide, d, top);
+    let mut result = Vec::zeroed(n);
+    result.copy_from_slice(&wide[..n]);
+    result
+}
+
+/// The number 1 in n limbs
+fn one(n: usize) -> Vec<u64>
+    requires { 0 < n }
+    ensures { (number result ≡ 1) × (length result ≡ n) }
+{
+    let mut one = Vec::zeroed(n);
+    one[0] = 1;
+    one
+}
+
+/// How many bits of the exponent to take at a time. The table has 2 to the power of that many numbers.
+fn window(bits: u128, n: usize) -> usize
+    requires { n < 2 ^ 63 }
+    ensures { ((result ≡ 1) ⊎ (result ≡ 4)) × (2 ^ result * n < 2 ^ 64) }
+{
+    if bits <= 32 || n >= 0x1000_0000 { 1 } else { 4 }
+}
+
+/// That many bits of the exponent, from `place` on
+fn digit(exponent: &[u64], place: u128, width: usize) -> usize
+    requires { (width ≤ 4) × (place % 64 + width ≤ 64) }
+    ensures { result ≡ number exponent.now / 2 ^ place % 2 ^ width }
+{
+    let limb = if place / 64 < exponent.len() as u128 { exponent[(place / 64) as usize] } else { 0 };
+    ((limb >> (place % 64)) % (1 << width)) as usize
+}
+
+/// What stands for base ^ 0, base ^ 1 and so on, `count` of them, one after the other
+fn powers(base: &[u64], count: usize, d: &[u64], top: Top, inverse: u64) -> Vec<u64>
+    requires { (length base.now ≡ length d.now) × (number base.now < number d.now) × (count * length d.now < 2 ^ 64) }
+    requires inverse { (number d.now * inverse + 1) % 2 ^ 64 ≡ 0 }
+    ensures value {
+        (k : ℕ) → k < count
+        → Stands d.now (take (length d.now) (drop (k * length d.now) result)) (number base.now ^ k)
+    }
+    ensures size { length result ≡ count * length d.now }
+{
+    let n = d.len();
+    let mut table = Vec::zeroed(count * n);
+    let mut spare = Vec::zeroed(n);
+    let first = raised(base, d, top);
+    let mut now = raised(&one(n), d, top);
+    let mut k = 0;
+    while k < count {
+        table[k * n..(k + 1) * n].copy_from_slice(&now);
+        times(&mut now, &first, &mut spare, d, inverse);
+        k += 1;
+    }
+    table
+}
+
+/// Squares a number `width` times.
+fn raise(a: &mut [u64], width: usize, spare: &mut [u64], d: &[u64], inverse: u64)
+    requires { (length a.old ≡ length d.now) × (length spare.old ≡ length d.now) }
+    requires small { number a.old < number d.now }
+    requires inverse { (number d.now * inverse + 1) % 2 ^ 64 ≡ 0 }
+    ensures { (x : ℕ) → Stands d.now a.old x → Stands d.now a.new (x ^ (2 ^ width)) }
+{
+    let mut done = 0;
+    while done < width {
+        square(a, spare, d, inverse);
+        done += 1;
+    }
+}
+
+/// base ^ exponent % d, for a base below d
+pub(crate) fn power_odd(base: &[u64], exponent: &[u64], d: &[u64], top: Top, inverse: u64) -> Vec<u64>
+    requires { (length base.now ≡ length d.now) × (number base.now < number d.now) }
+    requires small { length d.now ≤ 2 ^ 60 }
+    requires inverse { (number d.now * inverse + 1) % 2 ^ 64 ≡ 0 }
+    ensures { number result ≡ number base.now ^ number exponent.now % number d.now }
+{
+    let n = d.len();
+    let bits = bit_length(exponent);
+    let width = window(bits, n);
+    let table = powers(base, 1 << width, d, top, inverse);
+    let mut spare = Vec::zeroed(n);
+    let mut now = Vec::zeroed(n);
+    now.copy_from_slice(&table[..n]);
+    let mut left = bits / width as u128 + 1;
+    while left > 0 {
+        left -= 1;
+        raise(&mut now, width, &mut spare, d, inverse);
+        let k = digit(exponent, left * width as u128, width);
+        if k > 0 {
+            times(&mut now, &table[k * n..(k + 1) * n], &mut spare, d, inverse);
+        }
+    }
+    let mut result = Vec::zeroed(n);
+    product(&mut result, &one(n), &now, d, inverse);
+    result
+}

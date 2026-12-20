@@ -1,0 +1,108 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Input ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌%◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+use Rattle.precompiles.crate.needs as needs
+from Rattle.word.specs.Lemmas.Reading use drop-within, padded-size
+from Rattle.word.specs.Reading use found, padded
+from native.Nat use mod-eq_of_lt, mul-le-mul
+from native.List use drop, length, length-take, replicate, replicate-append-replicate, take, take-replicate, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from RattleGenerated.Prelude use ⊤
+from RattleLanguage.Target use address_space
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+take-within : (xs : List ℕ) (n : ℕ) → take (min n (length xs)) xs ≡ take n xs
+take-within xs n =
+    let cases : (n ≤ length xs) ⊎ (length xs ≤ n) = omega only in
+    elim cases [
+    | inl few ↦ ap (λ it. take it xs) (omega only (few))
+    | inr all ↦
+        take_of_length-le xs (omega only (all)) ∙ sym (take_of_length-le xs all)
+    ]
+
+-- What is there, and zeros up to the size
+filled : (bytes : List ℕ) (start size : ℕ)
+    → let rest = drop start bytes in
+      let count = min size (length rest) in take count rest ++ replicate (size - count) 0 ≡ padded bytes start size
+filled bytes start size =
+    let rest = drop start bytes in
+    ap₂ (λ some count. some ++ replicate (size - count) 0) (take-within rest size) (sym (length-take size rest))
+
+-- ---- Zeros in front don't change a number.
+
+zeros_before : (n : ℕ) (xs : List ℕ) → of_big_endian (replicate n 0 ++ xs) ≡ of_big_endian xs
+unfolding replicate
+zeros_before zero _ = refl
+zeros_before (suc n) xs = omega only (zeros_before n xs)
+
+no_zeros : (xs : List ℕ) (n : ℕ) → xs ≡ xs ++ replicate (n - n) 0
+unfolding replicate
+no_zeros xs n = sym (append-nil xs) ∙ ap (λ k. xs ++ replicate k 0) {x = 0} {y = n - n} (omega only)
+
+one_more : (xs : List ℕ) (from at next : ℕ) → from ≤ at → next ≡ at + 1
+    → (xs ++ replicate (at - from) 0) ++ [ 0 ] ≡ xs ++ replicate (next - from) 0
+unfolding replicate
+one_more xs from at next le is =
+    append_assoc xs (replicate (at - from) 0) [ 0 ]
+    ∙ ap (λ it. xs ++ it) (replicate-append-replicate (at - from) 1 0 ∙ ap (λ k. replicate k 0) (omega only (le, is)))
+
+pub powers-padded-loop-out-init {𝓁} : needs.powers-padded-loop-out-init-goal {𝓁}
+powers-padded-loop-out-init known =
+    equal_clones _ _ known.to_vec-out.ensures.value ∙ known.index.ensures.value ∙ no_zeros _ known.min-count.result
+
+pub powers-padded-loop-out-preserved {𝓁} : needs.powers-padded-loop-out-preserved-goal {𝓁}
+powers-padded-loop-out-preserved known =
+    let counter = known.loop-out.for-counter in
+    let next : (counter + 1) % address_space known.target ≡ counter + 1 =
+      mod-eq_of_lt (omega only (known.loop-out-test.is, known.ranges.size)) in
+    known.push.ensures.value ∙ ap (λ it. it ++ [ 0 ]) known.loop-out.invariant
+    ∙ one_more (take known.min-count.result known.index-rest.result.now) known.min-count.result counter
+        ((counter + 1) % address_space known.target) known.loop-out.is-between.0 next
+
+pub powers-padded-returns {𝓁} : needs.powers-padded-returns-goal {𝓁}
+powers-padded-returns known =
+    let input = known.args.input.now in
+    let start = known.args.start in
+    let size = known.args.size in
+    let rest : known.index-rest.result.now ≡ drop start input =
+      known.index-rest.ensures.value
+      ∙ ap (λ n. drop n input) (known.min.ensures.value ∙ ap (min start) known.len.ensures.value)
+      ∙ drop-within input start in
+    let count : known.min-count.result ≡ min size (length (drop start input)) =
+      known.min-count.ensures.value ∙ ap (min size) (known.len-2.ensures.value ∙ ap length rest) in
+    let cases : (known.loop-out.for-counter ≤ known.min-count.result) ⊎ (known.min-count.result < known.loop-out.for-counter) =
+      omega only in
+    let end : known.loop-out.for-counter ≡ size = elim cases [
+      | inl it ↦ omega only (it, count, known.loop-out-test.is)
+      | inr it ↦ omega only (known.loop-out.is-between.1 it, known.loop-out-test.is)
+      ] in
+    known.loop-out.invariant
+    ∙ ap₂ (λ at from. take from known.index-rest.result.now ++ replicate (at - from) 0) end count
+    ∙ ap (λ it. take (min size (length (drop start input))) it ++ replicate (size - min size (length (drop start input))) 0) rest
+    ∙ filled input start size
+
+pub powers-number_at-returns {𝓁} : needs.powers-number_at-returns-goal {𝓁}
+powers-number_at-returns known =
+    let size = known.args.size in
+    let some = padded known.args.input.now known.args.start size in
+    let whole : known.borrow-index.new ≡ replicate (32 - size) 0 ++ some =
+      known.index.ensures.value.1
+      ∙ ap₂ ◌++◌ (take-replicate (32 - size) 32 0 ∙ ap (λ k. replicate k 0) (omega only))
+          (known.copy_from_slice.ensures.value ∙ known.deref.ensures.value ∙ known.padded.ensures.value) in
+    known.read.ensures.value
+    ∙ ap of_big_endian (take_of_length-le (drop 0 known.borrow-index.new) {i = 32} (omega) ∙ whole)
+    ∙ zeros_before (32 - size) some
+
+pub powers-complexity-returns-clause-small {𝓁} : needs.powers-complexity-returns-clause-small-goal {𝓁}
+powers-complexity-returns-clause-small known =
+    let words = known.div_ceil-words.result in
+    let few : words ≤ 128 = omega only (known.div_ceil-words.ensures.value, known.requires) in
+    let square : words * words ≤ 16384 = mul-le-mul few few in
+    elim known.if-longest-gt32.branch [
+    | inl way ↦ omega only (way.value-is, square)
+    | inr way ↦ omega only (way.value-is)
+    ]

@@ -1,0 +1,30 @@
+-- The library's rotation is the standard's: without a common bit, adding is XOR.
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.blake2.specs use rotr
+from native.Bits use bit_xor-eq-add, bit_xor_comm, mul-two-pow-bit_and
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- What the two halves are, for a rotation by k bits where n + k ≡ 64
+turned : (x n k : ℕ)
+    → x / 2 ^ n < 2 ^ k
+    → x * 2 ^ k % 2 ^ 64 ≡ x % 2 ^ n * 2 ^ k
+    → (x * 2 ^ k + x / 2 ^ n) % 2 ^ 64 ≡ x % 2 ^ n * 2 ^ k + x / 2 ^ n
+    → (x * 2 ^ k + x / 2 ^ n) % 2 ^ 64 ≡ bit_xor (x / 2 ^ n) (x * 2 ^ k % 2 ^ 64)
+turned x n k low high both =
+    both ∙ sym (bit_xor-eq-add _ _ (mul-two-pow-bit_and k (x % 2 ^ n) (x / 2 ^ n) low))
+    ∙ bit_xor_comm (x % 2 ^ n * 2 ^ k) (x / 2 ^ n) ∙ ap (bit_xor (x / 2 ^ n)) (sym high)
+
+-- For the four rotations of G, so that `omega` knows the powers
+
+pub turned-32 : (x : ℕ) → x < 2 ^ 64 → (x * 2 ^ 32 + x / 2 ^ 32) % 2 ^ 64 ≡ rotr x 32
+turned-32 x small = turned x 32 32 (omega only small) (omega only) (omega only small)
+
+pub turned-24 : (x : ℕ) → x < 2 ^ 64 → (x * 2 ^ 40 + x / 2 ^ 24) % 2 ^ 64 ≡ rotr x 24
+turned-24 x small = turned x 24 40 (omega only small) (omega only) (omega only small)
+
+pub turned-16 : (x : ℕ) → x < 2 ^ 64 → (x * 2 ^ 48 + x / 2 ^ 16) % 2 ^ 64 ≡ rotr x 16
+turned-16 x small = turned x 16 48 (omega only small) (omega only) (omega only small)
+
+pub turned-63 : (x : ℕ) → x < 2 ^ 64 → (x * 2 ^ 1 + x / 2 ^ 63) % 2 ^ 64 ≡ rotr x 63
+turned-63 x small = turned x 63 1 (omega only small) (omega only) (omega only small)

@@ -1,0 +1,272 @@
+-- Long division: the steps that mend a guess, and the digits from the top
+from RattleGenerated.Prelude use ThisTarget
+mod Division ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.modexp.crate.needs as needs
+from Rattle.modexp.crate.proofs.Numbers use digit-mod, number-below, number-from, number-window, part-replaced
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from Rattle.modexp.specs.Limbs use AreLimbs, number, weight
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-drop, length-take_of_le, take, take-take,
+    take_of_length-le
+from native.Nat use lt_of_mul-lt-mul_left, mul-le-mul_right, mod-eq_of_lt, mod-lt
+from std.List use List, ◌++◌
+from std.Option use some
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers. The weight above the limbs of `low` and d is w.
+
+carried : (new c w low d : ℕ) → new + c * w ≡ low + d * 1 → low < w → d < w → c ≤ 1
+carried new c w low d is p q =
+    let cases : (c ≤ 1) ⊎ (2 ≤ c) = omega only in
+    elim cases [ inl few ↦ few | inr many ↦ absurd (omega only (is, p, q, mul-le-mul_right w many)) ]
+
+-- A guess that was too large by one or more
+pub record Lowered (old new d q b c w : ℕ) : Type 0 where
+  pub borrowed : c ≤ b
+  pub some : 1 ≤ q
+  pub is : new + d * (q - 1) ≡ old + (b - c) * w
+
+pub lowered : (low old new d q b c w : ℕ)
+    → low + d * q ≡ old + b * w
+    → new + c * w ≡ low + d * 1
+    → low < w
+    → d < w
+    → 0 < b
+    → Lowered old new d q b c w
+lowered low old new d q b c w so_far step p r more = record {
+  borrowed = enough;
+  some = some;
+  is = omega only (so_far, step, ap (λ it. d * it) one, ap (λ it. it * w) parts);
+}
+  where
+    enough : c ≤ b
+    enough = omega only (carried new c w low d step p r, more)
+
+    some : 1 ≤ q
+    some = elim (q_cases q) [
+      | inl none ↦ absurd (omega only (so_far, ap (λ it. d * it) none, p, mul-le-mul_right w more))
+      | inr it ↦ it
+    ]
+      where
+        q_cases : (q : ℕ) → (q ≡ 0) ⊎ (1 ≤ q)
+        q_cases q = omega only
+
+    one : q ≡ (q - 1) + 1
+    one = omega only some
+
+    parts : b ≡ (b - c) + c
+    parts = omega only enough
+
+-- One that was too small
+pub record Raised (n low new d q over s w : ℕ) : Type 0 where
+  pub borrowed : s ≤ over
+  pub room : q + 1 < 2 ^ 64
+  pub is : new + (over - s) * w + d * (q + 1) ≡ n
+  pub smaller : new + (over - s) * w < low + over * w
+
+pub raised : (n low new d q over s w : ℕ)
+    → low + over * w + d * q ≡ n
+    → new + d * 1 ≡ low + s * w
+    → new < w
+    → d < w
+    → (over ≢ 0) ⊎ (d ≤ low)
+    → n < d * 2 ^ 64
+    → Raised n low new d q over s w
+raised n low new d q over s w so_far step p r more small = record {
+  borrowed = enough;
+  room = lt_of_mul-lt-mul_left d (omega only (least, so_far, small));
+  is = omega only (so_far, step, ap (λ it. it * w) parts);
+  smaller = omega only (step, ap (λ it. it * w) parts, small);
+}
+  where
+    enough : s ≤ over
+    enough =
+        let cases : (s ≤ over) ⊎ (over < s) = omega only in
+        elim cases [
+          | inl it ↦ it
+          | inr many ↦ elim more [
+              | inl over_some ↦
+                let two : 2 ≤ s = grind only (over_some, many) in
+                absurd (omega only (step, r, p, mul-le-mul_right w two))
+              | inr large ↦
+                let one : 1 ≤ s = omega only many in
+                absurd (omega only (step, p, large, mul-le-mul_right w one))
+            ]
+        ]
+
+    least : d ≤ low + over * w
+    least = elim more [
+      | inl over_some ↦
+        let one : 1 ≤ over = grind only over_some in
+        omega only (r, mul-le-mul_right w one)
+      | inr large ↦ omega only large
+    ]
+
+    parts : over ≡ (over - s) + s
+    parts = omega only enough
+
+-- ---- One digit
+
+-- What both loops know of their limbs
+within : (xs : List ℕ) (n : ℕ) → AreLimbs xs → length xs ≡ n → number xs < weight n
+within xs n each size = rw (ap weight (sym size)) (number-below xs each)
+
+lowering {𝓁} : (known : needs.division-divide_digit-at-overflow_sub-borrow {𝓁})
+    → Lowered (number known.args.low.old) (number known.borrow-add_scaled.new) (number known.args.d.now) known.down.q
+      known.down.borrow known.add_scaled.result (weight (length known.args.d.now))
+lowering known =
+    let (size, so_far) = known.down.invariant in
+    lowered _ _ _ _ _ _ _ _ so_far known.add_scaled.ensures.value
+      (within known.down.low _ known.ranges-down.low-items size)
+      (within known.args.d.now _ known.ranges.d-items refl)
+      (omega only known.down-test.is)
+
+pub division-divide_digit-overflow_sub-borrow {𝓁} : needs.division-divide_digit-overflow_sub-borrow-goal {𝓁}
+division-divide_digit-overflow_sub-borrow known = (lowering known).borrowed
+
+pub division-divide_digit-overflow_sub-q {𝓁} : needs.division-divide_digit-overflow_sub-q-goal {𝓁}
+division-divide_digit-overflow_sub-q known = (lowering known.at-overflow_sub-borrow).some
+
+pub division-divide_digit-down-preserved {𝓁} : needs.division-divide_digit-down-preserved-goal {𝓁}
+division-divide_digit-down-preserved known =
+    (known.borrow-add_scaled.length ∙ known.down.invariant.0,
+      rw (known.q.is, known.borrow.is) (lowering known.at-overflow_sub-borrow).is)
+
+pub division-divide_digit-down-smaller {𝓁} : needs.division-divide_digit-down-smaller-goal {𝓁}
+division-divide_digit-down-smaller known =
+    omega only (known.q.is, (lowering known.at-overflow_sub-borrow).some)
+
+raising {𝓁} : (known : needs.division-divide_digit-at-overflow_sub-over-then-not-is_below {𝓁})
+    → Raised (number known.args.low.old + known.args.over * weight (length known.args.d.now)) (number known.up.low)
+      (number known.borrow-sub_scaled-then-not-is_below.new) (number known.args.d.now) known.up.q known.up.over
+      known.sub_scaled.result (weight (length known.args.d.now))
+raising known =
+    let (size, so_far) = known.up.invariant in
+    let more : (known.up.over ≢ 0) ⊎ (number known.args.d.now ≤ number known.up.low) =
+      elim known.after-if-over-ne0-2.branch [
+        | inl way ↦ inl way.if-over-ne0.is
+        | inr way ↦ inr (grind_qf only (way.is_below.ensures.value, way.if-not-is_below.is))
+      ] in
+    raised _ _ _ _ _ _ _ _ so_far known.sub_scaled.ensures.value
+      (within known.borrow-sub_scaled-then-not-is_below.new _ known.ranges-returned-low-2.low-items
+        (known.borrow-sub_scaled-then-not-is_below.length ∙ size))
+      (within known.args.d.now _ known.ranges.d-items refl)
+      more known.requires.small
+
+pub division-divide_digit-overflow_sub-over-then-not-is_below {𝓁} :
+    needs.division-divide_digit-overflow_sub-over-then-not-is_below-goal {𝓁}
+division-divide_digit-overflow_sub-over-then-not-is_below known = (raising known).borrowed
+
+pub division-divide_digit-overflow_add-q {𝓁} : needs.division-divide_digit-overflow_add-q-goal {𝓁}
+division-divide_digit-overflow_add-q known = (raising known.at-overflow_sub-over-then-not-is_below).room
+
+pub division-divide_digit-up-preserved {𝓁} : needs.division-divide_digit-up-preserved-goal {𝓁}
+division-divide_digit-up-preserved known =
+    (known.borrow-sub_scaled-then-not-is_below.length ∙ known.up.invariant.0,
+      rw (known.q.is, known.over-2.is) (raising known.at-overflow_sub-over-then-not-is_below).is)
+
+pub division-divide_digit-up-smaller {𝓁} : needs.division-divide_digit-up-smaller-goal {𝓁}
+division-divide_digit-up-smaller known =
+    rw known.over-2.is (raising known.at-overflow_sub-over-then-not-is_below).smaller
+
+-- ---- All digits
+
+pub division-remainder-loop-at-init {𝓁} : needs.division-remainder-loop-at-init-goal {𝓁}
+division-remainder-loop-at-init known =
+    let a = known.args.a.old in
+    let n = known.len-n.result in
+    let at = known.at.result in
+    let width : n ≡ length known.args.d.now = known.len-n.ensures.value in
+    let start : at ≡ length a - length known.args.d.now =
+      known.at.is ∙ ap₂ ◌-◌ known.len.ensures.value width in
+    let fits : at + n ≤ length a = omega only (start, width, known.requires.unnamed-1) in
+    let all : take n (drop at a) ≡ drop at a =
+      take_of_length-le (drop at a) (omega only (length-drop at a, start, width, known.requires.unnamed-1)) in
+    let small : number (drop at a) < number known.args.d.now =
+      rw (ap (λ m. number (drop m a)) start) known.requires.small in
+    (fits, refl, refl, ap number all ∙ sym (mod-eq_of_lt small))
+
+-- What a step of `remainder` works with. Here `at` is the place of the limb that it takes in.
+pub record Taken (a first : List ℕ) (window : List ℕ) (at n over d : ℕ) : Type 0 where
+  pub limb : ℕ
+  pub small : limb < 2 ^ 64
+  pub inside : at + n < length a
+  pub all : number window + over * weight n ≡ limb + 2 ^ 64 * (number (drop (at + 1) first) % d)
+  pub rest : number (drop at first) ≡ limb + 2 ^ 64 * number (drop (at + 1) first)
+
+taking {𝓁} : (known : needs.division-remainder-at-divide_digit-requires-clause-unnamed-1 {𝓁})
+    → Taken known.loop-at.a known.args.a.old known.index.result.old known.at-2.result known.len-n.result
+      known.element-a.value (number known.args.d.now)
+taking known =
+    let a = known.loop-at.a in
+    let first = known.args.a.old in
+    let at = known.at-2.result in
+    let n = known.len-n.result in
+    let (_, size, kept, so_far) = known.loop-at.invariant in
+    let next : at + 1 ≡ known.loop-at.at = omega only (known.at-2.is, known.loop-at-test.is) in
+    let end = at_bound a (at + n) known.element-a.is in
+    let limb = get_or first at 0 in
+    let there : get_elem? first at ≡ some limb = get_elem?-eq-get_or first 0 (omega only (end, size)) in
+    let here : get_elem? a at ≡ some limb =
+      sym (at_take a known.loop-at.at at (omega only next)) ∙ ap (λ it. get_elem? it at) kept
+      ∙ at_take first known.loop-at.at at (omega only next) ∙ there in
+    record {
+      limb = limb;
+      small = known.ranges.a-items at limb there;
+      inside = end;
+      all =
+        ap (λ it. number it + known.element-a.value * weight n) known.index.ensures.value.0
+        ∙ number-window a at n here known.element-a.is
+        ∙ ap (λ it. limb + 2 ^ 64 * it)
+          (ap (λ m. number (take n (drop m a))) next ∙ so_far
+            ∙ ap (λ m. number (drop m first) % number known.args.d.now) (sym next));
+      rest = number-from first at there;
+    }
+
+pub division-remainder-divide_digit-requires-clause-small {𝓁} :
+    needs.division-remainder-divide_digit-requires-clause-small-goal {𝓁}
+division-remainder-divide_digit-requires-clause-small known =
+    let it = taking known in
+    let d = number known.args.d.now in
+    let left = number (drop (known.at-2.result + 1) known.args.a.old) % d in
+    let below : left < d = mod-lt _ (omega only known.requires.small) in
+    omega only (it.all, it.small, below, ap (λ m. known.element-a.value * weight m) known.len-n.ensures.value)
+
+pub division-remainder-loop-at-preserved {𝓁} : needs.division-remainder-loop-at-preserved-goal {𝓁}
+division-remainder-loop-at-preserved known =
+    let it = taking known.at-divide_digit-requires-clause-unnamed-1 in
+    let a = known.loop-at.a in
+    let first = known.args.a.old in
+    let at = known.at-2.result in
+    let n = known.len-n.result in
+    let d = number known.args.d.now in
+    let next = known.borrow-index.new in
+    let part = known.borrow.new in
+    let over = known.element-a.value in
+    let (_, size, kept, _) = known.loop-at.invariant in
+    let (lent, back) = known.index.ensures.value in
+    let narrow : length part ≡ n =
+      known.borrow.length ∙ ap length lent ∙ length-drop at (take (at + n) a)
+      ∙ omega only (length-take_of_le (at + n) a (omega only it.inside)) in
+    let whole : next ≡ (take at (take (at + n) a) ++ part) ++ drop (at + n) a =
+      back ∙ ap (λ it. (take at (take (at + n) a) ++ it) ++ drop (at + n) a) known.end-value in
+    let (front, middle) = part-replaced a part at n (omega only it.inside) narrow in
+    let same : take at a ≡ take at first =
+      sym (shorter a) ∙ ap (take at) kept ∙ shorter first in
+    let value : number part ≡ (number known.index.result.old + over * weight n) % d =
+      known.divide_digit.ensures.value
+      ∙ ap (λ m. (number known.index.result.old + over * weight m) % d) (sym known.len-n.ensures.value) in
+    (omega only (it.inside, known.borrow-index.length),
+      known.borrow-index.length ∙ size,
+      ap (take at) whole ∙ front ∙ same,
+      ap (λ it. number (take n (drop at it))) whole ∙ ap number middle ∙ value
+      ∙ ap (λ it. it % d) it.all ∙ digit-mod it.limb (number (drop (at + 1) first)) d
+      ∙ ap (λ it. it % d) (sym it.rest))
+  where
+    shorter : (xs : List ℕ) → take known.at-2.result (take known.loop-at.at xs) ≡ take known.at-2.result xs
+    shorter xs =
+        take-take known.at-2.result known.loop-at.at xs
+        ∙ ap (λ m. take m xs) (grind only (known.at-2.is))

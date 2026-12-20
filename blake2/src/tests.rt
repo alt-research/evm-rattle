@@ -1,0 +1,239 @@
+//! Known answers: the test vectors of EIP-152, and random inputs with what Ethereum's specification gives for them
+//! (EELS: `Blake2b.compress`). Vector 8 is left out, since its 2^32 - 1 rounds take about a minute.
+
+use super::*;
+
+fn digit(letter: u8) -> u8 {
+    if letter < b'a' { letter.wrapping_sub(b'0') } else { letter.wrapping_sub(b'a').wrapping_add(10) }
+}
+
+/// The bytes that `text` spells in hexadecimal
+fn bytes(text: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for i in 0..text.len() / 2 {
+        bytes.push(digit(text[2 * i]).wrapping_mul(16).wrapping_add(digit(text[2 * i + 1])));
+    }
+    bytes
+}
+
+fn gives(input: &[u8], output: &[u8]) -> bool {
+    match blake2f(&bytes(input)) {
+        Some(found) => found[..] == bytes(output)[..],
+        None => false,
+    }
+}
+
+/// The input of the EIP's vectors, but for the number of rounds and the flag: BLAKE2b-512 of "abc", as in appendix A
+/// of RFC 7693
+fn of_abc(start: &[u8], flag: u8) -> Vec<u8> {
+    let mut input = bytes(start);
+    input.extend_from_slice(&bytes(
+        b"\
+        48c9bdf267e6096a3ba7ca8485ae67bb2bf894fe72f36e3cf1361d5f3af54fa5d182e6ad7f520e511f6c3e2b8c68059b6bbd41fb\
+        abd9831f79217e1319cde05b61626300000000000000000000000000000000000000000000000000000000000000000000000000\
+        00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
+        00000000000000000000000000000000000000000000000000000000000000000000000003000000000000000000000000000000",
+    ));
+    input.push(flag);
+    input
+}
+
+fn abc_gives(start: &[u8], flag: u8, output: &[u8]) -> bool {
+    match blake2f(&of_abc(start, flag)) {
+        Some(found) => found[..] == bytes(output)[..],
+        None => false,
+    }
+}
+
+#[test]
+fn vector_0_is_empty()
+    panics_only_if { ⊤ }
+{
+    assert!(blake2f(b"").is_none());
+}
+
+#[test]
+fn vector_1_is_too_short()
+    panics_only_if { ⊤ }
+{
+    assert!(blake2f(&of_abc(b"00000c", 1)).is_none());
+}
+
+#[test]
+fn vector_2_is_too_long()
+    panics_only_if { ⊤ }
+{
+    assert!(blake2f(&of_abc(b"000000000c", 1)).is_none());
+}
+
+#[test]
+fn vector_3_has_another_flag()
+    panics_only_if { ⊤ }
+{
+    assert!(blake2f(&of_abc(b"0000000c", 2)).is_none());
+    assert!(blake2f(&of_abc(b"0000000c", 255)).is_none());
+}
+
+#[test]
+fn vector_4_has_no_rounds()
+    panics_only_if { ⊤ }
+{
+    assert!(abc_gives(
+        b"00000000",
+        1,
+        b"\
+        08c9bcf367e6096a3ba7ca8485ae67bb2bf894fe72f36e3cf1361d5f3af54fa5d282e6ad7f520e511f6c3e2b8c68059b9442be04\
+        54267ce079217e1319cde05b",
+    ));
+}
+
+#[test]
+fn vector_5_is_blake2b()
+    panics_only_if { ⊤ }
+{
+    assert!(abc_gives(
+        b"0000000c",
+        1,
+        b"\
+        ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8\
+        dbf1925ab92386edd4009923",
+    ));
+}
+
+#[test]
+fn vector_6_is_not_the_last_block()
+    panics_only_if { ⊤ }
+{
+    assert!(abc_gives(
+        b"0000000c",
+        0,
+        b"\
+        75ab69d3190a562c51aef8d88f1c2775876944407270c42c9844252c26d2875298743e7f6d5ea2f2d3e8d226039cd31b4e426ac4\
+        f2d3d666a610c2116fde4735",
+    ));
+}
+
+#[test]
+fn vector_7_has_one_round()
+    panics_only_if { ⊤ }
+{
+    assert!(abc_gives(
+        b"00000001",
+        1,
+        b"\
+        b63a380cb2897d521994a85234ee2c181b5f844d2c624c002677e9703449d2fba551b3a8333bcdf5f2f7e08993d53923de3d64fc\
+        c68c034e717b9293fed7a421",
+    ));
+}
+
+#[test]
+fn random_with_9_rounds()
+    panics_only_if { ⊤ }
+{
+    assert!(gives(
+        b"\
+        00000009e77c47fa8c729cc163193664e7f9a8a0aa256c250d09c461a820bbf837dd3e335c8e62ccb10420166289ea9f94636d04\
+        54f044e73f78901f0d4b51a0dad0841d355ba00630a37758e54685c2c7ceb77dcf704e9a57b2ec2d6dd0badc62102575022bfb3e\
+        f5bbd3e7176b11fa7867543c59fb19b9c7284b128022694bf37287ad82b0cc8b36e8269c50745208ed2eaf9b6b9ca84dd79ac098\
+        26d38bc085f5fcc37b5ac552d5f99b758ab765533db3f94314a27eef84830137544205ea976c0a8360b81eae0c9490e127e29c6f\
+        2712a00800",
+        b"\
+        8a69a864e4f2210f11e4e29449bd9c374648fe2bf2e6c4eab1e11d715bd524c70065692944a4c3d4927d8f40fc2edec608a649b4\
+        cafc8c8035d45d8546899adf",
+    ));
+}
+
+#[test]
+fn random_with_10_rounds()
+    panics_only_if { ⊤ }
+{
+    assert!(gives(
+        b"\
+        0000000a6eb730d2570164197c9f20eff04894fd48ffc616398f4b1c7784781f890d92c26ce1f0105e9394da193ed72eb0b98464\
+        99ec4e6fcc9b350232fcf259c1f59f655fae7d3126e62585752bdfdb4e544d15c3c1ac387173f1f094297fc9e35ecbfb179d0230\
+        cc9d3c55def26dbf4b5732a5daa81077e21d83f4c61ceba584f7aa040d8af3ad5fa8d31ea3455b52347d7f55a978a3a5d0c15e97\
+        95f8a3511ef81396474a9af2a30cc9a6b879db3aba9058f4f3f225faaec2e4e27b4b8a5d777818aa466acfcbfc297587a7c4c20d\
+        8de00ffb01",
+        b"\
+        57557c40a8cec640acf251126f83b31cbd2867ffaaf83f30c07e8d31152c794acda6a7ae03020ec485f162c13de14610bcb43281\
+        2741c008dd476f5b509327c3",
+    ));
+}
+
+#[test]
+fn random_with_11_rounds()
+    panics_only_if { ⊤ }
+{
+    assert!(gives(
+        b"\
+        0000000b95c38a4459131fd3ebc42a59e3fd113a4f46d5ebf4a9cab240c456d07f53f5768d1c739159f7baeed72dc8f36f593eea\
+        11e98bf056e2f969b26e034a715a174963d0d54f9593abfda1792d1bab061dcf3e9d319a7644936b869709120a8f543a982e7ef1\
+        719757e3dcc2fd68af586bbcde10303889798b78711845f400e93936551424cd8051e6e72f47129f8110dc6911a751a69c85a92c\
+        d33df61e6cc3b327e090bf7485f3eec25c60ca2d1570393ae4278b9308ae1e721ef4f711562a1634362c108c813afaf757148252\
+        9834339200",
+        b"\
+        ec22fd59c1f8d416fa3e55b1ba1e7cda2d709c56536033665537b5372f9b2597f8fc738d696d0eac680047a1e81a9173df6c71ca\
+        b058c2de01c62d207e9d9f82",
+    ));
+}
+
+#[test]
+fn random_with_23_rounds()
+    panics_only_if { ⊤ }
+{
+    assert!(gives(
+        b"\
+        00000017c7a6c166ca9c3102812179f766ba659f8a0bee77ba226f606befcdc638d4fa63216fdb0372b43ef954949678ef1d2cbb\
+        e1d9c67f124baa3f1f3ccf44c1d045661ead8ef043c40810c5b0d8bb45d5f4efc50201dfb80ed107718c2c5c5b0fec076bb9b515\
+        5198a862afaefe45c7e64d889f3e5c39e54a584e8804712ae19c6cec118f13edb3c6b9d2ad3092e8bc25b804dcaa8009115ee65c\
+        08f1af94a6ac234ea80f35bbba2fc4dd7064dd2a39d368003c584f83c64353fbd65c2644ce1f8d71d59c49cd7af8489c0f723be7\
+        f8ef994801",
+        b"\
+        eae4743ac94301992d3dd21d5424b45ffdc78a90fda67285378db0819f87bd75ca1022c7b6921868e7e3fb3f3a185eb5f9ca4127\
+        507ffebc282c9468d4bf79c4",
+    ));
+}
+
+#[test]
+fn random_with_1000_rounds()
+    panics_only_if { ⊤ }
+{
+    assert!(gives(
+        b"\
+        000003e8b5b4d0c371fa80ed130ff67305202768cb2077780d31458ed2e0bd264dddc8c795193b3f8cba644fd0094bc2d1187113\
+        7147e58607cb1c705ae7bd6b84d465958624758fad30304782f3c7d7d7522d24df8cf42d0c866b804bc21418abdb29a37b4b72fc\
+        188862da0db56a27a9f0899cab7b0ce82dd046323b0949fe8ff35bac4e7ab8c8f36500c8714a4e9271b093f9399c75956776701b\
+        ea39eeee2f6c32d50be2732cbc55ee56fb2bab405a59d7f3bf4d619b9e81595798359c211275af27372af95610e64394905ca176\
+        227f802300",
+        b"\
+        7e3220d619e8a132cb13ec00db7a527aee4a5314f0321cc67aeaa1f1985fec5b566cc40da632a07cf8f8c1b4ce5b9fcbf45d3641\
+        406043d73819d620410751a3",
+    ));
+}
+
+/// The same as vector 5, without the encoding
+#[test]
+fn compress_as_words()
+    panics_only_if { ⊤ }
+{
+    let h = [
+        0x6a09e667f2bdc948, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+        0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+    ];
+    let mut m = [0; 16];
+    m[0] = 0x636261;
+    let found = compress(12, &h, &m, 3, 0, true);
+    let state = [
+        0x0d4d1c983fa580ba, 0xe9f6129fb697276a, 0xb7c45a68142f214c, 0xd1a2ffdb6fbb124b,
+        0x2d79ab2a39c5877d, 0x95cc3345ded552c2, 0x5a92f1dba88ad318, 0x239900d4ed8623b9,
+    ];
+    assert!(found == state);
+}
+
+#[test]
+fn rounds_are_big_endian()
+    panics_only_if { ⊤ }
+{
+    assert!(rounds(b"\x01\x02\x03\x04") == 0x01020304);
+    assert!(rounds(b"\xff\xff\xff\xff") == u32::MAX);
+}

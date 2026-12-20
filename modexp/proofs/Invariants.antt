@@ -1,0 +1,158 @@
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.modexp.crate.given use
+    division-divide_digit-given, division-remainder-given, limbs-add_scaled-given, limbs-is_below-given,
+    limbs-multiply-given, limbs-significant-given, limbs-sub_scaled-given, limbs-to_bytes-given,
+    limbs-to_limbs-given, montgomery-power_odd-given, montgomery-powers-given, montgomery-product_of-given,
+    montgomery-raise-given, montgomery-row-given, power-power-given
+from Rattle.modexp.specs.Limbs use Stands, number, weight
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub limbs-to_limbs {𝓁} : limbs-to_limbs-given {𝓁, _}
+limbs-to_limbs = record {
+  loop-i = λ now.
+    (now.i ≤ length now.bytes.now)
+    × (length now.limbs ≡ length now.bytes.now / 8 + 1 + now.more)
+    × (number now.limbs ≡ of_big_endian (drop (length now.bytes.now - now.i) now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub limbs-to_bytes {𝓁} : limbs-to_bytes-given {𝓁, _}
+limbs-to_bytes = record {
+  loop-left = λ now.
+    now.bytes ++ big_endian now.left (number now.limbs.now) ≡ big_endian now.count (number now.limbs.now);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub limbs-significant {𝓁} : limbs-significant-given {𝓁, _}
+limbs-significant = record {
+  loop-n = λ now. (now.n ≤ length now.limbs.now) × (number (take now.n now.limbs.now) ≡ number now.limbs.now);
+  loop-n-measure = λ now. now.n;
+}
+
+abbrev pub limbs-add_scaled {𝓁} : limbs-add_scaled-given {𝓁, _}
+limbs-add_scaled = record {
+  loop-i = λ now.
+    (now.i ≤ length now.b.now)
+    × (length now.a.old ≡ length now.b.now)
+    × (number now.a.old + now.carry * weight now.i ≡ number now.args.a.old + number (take now.i now.b.now) * now.by);
+  loop-i-measure = λ now. length now.b - now.i;
+}
+
+abbrev pub limbs-sub_scaled {𝓁} : limbs-sub_scaled-given {𝓁, _}
+limbs-sub_scaled = record {
+  loop-i = λ now.
+    (now.i ≤ length now.b.now)
+    × (length now.a.old ≡ length now.b.now)
+    × (number now.a.old + number (take now.i now.b.now) * now.by ≡ number now.args.a.old + now.borrow * weight now.i);
+  loop-i-measure = λ now. length now.b - now.i;
+}
+
+abbrev pub limbs-is_below {𝓁} : limbs-is_below-given {𝓁, _}
+limbs-is_below = record {
+  loop-i = λ now. (now.i ≤ length now.b.now) × (drop now.i now.a.now ≡ drop now.i now.b.now);
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub limbs-multiply {𝓁} : limbs-multiply-given {𝓁, _}
+limbs-multiply = record {
+  clear = λ now.
+    (now.i ≤ now.n) × (length now.out.old ≡ length now.a.now + length now.b.now)
+    × (number (take now.i now.out.old) ≡ 0);
+  clear-measure = λ now. now.n - now.i;
+  rows = λ now.
+    (now.i ≤ length now.a.now) × (length now.out.old ≡ length now.a.now + length now.b.now)
+    × (number (take (now.i + now.n) now.out.old) ≡ number (take now.i now.a.now) * number now.b.now);
+  rows-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub division-divide_digit {𝓁} : division-divide_digit-given {𝓁, _}
+division-divide_digit = record {
+  down = λ now.
+    (length now.low.old ≡ length now.d.now)
+    × (number now.low.old + number now.d.now * now.q
+        ≡ number now.args.low.old + now.borrow * weight (length now.d.now));
+  down-measure = λ now. now.q;
+  up = λ now.
+    (length now.low.old ≡ length now.d.now)
+    × (number now.low.old + now.over * weight (length now.d.now) + number now.d.now * now.q
+        ≡ number now.args.low.old + now.args.over * weight (length now.d.now));
+  up-measure = λ now. number now.low + now.over * weight (length now.d);
+}
+
+abbrev pub division-remainder {𝓁} : division-remainder-given {𝓁, _}
+division-remainder = record {
+  loop-at = λ now.
+    (now.at + now.n ≤ length now.a.old)
+    × (length now.a.old ≡ length now.args.a.old)
+    × (take now.at now.a.old ≡ take now.at now.args.a.old)
+    × (number (take now.n (drop now.at now.a.old)) ≡ number (drop now.at now.args.a.old) % number now.d.now);
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub montgomery-row {𝓁} : montgomery-row-given {𝓁, _}
+montgomery-row = record {
+  loop-j = λ now.
+    (1 ≤ now.j) × (now.j ≤ now.n) × (length now.t.old ≡ now.n)
+    × (2 ^ 64 * number (take (now.j - 1) now.t.old) + (now.carry + now.more) * weight now.j
+          + weight now.j * number (drop now.j now.t.old)
+        ≡ number now.args.t.old + now.x * number (take now.j now.b.now) + now.times * number (take now.j now.d.now));
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub montgomery-product_of {𝓁} : montgomery-product_of-given {𝓁, _}
+montgomery-product_of = record {
+  clear = λ now. (now.i ≤ now.n) × (length now.out.old ≡ now.n) × (number (take now.i now.out.old) ≡ 0);
+  clear-measure = λ now. now.n - now.i;
+  rows = λ now.
+    (now.i ≤ now.n) × (length now.out.old ≡ now.n)
+    × ((m : ℕ) × (m < weight now.i)
+      × ((number now.out.old + now.over * weight now.n) * weight now.i
+          ≡ number (take now.i now.a.now) * number now.b.now + m * number now.d.now));
+  rows-measure = λ now. now.n - now.i;
+}
+
+abbrev pub montgomery-powers {𝓁} : montgomery-powers-given {𝓁, _}
+montgomery-powers = record {
+  loop-k = λ now.
+    (now.k ≤ now.count) × (length now.table ≡ now.count * now.n)
+    × (length now.now ≡ now.n) × (length now.spare ≡ now.n)
+    × Stands now.d.now now.now (number now.base.now ^ now.k)
+    × ((k : ℕ) → k < now.k → Stands now.d.now (take now.n (drop (k * now.n) now.table)) (number now.base.now ^ k));
+  loop-k-measure = λ now. now.count - now.k;
+}
+
+abbrev pub montgomery-raise {𝓁} : montgomery-raise-given {𝓁, _}
+montgomery-raise = record {
+  loop-done = λ now.
+    (now.done ≤ now.width) × (length now.a.old ≡ length now.d.now) × (length now.spare.old ≡ length now.d.now)
+    × (number now.a.old < number now.d.now)
+    × ((x : ℕ) → Stands now.d.now now.args.a.old x → Stands now.d.now now.a.old (x ^ (2 ^ now.done)));
+  loop-done-measure = λ now. now.width - now.done;
+}
+
+abbrev pub montgomery-power_odd {𝓁} : montgomery-power_odd-given {𝓁, _}
+montgomery-power_odd = record {
+  loop-left = λ now.
+    (now.left * now.width ≤ 2 ^ 70) × (length now.now ≡ now.n) × (length now.spare ≡ now.n)
+    × Stands now.d.now now.now (number now.base.now ^ (number now.exponent.now / 2 ^ (now.left * now.width)));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub power-power {𝓁} : power-power-given {𝓁, _}
+power-power = record {
+  loop-left = λ now.
+    (now.left ≤ 64 * length now.exponent.now)
+    × (length now.result ≡ length now.d.now)
+    × (length now.wide ≡ 2 * length now.d.now)
+    × (number now.result
+        ≡ number now.base.now ^ (number now.exponent.now / 2 ^ now.left) % number now.d.now);
+  loop-left-measure = λ now. now.left;
+}

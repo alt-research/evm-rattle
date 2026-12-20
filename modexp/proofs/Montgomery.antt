@@ -1,0 +1,233 @@
+-- Montgomery's multiplication
+from RattleGenerated.Prelude use ThisTarget
+mod Montgomery ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.modexp.crate.needs as needs
+from Rattle.modexp.crate.proofs.Numbers use
+    number-below, number-from, number-next, number-written, weight-next, weight-pos, weight-suc, weight-zero
+from Rattle.modexp.crate.proofs.Residues use below-twice, settled, stands, taken-out, undoes
+from Rattle.modexp.specs.Limbs use AreLimbs, number, undo, weight
+from native.List use
+    drop, drop-set_of_lt, drop_of_length-le, get_elem?, length, length-set, set, take, take_of_length-le
+from native.Nat use mod-eq_of_lt, mod-lt, mul-le-mul_left
+from std.List use List, []
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- One row
+
+-- The multiple of d ends in a limb of zeros.
+ends-in-zeros : (d d0 rest inverse low s : ℕ)
+    → d ≡ d0 + 2 ^ 64 * rest
+    → (d * inverse + 1) % 2 ^ 64 ≡ 0
+    → s ≡ low * inverse % 2 ^ 64
+    → (s * d0 + low) % 2 ^ 64 ≡ 0
+ends-in-zeros d d0 rest inverse low s is whole times =
+    let q = (d0 * inverse + 1) / 2 ^ 64 in
+    let t = low * inverse / 2 ^ 64 in
+    let first : d0 * inverse + 1 ≡ 2 ^ 64 * q = omega only (whole, ap (λ it. it * inverse) is) in
+    let second : low * inverse ≡ s + 2 ^ 64 * t = omega only times in
+    omega only (ap (λ it. low * it) first, ap (λ it. it * d0) second)
+
+first-limb : (xs : List ℕ) {x : ℕ} → get_elem? xs 0 ≡ some x → number (take 1 xs) ≡ x
+first-limb xs {x} is = omega only (number-next xs 0 is, ap (λ it. it * x) weight-zero)
+
+one-more : (xs : List ℕ) (i : ℕ) {next x : ℕ}
+    → next ≡ i + 1
+    → get_elem? xs i ≡ some x
+    → number (take next xs) ≡ number (take i xs) + weight i * x
+one-more xs i next is = ap (λ m. number (take m xs)) next ∙ number-next xs i is
+
+weight-one : weight 1 ≡ 2 ^ 64
+weight-one = omega only (weight-suc 0, weight-zero)
+
+pub montgomery-row-loop-j-init {𝓁} : needs.montgomery-row-loop-j-init-goal {𝓁}
+montgomery-row-loop-j-init known =
+    let t = known.args.t.old in
+    let d = known.args.d.now in
+    let (low, high) = known.carrying_mul_add-low.result in
+    let (none, more) = known.carrying_mul_add-more.result in
+    let (size, _, _, some_limbs) = known.requires.unnamed-1 in
+    let word = known.carrying_mul_add-more.ensures.value in
+    let empty : none ≡ 0 =
+      omega only (word, known.carrying_mul_add-more.range-field-0,
+        ends-in-zeros (number d) known.element-d.value (number (drop 1 d)) known.args.inverse low
+          known.wrapping_mul-times.result (number-from d 0 known.element-d.is) known.requires.inverse
+          known.wrapping_mul-times.ensures.value) in
+    (omega only, omega only some_limbs, size,
+      omega only (empty, word, known.carrying_mul_add-low.ensures.value, number-from t 0 known.element-t.is,
+        ap (λ it. (high + more) * it) weight-one, ap (λ it. it * number (drop 1 t)) weight-one,
+        ap (λ it. known.args.x * it) (first-limb known.args.b.now known.element-b.is),
+        ap (λ it. known.wrapping_mul-times.result * it) (first-limb d known.element-d.is)))
+
+pub montgomery-row-loop-j-preserved {𝓁} : needs.montgomery-row-loop-j-preserved-goal {𝓁}
+montgomery-row-loop-j-preserved known =
+    let t = known.loop-j.t in
+    let j = known.loop-j.j in
+    let i = j - 1 in
+    let x = known.args.x in
+    let m = known.wrapping_mul-times.result in
+    let (low, high) = known.carrying_mul_add-low-2.result in
+    let (sum, above) = known.carrying_mul_add-sum.result in
+    let now = set t i sum in
+    let (some_limbs, inside, size, so_far) = known.loop-j.invariant in
+    let next : known.j.result ≡ j + 1 = known.j.is in
+    let same : i + 1 ≡ j = omega only some_limbs in
+    let lower : number (take (known.j.result - 1) now) ≡ number (take i t) + weight i * sum =
+      ap (λ m. number (take m now)) {y = i + 1} (omega only (next, same))
+      ∙ number-written t i sum (omega only (size, inside, same)) in
+    let upper : number (drop known.j.result now) ≡ number (drop (j + 1) t) =
+      ap (λ m. number (drop m now)) next ∙ ap number (drop-set_of_lt (j + 1) t i sum (omega only)) in
+    let place : weight j ≡ 2 ^ 64 * weight i = ap weight (sym same) ∙ weight-next i in
+    let place-2 : weight known.j.result ≡ 2 ^ 64 * weight j = ap weight next ∙ weight-next j in
+    (omega only next, omega only (next, known.loop-j-test.is), length-set t i sum ∙ size,
+      omega only (so_far,
+        ap (λ it. weight j * it) known.carrying_mul_add-low-2.ensures.value,
+        ap (λ it. weight j * it) known.carrying_mul_add-sum.ensures.value,
+        ap (λ it. weight j * it) (number-from t j known.element-t-2.is),
+        lower, ap (λ it. it * sum) place,
+        ap (λ it. it * number (drop known.j.result now)) place-2, ap (λ it. weight j * it) upper,
+        ap (λ it. (high + above) * it) place-2,
+        ap (λ it. x * it) (one-more known.args.b.now j next known.element-b-2.is),
+        ap (λ it. m * it) (one-more known.args.d.now j next known.element-d-2.is)))
+
+pub montgomery-row-returns {𝓁} : needs.montgomery-row-returns-goal {𝓁}
+montgomery-row-returns known =
+    let t = known.loop-j.t in
+    let n = known.args.n in
+    let i = n - 1 in
+    let m = known.wrapping_mul-times.result in
+    let sum = known.sum.result in
+    let v = sum % 2 ^ 64 in
+    let (_, is_b, is_d, some_limbs) = known.requires.unnamed-1 in
+    let (_, inside, size, so_far) = known.loop-j.invariant in
+    let end : known.loop-j.j ≡ n = omega only (inside, known.loop-j-test.is) in
+    let same : i + 1 ≡ n = omega only some_limbs in
+    let place : weight n ≡ 2 ^ 64 * weight i = ap weight (sym same) ∙ weight-next i in
+    let new : number known.args.t.new ≡ number (take i t) + weight i * v =
+      ap number (known.end-t ∙ sym (take_of_length-le (set t i v) (omega only (length-set t i v, size))))
+      ∙ ap (λ m. number (take m (set t i v))) (sym same)
+      ∙ number-written t i v (omega only (size, same)) in
+    let whole : (xs : List ℕ) → length xs ≡ n → take known.loop-j.j xs ≡ xs =
+      λ xs is. take_of_length-le xs (omega only (is, end)) in
+    let all : 2 ^ 64 * number (take i t) + (known.loop-j.carry + known.loop-j.more) * weight n
+        ≡ number known.args.t.old + known.args.x * number known.args.b.now + m * number known.args.d.now =
+      omega only (so_far, ap (λ it. number (take (it - 1) t)) end,
+        ap (λ it. (known.loop-j.carry + known.loop-j.more) * weight it) end,
+        ap (λ it. weight known.loop-j.j * number it)
+          (drop_of_length-le t {i = known.loop-j.j} (omega only (end, size))),
+        ap (λ it. known.args.x * number it) (whole known.args.b.now is_b),
+        ap (λ it. m * number it) (whole known.args.d.now is_d)) in
+    let word : sum ≡ v + 2 ^ 64 * (sum / 2 ^ 64) = omega only in
+    (m, known.wrapping_mul-times.range,
+      omega only (all, new, ap (λ it. it * v) place, ap (λ it. weight n * it) word,
+        ap (λ it. weight n * it) known.sum.is))
+
+-- ---- All rows
+
+pub montgomery-product_of-clear-preserved {𝓁} : needs.montgomery-product_of-clear-preserved-goal {𝓁}
+montgomery-product_of-clear-preserved known =
+    let i = known.clear.i in
+    let out = known.clear.out in
+    let (_, size, zeros) = known.clear.invariant in
+    let inside : i < length out = omega only (size, known.clear-test.is) in
+    (omega only (known.i.is, known.clear-test.is),
+      length-set out i 0 ∙ size,
+      ap (λ n. number (take n (set out i 0))) known.i.is ∙ number-written out i 0 inside ∙ omega only zeros)
+
+pub montgomery-product_of-rows-init {𝓁} : needs.montgomery-product_of-rows-init-goal {𝓁}
+montgomery-product_of-rows-init known =
+    let out = known.clear.out in
+    let (inside, size, zeros) = known.clear.invariant in
+    let none : number out ≡ 0 =
+      ap number (sym (take_of_length-le out {i = known.clear.i} (omega only (size, known.clear-test.is)))) ∙ zeros in
+    (omega only, size, (0, weight-pos 0, omega only (ap (λ it. it * weight 0) none)))
+
+pub montgomery-product_of-rows-preserved {𝓁} : needs.montgomery-product_of-rows-preserved-goal {𝓁}
+montgomery-product_of-rows-preserved known =
+    let i = known.rows.i in
+    let n = known.args.n in
+    let b = number known.args.b.now in
+    let d = number known.args.d.now in
+    let x = known.element-a.value in
+    let (_, size, (m, in_m, so_far)) = known.rows.invariant in
+    let (m2, in_m2, step) = known.row-over.ensures.value in
+    let place : weight known.i.result ≡ 2 ^ 64 * weight i = ap weight known.i.is ∙ weight-next i in
+    let new = number known.borrow-row.new + known.row-over.result * weight n in
+    (omega only (known.i.is, known.rows-test.is), known.borrow-row.length ∙ size,
+      (m + weight i * m2,
+        omega only (place, in_m, mul-le-mul_left (weight i) in_m2),
+        omega only (so_far, ap (λ it. weight i * it) step, ap (λ it. new * it) place,
+          ap (λ it. it * b) (one-more known.args.a.now i known.i.is known.element-a.is))))
+
+pub montgomery-product_of-returns {𝓁} : needs.montgomery-product_of-returns-goal {𝓁}
+montgomery-product_of-returns known =
+    let n = known.args.n in
+    let w = weight n in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let d = known.args.d.now in
+    let out = known.rows.out in
+    let over = known.rows.over in
+    let t = number out + over * w in
+    let (_, is_a, _, is_d, in_b) = known.requires.unnamed-1 in
+    let (inside, size, (m, in_m, so_far)) = known.rows.invariant in
+    let end : known.rows.i ≡ n = omega only (inside, known.rows-test.is) in
+    let all : t * w ≡ number a * number b + m * number d =
+      ap (λ it. t * weight it) (sym end) ∙ so_far
+      ∙ ap (λ it. number it * number b + m * number d) (take_of_length-le a (omega only (end, is_a))) in
+    let within : (xs : List ℕ) → length xs ≡ n → AreLimbs xs → number xs < w =
+      λ xs is each. rw (ap weight (sym is)) (number-below xs each) in
+    let small : t < 2 * number d =
+      below-twice t w (number a) (number b) m (number d) all (within a is_a known.ranges.a-items) in_b
+        (rw (ap weight (sym end)) in_m) in
+    let value : t % number d ≡ number a * number b * undo (number d) known.args.inverse n % number d =
+      taken-out t w (undo (number d) known.args.inverse n) (number a * number b) m (number d) all
+        (undoes (number d) known.args.inverse n known.requires.inverse) in
+    ap number known.end-out ∙ elim known.after-if-over-ne0.branch [
+      | inl way ↦
+        let more : (over ≢ 0) ⊎ (number d ≤ number out) =
+          elim way.after-if-over-ne0-2.branch [
+            | inl way-2 ↦ inl way-2.if-over-ne0.is
+            | inr way-2 ↦ inr (grind_qf only (way-2.is_below.ensures.value, way-2.if-not-is_below.is))
+          ] in
+        let new = way.borrow-sub_scaled.new in
+        ap number way.out-is
+        ∙ settled t (number out) over w (number d) (number new) way.sub_scaled.result refl small
+          (within d is_d known.ranges.d-items) (within out size known.ranges-rows.out-items)
+          (within new (way.borrow-sub_scaled.length ∙ size) way.sub_scaled.ensures.limbs)
+          (way.sub_scaled.ensures.value ∙ ap (λ it. number out + way.sub_scaled.result * weight it) is_d) more
+        ∙ value
+      | inr way ↦
+        let below : number out < number d = grind_qf only (way.is_below.ensures.value, way.if-not-is_below.is) in
+        let same : number out ≡ t = omega only (ap (λ it. it * w) way.if-over-ne0.is) in
+        ap number way.out-is ∙ sym (mod-eq_of_lt below) ∙ ap (λ it. it % number d) same ∙ value
+    ]
+
+-- ---- What stands for a number
+
+pub montgomery-square-returns {𝓁} : needs.montgomery-square-returns-goal {𝓁}
+montgomery-square-returns known x is_x =
+    let d = known.args.d.now in
+    let inverse = known.args.inverse in
+    let n = length d in
+    let a = number known.args.a.old in
+    ap number (known.end-a ∙ known.copy_from_slice.ensures.value) ∙ known.product.ensures.value
+    ∙ stands a a x x (weight n) (undo (number d) inverse n) (number d) is_x is_x
+      (undoes (number d) inverse n known.requires.inverse)
+
+pub montgomery-square-returns-clause-below {𝓁} : needs.montgomery-square-returns-clause-below-goal {𝓁}
+montgomery-square-returns-clause-below known =
+    rw (known.end-a, known.copy_from_slice.ensures.value, known.product.ensures.value)
+      (mod-lt _ (omega only known.requires.small))
+
+pub montgomery-times-returns {𝓁} : needs.montgomery-times-returns-goal {𝓁}
+montgomery-times-returns known x y is_x is_y =
+    let d = known.args.d.now in
+    let inverse = known.args.inverse in
+    let n = length d in
+    ap number (known.end-a ∙ known.copy_from_slice.ensures.value) ∙ known.product.ensures.value
+    ∙ stands (number known.args.a.old) (number known.args.b.now) x y (weight n) (undo (number d) inverse n) (number d)
+      is_x is_y (undoes (number d) inverse n known.requires.inverse)

@@ -1,0 +1,133 @@
+//! One block: two lines of 80 steps each, which are added up at the end
+
+use core::slice::copy_chunk_at;
+
+/// The added constants of the left line, and of the right one. Each one is for 16 steps.
+const K_LEFT: [u32; 5] = [0x00000000, 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xa953fd4e];
+const K_RIGHT: [u32; 5] = [0x50a28be6, 0x5c4dd124, 0x6d703ef3, 0x7a6d76e9, 0x00000000];
+
+/// Which word of the block each step takes
+const R_LEFT: [usize; 80] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    7, 4, 13, 1, 10, 6, 15, 3, 12, 0, 9, 5, 2, 14, 11, 8,
+    3, 10, 14, 4, 9, 15, 8, 1, 2, 7, 0, 6, 13, 11, 5, 12,
+    1, 9, 11, 10, 0, 8, 12, 4, 13, 3, 7, 15, 14, 5, 6, 2,
+    4, 0, 5, 9, 7, 12, 2, 10, 14, 1, 3, 8, 11, 6, 15, 13,
+];
+const R_RIGHT: [usize; 80] = [
+    5, 14, 7, 0, 9, 2, 11, 4, 13, 6, 15, 8, 1, 10, 3, 12,
+    6, 11, 3, 7, 0, 13, 5, 10, 14, 15, 8, 12, 4, 9, 1, 2,
+    15, 5, 1, 3, 7, 14, 6, 9, 11, 8, 12, 2, 10, 0, 4, 13,
+    8, 6, 4, 1, 3, 11, 15, 0, 5, 12, 2, 13, 9, 7, 10, 14,
+    12, 15, 10, 4, 1, 5, 8, 7, 6, 2, 13, 14, 0, 3, 9, 11,
+];
+
+/// How far each step turns
+const S_LEFT: [u32; 80] = [
+    11, 14, 15, 12, 5, 8, 7, 9, 11, 13, 14, 15, 6, 7, 9, 8,
+    7, 6, 8, 13, 11, 9, 7, 15, 7, 12, 15, 9, 11, 7, 13, 12,
+    11, 13, 6, 7, 14, 9, 13, 15, 14, 8, 13, 6, 5, 12, 7, 5,
+    11, 12, 14, 15, 14, 15, 9, 8, 9, 14, 5, 6, 8, 6, 5, 12,
+    9, 15, 5, 11, 6, 8, 13, 12, 5, 12, 13, 14, 11, 8, 5, 6,
+];
+const S_RIGHT: [u32; 80] = [
+    8, 9, 9, 11, 13, 15, 15, 5, 7, 7, 8, 11, 14, 14, 12, 6,
+    9, 13, 15, 7, 12, 8, 9, 11, 7, 7, 12, 7, 6, 15, 13, 11,
+    9, 7, 15, 11, 8, 6, 6, 14, 12, 13, 5, 14, 13, 13, 7, 5,
+    15, 5, 8, 11, 14, 14, 6, 14, 6, 9, 12, 9, 12, 5, 15, 8,
+    8, 5, 12, 9, 12, 5, 14, 6, 8, 13, 6, 5, 15, 13, 11, 11,
+];
+
+/// The nonlinear functions
+#[inline(always)]
+fn f(j: usize, x: u32, y: u32, z: u32) -> u32
+    ensures { result ≡ specs.f j x y z }
+{
+    if j < 16 {
+        x ^ y ^ z
+    } else if j < 32 {
+        (x & y) | (!x & z)
+    } else if j < 48 {
+        (x | !y) ^ z
+    } else if j < 64 {
+        (x & z) | (y & !z)
+    } else {
+        x ^ (y | !z)
+    }
+}
+
+/// One step. Only two of the five variables get a new value: the next `b`, and the next `d`.
+#[inline(always)]
+fn step(j: usize, word: u32, k: u32, turn: u32, a: u32, b: u32, c: u32, d: u32, e: u32) -> (u32, u32)
+    requires { 0 < turn }
+    requires { turn < 32 }
+    ensures { [ e, result.0, b, result.1, d ] ≡ specs.step j word k turn [ a, b, c, d, e ] }
+{
+    let sum = a.wrapping_add(f(j, b, c, d)).wrapping_add(word).wrapping_add(k);
+    (sum.rotate_left(turn).wrapping_add(e), c.rotate_left(10))
+}
+
+/// The 16 words of the block at `at`
+fn words(bytes: &[u8], at: usize) -> [u32; 16]
+    requires { at + 64 ≤ length bytes.now }
+    ensures { result ≡ specs.words 16 (take 64 (drop at bytes.now)) }
+{
+    let mut x = [0; 16];
+    let mut i = 0;
+    while i < 16 {
+        x[i] = u32::from_le_bytes(copy_chunk_at::<u8, 4>(bytes, at + 4 * i));
+        i += 1;
+    }
+    x
+}
+
+/// The left line, five steps for each turn of the loop, so that each variable is back in its place
+fn left(h: [u32; 5], x: &[u32; 16]) -> [u32; 5]
+    ensures { result ≡ specs.left 80 x.now h }
+{
+    let [mut a, mut b, mut c, mut d, mut e] = h;
+    let mut j = 0;
+    while j < 80 {
+        (a, c) = step(j, x[R_LEFT[j]], K_LEFT[j / 16], S_LEFT[j], a, b, c, d, e);
+        (e, b) = step(j + 1, x[R_LEFT[j + 1]], K_LEFT[(j + 1) / 16], S_LEFT[j + 1], e, a, b, c, d);
+        (d, a) = step(j + 2, x[R_LEFT[j + 2]], K_LEFT[(j + 2) / 16], S_LEFT[j + 2], d, e, a, b, c);
+        (c, e) = step(j + 3, x[R_LEFT[j + 3]], K_LEFT[(j + 3) / 16], S_LEFT[j + 3], c, d, e, a, b);
+        (b, d) = step(j + 4, x[R_LEFT[j + 4]], K_LEFT[(j + 4) / 16], S_LEFT[j + 4], b, c, d, e, a);
+        j += 5;
+    }
+    [a, b, c, d, e]
+}
+
+/// The right line, which takes the functions in the other order
+fn right(h: [u32; 5], x: &[u32; 16]) -> [u32; 5]
+    ensures { result ≡ specs.right 80 x.now h }
+{
+    let [mut a, mut b, mut c, mut d, mut e] = h;
+    let mut j = 0;
+    while j < 80 {
+        (a, c) = step(79 - j, x[R_RIGHT[j]], K_RIGHT[j / 16], S_RIGHT[j], a, b, c, d, e);
+        (e, b) = step(78 - j, x[R_RIGHT[j + 1]], K_RIGHT[(j + 1) / 16], S_RIGHT[j + 1], e, a, b, c, d);
+        (d, a) = step(77 - j, x[R_RIGHT[j + 2]], K_RIGHT[(j + 2) / 16], S_RIGHT[j + 2], d, e, a, b, c);
+        (c, e) = step(76 - j, x[R_RIGHT[j + 3]], K_RIGHT[(j + 3) / 16], S_RIGHT[j + 3], c, d, e, a, b);
+        (b, d) = step(75 - j, x[R_RIGHT[j + 4]], K_RIGHT[(j + 4) / 16], S_RIGHT[j + 4], b, c, d, e, a);
+        j += 5;
+    }
+    [a, b, c, d, e]
+}
+
+/// The hash value after the block at `at`, from the one before it
+pub fn compress(h: [u32; 5], bytes: &[u8], at: usize) -> [u32; 5]
+    requires { at + 64 ≤ length bytes.now }
+    ensures { result ≡ specs.compress h (take 64 (drop at bytes.now)) }
+{
+    let x = words(bytes, at);
+    let one = left(h, &x);
+    let two = right(h, &x);
+    [
+        h[1].wrapping_add(one[2]).wrapping_add(two[3]),
+        h[2].wrapping_add(one[3]).wrapping_add(two[4]),
+        h[3].wrapping_add(one[4]).wrapping_add(two[0]),
+        h[4].wrapping_add(one[0]).wrapping_add(two[1]),
+        h[0].wrapping_add(one[1]).wrapping_add(two[2]),
+    ]
+}

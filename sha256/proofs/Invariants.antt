@@ -1,0 +1,41 @@
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌*◌, ◌-◌, ◌≤◌
+from Rattle.sha256.crate.given use
+    compression-rounds-given, compression-schedule-given, message-digest-given, message-sha256-given
+from Rattle.sha256.specs use hash, rounds, schedule, to_bytes
+from native.List use drop, take
+from std.List use [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub compression-schedule {𝓁} : compression-schedule-given {𝓁, _}
+compression-schedule = record {
+  load = λ now. (now.i ≤ 16) × (take now.i now.w ≡ schedule now.i (take 64 (drop now.at now.bytes.now)));
+  load-measure = λ now. 16 - now.i;
+  extend = λ now.
+    (16 ≤ now.i) × (now.i ≤ 64) × (take now.i now.w ≡ schedule now.i (take 64 (drop now.at now.bytes.now)));
+  extend-measure = λ now. 64 - now.i;
+}
+
+abbrev pub compression-rounds {𝓁} : compression-rounds-given {𝓁, _}
+compression-rounds = record {
+  loop-i = λ now.
+    (now.i ≤ 64) × (now.i % 8 ≡ 0)
+    × ([ now.a, now.b, now.c, now.d, now.e, now.f, now.g, now.h ] ≡ rounds now.i now.w.now now.state);
+  loop-i-measure = λ now. 64 - now.i;
+}
+
+abbrev pub message-digest {𝓁} : message-digest-given {𝓁, _}
+message-digest = record {
+  loop-i = λ now. (now.i ≤ 8) × (take (4 * now.i) now.bytes ≡ to_bytes (take now.i now.state.now));
+  loop-i-measure = λ now. 8 - now.i;
+}
+
+abbrev pub message-sha256 {𝓁} : message-sha256-given {𝓁, _}
+message-sha256 = record {
+  loop-i = λ now. (now.i ≤ now.blocks) × (now.state ≡ hash now.i now.«data».now);
+  loop-i-measure = λ now. now.blocks - now.i;
+}

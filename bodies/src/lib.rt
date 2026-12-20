@@ -1,0 +1,13 @@
+//! Blocks as they are sent: a header, transactions and withdrawals, in RLP
+//!
+//! `specs/Lib.antt` says which bytes are a block. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod reading;
+mod tests;
+mod writing;
+
+pub use reading::{Body, Entry, Withdrawal, decode};
+pub use writing::{listed, sent, withdrawal_bytes};

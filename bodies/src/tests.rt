@@ -1,0 +1,104 @@
+//! A small block, and bytes that aren't one
+
+use word::U256;
+
+use super::*;
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a == b
+}
+
+/// A withdrawal with index 1 of validator 2, of 3 units to the address of twenty times 0x11
+fn withdrawal() -> Vec<u8> {
+    let mut all = vec![0xd8, 1, 2, 0x94];
+    all.extend_from_slice(&[0x11; 20]);
+    all.push(3);
+    all
+}
+
+/// A block from its first byte, which is 0xc0 and how many bytes follow, and its four items
+fn block(first: u8, header: &[u8], sent: &[u8], ommers: &[u8], returned: &[u8]) -> Vec<u8> {
+    let mut all = vec![first];
+    all.extend_from_slice(header);
+    all.extend_from_slice(sent);
+    all.extend_from_slice(ommers);
+    all.extend_from_slice(returned);
+    all
+}
+
+// A header of two fields, 1 and 2
+const HEADER: [u8; 3] = [0xc2, 1, 2];
+// A transaction of type 2 with the byte 0xaa, and a legacy one with the fields 1 and 2
+const SENT: [u8; 7] = [0xc6, 0x82, 2, 0xaa, 0xc2, 1, 2];
+
+#[test]
+fn reads()
+    panics_only_if { ⊤ }
+{
+    let mut returned = vec![0xd9];
+    returned.extend_from_slice(&withdrawal());
+    let encoded = block(0xe5, &HEADER, &SENT, &[0xc0], &returned);
+    assert!(encoded.len() == 38);
+    match decode(&encoded) {
+        Some(body) => {
+            assert!(same(&body.header, &[1, 2]));
+            assert!(same(&listed(&body.header), &HEADER));
+            assert!(body.transactions.len() == 2);
+            assert!(body.transactions[0].is_typed && same(&body.transactions[0].bytes, &[2, 0xaa]));
+            assert!(same(&sent(&body.transactions[0]), &[2, 0xaa]));
+            assert!(!body.transactions[1].is_typed && same(&body.transactions[1].bytes, &[1, 2]));
+            assert!(same(&sent(&body.transactions[1]), &[0xc2, 1, 2]));
+            assert!(body.withdrawals.len() == 1);
+            let it = &body.withdrawals[0];
+            assert!(it.index.is(&U256::from_u64(1)) && it.validator.is(&U256::from_u64(2)));
+            assert!(it.address.is(&U256::new(0x1111111111111111, 0x1111111111111111, 0x11111111, 0)));
+            assert!(it.amount.is(&U256::from_u64(3)));
+            assert!(same(&withdrawal_bytes(it), &withdrawal()));
+        }
+        None => assert!(false),
+    }
+    // No transactions and no withdrawals
+    match decode(&block(0xc6, &HEADER, &[0xc0], &[0xc0], &[0xc0])) {
+        Some(body) => assert!(body.transactions.len() == 0 && body.withdrawals.len() == 0),
+        None => assert!(false),
+    }
+}
+
+#[test]
+fn refuses()
+    panics_only_if { ⊤ }
+{
+    let mut returned = vec![0xd9];
+    returned.extend_from_slice(&withdrawal());
+    assert!(decode(&block(0xe5, &HEADER, &SENT, &[0xc0], &returned)).is_some());
+    assert!(decode(&[]).is_none());
+    // Fewer bytes than the first byte says, and more
+    assert!(decode(&block(0xe5, &HEADER, &SENT, &[0xc0], &[])).is_none());
+    assert!(decode(&block(0xe6, &HEADER, &SENT, &[0xc0], &returned)).is_none());
+    let mut longer = block(0xe5, &HEADER, &SENT, &[0xc0], &returned);
+    longer.push(0);
+    assert!(decode(&longer).is_none());
+    // An ommer, which is a header
+    assert!(decode(&block(0xe8, &HEADER, &SENT, &[0xc3, 0xc2, 1, 2], &returned)).is_none());
+    // The ommers are a string
+    assert!(decode(&block(0xe5, &HEADER, &SENT, &[0x80], &returned)).is_none());
+    // The header is a string
+    assert!(decode(&block(0xe5, &[0x82, 1, 2], &SENT, &[0xc0], &returned)).is_none());
+    // No ommers at all
+    assert!(decode(&block(0xe4, &HEADER, &SENT, &[], &returned)).is_none());
+    // A fifth item
+    assert!(decode(&block(0xcd, &HEADER, &SENT, &[0xc0], &[0xc0, 0xc0])).is_none());
+    // The byte 2 as a transaction, written in two bytes
+    assert!(decode(&block(0xe1, &HEADER, &[0xc2, 0x81, 2], &[0xc0], &returned)).is_none());
+    assert!(decode(&block(0xe0, &HEADER, &[0xc1, 2], &[0xc0], &returned)).is_some());
+    // A withdrawal of three fields, one with an address of 19 bytes, and one with an index that starts with 0
+    assert!(decode(&block(0xd0, &HEADER, &SENT, &[0xc0], &[0xc4, 0xc3, 1, 2, 3])).is_none());
+    let mut short = vec![0xd8, 0xd7, 1, 2, 0x93];
+    short.extend_from_slice(&[0x11; 19]);
+    short.push(3);
+    assert!(decode(&block(0xde, &HEADER, &[0xc0], &[0xc0], &short)).is_none());
+    let mut zero = vec![0xdb, 0xda, 0x82, 0, 1, 2, 0x94];
+    zero.extend_from_slice(&[0x11; 20]);
+    zero.push(3);
+    assert!(decode(&block(0xe1, &HEADER, &[0xc0], &[0xc0], &zero)).is_none());
+}

@@ -1,0 +1,66 @@
+-- A block as it is sent: its header, its transactions and its withdrawals, in RLP. EELS: `blocks.py` (Block and
+-- Withdrawal). Yellow Paper, section 4.4. EIPs 2718 and 4895
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+pub from Rattle.rlp.specs use fixed, number, sequence, string
+pub from Rattle.signed.specs use Each, each
+from RattleGenerated.Prelude use ⊤
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌
+
+-- ---- What is sent
+
+-- Ether that comes back from the beacon chain. EIP-4895. EELS: Withdrawal
+pub record Withdrawal : Type 0 where
+  pub index : ℕ
+  pub validator : ℕ
+  pub address : ℕ
+  -- In units of 10^9 wei
+  pub amount : ℕ
+
+-- A transaction as it stands in a block. One with a type is a string of bytes, and its first byte is the type. A
+-- legacy one is a list, and these are the encodings of its fields. EIP-2718
+pub record Entry : Type 0 where
+  pub is_typed : Bool
+  pub bytes : List ℕ
+
+pub record Body : Type 0 where
+  -- The encodings of the header's fields
+  pub header : List ℕ
+  pub transactions : List Entry
+  pub withdrawals : List Withdrawal
+
+-- ---- Its bytes
+
+abbrev pub withdrawal : Withdrawal → List ℕ
+withdrawal it = sequence (number it.index ++ (number it.validator ++ (fixed 20 it.address ++ number it.amount)))
+
+abbrev pub entry : Entry → List ℕ
+entry it = cond it.is_typed (string it.bytes) (sequence it.bytes)
+
+-- A block has a list of ommers between its transactions and its withdrawals, which is empty since the Merge.
+-- EELS: encode, of a Block
+abbrev pub encode : Body → List ℕ
+encode block =
+    sequence (sequence block.header
+      ++ (sequence (each entry block.transactions)
+      ++ (sequence [] ++ sequence (each withdrawal block.withdrawals))))
+
+-- The bytes that say what a transaction is: the ones that are signed over, hashed, and put in the trie of
+-- transactions. EELS: encode_transaction
+abbrev pub sent : Entry → List ℕ
+sent it = cond it.is_typed it.bytes (sequence it.bytes)
+
+-- ---- The sizes of the fields
+
+abbrev pub FitsWithdrawal : Withdrawal → Type 0
+FitsWithdrawal it = (it.index < 2 ^ 64) × (it.validator < 2 ^ 64) × (it.address < 2 ^ 160) × (it.amount < 2 ^ 64)
+
+abbrev pub Any : Entry → Type 0
+Any _ = ⊤
+
+abbrev pub Fits : Body → Type 0
+Fits block = Each FitsWithdrawal block.withdrawals

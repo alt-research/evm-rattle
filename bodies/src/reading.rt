@@ -1,0 +1,162 @@
+//! Reads a block from its bytes
+
+use rlp::{fixed, list, number, string};
+use std::marker::Model;
+use word::U256;
+
+/// Ether that comes back from the beacon chain. EIP-4895
+#[derive(Drop)]
+pub struct Withdrawal {
+    pub index: U256,
+    pub validator: U256,
+    pub address: U256,
+    /// In units of 10^9 wei
+    pub amount: U256,
+}
+
+impl Model for Withdrawal {
+    ghost Value = { specs.Withdrawal };
+    ghost Withdrawal = {
+        λ index validator address amount.
+        record { index = index; validator = validator; address = address; amount = amount }
+    };
+}
+
+/// A transaction as it stands in a block
+#[derive(Drop)]
+pub struct Entry {
+    /// Whether it is a string of bytes that starts with its type. Otherwise it is a legacy transaction.
+    pub is_typed: bool,
+    /// All its bytes if it has a type, and the encodings of its fields if not
+    pub bytes: Vec<u8>,
+}
+
+impl Model for Entry {
+    ghost Value = { specs.Entry };
+    ghost Entry = { λ is_typed bytes. record { is_typed = is_typed; bytes = bytes } };
+}
+
+#[derive(Drop)]
+pub struct Body {
+    /// The encodings of the header's fields
+    pub header: Vec<u8>,
+    pub transactions: Vec<Entry>,
+    pub withdrawals: Vec<Withdrawal>,
+}
+
+impl Model for Body {
+    ghost Value = { specs.Body };
+    ghost Body = {
+        λ header transactions withdrawals.
+        record { header = header; transactions = transactions; withdrawals = withdrawals }
+    };
+}
+
+/// One withdrawal, and what comes after it
+fn withdrawal(input: &[u8]) -> Option<(Withdrawal, &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it → (input.now ≡ specs.withdrawal it.0 ++ it.1.now) × specs.FitsWithdrawal it.0
+    }
+    ensures missing {
+        result ≡ None → (one : specs.Withdrawal) (rest : List ℕ) → specs.FitsWithdrawal one →
+        input.now ≢ specs.withdrawal one ++ rest
+    }
+{
+    let (fields, rest) = list(input)?;
+    let (index, others) = number(fields, 8)?;
+    let (validator, others) = number(others, 8)?;
+    let (address, others) = fixed(others, 20)?;
+    let (amount, end) = number(others, 8)?;
+    if end.len() > 0 {
+        return None;
+    }
+    Some((Withdrawal { index, validator, address, amount }, rest))
+}
+
+/// All the withdrawals of a list
+fn withdrawals(items: &[u8]) -> Option<Vec<Withdrawal>>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (items.now ≡ specs.each specs.withdrawal it) × specs.Each specs.FitsWithdrawal it
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (all : List specs.Withdrawal) → specs.Each specs.FitsWithdrawal all →
+        items.now ≡ specs.each specs.withdrawal all → it ≡ all
+    }
+    ensures missing {
+        result ≡ None → (all : List specs.Withdrawal) → specs.Each specs.FitsWithdrawal all →
+        items.now ≢ specs.each specs.withdrawal all
+    }
+{
+    let mut read = Vec::new();
+    let mut rest = items;
+    'items: while rest.len() > 0 {
+        let (one, others) = withdrawal(rest)?;
+        read.push(one);
+        rest = others;
+    }
+    Some(read)
+}
+
+/// One transaction, and what comes after it
+fn entry(input: &[u8]) -> Option<(Entry, &[u8])>
+    ensures found { (it : _) → result ≡ Some it → input.now ≡ specs.entry it.0 ++ it.1.now }
+    ensures missing {
+        result ≡ None → (one : specs.Entry) (rest : List ℕ) → input.now ≢ specs.entry one ++ rest
+    }
+{
+    if input.len() > 0 && input[0] >= 0xc0 {
+        let (fields, rest) = list(input)?;
+        return Some((Entry { is_typed: false, bytes: fields.to_vec() }, rest));
+    }
+    let (bytes, rest) = string(input)?;
+    Some((Entry { is_typed: true, bytes: bytes.to_vec() }, rest))
+}
+
+/// All the transactions of a list
+fn entries(items: &[u8]) -> Option<Vec<Entry>>
+    ensures found { (it : _) → result ≡ Some it → items.now ≡ specs.each specs.entry it }
+    ensures only {
+        (it : _) → result ≡ Some it → (all : List specs.Entry) → items.now ≡ specs.each specs.entry all → it ≡ all
+    }
+    ensures missing { result ≡ None → (all : List specs.Entry) → items.now ≢ specs.each specs.entry all }
+{
+    let mut read = Vec::new();
+    let mut rest = items;
+    'items: while rest.len() > 0 {
+        let (one, others) = entry(rest)?;
+        read.push(one);
+        rest = others;
+    }
+    Some(read)
+}
+
+/// The block with these bytes. There is none if the bytes aren't the encoding of a block, or the block has ommers.
+pub fn decode(bytes: &[u8]) -> Option<Body>
+    ensures found { (it : _) → result ≡ Some it → (bytes.now ≡ specs.encode it) × specs.Fits it }
+    ensures only {
+        (it : _) → result ≡ Some it → (block : specs.Body) → specs.Fits block → bytes.now ≡ specs.encode block →
+        it ≡ block
+    }
+    ensures missing {
+        result ≡ None → (block : specs.Body) → specs.Fits block → bytes.now ≢ specs.encode block
+    }
+{
+    let (fields, end) = list(bytes)?;
+    if end.len() > 0 {
+        return None;
+    }
+    let (header, others) = list(fields)?;
+    let (sent, others) = list(others)?;
+    let (ommers, others) = list(others)?;
+    if ommers.len() > 0 {
+        return None;
+    }
+    let (returned, end) = list(others)?;
+    if end.len() > 0 {
+        return None;
+    }
+    let transactions = entries(sent)?;
+    let withdrawals = withdrawals(returned)?;
+    Some(Body { header: header.to_vec(), transactions, withdrawals })
+}

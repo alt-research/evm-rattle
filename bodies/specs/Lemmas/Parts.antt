@@ -1,0 +1,165 @@
+-- Each part of a block can be read in only one way.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bodies.specs use Any, Body, Entry, FitsWithdrawal, Withdrawal, entry, withdrawal
+from Rattle.rlp.specs use fixed, header, number, sequence, string
+from Rattle.rlp.specs.Lemmas.Headers use header_is
+from Rattle.rlp.specs.Lemmas.Unique use fixed_only, form, number_only, sequence_only, string_only
+from Rattle.signed.specs use Each
+from Rattle.signed.specs.Lemmas.Parts use Single, address_size, left, sequence_some
+from RattleGenerated.Prelude use ⊤
+from native.List use get_elem?, length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, head-eq_of_cons-eq, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub empty : (xs : List ℕ) → length xs ≤ 0 → xs ≡ []
+empty [] _ = refl
+empty (_ ∷ _) none = absurd (omega only (none))
+
+pub any : (all : List Entry) → Each Any all
+any [] = tt
+any (_ ∷ rest) = (tt , any rest)
+
+-- ---- A withdrawal
+
+pub single_withdrawal : Single withdrawal FitsWithdrawal
+single_withdrawal =
+    ( λ it _. sequence_some (fields it)
+    , λ a b xs ys input limit fits_a fits_b first second.
+        let whole = sequence_only (fields a) (fields b) xs ys input limit first second in
+        let limit_a : length (fields a) < 2 ^ 64 =
+          omega only (limit, ap length first, length-append (sequence (fields a)) xs,
+            length-append (header 0xc0 (length (fields a))) (fields a)) in
+        let one = number_only a.index b.index (from_validator a) (from_validator b) (fields a) limit_a
+          (omega only (fits_a.0)) (omega only (fits_b.0)) refl whole.0 in
+        let limit_validator = left (number a.index) (from_validator a) (fields a) limit_a refl in
+        let two = number_only a.validator b.validator (from_address a) (from_address b) (from_validator a)
+          limit_validator (omega only (fits_a.1)) (omega only (fits_b.1)) refl one.1 in
+        let limit_address = left (number a.validator) (from_address a) (from_validator a) limit_validator refl in
+        let three = fixed_only 20 a.address b.address (number a.amount) (number b.amount) (from_address a)
+          limit_address (omega only (fits_a.2, address_size)) (omega only (fits_b.2, address_size)) refl two.1 in
+        let limit_amount = left (fixed 20 a.address) (number a.amount) (from_address a) limit_address refl in
+        let four = number_only a.amount b.amount [] [] (number a.amount) limit_amount
+          (omega only (fits_a.3)) (omega only (fits_b.3))
+          (sym (append-nil (number a.amount))) (three.1 ∙ sym (append-nil (number b.amount))) in
+        (same a b one.0 two.0 three.0 four.0 , whole.1) )
+  where
+    from_address : Withdrawal → List ℕ
+    from_address it = fixed 20 it.address ++ number it.amount
+    from_validator : Withdrawal → List ℕ
+    from_validator it = number it.validator ++ from_address it
+    fields : Withdrawal → List ℕ
+    fields it = number it.index ++ from_validator it
+    same : (a b : Withdrawal) → a.index ≡ b.index → a.validator ≡ b.validator → a.address ≡ b.address →
+        a.amount ≡ b.amount → a ≡ b
+    same a b one two three four = grind only (one, two, three, four)
+
+-- ---- A transaction: a string is no list
+
+-- A string is no longer than its encoding.
+inside : (bytes : List ℕ) → length bytes ≤ length (string bytes)
+inside bytes =
+    elim (form bytes) [
+        inl one ↦ omega only (ap length one.2, ap length one.3)
+      | inr long ↦ omega only (ap length long, length-append (header 0x80 (length bytes)) bytes)
+    ]
+
+-- The encoding of a string starts with a byte below 0xc0.
+string_first : (bytes xs : List ℕ) → length bytes < 2 ^ 64 →
+    (first : ℕ) × (more : List ℕ) × (first < 0xc0) × (string bytes ++ xs ≡ first ∷ more)
+string_first bytes xs small =
+    elim (form bytes) [
+        inl one ↦ (one.0 , xs , omega only (one.1) , ap (λ it. it ++ xs) one.3)
+      | inr long ↦
+          elim (header_is 0x80 (length bytes) small) [
+              inl a ↦
+                ( 0x80 + length bytes , bytes ++ xs , omega only (a.0)
+                , ap (λ it. it ++ xs) long ∙ append_assoc (header 0x80 (length bytes)) bytes xs
+                  ∙ ap (λ it. it ++ (bytes ++ xs)) a.1 )
+            | inr a ↦
+                ( 0x80 + 0x38 + length a.1 , a.0 ∷ a.1 ++ (bytes ++ xs) , omega only (a.4)
+                , ap (λ it. it ++ xs) long ∙ append_assoc (header 0x80 (length bytes)) bytes xs
+                  ∙ ap (λ it. it ++ (bytes ++ xs)) a.6 )
+          ]
+    ]
+
+-- The encoding of a list starts with a byte from 0xc0 on.
+sequence_first : (items xs : List ℕ) → length items < 2 ^ 64 →
+    (first : ℕ) × (more : List ℕ) × (0xc0 ≤ first) × (sequence items ++ xs ≡ first ∷ more)
+sequence_first items xs small =
+    elim (header_is 0xc0 (length items) small) [
+        inl a ↦
+          ( 0xc0 + length items , items ++ xs , omega only
+          , append_assoc (header 0xc0 (length items)) items xs ∙ ap (λ it. it ++ (items ++ xs)) a.1 )
+      | inr a ↦
+          ( 0xc0 + 0x38 + length a.1 , a.0 ∷ a.1 ++ (items ++ xs) , omega only
+          , append_assoc (header 0xc0 (length items)) items xs ∙ ap (λ it. it ++ (items ++ xs)) a.6 )
+    ]
+
+pub different : (a b xs ys input : List ℕ) → length input < 2 ^ 64 →
+    input ≡ string a ++ xs → input ≡ sequence b ++ ys → ⊥
+different a b xs ys input limit first second =
+    let small_a : length a < 2 ^ 64 =
+      omega only (limit, ap length first, length-append (string a) xs, inside a) in
+    let small_b : length b < 2 ^ 64 =
+      omega only (limit, ap length second, length-append (sequence b) ys,
+        length-append (header 0xc0 (length b)) b) in
+    let one = string_first a xs small_a in
+    let two = sequence_first b ys small_b in
+    let both : one.0 ∷ one.1 ≡ two.0 ∷ two.1 = sym one.3 ∙ sym first ∙ second ∙ two.3 in
+    absurd (omega only (one.2, two.2, head-eq_of_cons-eq both))
+
+-- Bytes that start with 0xc0 or more aren't a string.
+no_string : (bytes xs input : List ℕ) (first : ℕ) → length input < 2 ^ 64 → get_elem? input 0 ≡ some first →
+    0xc0 ≤ first → input ≡ string bytes ++ xs → ⊥
+no_string bytes xs input first limit at high same =
+    let small : length bytes < 2 ^ 64 =
+      omega only (limit, ap length same, length-append (string bytes) xs, inside bytes) in
+    let one = string_first bytes xs small in
+    let front : some first ≡ some one.0 = sym at ∙ ap (λ it. get_elem? it 0) (same ∙ one.3) in
+    absurd (omega only (one.2, high, some-injective first one.0 front))
+
+-- Bytes that start with 0xc0 or more and aren't a list aren't a transaction in a block.
+pub no_entry : (is_typed : Bool) (bytes xs input : List ℕ) (first : ℕ) → length input < 2 ^ 64 →
+    get_elem? input 0 ≡ some first → 0xc0 ≤ first →
+    ((items rest : List ℕ) → ¬ (input ≡ sequence items ++ rest)) →
+    ¬ (input ≡ cond is_typed (string bytes) (sequence bytes) ++ xs)
+no_entry true bytes xs input first limit at high _ same = no_string bytes xs input first limit at high same
+no_entry false bytes xs _ _ _ _ _ none same = none bytes xs same
+
+pub same_body : (a b : Body) → a.header ≡ b.header → a.transactions ≡ b.transactions →
+    a.withdrawals ≡ b.withdrawals → a ≡ b
+same_body a b one two three = grind only (one, two, three)
+
+string_some : (bytes : List ℕ) → 0 < length (string bytes)
+string_some [] = omega only
+string_some (x ∷ xs) = omega only (inside (x ∷ xs))
+
+filled : (is_typed : Bool) (bytes : List ℕ) → 0 < length (cond is_typed (string bytes) (sequence bytes))
+filled true bytes = string_some bytes
+filled false bytes = sequence_some bytes
+
+alike : (typed_a typed_b : Bool) (a b xs ys input : List ℕ) → length input < 2 ^ 64 →
+    input ≡ cond typed_a (string a) (sequence a) ++ xs → input ≡ cond typed_b (string b) (sequence b) ++ ys →
+    (typed_a ≡ typed_b) × (a ≡ b) × (xs ≡ ys)
+alike true true a b xs ys input limit first second =
+    let both = string_only a b xs ys input limit first second in
+    (refl , both.0 , both.1)
+alike false false a b xs ys input limit first second =
+    let both = sequence_only a b xs ys input limit first second in
+    (refl , both.0 , both.1)
+alike true false a b xs ys input limit first second = absurd (different a b xs ys input limit first second)
+alike false true a b xs ys input limit first second = absurd (different b a ys xs input limit second first)
+
+pub single_entry : Single entry Any
+single_entry =
+    ( λ it _. filled it.is_typed it.bytes
+    , λ a b xs ys input limit _ _ first second.
+        let both = alike a.is_typed b.is_typed a.bytes b.bytes xs ys input limit first second in
+        (same a b both.0 both.1 , both.2) )
+  where
+    same : (a b : Entry) → a.is_typed ≡ b.is_typed → a.bytes ≡ b.bytes → a ≡ b
+    same a b one two = grind only (one, two)

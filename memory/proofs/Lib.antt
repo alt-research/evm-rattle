@@ -44,19 +44,20 @@ unaffordable gas size last much paid =
 -- A frame can't pay for an access that ends too far away.
 pub stops : (meter : Meter) (start size : ℕ)
     → 2 ^ 64 ≤ cost (words (end start size))
-    → meter.gas + cost (length meter.memory / 32) < 2 ^ 64
+    → meter.gas.left + cost (length meter.memory / 32) < 2 ^ 64
     → reach start size meter ≡ none
 stops meter start size much paid =
-    let short : meter.gas < growth_cost (length meter.memory) (end start size) =
-      unaffordable meter.gas (length meter.memory) (end start size) much paid in
+    let short : meter.gas.left < growth_cost (length meter.memory) (end start size) =
+      unaffordable meter.gas.left (length meter.memory) (end start size) much paid in
     grind only (short)
 
 pub far_away : (last : ℕ) → 2 ^ 43 ≤ last → 2 ^ 64 ≤ cost (words last)
 far_away last far = cost_of_much (words last) (omega only (far))
 
 -- The meter's invariant, as the goals below use it
-bounded : (gas spent size : ℕ) → (spent ≡ cost (size / 32)) × (gas + spent < 2 ^ 64) → gas + cost (size / 32) < 2 ^ 64
-bounded gas spent size paid = omega only (paid.0, paid.1)
+bounded : (gas spilled spent size : ℕ) → (spent ≡ cost (size / 32)) × (gas + spilled + spent < 2 ^ 64)
+    → gas + cost (size / 32) < 2 ^ 64
+bounded gas spilled spent size paid = omega only (paid.0, paid.1)
 
 -- A number that has no `u64` is far away, and so is a sum that has none.
 too_large : (n : ℕ) (result : Option ℕ) → result ≡ cond (ltb n (2 ^ 64)) (some n) none → result ≡ none → 2 ^ 64 ≤ n
@@ -70,8 +71,8 @@ meter-impl-Meter-reach-returns-in_err-start known =
     let some_bytes : 0 < size = grind only (known.is_zero.ensures.value, known.if-is_zero.is) in
     let far : 2 ^ 64 ≤ start = too_large start _ known.to_u64-start.ensures.value known.in_err-start.is in
     let last : end start size ≡ start + size = grind only (some_bytes) in
-    let paid = bounded self.gas self.spent (length self.memory) known.invariant_of-self.paid in
-    sym (stops known.args.self.old start size (far_away _ (omega only (last, far))) (subst (λ (it : Meter). it.gas + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))
+    let paid = bounded self.gas.left self.gas.spilled self.spent (length self.memory) known.invariant_of-self.paid in
+    sym (stops known.args.self.old start size (far_away _ (omega only (last, far))) (subst (λ (it : Meter). it.gas.left + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))
 
 pub meter-impl-Meter-reach-returns-in_err-size {𝓁} : needs.meter-impl-Meter-reach-returns-in_err-size-goal {𝓁}
 meter-impl-Meter-reach-returns-in_err-size known =
@@ -81,8 +82,8 @@ meter-impl-Meter-reach-returns-in_err-size known =
     let some_bytes : 0 < size = grind only (known.is_zero.ensures.value, known.if-is_zero.is) in
     let far : 2 ^ 64 ≤ size = too_large size _ known.to_u64-size.ensures.value known.in_err-size.is in
     let last : end start size ≡ start + size = grind only (some_bytes) in
-    let paid = bounded self.gas self.spent (length self.memory) known.invariant_of-self.paid in
-    sym (stops known.args.self.old start size (far_away _ (omega only (last, far))) (subst (λ (it : Meter). it.gas + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))
+    let paid = bounded self.gas.left self.gas.spilled self.spent (length self.memory) known.invariant_of-self.paid in
+    sym (stops known.args.self.old start size (far_away _ (omega only (last, far))) (subst (λ (it : Meter). it.gas.left + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))
 
 pub meter-impl-Meter-reach-returns-in_err-end {𝓁} : needs.meter-impl-Meter-reach-returns-in_err-end-goal {𝓁}
 meter-impl-Meter-reach-returns-in_err-end known =
@@ -94,8 +95,8 @@ meter-impl-Meter-reach-returns-in_err-end known =
       grind only (known.checked_add-end.ensures.value, known.in_err-end.is, known.to_u64-start.ensures.value, known.in_ok-start.is,
         known.to_u64-size.ensures.value, known.in_ok-size.is) in
     let last : end start size ≡ start + size = grind only (some_bytes) in
-    let paid = bounded self.gas self.spent (length self.memory) known.invariant_of-self.paid in
-    sym (stops known.args.self.old start size (far_away _ (omega only (last, far))) (subst (λ (it : Meter). it.gas + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))
+    let paid = bounded self.gas.left self.gas.spilled self.spent (length self.memory) known.invariant_of-self.paid in
+    sym (stops known.args.self.old start size (far_away _ (omega only (last, far))) (subst (λ (it : Meter). it.gas.left + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))
 
 pub near : (last : ℕ) → cost (words last) < 2 ^ 64 → last < 2 ^ 43
 near last less =
@@ -265,5 +266,5 @@ meter-impl-Meter-grow-returns-in_err-cost known =
     let last = known.args.end in
     let much : 2 ^ 64 ≤ cost (words last) = grind only (known.cost_to-cost.ensures.value, known.in_err-cost.is) in
     let same : end 0 last ≡ last = grind only in
-    let paid = bounded self.gas self.spent (length self.memory) known.invariant_of-self.paid in
-    sym (stops known.args.self.old 0 last (subst (λ it. 2 ^ 64 ≤ cost (words it)) (sym same) much) (subst (λ (it : Meter). it.gas + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))
+    let paid = bounded self.gas.left self.gas.spilled self.spent (length self.memory) known.invariant_of-self.paid in
+    sym (stops known.args.self.old 0 last (subst (λ it. 2 ^ 64 ≤ cost (words it)) (sym same) much) (subst (λ (it : Meter). it.gas.left + cost (length it.memory / 32) < 2 ^ 64) (sym self.is) paid))

@@ -1,11 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.blocks.crate.given use applying-pay_each-given, applying-run_each-given
-from Rattle.blocks.specs use Executed, Runs, nothing, pay_each
+from Rattle.blocks.crate.given use
+    applying-ask_each-given, applying-items-given, applying-pay_each-given, applying-run_each-given
+from Rattle.blocks.specs use Asks_each, Executed, Runs, nothing, pay_each
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌^◌
 from Rattle.blocks.specs.Lemmas.Moving use preceded
 from Rattle.transactions.specs use block_part
-from Rattle.world.specs use World
+from Rattle.world.specs use World, items
+from native.List use length
 from std.List use List
 from std.Option use Option
 from std.Path use ◌≡◌
@@ -16,11 +19,26 @@ applying-run_each = record {
   loop-tx = λ now.
     (block_part now.env.old ≡ block_part now.args.env.old)
     × ((results : Option (List Executed)) (last : World)
-      → Runs now.args.env.old now.used now.tx-iterator now.world.old results last
-      → Runs now.args.env.old nothing now.args.transactions now.args.world.old (preceded now.results results) last);
+      → Runs now.args.env.old (length now.results + 1) now.used now.tx-iterator now.world.old results last
+      → Runs now.args.env.old 1 nothing now.args.transactions now.args.world.old (preceded now.results results) last);
+}
+
+abbrev pub applying-ask_each {𝓁} : applying-ask_each-given {𝓁, _}
+applying-ask_each = record {
+  loop-to = λ now.
+    (block_part now.env.old ≡ block_part now.args.env.old)
+    × ((results : Option (List (List ℕ))) (last : World)
+      → Asks_each now.args.env.old now.to-iterator now.world.old results last
+      → Asks_each now.args.env.old now.args.queues now.args.world.old (preceded now.answers results) last);
 }
 
 abbrev pub applying-pay_each {𝓁} : applying-pay_each-given {𝓁, _}
 applying-pay_each = record {
   loop-it = λ now. pay_each now.it-iterator now.world.old ≡ pay_each now.args.withdrawals.now now.args.world.old;
+}
+
+abbrev pub applying-items {𝓁} : applying-items-given {𝓁, _}
+applying-items = record {
+  loop-it = λ now.
+    min (now.count + items now.it-iterator) (2 ^ 64 - 1) ≡ min (items now.args.list.now) (2 ^ 64 - 1);
 }

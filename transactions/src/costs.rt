@@ -1,7 +1,8 @@
 //! What a transaction costs before anything runs. A cost of 2^64 or more counts as 2^64 - 1, which is still more than
 //! any transaction may pay.
 
-use crate::{Access, Transaction};
+use crate::{Access, Transaction, prices};
+use evm::Fork;
 
 #[total]
 fn tokens(input: &[u8]) -> u64
@@ -15,24 +16,45 @@ fn tokens(input: &[u8]) -> u64
 }
 
 #[total]
-fn access_cost(list: &[Access]) -> u64
-    ensures { result ≡ specs.costs.capped (specs.access_cost list.now) }
+fn access_cost(list: &[Access], account: u64, key: u64) -> u64
+    ensures { result ≡ specs.costs.capped (specs.access_cost account key list.now) }
 {
     let mut cost = 0u64;
     for access in list {
-        let keys = (access.keys.len() as u64).saturating_mul(1900);
-        cost = cost.saturating_add(2400).saturating_add(keys);
+        let keys = (access.keys.len() as u64).saturating_mul(key);
+        cost = cost.saturating_add(account).saturating_add(keys);
     }
     cost
 }
 
+/// What it costs to reach the account that the transaction is for
 #[total]
-fn creation_cost(tx: &Transaction) -> u64
-    ensures { result ≡ cond (specs.creates tx.now) (32000 + 2 * specs.words (length tx.now.input)) 0 }
+fn recipient_cost(tx: &Transaction, fork: Fork) -> u64
+    ensures { result ≡ specs.recipient_cost fork tx.now }
+    ensures small { result ≤ 32000 }
+{
+    match tx.to {
+        None => prices::creation(fork),
+        Some(to) => {
+            if !fork.is_amsterdam() || to == tx.sender {
+                0
+            } else if tx.value.is_zero() {
+                3000
+            } else {
+                9000
+            }
+        }
+    }
+}
+
+/// What the first code of a new contract costs
+#[total]
+fn first_code_cost(tx: &Transaction) -> u64
+    ensures { result ≡ cond (specs.creates tx.now) (2 * specs.words (length tx.now.input)) 0 }
 {
     match tx.to {
         Some(_) => 0,
-        None => 32000 + 2 * (tx.input.len() as u64).div_ceil(32),
+        None => 2 * (tx.input.len() as u64).div_ceil(32),
     }
 }
 
@@ -46,18 +68,41 @@ fn authorized(tx: &Transaction) -> usize
     }
 }
 
+#[total]
+fn base_cost(tx: &Transaction, fork: Fork, tokens: u64) -> u64
+    requires { tokens ≡ specs.costs.capped (specs.tokens tx.now.input) }
+    ensures { result ≡ specs.costs.capped (specs.base_cost fork tx.now) }
+{
+    let start = prices::base(fork) + recipient_cost(tx, fork);
+    let listed = access_cost(&tx.access_list, prices::listed_account(fork), prices::listed_key(fork));
+    tokens
+        .saturating_mul(4)
+        .saturating_add(start)
+        .saturating_add(first_code_cost(tx))
+        .saturating_add(listed)
+        .saturating_add((authorized(tx) as u64).saturating_mul(prices::authorization(fork)))
+}
+
+#[total]
+fn floor_cost(tx: &Transaction, fork: Fork, tokens: u64) -> u64
+    requires { tokens ≡ specs.costs.capped (specs.tokens tx.now.input) }
+    ensures { result ≡ specs.costs.capped (specs.floor_cost fork tx.now) }
+{
+    match fork {
+        Fork::Osaka => tokens.saturating_mul(10).saturating_add(21000),
+        Fork::Amsterdam => (tx.input.len() as u64)
+            .saturating_mul(64)
+            .saturating_add(12000 + recipient_cost(tx, fork))
+            .saturating_add(access_cost(&tx.access_list, 1280, 2048)),
+    }
+}
+
 /// What it costs at first, and what it costs at least in the end
 #[total]
-pub fn costs(tx: &Transaction) -> (u64, u64)
-    ensures base { result.0 ≡ specs.costs.capped (specs.base_cost tx.now) }
-    ensures floor { result.1 ≡ specs.costs.capped (specs.floor_cost tx.now) }
+pub fn costs(tx: &Transaction, fork: Fork) -> (u64, u64)
+    ensures base { result.0 ≡ specs.costs.capped (specs.base_cost fork tx.now) }
+    ensures floor { result.1 ≡ specs.costs.capped (specs.floor_cost fork tx.now) }
 {
     let tokens = tokens(&tx.input);
-    let base = tokens
-        .saturating_mul(4)
-        .saturating_add(21000)
-        .saturating_add(creation_cost(tx))
-        .saturating_add(access_cost(&tx.access_list))
-        .saturating_add((authorized(tx) as u64).saturating_mul(25000));
-    (base, tokens.saturating_mul(10).saturating_add(21000))
+    (base_cost(tx, fork, tokens), floor_cost(tx, fork, tokens))
 }

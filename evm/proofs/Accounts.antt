@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Accounts ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Numbers.Bits use big_endian
+use Rattle.evm.crate.needs as needs
+from Rattle.evm.specs.Forks use is_amsterdam
+from Rattle.evm.specs.Shared use log_transfer, transfer_log
+from Rattle.world.specs use add_log
+from native.Bool use eqb
+from std.Bool use cond, false, not, true, ◌&&◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- The log's name and its address are written as four words in the code.
+pub accounts-log_transfer-returns {𝓁} : needs.accounts-log_transfer-returns-goal {𝓁}
+accounts-log_transfer-returns known =
+    let fork = known.args.fork in
+    let from_address = known.args.from in
+    let to = known.args.to in
+    let value = known.args.value in
+    elim known.after-if-is_amsterdam.branch [
+    | inl way ↦
+        let moves : (is_amsterdam fork && (not (eqb value 0) && not (eqb from_address to))) ≡ true =
+          grind only (known.is_amsterdam.ensures.value, way.if-is_amsterdam.is, way.is_zero.ensures.value, way.if-not-is_zero.is,
+            way.eq.ensures.value, way.if-not-eq.is) in
+        let bytes : way.to_vec.result ≡ big_endian 32 value =
+          grind only (with_elements, way.to_vec.ensures.value, way.to_be_bytes.ensures.value) in
+        way.add_log.ensures.value
+        ∙ ap₂ (λ topics bytes. add_log (record { address = _; topics = topics; bytes = bytes }) known.args.world.old)
+            way.vec!from_array-topics.ensures.value bytes
+        ∙ ap (λ b. cond b (add_log (transfer_log from_address to value) known.args.world.old) known.args.world.old) (sym moves)
+    | inr way ↦
+        way.end-world ∙ grind only (known.is_amsterdam.ensures.value, way.not-then-is_amsterdam.branch)
+    ]

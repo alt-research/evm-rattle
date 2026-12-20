@@ -17,6 +17,9 @@ from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
+pub mod Accesses
+pub from Accesses use *
+
 -- ---- Accounts and storage
 
 pub record Account : Type 0 where
@@ -89,6 +92,8 @@ pub record World : Type 0 where
   pub tallies : Tallies
   -- The accounts that this transaction created, also if that was undone
   pub created : ℕ → Option ⊤
+  -- EIP-7928. What the block did so far. It matters only since Amsterdam.
+  pub access : Access
 
 -- No accounts and no storage
 abbrev pub nothing_yet : World
@@ -101,7 +106,8 @@ nothing_yet = record {
   warm_slots = tables.empty_journal;
   destroyed = tables.empty_journal;
   tallies = record { now = record { logs = []; refund = 0 }; saved = [] };
-  created = λ _. none
+  created = λ _. none;
+  access = no_access
 }
 
 abbrev pub is_in : Option ⊤ → Bool
@@ -116,8 +122,11 @@ abbrev pub is_empty : Account → Bool
 is_empty a = eqb a.nonce 0 && eqb a.balance 0 && has_no_code a.code
 
 -- EELS: `vm/instructions/environment.py` (extcodehash). EIP-1052
+abbrev pub hash_of : Account → ℕ
+hash_of a = of_big_endian (keccak256 a.code)
+
 abbrev pub code_hash : Account → ℕ
-code_hash a = cond (is_empty a) 0 (of_big_endian (keccak256 a.code))
+code_hash a = cond (is_empty a) 0 (hash_of a)
 
 -- EELS: `state_tracker.py` (account_deployable)
 abbrev pub is_deployable : Account → Bool
@@ -217,17 +226,25 @@ destroy address w = record w { destroyed = set 0 address tt w.destroyed }
 abbrev pub is_destroyed : World → ℕ → Bool
 is_destroyed w address = is_in (w.destroyed.now 0 address)
 
-abbrev pub without : (is_gone : ℕ → Bool) → Journal Account → Journal Account
-without is_gone it =
-    record it { now = λ row address. cond (eqb row 0 && is_gone address) (some empty) (it.now row address) }
+-- What is left of an account that is deleted. Until Amsterdam, its ether is burnt with it. EIP-8246
+abbrev pub remains : (burns : Bool) → Account → Account
+remains burns a = record { nonce = 0; balance = cond burns 0 a.balance; code = [] }
+
+abbrev pub without : (burns : Bool) → (is_gone : ℕ → Bool) → Journal Account → Journal Account
+without burns is_gone it =
+    record it {
+      now = λ row address.
+        cond (eqb row 0 && is_gone address) (some (remains burns (or_empty (it.now row address)))) (it.now row address)
+    }
 
 abbrev pub cleared : (is_gone : ℕ → Bool) → Journal ℕ → Journal ℕ
 cleared is_gone it = record it { now = λ address. cond (is_gone address) tables.nothing (it.now address) }
 
--- The accounts to delete are gone, with their storage. EELS: `state_tracker.py` (destroy_account)
-abbrev pub delete_destroyed : World → World
-delete_destroyed w =
-    record w { accounts = without (is_destroyed w) w.accounts; slots = cleared (is_destroyed w) w.slots }
+-- The accounts to delete are gone, with their storage. EELS: `state_tracker.py` (destroy_account, and since Amsterdam
+-- clear_account_preserving_balance)
+abbrev pub delete_destroyed : (burns : Bool) → World → World
+delete_destroyed burns w =
+    record w { accounts = without burns (is_destroyed w) w.accounts; slots = cleared (is_destroyed w) w.slots }
 
 -- EELS: `state_tracker.py` (create_ether)
 abbrev pub pay_in : (address amount : ℕ) → World → World
@@ -237,14 +254,91 @@ pay_in address amount w =
 -- Only accounts and their storage last longer than a transaction. EELS: `state_tracker.py` (incorporate_tx_into_block)
 abbrev pub next_transaction : World → World
 next_transaction w =
-    record nothing_yet { accounts = tables.settle w.accounts; slots = tables.settle w.slots }
+    record nothing_yet { accounts = tables.restart w.accounts; slots = tables.restart w.slots; access = w.access }
 
--- Moves all that an account has to another, and deletes it if this transaction created it, with what it has by then
--- (which is something only if both are the same account). EELS: `vm/instructions/system.py` (selfdestruct). EIP-6780
-abbrev pub retire : (address to : ℕ) → World → World
-retire address to w =
+-- The same between two system calls, which belong to one index of the block's access list
+abbrev pub next_call : World → World
+next_call w =
+    record nothing_yet { accounts = tables.settle w.accounts; slots = tables.settle w.slots; access = w.access }
+
+abbrev pub next_block : World → World
+next_block w = record nothing_yet { accounts = tables.restart w.accounts; slots = tables.restart w.slots }
+
+-- ---- What a block reads and writes. EIP-7928
+
+-- EELS: `state_tracker.py` (get_account), which adds to account_reads
+abbrev pub see : ℕ → World → World
+see address w = record w { access = record (w.access) { accounts = update w.access.accounts address (some tt) } }
+
+-- EELS: `state_tracker.py` (get_storage), which adds to storage_reads
+abbrev pub see_slot : (address key : ℕ) → World → World
+see_slot address key w =
+    record w { access = record (w.access) { slots = put w.access.slots address key (some tt) } }
+
+-- From an account at the start of an index to what it is at its end
+abbrev pub changed_account : (index : ℕ) → (was now : Account) → Changes → Changes
+changed_account index was now it = record {
+  balances = changed (eqb was.balance now.balance) index now.balance it.balances;
+  nonces = changed (eqb was.nonce now.nonce) index now.nonce it.nonces;
+  codes = changed (eqb (hash_of was) (hash_of now)) index now.code it.codes
+}
+
+-- A slot that holds nothing is one that was never written to, or that was cleared with its account. Neither counts as
+-- a change.
+abbrev pub changed_slot : (index : ℕ) → (was now : Option ℕ) → List (ℕ × ℕ) → List (ℕ × ℕ)
+changed_slot _ _ none list = list
+changed_slot index was (some now) list = changed (eqb (or_zero was) now) index now list
+
+-- Takes down what changed since the last index. EELS: update_builder_from_tx
+abbrev pub note_changes : ℕ → World → World
+note_changes index w =
+    record w {
+      access = record (w.access) {
+        changes = λ address.
+          changed_account index (or_empty (w.accounts.start 0 address)) (account w address) (w.access.changes address);
+        writes = λ address key.
+          changed_slot index (w.slots.start address key) (w.slots.now address key) (w.access.writes address key)
+      }
+    }
+
+-- Moves all that an account has to another, and deletes it if this transaction created it. What it has by then is
+-- something only if both are the same account. Until Amsterdam, that is burnt. EELS: `vm/instructions/system.py`
+-- (selfdestruct). EIP-6780, EIP-8246
+abbrev pub retire : (burns : Bool) → (address to : ℕ) → World → World
+retire burns address to w =
     let w = transfer address to (account w address).balance w in
-    cond (was_created w address) (destroy address (set_account address (with_balance 0 (account w address)) w)) w
+    let left = cond burns (set_account address (with_balance 0 (account w address)) w) w in
+    cond (was_created w address) (destroy address left) w
+
+-- ---- How the code takes the changes down, one by one. Nothing here matters to a caller.
+
+abbrev pub with_account : (index address : ℕ) → (was now : Account) → Access → Access
+with_account index address was now it =
+    record it { changes = update it.changes address (changed_account index was now (it.changes address)) }
+
+abbrev pub with_slot : (index address key was now : ℕ) → Access → Access
+with_slot index address key was now it =
+    record it { writes = put it.writes address key (changed (eqb was now) index now (it.writes address key)) }
+
+-- What is left to take down, if it is only `found`
+abbrev pub accounts_left : (index : ℕ) → (found : ℕ → Option (Option Account)) → (now : ℕ → Account) → Access → Access
+accounts_left index found now it =
+    record it {
+      changes = λ address. elim (found address) [
+        | none ↦ it.changes address
+        | some was ↦ changed_account index (or_empty was) (now address) (it.changes address)
+      ]
+    }
+
+abbrev pub slots_left :
+    (index : ℕ) → (found : ℕ → ℕ → Option (Option ℕ)) → (now : ℕ → ℕ → Option ℕ) → Access → Access
+slots_left index found now it =
+    record it {
+      writes = λ address key. elim (found address key) [
+        | none ↦ it.writes address key
+        | some was ↦ changed_slot index was (now address key) (it.writes address key)
+      ]
+    }
 
 abbrev pub without_tallies : World → World
 without_tallies w = record w { tallies = nothing_yet.tallies }
@@ -281,7 +375,8 @@ checkpoint w = record {
   warm_slots = tables.checkpoint w.warm_slots;
   destroyed = tables.checkpoint w.destroyed;
   tallies = mark w.tallies;
-  created = w.created
+  created = w.created;
+  access = w.access
 }
 
 -- Keeps all that a call did. EELS: `vm/__init__.py` (incorporate_child_on_success)
@@ -295,7 +390,8 @@ commit w = record {
   warm_slots = tables.commit w.warm_slots;
   destroyed = tables.commit w.destroyed;
   tallies = keep w.tallies;
-  created = w.created
+  created = w.created;
+  access = w.access
 }
 
 -- Undoes all that a call did, but which accounts were created. EELS: `state_tracker.py` (restore_tx_state) and
@@ -310,5 +406,6 @@ revert w = record {
   warm_slots = tables.revert w.warm_slots;
   destroyed = tables.revert w.destroyed;
   tallies = go_back w.tallies;
-  created = w.created
+  created = w.created;
+  access = w.access
 }

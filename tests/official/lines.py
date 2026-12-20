@@ -3,6 +3,7 @@
 The fields of a line are separated by spaces, numbers are hexadecimal, and `-` is nothing. A line has one transaction:
 
     block          NUMBER,TIMESTAMP,COINBASE,GAS_LIMIT,BASE_FEE,PREV_RANDAO,BLOB_BASE_FEE,CHAIN_ID,MOST_BLOBS
+                   with ,SLOT_NUMBER in Amsterdam, and only there
                    or `+` if this is the next transaction of the same block, in the world that the line above leaves
     hashes         the last 256 blocks' hashes, if a contract asks for one: NUMBER=HASH,..
     transaction    SENDER,NONCE,GAS,TO,VALUE,MAX_FEE,MAX_TIP,CHAIN_ID
@@ -11,6 +12,7 @@ The fields of a line are separated by spaces, numbers are hexadecimal, and `-` i
     blobs          MAX_FEE:HASH,HASH,..
     authorizations CHAIN_ID:ADDRESS:NONCE:AUTHORITY;..
     result         invalid, or ok or fails with the gas used and the output, as in ok:5208:-
+                   In Amsterdam with what counts as work and as new state in the block: ok:5208,5208,0:-
     logs           ADDRESS:TOPIC,TOPIC,..:BYTES;..
     before         ADDRESS:NONCE:BALANCE:CODE:KEY=VALUE,..;..
     after          the same for all accounts and slots that are there before or after, or were touched
@@ -27,40 +29,56 @@ or a whole block:
     receipts       invalid, or the result of each transaction as above: RESULT;..
     logs           as above for each transaction: LOGS|..
     requests       what the contracts of EIP-7002 and EIP-7251 give at the end: BYTES:BYTES
+                   in Amsterdam also the two of EIP-8282
+    accesses       in Amsterdam the block's access list: ADDRESS:READS:WRITES:BALANCES:NONCES:CODES;.. with
+                   READS as KEY,KEY,.. and WRITES as KEY=INDEX=VALUE=INDEX=VALUE..,.. and the others as INDEX=VALUE,..
     before         as above
     after          as above, and nothing if the block is invalid
     name
 """
 
+import os
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from importlib import import_module
 
 from ethereum.crypto.hash import Hash32, keccak256
 from ethereum.exceptions import InvalidBlock, InvalidSignatureError, InvalidTransaction
-from ethereum.forks.bpo1.vm.gas import GasCosts as Bpo1Costs
-from ethereum.forks.bpo2.vm.gas import GasCosts as Bpo2Costs
-from ethereum.forks.osaka import fork
-from ethereum.forks.osaka.blocks import Withdrawal
-from ethereum.forks.osaka.fork_types import Authorization
-from ethereum.forks.osaka.state_tracker import BlockState
-from ethereum.forks.osaka.transactions import Access, BlobTransaction, FeeMarketTransaction, SetCodeTransaction
-from ethereum.forks.osaka.vm import BlockEnvironment, BlockOutput, eoa_delegation
-from ethereum.forks.osaka.vm.gas import GasCosts, calculate_blob_gas_price
-from ethereum.forks.osaka.vm.instructions import Ops, op_implementation
 from ethereum.state import Account
 from ethereum_types.bytes import Bytes, Bytes0, Bytes20, Bytes32
 from ethereum_types.numeric import U8, U64, U256, Uint
 
+# The fork whose specification runs. `make.py` sets it before it loads this.
+FORK = os.environ.get("EVM_FORK", "osaka")
+IS_AMSTERDAM = FORK == "amsterdam"
 
-# The forks BPO1 and BPO2 are Osaka with other numbers for blobs. For how many fit in a block: the number by which the
-# blob base fee grows
-FRACTIONS = {int(it.BLOB_SCHEDULE_MAX): it.BLOB_BASE_FEE_UPDATE_FRACTION for it in (GasCosts, Bpo1Costs, Bpo2Costs)}
+
+def part(name, fork=FORK):
+    """A module of a fork's specification"""
+    return import_module(f"ethereum.forks.{fork}.{name}")
+
+
+fork, vm, eoa_delegation, instructions = map(part, ("fork", "vm", "vm.eoa_delegation", "vm.instructions"))
+Authorization, BlockState = part("fork_types").Authorization, part("state_tracker").BlockState
+GasCosts, Ops, op_implementation = part("vm.gas").GasCosts, instructions.Ops, instructions.op_implementation
+its_types = part("transactions")
+Access, BlobTransaction, SetCodeTransaction = its_types.Access, its_types.BlobTransaction, its_types.SetCodeTransaction
+
+# BPO1 and BPO2 are Osaka with other numbers for blobs. For how many fit in a block: the number by which the blob base
+# fee grows
+FRACTIONS = {
+    int(it.BLOB_SCHEDULE_MAX): it.BLOB_BASE_FEE_UPDATE_FRACTION
+    for it in (part("vm.gas", name).GasCosts for name in ([FORK] if IS_AMSTERDAM else [FORK, "bpo1", "bpo2"]))
+}
+# What runs a transaction's message
+MESSAGE = "process_top_level" if IS_AMSTERDAM else "process_message_call"
 
 
 def use_blobs(most):
     """Makes the specification follow the fork in which so many blobs fit in a block."""
     GasCosts.BLOB_BASE_FEE_UPDATE_FRACTION = FRACTIONS[most]
-    fork.MAX_BLOB_GAS_PER_BLOCK = U64(most) * GasCosts.PER_BLOB
+    if not IS_AMSTERDAM:
+        fork.MAX_BLOB_GAS_PER_BLOCK = U64(most) * GasCosts.PER_BLOB
 
 
 def number(text):
@@ -141,12 +159,13 @@ def show_accounts(state):
 
 def blob_base_fee(excess_blob_gas, most_blobs):
     use_blobs(most_blobs)
-    return int(calculate_blob_gas_price(U64(excess_blob_gas)))
+    return int(part("vm.gas").calculate_blob_gas_price(U64(excess_blob_gas)))
 
 
-def show_block(n, time, coinbase, gas_limit, base_fee, randao, excess_blob_gas, chain, most_blobs):
+def show_block(n, time, coinbase, gas_limit, base_fee, randao, excess_blob_gas, chain, most_blobs, slot_number=0):
     fee = blob_base_fee(excess_blob_gas, most_blobs)
-    return ",".join(f"{it:x}" for it in [n, time, coinbase, gas_limit, base_fee, randao, fee, chain, most_blobs])
+    shown = [n, time, coinbase, gas_limit, base_fee, randao, fee, chain, most_blobs]
+    return ",".join(f"{it:x}" for it in [*shown, *([slot_number] if IS_AMSTERDAM else [])])
 
 
 def show_hashes(block):
@@ -159,6 +178,23 @@ def show_logs(logs):
     return ";".join(
         f"{whole(log.address):x}:{','.join(f'{whole(it):x}' for it in log.topics)}:{hexes(log.data)}" for log in logs
     ) or "-"
+
+
+def show_accesses(accesses):
+    """A block's access list"""
+    shown = []
+    for it in accesses:
+        reads = [f"{int(key):x}" for key in it.storage_reads]
+        writes = []
+        for slot in it.storage_changes:
+            changes = [f"={int(to.block_access_index):x}={int(to.new_value):x}" for to in slot.changes]
+            writes.append(f"{int(slot.slot):x}" + "".join(changes))
+        balances = [f"{int(to.block_access_index):x}={int(to.post_balance):x}" for to in it.balance_changes]
+        nonces = [f"{int(to.block_access_index):x}={int(to.new_nonce):x}" for to in it.nonce_changes]
+        codes = [f"{int(to.block_access_index):x}={hexes(to.new_code)}" for to in it.code_changes]
+        parts = [",".join(part) for part in (reads, writes, balances, nonces, codes)]
+        shown.append(":".join([f"{whole(it.address):x}", *parts]))
+    return ";".join(shown) or "-"
 
 
 # ---- The specification, run on lines
@@ -219,11 +255,19 @@ class Run:
     receipts = []
 
 
+def gas_used(output):
+    """What the transactions so far have used: in Amsterdam what they pay for, and what counts in the block"""
+    if IS_AMSTERDAM:
+        return [int(output.cumulative_gas_used), int(output.block_gas_used), int(output.block_state_gas_used)]
+    return [int(output.block_gas_used)]
+
+
 def keep_receipt(env, output, tx, index):
-    gas, logs = output.block_gas_used, len(output.block_logs)
+    before, logs = gas_used(output), len(output.block_logs)
     run_transaction(env, output, tx, index)
     how = "ok" if Run.output.error is None else "fails"
-    result = f"{how}:{int(output.block_gas_used - gas):x}:{hexes(Run.output.return_data)}"
+    gas = ",".join(f"{now - was:x}" for was, now in zip(before, gas_used(output), strict=True))
+    result = f"{how}:{gas}:{hexes(Run.output.return_data)}"
     Run.receipts.append((result, output.block_logs[logs:]))
 
 
@@ -234,15 +278,15 @@ def sign(authorization):
     return address(int(authorization.r))
 
 
-def keep_output(message):
-    Run.output = run_message(message)
+def keep_output(*what):
+    Run.output = run_message(*what)
     return Run.output
 
 
 def noting_slot(evm):
     """SSTORE, which doesn't ask for the state before if the contract is new"""
     if evm.stack:
-        Run.state.touched.setdefault(evm.message.current_target, set()).add(word(int(evm.stack[-1])))
+        Run.state.touched.setdefault(getattr(evm, "message", evm).current_target, set()).add(word(int(evm.stack[-1])))
     store(evm)
 
 
@@ -251,7 +295,7 @@ def noting_hash(evm):
     block_hash(evm)
 
 
-run_message, run_transaction = fork.process_message_call, fork.process_transaction
+run_message, run_transaction = getattr(fork, MESSAGE), fork.process_transaction
 recover_sender, recover_authority = fork.recover_sender, eoa_delegation.recover_authority
 store, block_hash = op_implementation[Ops.SSTORE], op_implementation[Ops.BLOCKHASH]
 
@@ -259,7 +303,8 @@ store, block_hash = op_implementation[Ops.SSTORE], op_implementation[Ops.BLOCKHA
 def change():
     """Makes the specification take signers from where `read_transaction` puts them, and note what it does."""
     fork.recover_sender = lambda tx: address(int(tx.r))
-    fork.process_message_call, fork.process_transaction = keep_output, keep_receipt
+    setattr(fork, MESSAGE, keep_output)
+    fork.process_transaction = keep_receipt
     eoa_delegation.recover_authority = sign
     op_implementation[Ops.SSTORE], op_implementation[Ops.BLOCKHASH] = noting_slot, noting_hash
 
@@ -267,9 +312,10 @@ def change():
 @contextmanager
 def unchanged():
     """Within this, the specification is as it was written."""
-    use_blobs(9)
+    use_blobs(min(FRACTIONS))
     fork.recover_sender, eoa_delegation.recover_authority = recover_sender, recover_authority
-    fork.process_message_call, fork.process_transaction = run_message, run_transaction
+    setattr(fork, MESSAGE, run_message)
+    fork.process_transaction = run_transaction
     op_implementation[Ops.SSTORE], op_implementation[Ops.BLOCKHASH] = store, block_hash
     try:
         yield
@@ -321,7 +367,7 @@ def read_transaction(fields, chain):
                 )
             )
         return SetCodeTransaction(**common, authorizations=tuple(authorizations))
-    return FeeMarketTransaction(**common)
+    return its_types.FeeMarketTransaction(**common)
 
 
 class Replay:
@@ -330,11 +376,16 @@ class Replay:
 
     def __init__(self, block, hashes, before, excess_blob_gas, roots="0,0"):
         parent, beacon = [Hash32(word(number(it))) for it in roots.split(",")]
-        n, time, coinbase, gas_limit, base_fee, randao, blob_fee, self.chain, blobs = map(number, block.split(","))
+        numbers = map(number, block.split(","))
+        n, time, coinbase, gas_limit, base_fee, randao, blob_fee, self.chain, blobs, *slot = numbers
         assert blob_base_fee(excess_blob_gas, blobs) == blob_fee
         self.before = Before(before)
         self.state = BlockState(pre_state=self.before)
-        self.env = BlockEnvironment(
+        more = {}
+        if IS_AMSTERDAM:
+            builder = part("block_access_lists").BlockAccessListBuilder()
+            more = dict(block_access_list_builder=builder, slot_number=U64(*slot))
+        self.env = vm.BlockEnvironment(
             chain_id=U64(self.chain),
             state=self.state,
             block_gas_limit=Uint(gas_limit),
@@ -346,8 +397,9 @@ class Replay:
             prev_randao=word(randao),
             excess_blob_gas=U64(excess_blob_gas),
             parent_beacon_block_root=beacon,
+            **more,
         )
-        self.output = BlockOutput()
+        self.output = vm.BlockOutput()
         self.asks_for_hash = False
         self.count = 0
         # Why the last transaction or the block is invalid, if it is
@@ -375,18 +427,18 @@ class Replay:
         return Run.receipts.pop()
 
     def run_whole(self, transactions, withdrawals):
-        """The fields from `receipts` to `requests` of a block, from its transactions and withdrawals"""
+        """The fields from `receipts` to `accesses` of a block, from its transactions and withdrawals"""
         Run.state, Run.asks_for_hash, Run.receipts = self.before, False, []
         given = []
         for item in split(withdrawals, ";"):
             place, amount = item.split(":")
-            given.append(Withdrawal(U64(0), U64(0), address(number(place)), U64(number(amount))))
+            given.append(part("blocks").Withdrawal(U64(0), U64(0), address(number(place)), U64(number(amount))))
         decoded = tuple(read_transaction(it.split("/"), self.chain) for it in split(transactions, "|"))
         try:
             self.output = fork.apply_body(self.env, decoded, tuple(given))
         except (InvalidBlock, InvalidTransaction) as error:
             self.error = error
-            return ["invalid", "-", "-"]
+            return ["invalid", "-", "-", "-"]
         finally:
             self.asks_for_hash = Run.asks_for_hash
         # Each request starts with its type.
@@ -394,7 +446,8 @@ class Replay:
         return [
             ";".join(result for result, _ in Run.receipts) or "-",
             "|".join(show_logs(logs) for _, logs in Run.receipts) or "-",
-            f"{requests.get(1, '-')}:{requests.get(2, '-')}",
+            ":".join(requests.get(kind, "-") for kind in ((1, 2, 3, 4) if IS_AMSTERDAM else (1, 2))),
+            show_accesses(self.output.block_access_list) if IS_AMSTERDAM else "-",
         ]
 
     def after(self):

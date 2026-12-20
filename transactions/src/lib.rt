@@ -4,9 +4,12 @@
 mod checks;
 mod costs;
 mod fees;
+mod opening;
+mod prices;
 mod running;
 mod types;
 mod warming;
 
 pub use running::execute;
 pub use types::{Access, Authorization, Blobs, Receipt, Transaction, Used};
+pub use warming::touch_builtins;

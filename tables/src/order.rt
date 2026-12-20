@@ -1,0 +1,26 @@
+//! Words in rising order
+
+use word::U256;
+
+ghost { from std.List use [] };
+
+/// The same words in rising order, each of them once
+pub fn in_order(words: Vec<U256>) -> Vec<U256>
+    ensures members { (word : ℕ) → specs.has word result ≡ specs.has word words }
+    ensures order { specs.Rising result }
+{
+    let mut sorted = words;
+    sorted.sort_unstable();
+    let mut rising = Vec::new();
+    let mut last: Option<U256> = None;
+    for word in sorted {
+        if let Some(last) = last {
+            if last.is(&word) {
+                continue;
+            }
+        }
+        rising.push(word);
+        last = Some(word);
+    }
+    rising
+}

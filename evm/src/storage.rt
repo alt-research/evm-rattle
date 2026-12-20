@@ -1,52 +1,64 @@
 //! Opcodes that read or change storage
 
+use crate::fork::Fork;
 use crate::frame::Frame;
 use word::U256;
 use world::World;
 
-/// What a write costs, apart from a cold slot
 #[inline]
-fn write_cost(original: U256, now: U256, new: U256) -> u64
-    ensures { result ≡ specs.shared.write_cost original now new }
+fn write_cost(fork: Fork, is_warm: bool, original: U256, now: U256, new: U256) -> u64
+    ensures { result ≡ specs.shared.write_cost fork is_warm original now new }
 {
-    if original != now || now == new {
-        100
-    } else if original.is_zero() {
-        20000
-    } else {
-        2900
-    }
+    let slot = if is_warm { fork.warm_write() } else { 2100 };
+    if original != now || now == new { slot + fork.next_write() } else { slot + fork.first_write(original) }
 }
 
 /// How a write changes the refund, modulo 2^64
-fn write_refund(original: U256, now: U256, new: U256) -> u64
-    ensures { result ≡ specs.shared.write_refund original now new }
+fn write_refund(fork: Fork, original: U256, now: U256, new: U256) -> u64
+    ensures { result ≡ specs.shared.write_refund fork original now new }
 {
     if now == new {
         return 0;
     }
-    let back = original == new;
+    let back = if original == new { fork.restoring(original) } else { 0 };
     if original.is_zero() {
-        return if back { 19900 } else { 0 };
-    }
-    let mut change: u64 = 0;
-    if now.is_zero() {
-        change = 0u64.wrapping_sub(4800);
+        back
+    } else if now.is_zero() {
+        back.wrapping_sub(fork.clearing())
     } else if new.is_zero() {
-        change = 4800;
+        back.wrapping_add(fork.clearing())
+    } else {
+        back
     }
-    if back { change.wrapping_add(2800) } else { change }
+}
+
+/// The state gas of a write that puts something into a slot that held nothing before the transaction
+fn new_slot(fork: Fork, original: U256, now: U256, new: U256) -> u64
+    ensures { result ≡ specs.shared.new_slot fork original now new }
+{
+    if original.is_zero() && original == now && now != new { fork.slot_state() } else { 0 }
+}
+
+/// The state gas that comes back once such a slot holds nothing again
+fn old_slot(fork: Fork, original: U256, now: U256, new: U256) -> u64
+    ensures { result ≡ specs.shared.old_slot fork original now new }
+{
+    if original.is_zero() && original == new && now != new { fork.slot_state() } else { 0 }
 }
 
 impl Frame {
     #[inline]
     pub fn load_slot(&mut self, world: &mut World) -> Option<()>
-        ensures { specs.after result (self.new, world.new) ≡ specs.shared.load_slot self.old world.old }
-        ensures kept { result ≡ None → world.new ≡ world.old }
+        ensures {
+            specs.after result (self.new, world.new)
+            ≡ specs.shared.load_slot self.old (specs.looks.see_slot_if self.old.address (specs.looks.loaded self.old world.old) world.old)
+        }
+        ensures kept { result ≡ None → world.new ≡ specs.looks.see_slot_if self.old.address (specs.looks.loaded self.old world.old) world.old }
     {
         let key = self.stack.pop()?;
         let is_warm = world.is_warm_slot(self.address, key);
         self.meter.pay(if is_warm { 100 } else { 2100 })?;
+        world.see_slot(self.address, key);
         self.stack.push(world.storage(self.address, key))?;
         if !is_warm {
             world.warm_up_slot(self.address, key);
@@ -55,25 +67,28 @@ impl Frame {
     }
 
     pub fn store_slot(&mut self, world: &mut World) -> Option<()>
-        ensures { specs.after result (self.new, world.new) ≡ specs.shared.store_slot self.old world.old }
-        ensures kept { result ≡ None → world.new ≡ world.old }
+        ensures {
+            specs.after result (self.new, world.new)
+            ≡ specs.shared.store_slot self.old (specs.looks.see_slot_if self.old.address (specs.looks.stored self.old) world.old)
+        }
+        ensures kept { result ≡ None → world.new ≡ specs.looks.see_slot_if self.old.address (specs.looks.stored self.old) world.old }
     {
         let key = self.stack.pop()?;
         let new = self.stack.pop()?;
-        if self.meter.gas() <= 2300 {
+        if self.is_static || self.meter.gas().left() <= 2300 {
             return None;
         }
+        world.see_slot(self.address, key);
+        let fork = self.fork;
         let slot = world.slot(self.address, key);
         let is_warm = world.is_warm_slot(self.address, key);
-        let cold = if is_warm { 0 } else { 2100 };
-        self.meter.pay(cold + write_cost(slot.original, slot.now, new))?;
-        if self.is_static {
-            return None;
-        }
+        self.meter.refund_state(old_slot(fork, slot.original, slot.now, new));
+        self.meter.pay(write_cost(fork, is_warm, slot.original, slot.now, new))?;
+        self.meter.pay_state(new_slot(fork, slot.original, slot.now, new))?;
         if !is_warm {
             world.warm_up_slot(self.address, key);
         }
-        world.add_refund(write_refund(slot.original, slot.now, new));
+        world.add_refund(write_refund(fork, slot.original, slot.now, new));
         world.set_storage(self.address, key, new);
         Some(())
     }

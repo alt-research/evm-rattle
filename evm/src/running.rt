@@ -103,6 +103,7 @@ impl Frame {
             0x48 => self.known(2, env.base_fee),
             0x49 => self.blob_hash(env),
             0x4a => self.known(2, env.blob_base_fee),
+            0x4b => if self.fork.is_amsterdam() { self.known(2, env.slot_number) } else { None },
             _ => None,
         }
     }
@@ -128,9 +129,28 @@ impl Frame {
         }
     }
 
+    fn far_op(&mut self, op: u8) -> Option<()>
+        requires { self.old.pc ≤ length self.old.code }
+        ensures { specs.after result self.new ≡ specs.running.far_op op self.old }
+    {
+        if !self.fork.is_amsterdam() {
+            return None;
+        }
+        match op {
+            0xe6 => self.dup_far(),
+            0xe7 => self.swap_far(),
+            0xe8 => self.exchange(),
+            _ => None,
+        }
+    }
+
     fn world_op(&mut self, op: u8, world: &mut World) -> Option<()>
-        ensures { specs.after result (self.new, world.new) ≡ specs.running.world_op op self.old world.old }
-        ensures kept { result ≡ None → world.new ≡ world.old }
+        requires { op < 0xff }
+        ensures {
+            specs.after result (self.new, world.new)
+            ≡ specs.running.world_op op self.old (specs.looks.seen_by op self.old world.old)
+        }
+        ensures kept { result ≡ None → world.new ≡ specs.looks.seen_by op self.old world.old }
     {
         match op {
             0x31 => self.balance(world),
@@ -149,9 +169,13 @@ impl Frame {
     /// Every opcode that goes on in the same frame
     #[inline]
     fn simple_op(&mut self, op: u8, env: &Env, world: &mut World) -> Option<()>
+        requires goes_on { op < 0xff }
         requires { (0 < self.old.pc) × (self.old.pc ≤ length self.old.code) }
-        ensures { specs.after result (self.new, world.new) ≡ specs.running.simple_op env.now op self.old world.old }
-        ensures kept { result ≡ None → world.new ≡ world.old }
+        ensures {
+            specs.after result (self.new, world.new)
+            ≡ specs.running.simple_op env.now op self.old (specs.looks.seen_by op self.old world.old)
+        }
+        ensures kept { result ≡ None → world.new ≡ specs.looks.seen_by op self.old world.old }
     {
         match op {
             0x00..=0x0b => self.arithmetic_op(op),
@@ -164,14 +188,17 @@ impl Frame {
             0x80..=0x8f => self.dup((op - 0x7f) as usize),
             0x90..=0x9f => self.swap((op - 0x8f) as usize),
             0xa0..=0xa4 => self.log((op - 0xa0) as usize, world),
-            _ => None,
+            _ => self.far_op(op),
         }
     }
 
     /// Runs the opcode that the frame stands at.
     pub fn step(&mut self, env: &Env, world: &mut World) -> Outcome
-        ensures { specs.running.with_state result self.new world.new ≡ specs.running.step env.now self.old world.old }
-        ensures kept { result ≡ specs.running.halted → world.new ≡ world.old }
+        ensures {
+            specs.running.with_state result self.new world.new
+            ≡ specs.running.step env.now self.old (specs.looks.seen_by_next self.old world.old)
+        }
+        ensures kept { result ≡ specs.running.halted → world.new ≡ specs.looks.seen_by_next self.old world.old }
     {
         if self.pc >= self.code.len() {
             return Outcome::Ends { is_ok: true, output: Vec::new() };
@@ -180,7 +207,7 @@ impl Frame {
         self.pc += 1;
         match op {
             0x00 => Outcome::Ends { is_ok: true, output: Vec::new() },
-            0x01..=0xa4 => match self.simple_op(op, env, world) {
+            0x01..=0xa4 | 0xe6..=0xe8 => match self.simple_op(op, env, world) {
                 Some(()) => Outcome::GoesOn,
                 None => Outcome::Halts,
             },

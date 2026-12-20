@@ -1,7 +1,7 @@
 //! What a transaction pays
 
 use crate::Transaction;
-use evm::Env;
+use evm::{Env, Gas};
 use word::U256;
 
 /// a * b + c, if a word can hold it
@@ -63,11 +63,21 @@ pub fn paid(tx: &Transaction, env: &Env, price: U256) -> Option<U256>
 
 /// The gas that the sender pays for in the end
 #[total]
-pub fn spent(gas: u64, left: u64, refund: u64, floor: u64) -> u64
-    ensures { result ≡ specs.costs.spent_of gas left refund floor }
+pub fn spent(before: u64, refund: u64, floor: u64) -> u64
+    ensures { result ≡ specs.costs.spent_of before refund floor }
 {
-    let before = gas.saturating_sub(left);
     let back = if refund < before / 5 { refund } else { before / 5 };
     let after = before - back;
     if after < floor { floor } else { after }
+}
+
+/// The gas that the message starts with
+#[total]
+pub fn grant(gas: u64, base: u64) -> Gas
+    ensures { result ≡ specs.costs.grant gas base }
+{
+    let all = gas.saturating_sub(base);
+    let most = (1u64 << 24).saturating_sub(base);
+    let left = if all < most { all } else { most };
+    Gas::new(left, all - left)
 }

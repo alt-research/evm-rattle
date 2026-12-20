@@ -1,0 +1,107 @@
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod Order ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Cmp use IsSorted, nat_cmp
+use Rattle.tables.crate.needs as needs
+from Rattle.tables.specs use has
+from Rattle.tables.specs.Order use AllBelow, Climbing, ClimbingFrom, EndsWith, Rising, RisingFrom
+from Rattle.tables.crate.proofs.Keys use has-push
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use false, true, ◌||◌
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The order doesn't matter to what a list has.
+has_moved : (word : ℕ) {xs ys : List ℕ} → Permᴰ xs ys → has word xs ≡ has word ys
+has_moved _ Permᴰ.nil = refl
+has_moved word (Permᴰ.cons same moves) = ap₂ (λ x it. eqb word x || it) same (has_moved word moves)
+has_moved word (Permᴰ.swap one other) = grind_qf only (one, other)
+has_moved word (Permᴰ.trans first second) = has_moved word first ∙ has_moved word second
+
+tail_sorted : (first : ℕ) (rest : List ℕ) → IsSorted nat_cmp (first ∷ rest) → IsSorted nat_cmp rest
+tail_sorted first rest sorted i j x y below at_i at_j = sorted (suc i) (suc j) x y (omega only (below)) at_i at_j
+
+climbs : (first : ℕ) (rest : List ℕ) → IsSorted nat_cmp (first ∷ rest) → ClimbingFrom first rest
+climbs _ [] _ = tt
+climbs first (next ∷ rest) sorted =
+    let not_above = sorted 0 1 first next (omega) refl refl in
+    (grind only (not_above), climbs next rest (tail_sorted first (next ∷ rest) sorted))
+
+pub climbing : (list : List ℕ) → IsSorted nat_cmp list → Climbing none list
+climbing [] _ = tt
+climbing (first ∷ rest) sorted = climbs first rest sorted
+
+all_higher : (list : List ℕ) (low high : ℕ) → low ≤ high → AllBelow list low → AllBelow list high
+all_higher [] _ _ _ _ = tt
+all_higher (first ∷ rest) low high most all = (omega only (most, all.0), all_higher rest low high most all.1)
+
+all_pushed : (list : List ℕ) (last bound : ℕ) → last < bound → AllBelow list bound → AllBelow (list ++ [ last ]) bound
+all_pushed [] _ _ below _ = (below, tt)
+all_pushed (_ ∷ rest) last bound below all = (all.0, all_pushed rest last bound below all.1)
+
+rising_pushed_from : (low : ℕ) (list : List ℕ) (last : ℕ) → low < last → RisingFrom low list → AllBelow list last
+    → RisingFrom low (list ++ [ last ])
+rising_pushed_from _ [] _ below _ _ = (below, tt)
+rising_pushed_from _ (first ∷ rest) last _ rises all = (rises.0, rising_pushed_from first rest last all.0 rises.1 all.1)
+
+rising_pushed : (list : List ℕ) (last : ℕ) → Rising list → AllBelow list last → Rising (list ++ [ last ])
+rising_pushed [] _ _ _ = tt
+rising_pushed (first ∷ rest) last rises all = rising_pushed_from first rest last all.0 rises all.1
+
+-- ---- The loop
+
+-- Below what comes next, or the same as that
+abbrev State : (words rising : List ℕ) → Option ℕ → (left : List ℕ) → Type 0
+State words rising last left =
+    Rising rising × EndsWith rising last × Climbing last left
+    × ((word : ℕ) → has word rising || has word left ≡ has word words)
+
+pushed : (words rising : List ℕ) (last : Option ℕ) (next : ℕ) (left : List ℕ)
+    → ((l : ℕ) → last ≡ some l → eqb l next ≡ false)
+    → State words rising last (next ∷ left) → State words (rising ++ [ next ]) (some next) left
+pushed words rising none next left _ it =
+    let none_yet : rising ≡ [] = it.1 in
+    (subst (λ list. Rising (list ++ [ next ])) (sym none_yet) tt,
+      (subst (λ list. AllBelow (list ++ [ next ]) (suc next)) (sym none_yet) (omega, tt), grind only (has-push next next rising)),
+      it.2,
+      λ word. grind only (it.3 word, has-push word next rising))
+pushed words rising (some last) next left differs it =
+    let not_same = differs last refl in
+    let below : last < next = grind only (not_same, it.2.0) in
+    (rising_pushed rising next it.0 (all_higher rising (suc last) next (omega only (below)) it.1.0),
+      (all_pushed rising next (suc next) (omega) (all_higher rising (suc last) (suc next) (omega only (below)) it.1.0),
+        grind only (has-push next next rising)),
+      it.2.1,
+      λ word. grind only (it.3 word, has-push word next rising))
+
+pub order-in_order-loop-word-init {𝓁} : needs.order-in_order-loop-word-init-goal {𝓁}
+order-in_order-loop-word-init known =
+    let sorted : known.borrow-deref_mut.new ≡ known.deref_mut.result.new = grind in
+    let list : known.into_iter.result ≡ known.deref_mut.result.new = grind in
+    let moved : Permᴰ known.args.words known.into_iter.result =
+      subst (Permᴰ known.args.words) (sym list)
+        (subst (λ it. Permᴰ it known.deref_mut.result.new) (grind) known.sort_unstable.ensures.moves) in
+    let none_yet : known.new-rising.result ≡ [] = known.new-rising.ensures.value in
+    (subst Rising (sym none_yet) tt, none_yet,
+      climbing known.into_iter.result (subst (IsSorted nat_cmp) (sym list) known.sort_unstable.ensures.sorts),
+      λ word. ap (λ it. has word it || has word known.into_iter.result) none_yet ∙ sym (has_moved word moved))
+
+pub order-in_order-loop-word-preserved-2 {𝓁} : needs.order-in_order-loop-word-preserved-2-goal {𝓁}
+order-in_order-loop-word-preserved-2 known =
+    let was = known.loop-word in
+    let next = known.in-Some.field-0 in
+    let left : was.word-iterator ≡ next ∷ known.borrow-next.new = grind in
+    let before : State known.args.words was.rising was.last (next ∷ known.borrow-next.new) =
+      subst (State known.args.words was.rising was.last) left was.invariant in
+    let differs : (l : ℕ) → was.last ≡ some l → eqb l next ≡ false =
+      λ l is. elim known.after-match-last.branch [
+        | inl way ↦ grind only (is, way.in-Some-last.is, way.is.ensures.value, way.if-is.is)
+        | inr way ↦ absurd (grind only (is, way.in-None.is))
+      ] in
+    subst (λ it. State known.args.words it (some next) known.borrow-next.new) (sym known.push.ensures.value)
+      (pushed known.args.words was.rising was.last next known.borrow-next.new differs before)

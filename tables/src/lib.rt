@@ -5,9 +5,11 @@
 
 mod grid;
 mod journal;
+mod order;
 
 pub use grid::Grid;
 pub use journal::Journal;
+pub use order::in_order;
 use std::collections::HashMap;
 use std::marker::Model;
 use word::U256;

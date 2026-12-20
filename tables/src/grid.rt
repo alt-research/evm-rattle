@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::marker::Model;
 use word::U256;
 
-/// Holds at most one value for each pair of words. A whole row can be taken out at once.
+/// Holds at most one value for each pair of words.
 #[derive(Drop)]
 pub struct Grid<V> {
     rows: HashMap<U256, Table<V>>,
@@ -60,22 +60,16 @@ impl<V> Grid<V> {
         }
     }
 
-    /// Takes a row out, and leaves nothing in it.
-    #[inline]
-    pub fn take(&mut self, row: U256) -> Option<Table<V>>
-        ensures old { specs.row result ≡ self.old row }
-        ensures new { self.new ≡ specs.update self.old row specs.nothing }
+    /// All places that hold something, in any order, and perhaps others
+    pub fn places(&self) -> Vec<(U256, U256)>
+        ensures { (row key : ℕ) → specs.is_held (self.now row key) ≡ true → specs.has_place row key result ≡ true }
     {
-        self.rows.remove(&row)
-    }
-
-    /// Replaces a row.
-    #[inline]
-    pub fn give(&mut self, row: U256, table: Table<V>)
-    where
-        V: Drop,
-        ensures { self.new ≡ specs.update self.old row table }
-    {
-        self.rows.insert(row, table);
+        let mut places = Vec::new();
+        for (row, table) in self.rows.iter() {
+            for key in table.keys() {
+                places.push((*row, key));
+            }
+        }
+        places
     }
 }

@@ -5,6 +5,8 @@ from Rattle.std.specs.Lemmas.Lookups use with_maps
 
 pub mod Journals
 pub from Journals use *
+pub mod Order
+pub from Order use *
 pub mod Keys
 pub from Keys use *
-pub ruleset default_tactic = (with_maps, has-push)
+pub ruleset default_tactic = (with_maps, has-push, has_place-push)

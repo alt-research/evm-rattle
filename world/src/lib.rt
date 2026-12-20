@@ -2,10 +2,12 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod access;
 mod account;
 mod tallies;
 mod world;
 
+pub use access::{Access, AccountAccess};
 pub use account::Account;
 pub use tallies::{Log, Tallies};
 pub use world::{Slot, World};

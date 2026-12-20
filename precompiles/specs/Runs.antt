@@ -1,20 +1,32 @@
 -- A message from its start to its end, with the precompiled contracts that it calls
 
 from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
-from Rattle.evm.specs.Calls use Ending, failed
+from Rattle.evm.specs.Calls use Ending
 from Rattle.evm.specs.Frames use Env
-from Rattle.evm.specs.Machines use Machine, Turn, asks, done, finish, goes_on, turns
+from Rattle.evm.specs.Machines use Machine, Turn, asks, done, goes_on, reply, turns
 from Rattle.world.specs use World
-from std.List use List
+from std.Bool use Bool, false
+from std.List use List, []
 
--- `Answers address input gas ending`: that contract may end like this. `Comes Answers env turn ending w`: from this turn
+-- How a precompiled contract ends
+pub record Reply : Type 0 where
+  pub is_ok : Bool
+  -- What is left of the gas
+  pub gas : ℕ
+  pub output : List ℕ
+
+-- After an error, no gas and no output are left.
+abbrev pub refused : Reply
+refused = record { is_ok = false; gas = 0; output = [] }
+
+-- `Answers address input gas it`: that contract may end like this. `Comes Answers env turn ending w`: from this turn
 -- on, the message ends like this, and leaves this world.
-pub data Comes (Answers : ℕ → List ℕ → ℕ → Ending → Type 0) (env : Env) : Turn → Ending → World → Type 0 where
+pub data Comes (Answers : ℕ → List ℕ → ℕ → Reply → Type 0) (env : Env) : Turn → Ending → World → Type 0 where
   over : (ending : Ending) (w : World) → Comes Answers env (done ending w) ending w
   later : {ending : Ending} {after : World} (n : ℕ) (m : Machine) (w : World)
       → Comes Answers env (turns n env m w) ending after
       → Comes Answers env (goes_on m w) ending after
-  answered : {ending : Ending} {after : World} (address : ℕ) (m : Machine) (w : World) (answer : Ending)
-      → Answers address m.frame.input m.frame.meter.gas answer
-      → Comes Answers env (finish answer m w) ending after
+  answered : {ending : Ending} {after : World} (address : ℕ) (m : Machine) (w : World) (it : Reply)
+      → Answers address m.frame.input m.frame.meter.gas.left it
+      → Comes Answers env (reply it.is_ok it.gas it.output m w) ending after
       → Comes Answers env (asks address m w) ending after

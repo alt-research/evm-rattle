@@ -1,0 +1,223 @@
+//! The forks of Ethereum whose rules this EVM knows, and the numbers in which they differ
+
+use std::marker::Model;
+use word::U256;
+
+#[derive(Clone, Copy)]
+pub enum Fork {
+    /// On mainnet since 3 December 2025
+    Osaka,
+    Amsterdam,
+}
+
+impl Model for Fork {
+    ghost Value = { specs.forks.Fork };
+    ghost Osaka = { specs.forks.osaka };
+    ghost Amsterdam = { specs.forks.amsterdam };
+}
+
+impl Fork {
+    /// Whether the rules are Amsterdam's
+    #[inline]
+    pub fn is_amsterdam(self) -> bool
+        ensures { result ≡ specs.forks.is_amsterdam self }
+    {
+        match self {
+            Fork::Osaka => false,
+            Fork::Amsterdam => true,
+        }
+    }
+
+    /// Whether a contract that destroys itself takes ether with it
+    #[inline]
+    pub fn burns(self) -> bool
+        ensures { result ≡ specs.forks.burns self }
+    {
+        match self {
+            Fork::Osaka => true,
+            Fork::Amsterdam => false,
+        }
+    }
+
+    /// What the first use of an account in a transaction costs
+    #[inline]
+    pub fn cold_account(self) -> u64
+        ensures { result ≡ specs.forks.cold_account self }
+    {
+        match self {
+            Fork::Osaka => 2600,
+            Fork::Amsterdam => 3000,
+        }
+    }
+
+    /// What an opcode pays for another account's code beside the account
+    #[inline]
+    pub fn code_access(self) -> u64
+        ensures { result ≡ specs.forks.code_access self }
+    {
+        match self {
+            Fork::Osaka => 0,
+            Fork::Amsterdam => 100,
+        }
+    }
+
+    /// What a call that sends ether costs more
+    #[inline]
+    pub fn sending(self) -> u64
+        ensures { result ≡ specs.forks.sending self }
+    {
+        match self {
+            Fork::Osaka => 9000,
+            Fork::Amsterdam => 11300,
+        }
+    }
+
+    /// What a CALL that sends ether to an empty account costs more
+    #[inline]
+    pub fn new_account(self) -> u64
+        ensures { result ≡ specs.forks.new_account self }
+    {
+        match self {
+            Fork::Osaka => 25000,
+            Fork::Amsterdam => 0,
+        }
+    }
+
+    /// What a SELFDESTRUCT that does so costs more
+    #[inline]
+    pub fn new_heir(self) -> u64
+        ensures { result ≡ specs.forks.new_heir self }
+    {
+        match self {
+            Fork::Osaka => 25000,
+            Fork::Amsterdam => 9000,
+        }
+    }
+
+    /// What CREATE and CREATE2 cost
+    #[inline]
+    pub fn creating(self) -> u64
+        ensures { result ≡ specs.forks.creating self }
+    {
+        match self {
+            Fork::Osaka => 32000,
+            Fork::Amsterdam => 12000,
+        }
+    }
+
+    /// The state gas of an account that was empty
+    #[inline]
+    pub fn account_state(self) -> u64
+        ensures { result ≡ specs.forks.account_state self }
+    {
+        match self {
+            Fork::Osaka => 0,
+            Fork::Amsterdam => 183600,
+        }
+    }
+
+    /// How large the code of a contract may be
+    #[inline]
+    pub fn code_limit(self) -> usize
+        ensures { result ≡ specs.forks.code_limit self }
+    {
+        match self {
+            Fork::Osaka => 24576,
+            Fork::Amsterdam => 65536,
+        }
+    }
+
+    /// What a write costs for a slot that was used before
+    #[inline]
+    pub fn warm_write(self) -> u64
+        ensures { result ≡ specs.forks.warm_write self }
+    {
+        match self {
+            Fork::Osaka => 0,
+            Fork::Amsterdam => 100,
+        }
+    }
+
+    /// What a write costs that isn't the first to change its slot
+    #[inline]
+    pub fn next_write(self) -> u64
+        ensures { result ≡ specs.forks.next_write self }
+    {
+        match self {
+            Fork::Osaka => 100,
+            Fork::Amsterdam => 0,
+        }
+    }
+
+    /// What comes back once a slot is cleared
+    #[inline]
+    pub fn clearing(self) -> u64
+        ensures { result ≡ specs.forks.clearing self }
+    {
+        match self {
+            Fork::Osaka => 4800,
+            Fork::Amsterdam => 11616,
+        }
+    }
+
+    /// The state gas of a slot that held nothing
+    #[inline]
+    pub fn slot_state(self) -> u64
+        ensures { result ≡ specs.forks.slot_state self }
+    {
+        match self {
+            Fork::Osaka => 0,
+            Fork::Amsterdam => 97920,
+        }
+    }
+
+    /// How large a new contract's first code may be
+    #[inline]
+    pub fn first_code_limit(self) -> usize
+        ensures { result ≡ specs.forks.first_code_limit self }
+    {
+        2 * self.code_limit()
+    }
+
+    /// What it costs to keep a new contract's code
+    pub fn keeping_code(self, size: u32) -> u64
+        ensures { result ≡ specs.forks.keeping_code self size }
+    {
+        match self {
+            Fork::Osaka => 200 * size as u64,
+            Fork::Amsterdam => 6 * (size as u64).div_ceil(32),
+        }
+    }
+
+    /// The state gas of a new contract's code
+    pub fn code_state(self, size: u32) -> u64
+        ensures { result ≡ specs.forks.code_state self size }
+    {
+        match self {
+            Fork::Osaka => 0,
+            Fork::Amsterdam => 1530 * size as u64,
+        }
+    }
+
+    /// What the first write costs that changes a slot
+    #[inline]
+    pub fn first_write(self, original: U256) -> u64
+        ensures { result ≡ specs.forks.first_write self original }
+    {
+        match self {
+            Fork::Osaka => if original.is_zero() { 20000 } else { 2900 },
+            Fork::Amsterdam => 10000,
+        }
+    }
+
+    /// What comes back once a slot holds again what it held before the transaction
+    #[inline]
+    pub fn restoring(self, original: U256) -> u64
+        ensures { result ≡ specs.forks.restoring self original }
+    {
+        match self {
+            Fork::Osaka => if original.is_zero() { 19900 } else { 2800 },
+            Fork::Amsterdam => 10000,
+        }
+    }
+}

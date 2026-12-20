@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Running ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+use Rattle.evm.crate.needs as needs
+from Rattle.evm.specs.Frames use Frame
+from Rattle.evm.specs.Looks use seen_by
+from Rattle.world.specs use World
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌||◌
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- ---- What an opcode that fails leaves of the world
+
+abbrev looks : (op : ℕ) → Bool
+looks op =
+    eqb op 0x31 || (eqb op 0x3b || (eqb op 0x3c || (eqb op 0x3f || (eqb op 0x54 || (eqb op 0x55 || eqb op 0xff)))))
+
+seen : {op byte : ℕ} (f : Frame) (w : World) → op ≡ byte → seen_by byte f w ≡ seen_by op f w
+seen f w it = ap (λ op. seen_by op f w) (sym it)
+
+unseen : (op : ℕ) (f : Frame) (w : World) → looks op ≡ false → seen_by op f w ≡ w
+unseen op f w nothing = grind only (nothing)
+
+pub running-impl-Frame-world_op-returns-clause-kept {𝓁} : needs.running-impl-Frame-world_op-returns-clause-kept-goal {𝓁}
+running-impl-Frame-world_op-returns-clause-kept known is =
+    let op = known.args.op in
+    let f = known.args.self.old in
+    let w = known.args.world.old in
+    elim known.match-op.branch [
+    | inl way ↦ way.balance.ensures.kept (sym way.value-is ∙ is) ∙ seen f w way.in_49.is
+    | inr (inl way) ↦ way.code_size.ensures.kept (sym way.value-is ∙ is) ∙ seen f w way.in_59.is
+    | inr (inr (inl way)) ↦ way.copy_code_of.ensures.kept (sym way.value-is ∙ is) ∙ seen f w way.in_60.is
+    | inr (inr (inr (inl way))) ↦ way.code_hash_of.ensures.kept (sym way.value-is ∙ is) ∙ seen f w way.in_63.is
+    | inr (inr (inr (inr (inl way)))) ↦ way.end-world ∙ seen f w way.in_71.is
+    | inr (inr (inr (inr (inr (inl way))))) ↦ way.load_slot.ensures.kept (sym way.value-is ∙ is) ∙ seen f w way.in_84.is
+    | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ way.store_slot.ensures.kept (sym way.value-is ∙ is) ∙ seen f w way.in_85.is
+    | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ way.end-world ∙ seen f w way.in_92.is
+    | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ way.store_transient.ensures.kept (sym way.value-is ∙ is) ∙ seen f w way.in_93.is
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))) ↦ way.end-world ∙ sym (unseen op f w (grind only (known.requires, way.in_default.is)))
+    ]
+
+pub running-impl-Frame-simple_op-returns-clause-kept {𝓁} : needs.running-impl-Frame-simple_op-returns-clause-kept-goal {𝓁}
+running-impl-Frame-simple_op-returns-clause-kept known is =
+    let op = known.args.op in
+    let f = known.args.self.old in
+    let w = known.args.world.old in
+    let none_seen : looks op ≡ false → w ≡ seen_by op f w = λ it. sym (unseen op f w it) in
+    elim known.after-if-op-ge0.branch [
+    | inl way ↦ way.end-world ∙ none_seen (grind only (way.if-op-le11.is))
+    | inr (inl way) ↦ way.end-world ∙ none_seen (grind only (way.if-op-ge12.is, way.if-op-le32.is))
+    | inr (inr (inl way)) ↦ way.world_op.ensures.kept (sym way.value-is ∙ is)
+    | inr (inr (inr (inl way))) ↦ way.end-world ∙ none_seen (grind only (way.in_default.is, way.if-op-le63.is))
+    | inr (inr (inr (inr (inl way)))) ↦ way.end-world ∙ none_seen (grind only (way.in_default.is, way.if-op-le79.is, way.if-op-ge64.is))
+    | inr (inr (inr (inr (inr (inl way))))) ↦ way.end-world ∙ none_seen (grind only (way.in_default.is, way.if-op-le95.is, way.if-op-ge80.is))
+    | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ way.end-world ∙ none_seen (grind only (way.if-op-ge96.is, way.if-op-le127.is))
+    | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ way.end-world ∙ none_seen (grind only (way.if-op-ge128.is, way.if-op-le143.is))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ way.end-world ∙ none_seen (grind only (way.if-op-ge144.is, way.if-op-le159.is))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦ way.log.ensures.kept (sym way.value-is ∙ is) ∙ none_seen (grind only (way.if-op-ge160.is, way.if-op-le164.is))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦ way.end-world ∙ none_seen (grind only (known.requires.goes_on, way.not-then-op-ge33.branch, way.not-then-op-ge80.branch))
+    ]

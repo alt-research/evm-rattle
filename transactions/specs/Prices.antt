@@ -1,0 +1,49 @@
+-- What each fork asks for the parts of a transaction. EELS: `vm/gas.py` (GasCosts, StateGasCosts) of each fork.
+-- Amsterdam's numbers are from EIP-2780, EIP-7981, EIP-8037 and EIP-8038.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
+
+abbrev pub base : Fork → ℕ
+base osaka = 21000
+base amsterdam = 12000
+
+-- A transaction that creates a contract
+abbrev pub creation : Fork → ℕ
+creation osaka = 32000
+creation amsterdam = 12000
+
+-- An account in the access list. Amsterdam also counts its 20 bytes, 64 gas for each.
+abbrev pub listed_account : Fork → ℕ
+listed_account osaka = 2400
+listed_account amsterdam = 2900 + 64 * 20
+
+-- A key in the access list, which is 32 bytes
+abbrev pub listed_key : Fork → ℕ
+listed_key osaka = 1900
+listed_key amsterdam = 2000 + 64 * 32
+
+-- An authorization. EIP-7702
+abbrev pub authorization : Fork → ℕ
+authorization osaka = 25000
+authorization amsterdam = 101 * 16 + 3000 + 3000 + 2 * 100
+
+-- What comes back for an authorization if its account wasn't empty
+abbrev pub known_authority : Fork → ℕ
+known_authority osaka = 12500
+known_authority amsterdam = 0
+
+-- The first authorization that writes to an account, if the transaction doesn't do so anyway
+abbrev pub account_write : Fork → ℕ
+account_write osaka = 0
+account_write amsterdam = 9000
+
+-- The state of a designation: 23 bytes
+abbrev pub designation_state : Fork → ℕ
+designation_state osaka = 0
+designation_state amsterdam = 23 * 1530
+
+-- The most gas that a transaction may have. EIP-7825, EIP-8037
+abbrev pub most_gas : Fork → ℕ
+most_gas osaka = 2 ^ 24
+most_gas amsterdam = 2 ^ 32 - 1

@@ -4,7 +4,7 @@
 //
 // CODE and INPUT are in hexadecimal.
 
-use evm::{Env, Machine};
+use evm::{Env, Fork, Gas, Machine};
 use precompiles::complete;
 use tables::Table;
 use word::U256;
@@ -42,6 +42,7 @@ fn hex(bytes: &[u8]) -> String {
 fn env() -> Env {
     let zero = U256::from_u64(0);
     Env {
+        fork: Fork::Osaka,
         origin: U256::from_u64(0xca11e4),
         gas_price: zero,
         blobs: Vec::new(),
@@ -54,6 +55,7 @@ fn env() -> Env {
         base_fee: zero,
         blob_base_fee: U256::from_u64(1),
         blob_limit: 9,
+        slot_number: zero,
         hashes: Table::new(),
     }
 }
@@ -71,9 +73,9 @@ fn main() {
     world.set_account(me, Account::new(1, U256::from_u64(0), code));
     world.warm_up(me);
     world.warm_up(caller);
-    let start = Machine::call(&mut world, caller, me, U256::from_u64(0), input, gas);
+    let start = Machine::call(Fork::Osaka, &mut world, caller, me, U256::from_u64(0), input, Gas::new(gas, 0));
     let ending = complete(start, &env(), &mut world);
-    let used = gas - ending.gas;
+    let used = gas - ending.gas.left();
     let how = if ending.is_ok { "ended" } else if used == gas { "stopped by an error" } else { "reverted" };
     let logs = world.tallies().logs().len();
     println!("{how}, {used} gas used, {logs} logs, output {}", hex(&ending.output));

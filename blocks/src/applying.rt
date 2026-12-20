@@ -1,22 +1,65 @@
 //! Applies a block to a world
 
 use crate::{Block, Executed, Outcome, Withdrawal};
-use evm::{Ending, Env, Machine};
+use evm::{Ending, Env, Fork, Gas, Machine, delegate_cost, see_code};
 use precompiles::complete;
-use transactions::{Transaction, Used, execute};
+use transactions::{Transaction, Used, execute, touch_builtins};
 use word::U256;
-use world::World;
+use world::{AccountAccess, World};
 
 ghost { from Rattle.transactions.specs use block_part };
-ghost { from Rattle.world.specs use next_transaction };
+ghost { from Rattle.world.specs use items };
 
 const SYSTEM: U256 = U256::new(0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffff, 0);
 const BEACON_ROOTS: U256 = U256::new(0xb8bb8522d0beac02, 0xd732807ef1319fb7, 0x000f3df6, 0);
 const HISTORY: U256 = U256::new(0x335b175320002935, 0x27f1c53a10cb7a02, 0x0000f908, 0);
 const WITHDRAWAL_QUEUE: U256 = U256::new(0xd83579a64c007002, 0xef480eb55e80d19a, 0x00000961, 0);
 const CONSOLIDATION_QUEUE: U256 = U256::new(0x8b00f3a590007251, 0xc7ce488642fb579f, 0x0000bbdd, 0);
+const BUILDER_DEPOSITS: U256 = U256::new(0x0a8c7589300d8282, 0x6984e3725691fa54, 0x0000bff4, 0);
+const BUILDER_EXITS: U256 = U256::new(0x3bc65613800e8282, 0x78505ad48f8ccb09, 0x000064d6, 0);
 
-/// The protocol's own call of a contract, with 30 million gas
+/// The contracts that ask something of the beacon chain
+#[total]
+fn queues(fork: Fork) -> Vec<U256>
+    ensures { result ≡ specs.queues fork }
+{
+    match fork {
+        Fork::Osaka => vec![WITHDRAWAL_QUEUE, CONSOLIDATION_QUEUE],
+        Fork::Amsterdam => vec![WITHDRAWAL_QUEUE, CONSOLIDATION_QUEUE, BUILDER_DEPOSITS, BUILDER_EXITS],
+    }
+}
+
+/// Ends one index of the block's access list, and makes the world fresh for the next.
+#[total]
+fn close(world: &mut World, fork: Fork, index: u64)
+    ensures { world.new ≡ specs.close fork index world.old }
+{
+    match fork {
+        Fork::Osaka => {}
+        Fork::Amsterdam => world.note_changes(index),
+    }
+    world.next_transaction();
+}
+
+/// Makes warm what is warm in the protocol's own calls, and gives the gas of such a call.
+#[total]
+fn ready(world: &mut World, env: &Env, to: U256) -> Gas
+    ensures { world.new ≡ specs.system_warmed env.now to world.old }
+    ensures gas { result ≡ specs.system_gas env.now.fork to world.new }
+{
+    match env.fork {
+        Fork::Osaka => Gas::new(30_000_000, 0),
+        Fork::Amsterdam => {
+            world.touch(env.coinbase);
+            touch_builtins(world);
+            world.touch(SYSTEM);
+            world.touch(to);
+            Gas::new(30_000_000 - delegate_cost(env.fork, world, to), 16 * 64 * 1530)
+        }
+    }
+}
+
+/// The protocol's own call of a contract
 #[partial]
 fn call(world: &mut World, env: &mut Env, to: U256, input: Vec<u8>) -> Ending
     ensures { specs.Calls env.old to input world.old result world.new }
@@ -25,9 +68,11 @@ fn call(world: &mut World, env: &mut Env, to: U256, input: Vec<u8>) -> Ending
     env.origin = SYSTEM;
     env.gas_price = env.base_fee;
     env.blobs = Vec::new();
-    let start = Machine::system(world, SYSTEM, to, input, 30_000_000);
+    let gas = ready(world, env, to);
+    see_code(world, to);
+    let start = Machine::system(env.fork, world, SYSTEM, to, input, gas);
     let ending = complete(start, env, world);
-    world.next_transaction();
+    world.next_call();
     ending
 }
 
@@ -49,17 +94,23 @@ fn ask(world: &mut World, env: &mut Env, to: U256) -> Option<Vec<u8>>
 fn run_each(world: &mut World, env: &mut Env, transactions: Vec<Transaction>) -> Option<Vec<Executed>>
     requires gas { env.old.gas_limit < 2 ^ 64 }
     requires blobs { env.old.blob_limit < 2 ^ 32 }
-    ensures { specs.Runs env.old specs.nothing transactions world.old result world.new }
+    ensures { specs.Runs env.old 1 specs.nothing transactions world.old result world.new }
     ensures block { block_part env.new ≡ block_part env.old }
 {
-    let mut used = Used { gas: 0, blob_gas: 0 };
+    let fork = env.fork;
+    let mut used = Used { gas: 0, state_gas: 0, blob_gas: 0 };
     let mut results = Vec::new();
     for tx in transactions {
         let blobs = tx.blobs.as_ref().map_or(0, |it| it.hashes.len());
         let receipt = execute(world, env, &used, tx)?;
-        used = Used { gas: used.gas + receipt.gas_used, blob_gas: used.blob_gas + ((blobs as u64) << 17) };
+        used = Used {
+            gas: used.gas + receipt.block_gas,
+            state_gas: used.state_gas + receipt.state_gas,
+            blob_gas: used.blob_gas + ((blobs as u64) << 17),
+        };
+        let index = results.len() as u64 + 1;
         results.push(Executed { receipt, logs: world.take_logs() });
-        world.next_transaction();
+        close(world, fork, index);
     }
     Some(results)
 }
@@ -69,6 +120,7 @@ fn pay_each(world: &mut World, withdrawals: &[Withdrawal])
     ensures { world.new ≡ specs.pay_each withdrawals.now world.old }
 {
     for it in withdrawals {
+        world.see(it.address);
         world.pay_in(it.address, U256::from_u64(it.amount).mul(U256::from_u64(1_000_000_000)));
     }
 }
@@ -79,18 +131,45 @@ fn begin(world: &mut World, env: &mut Env, block: &Block)
     ensures { specs.Begins env.old block.now world.old world.new }
     ensures block { block_part env.new ≡ block_part env.old }
 {
-    world.next_transaction();
+    world.next_block();
     call(world, env, BEACON_ROOTS, block.beacon_root.to_be_bytes().to_vec());
     call(world, env, HISTORY, block.parent_hash.to_be_bytes().to_vec());
+    close(world, env.fork, 0);
 }
 
+/// Asks each of the contracts, up to the first that doesn't answer.
 #[partial]
-fn close(world: &mut World, env: &mut Env, results: Vec<Executed>) -> Option<Outcome>
-    ensures { specs.Closes env.old results world.old result world.new }
+fn ask_each(world: &mut World, env: &mut Env, queues: Vec<U256>) -> Option<Vec<Vec<u8>>>
+    ensures { specs.Asks_each env.old queues world.old result world.new }
+    ensures block { block_part env.new ≡ block_part env.old }
 {
-    let withdrawal_requests = ask(world, env, WITHDRAWAL_QUEUE)?;
-    let consolidation_requests = ask(world, env, CONSOLIDATION_QUEUE)?;
-    Some(Outcome { results, withdrawal_requests, consolidation_requests })
+    let mut answers = Vec::new();
+    for to in queues {
+        answers.push(ask(world, env, to)?);
+    }
+    Some(answers)
+}
+
+#[total]
+fn listed(world: &World, fork: Fork) -> Vec<AccountAccess>
+    ensures { specs.IsList fork world.now result }
+{
+    match fork {
+        Fork::Osaka => Vec::new(),
+        Fork::Amsterdam => world.access_list(),
+    }
+}
+
+/// How many accounts and slots the list has, as far as 64 bits can count
+#[total]
+fn items(list: &[AccountAccess]) -> u64
+    ensures { result ≡ min (items list.now) (2 ^ 64 - 1) }
+{
+    let mut count = 0u64;
+    for it in list {
+        count = count.saturating_add(it.writes.len() as u64).saturating_add(it.reads.len() as u64).saturating_add(1);
+    }
+    count
 }
 
 /// Applies a block to the world that the block before has left. An invalid block gives nothing, and then the world is
@@ -99,11 +178,19 @@ fn close(world: &mut World, env: &mut Env, results: Vec<Executed>) -> Option<Out
 pub fn execute_block(world: &mut World, env: &mut Env, block: Block) -> Option<Outcome>
     ensures { specs.Applies env.old block world.old result world.new }
 {
-    if env.gas_limit.to_u64().is_none() {
+    let Some(gas_limit) = env.gas_limit.to_u64() else {
         return None;
-    }
+    };
+    let fork = env.fork;
     begin(world, env, &block);
+    let last = block.transactions.len() as u64 + 1;
     let results = run_each(world, env, block.transactions)?;
     pay_each(world, &block.withdrawals);
-    close(world, env, results)
+    let requests = ask_each(world, env, queues(fork))?;
+    close(world, fork, last);
+    let accesses = listed(world, fork);
+    if items(&accesses) > gas_limit / 2000 {
+        return None;
+    }
+    Some(Outcome { results, requests, accesses })
 }

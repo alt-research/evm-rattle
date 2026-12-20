@@ -3,22 +3,49 @@ mod Transactions ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
 use Rattle.blocks.crate.needs as needs
-from Rattle.blocks.specs use Executed, Runs, finished, followed, goes_on, nothing, refuses, use_more
+from Rattle.blocks.specs use Executed, Runs, close, finished, followed, goes_on, nothing, refuses, use_more
 from Rattle.blocks.specs.Lemmas.Moving use moved, one_more, preceded, within
 from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
+from Rattle.evm.specs.Frames use Env
 from Rattle.transactions.specs use Executes, Receipt, Transaction, Used, blob_gas, blob_hashes, block_part
-from Rattle.world.specs use World, next_transaction
-from native.List use length
+from Rattle.world.specs use World, without_tallies
+from native.List use length, lengths
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- A count of at most 6, moved by 17 bits
 shifted : (count : ℕ) → count ≤ 6 → (count * 2 ^ 17) % 2 ^ 64 ≡ 2 ^ 17 * count
 shifted count few = omega
 
+-- Nothing of the logs stays in any case.
+without_logs : (fork : Fork) (index : ℕ) (w : World) → close fork index (without_tallies w) ≡ close fork index w
+without_logs osaka _ _ = refl
+without_logs amsterdam _ _ = refl
+
+longer : (before : List Executed) (it : Executed) → length (before ++ [ it ]) + 1 ≡ length before + 1 + 1
+longer before it = grind (lengths)
+
 pub applying-run_each-overflow_add-used-2 {𝓁} : needs.applying-run_each-overflow_add-used-2-goal {𝓁}
 applying-run_each-overflow_add-used-2 known =
+    let used = known.loop-tx.used in
+    let receipt = known.in_ok-receipt.field-0 in
+    let here : Executes known.args.env.old used known.in-Some.field-0 known.loop-tx.world (some receipt)
+        known.borrow-execute.new =
+      moved known.loop-tx.invariant.0
+        (subst
+          (λ answer. Executes known.loop-tx.env used known.in-Some.field-0 known.loop-tx.world answer
+            known.borrow-execute.new)
+          known.in_ok-receipt.is known.execute-receipt.ensures.value) in
+    let before : known.fields_of-used.state_gas ≡ used.state_gas =
+      sym (ap (λ (it : Used). it.state_gas) known.fields_of-used.is) in
+    let more : known.fields_of-receipt.state_gas ≡ receipt.state_gas =
+      sym (ap (λ (it : Receipt). it.state_gas) known.fields_of-receipt.is) in
+    omega only (before, more, (within here).1, known.requires.gas)
+
+pub applying-run_each-overflow_add-used-3 {𝓁} : needs.applying-run_each-overflow_add-used-3-goal {𝓁}
+applying-run_each-overflow_add-used-3 known =
     let env = known.args.env.old in
     let tx = known.in-Some.field-0 in
     let used = known.loop-tx.used in
@@ -29,10 +56,10 @@ applying-run_each-overflow_add-used-2 known =
     let blobs : blob_hashes tx ≡ elim known.fields_of-tx.blobs [ none ↦ [] | some blobs ↦ blobs.hashes ] =
       ap blob_hashes known.fields_of-tx.is in
     let count : known.map_or-blobs.result ≡ length (blob_hashes tx) = grind in
-    let few : length (blob_hashes tx) ≤ 6 = (within here).2 in
+    let few : length (blob_hashes tx) ≤ 6 = (within here).3 in
     let more : (known.map_or-blobs.result * 2 ^ 17) % 2 ^ 64 ≡ blob_gas tx =
       ap (λ count. (count * 2 ^ 17) % 2 ^ 64) count ∙ shifted (length (blob_hashes tx)) few in
-    let fits : used.blob_gas + blob_gas tx ≤ env.blob_limit * 2 ^ 17 = (within here).1 in
+    let fits : used.blob_gas + blob_gas tx ≤ env.blob_limit * 2 ^ 17 = (within here).2 in
     let before : known.fields_of-used.blob_gas ≡ used.blob_gas =
       sym (ap (λ (it : Used). it.blob_gas) known.fields_of-used.is) in
     let limit : env.blob_limit < 2 ^ 32 = known.requires.blobs in
@@ -60,36 +87,46 @@ applying-run_each-loop-tx-preserved known =
     let blobs : blob_hashes tx ≡ elim known.fields_of-tx.blobs [ none ↦ [] | some blobs ↦ blobs.hashes ] =
       ap blob_hashes known.fields_of-tx.is in
     let count : known.map_or-blobs.result ≡ length (blob_hashes tx) = grind in
-    let few : length (blob_hashes tx) ≤ 6 = (within here).2 in
+    let few : length (blob_hashes tx) ≤ 6 = (within here).3 in
     let more : (known.map_or-blobs.result * 2 ^ 17) % 2 ^ 64 ≡ blob_gas tx =
       ap (λ count. (count * 2 ^ 17) % 2 ^ 64) count ∙ shifted (length (blob_hashes tx)) few in
     let now : Used = record {
-      gas = known.fields_of-used.gas + known.fields_of-receipt.gas_used;
+      gas = known.fields_of-used.gas + known.fields_of-receipt.block_gas;
+      state_gas = known.fields_of-used.state_gas + known.fields_of-receipt.state_gas;
       blob_gas = known.fields_of-used.blob_gas + (known.map_or-blobs.result * 2 ^ 17) % 2 ^ 64
     } in
     let counted : use_more used tx receipt ≡ now =
       ap₂ (λ used receipt. use_more used tx receipt) known.fields_of-used.is known.fields_of-receipt.is
       ∙ ap (λ more. record now { blob_gas = known.fields_of-used.blob_gas + more }) (sym more) in
-    let fresh : known.borrow-next_transaction.new ≡ next_transaction after =
-      known.next_transaction.ensures.value ∙ ap next_transaction known.take_logs.ensures.rest in
+    let index = length before + 1 in
+    let fork : known.fields_of-env.fork ≡ env.fork = sym (ap (λ (env : Env). env.fork) known.fields_of-env.is) in
+    let place : known.index.result ≡ index = known.index.is ∙ ap (λ n. n + 1) known.len.ensures.value in
+    let fresh : known.borrow-close.new ≡ close env.fork index after =
+      known.close.ensures.value
+      ∙ ap (close known.fields_of-env.fork (known.index.result)) known.take_logs.ensures.rest
+      ∙ without_logs known.fields_of-env.fork (known.index.result) after
+      ∙ ap₂ (λ fork index. close fork index after) fork place in
     let it : Executed = record { receipt = receipt; logs = after.tallies.now.logs } in
     let pushed : known.borrow-push.new ≡ before ++ [ it ] =
       known.push.ensures.value
       ∙ ap (λ logs. let it : Executed = record { receipt = receipt; logs = logs } in before ++ [ it ])
           known.take_logs.ensures.value in
+    let further : length known.borrow-push.new + 1 ≡ index + 1 =
+      ap (λ list. length list + 1) pushed ∙ longer before it in
     (same, λ results last runs.
-      subst (λ out. Runs env nothing known.args.transactions known.args.world.old out last)
+      subst (λ out. Runs env 1 nothing known.args.transactions known.args.world.old out last)
         (one_more before it results ∙ ap (λ before. preceded before results) (sym pushed))
         (known.loop-tx.invariant.1 (followed it results) last
-          (subst (λ txs. Runs env used txs w (followed it results) last) (sym txs)
+          (subst (λ txs. Runs env index used txs w (followed it results) last) (sym txs)
             (goes_on here
-              (subst (λ w. Runs env (use_more used tx receipt) rest w results last) fresh
-                (subst (λ used. Runs env used rest known.borrow-next_transaction.new results last) (sym counted)
-                  runs))))))
+              (subst (λ w. Runs env (index + 1) (use_more used tx receipt) rest w results last) fresh
+                (subst (λ used. Runs env (index + 1) used rest known.borrow-close.new results last) (sym counted)
+                  (subst (λ index. Runs env index now rest known.borrow-close.new results last) further runs)))))))
 
 pub applying-run_each-returns-in_err-receipt {𝓁} : needs.applying-run_each-returns-in_err-receipt-goal {𝓁}
 applying-run_each-returns-in_err-receipt known =
     let env = known.args.env.old in
+    let index = length known.loop-tx.results + 1 in
     let tx = known.in-Some.field-0 in
     let used = known.loop-tx.used in
     let w = known.loop-tx.world in
@@ -100,20 +137,21 @@ applying-run_each-returns-in_err-receipt known =
           known.execute-receipt.ensures.value) in
     let txs : known.loop-tx.tx-iterator ≡ tx ∷ known.borrow-next.new =
       grind_qf only (known.next.ensures.value, known.in-Some.is) in
-    subst (λ last. Runs env nothing known.args.transactions known.args.world.old none last) (sym known.end-world)
+    subst (λ last. Runs env 1 nothing known.args.transactions known.args.world.old none last) (sym known.end-world)
       (known.loop-tx.invariant.1 none after
-        (subst (λ txs. Runs env used txs w none after) (sym txs) (refuses here)))
+        (subst (λ txs. Runs env index used txs w none after) (sym txs) (refuses here)))
 
 pub applying-run_each-returns {𝓁} : needs.applying-run_each-returns-goal {𝓁}
 applying-run_each-returns known =
     let env = known.args.env.old in
+    let index = length known.loop-tx.results + 1 in
     let used = known.loop-tx.used in
     let w = known.loop-tx.world in
     let before = known.loop-tx.results in
     let txs : known.loop-tx.tx-iterator ≡ [] = grind_qf only (known.next.ensures.value, known.in-None.is) in
-    subst (λ last. Runs env nothing known.args.transactions known.args.world.old (some before) last)
+    subst (λ last. Runs env 1 nothing known.args.transactions known.args.world.old (some before) last)
       (sym known.end-world)
-      (subst (λ results. Runs env nothing known.args.transactions known.args.world.old (some results) w)
+      (subst (λ results. Runs env 1 nothing known.args.transactions known.args.world.old (some results) w)
         (append-nil before)
         (known.loop-tx.invariant.1 (some []) w
-          (subst (λ txs. Runs env used txs w (some []) w) (sym txs) finished)))
+          (subst (λ txs. Runs env index used txs w (some []) w) (sym txs) finished)))

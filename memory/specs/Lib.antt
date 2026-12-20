@@ -1,8 +1,12 @@
 -- A frame's memory: bytes that grow 32 at a time, and what that growth costs
 
+pub use Rattle.memory.specs.Paying as paying
+pub mod Paying
 pub mod Lemmas
 
 from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+pub from Rattle.memory.specs.Paying use Gas
+from Rattle.memory.specs.Paying use rest, without_state
 from native.Bool use eqb, leb
 from native.List use drop, length, replicate, take
 from std.Bool use cond
@@ -40,7 +44,7 @@ written bytes start new = take start bytes ++ new ++ drop (start + length new) b
 -- ---- Gas and memory together
 
 pub record Meter : Type 0 where
-  pub gas : ℕ
+  pub gas : Gas
   pub memory : List ℕ
 
 -- A function that may stop the frame gives nothing when it does. This is what it leaves otherwise.
@@ -50,21 +54,50 @@ after (some _) left = some left
 
 -- EELS: `vm/gas.py` (charge_gas)
 abbrev pub pay : (cost : ℕ) → Meter → Option Meter
-pay cost meter = cond (leb cost meter.gas) (some (record meter { gas = meter.gas - cost })) none
+pay cost meter =
+    cond (leb cost meter.gas.left)
+      (some (record meter { gas = record (meter.gas) { left = meter.gas.left - cost } })) none
+
+-- EELS: `vm/gas.py` (charge_state_gas)
+abbrev pub pay_state : (cost : ℕ) → Meter → Option Meter
+pay_state cost meter =
+    cond (leb (rest cost meter.gas) meter.gas.left) (some (record meter { gas = without_state cost meter.gas })) none
+
+abbrev pub refund_state : (amount : ℕ) → Meter → Meter
+refund_state amount meter = record meter { gas = paying.refund_state amount meter.gas }
 
 -- Pays for the memory that an access needs, and adds it.
 abbrev pub reach : (start size : ℕ) → Meter → Option Meter
 reach start size meter =
     let growth = growth_cost (length meter.memory) (end start size) in
-    cond (leb growth meter.gas)
-      (some (record { gas = meter.gas - growth; memory = grown meter.memory (end start size) })) none
+    cond (leb growth meter.gas.left)
+      (some (record {
+        gas = record (meter.gas) { left = meter.gas.left - growth };
+        memory = grown meter.memory (end start size)
+      })) none
 
 -- Gas that comes back from a call. EELS just adds it. All frames together never have more than the transaction began
--- with, so the sum always fits in 64 bits, with room for what the memory has cost. Nobody has proved that here, so this
--- says what happens otherwise: the rest is lost.
+-- with, so the sum always fits in 64 bits, with room for what the memory has cost. Nobody has proved that here, so the
+-- next two say what happens otherwise: the rest is lost.
+abbrev pub room : (memory : List ℕ) → ℕ
+room memory = 2 ^ 64 - 1 - cost (length memory / 32)
+
 abbrev pub give : (amount : ℕ) → Meter → Meter
 give amount meter =
-    record meter { gas = min (meter.gas + amount) (2 ^ 64 - 1 - cost (length meter.memory / 32)) }
+    let gas = meter.gas in
+    record meter { gas = record gas { left = min (gas.left + amount) (room meter.memory - gas.spilled) } }
+
+-- Takes over what a call that went well leaves, which began with all of `state`. What both spilled is paid back from
+-- what is there for new state. EELS: `vm/__init__.py` (incorporate_child), `vm/gas.py` (repay_state_gas_spill)
+abbrev pub merge : (more : Gas) → Meter → Meter
+merge more meter =
+    let spilled = meter.gas.spilled + more.spilled in
+    let kept = min (spilled - more.state) (room meter.memory) in
+    record meter { gas = record {
+      left = min (meter.gas.left + more.left + min more.state spilled) (room meter.memory - kept);
+      state = more.state - spilled;
+      spilled = kept
+    } }
 
 -- Where code finds an access in memory that is large enough for it
 abbrev pub IsPlace : (start size : ℕ) → ℕ × ℕ → List ℕ → Type 0

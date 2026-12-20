@@ -1,14 +1,16 @@
 //! A running contract
 
+use crate::fork::Fork;
 use crate::stack::Stack;
 use code::Code;
-use memory::Meter;
+use memory::{Gas, Meter};
 use std::marker::Model;
 use std::rc::Rc;
 use word::U256;
 
 #[derive(Drop)]
 pub struct Frame {
+    pub fork: Fork,
     pub code: Rc<Code>,
     pub input: Vec<u8>,
     /// The account that runs
@@ -26,19 +28,22 @@ pub struct Frame {
 impl Model for Frame {
     ghost Value = { specs.Frame };
     ghost Frame = {
-        λ code input address caller value is_static returned pc meter stack.
+        λ fork code input address caller value is_static returned pc meter stack.
         record {
-            code = code; input = input; address = address; caller = caller; value = value; is_static = is_static;
-            returned = returned; pc = pc; meter = meter; stack = stack
+            fork = fork; code = code; input = input; address = address; caller = caller; value = value;
+            is_static = is_static; returned = returned; pc = pc; meter = meter; stack = stack
         }
     };
 }
 
 impl Frame {
-    pub fn new(code: Rc<Code>, input: Vec<u8>, address: U256, caller: U256, value: U256, is_static: bool, gas: u64) -> Frame
-        ensures { result ≡ specs.start code input address caller value is_static gas }
+    pub fn new(
+        fork: Fork, code: Rc<Code>, input: Vec<u8>, address: U256, caller: U256, value: U256, is_static: bool, gas: Gas,
+    ) -> Frame
+        ensures { result ≡ specs.start fork code input address caller value is_static gas }
     {
         Frame {
+            fork,
             code,
             input,
             address,

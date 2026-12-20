@@ -1,11 +1,15 @@
 -- How the code works out costs. Nothing here matters to a caller.
 
-from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌-◌, ◌/◌, ◌^◌
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.evm.specs.Forks use burns
 from Rattle.evm.specs.Frames use Env
+from Rattle.memory.specs use Gas
 from Rattle.world.specs use World, delete_destroyed, pay_in
 from native.Bool use ltb
 from std.Bool use cond
+from std.List use ◌∷◌
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 -- What 64 bits can hold of a cost
 abbrev pub capped : ℕ → ℕ
@@ -14,10 +18,16 @@ capped cost = min cost (2 ^ 64 - 1)
 abbrev pub as_word : ℕ → Option ℕ
 as_word cost = cond (ltb cost (2 ^ 256)) (some cost) none
 
-abbrev pub spent_of : (gas left refund floor : ℕ) → ℕ
-spent_of gas left refund floor = let before = gas - left in max (before - min (before / 5) refund) floor
+abbrev pub spent_of : (before refund floor : ℕ) → ℕ
+spent_of before refund floor = max (before - min (before / 5) refund) floor
+
+abbrev pub grant : (gas base : ℕ) → Gas
+grant gas base =
+    let all = gas - base in
+    let left = min all (2 ^ 24 - base) in
+    record { left = left; state = all - left; spilled = 0 }
 
 abbrev pub settled_with : Env → (sender left used : ℕ) → World → World
 settled_with env sender left used w =
-    delete_destroyed
+    delete_destroyed (burns env.fork)
       (pay_in env.coinbase ((env.gas_price - env.base_fee) * used) (pay_in sender (env.gas_price * left) w))

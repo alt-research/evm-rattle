@@ -9,15 +9,15 @@
 </p>
 
 <p align="center">
-  <a href="#formal-verification"><img src="https://img.shields.io/badge/opcodes_proved-149_of_149-brightgreen.svg" alt="Opcodes proved: 149 of 149"></a>
-  <a href="#testing"><img src="https://img.shields.io/badge/official_tests-35%2C296_of_35%2C296-brightgreen.svg?logo=ethereum&logoColor=white" alt="Ethereum's official tests: 35,296 of 35,296 cases"></a>
+  <a href="#formal-verification"><img src="https://img.shields.io/badge/opcodes_proved-153_of_153-brightgreen.svg" alt="Opcodes proved: 153 of 153"></a>
+  <a href="#testing"><img src="https://img.shields.io/badge/official_tests-80%2C727_of_80%2C727-brightgreen.svg?logo=ethereum&logoColor=white" alt="Ethereum's official tests: 80,727 of 80,727 cases"></a>
   <a href="#testing"><img src="https://img.shields.io/badge/same_as_execution--specs-100%2C000_messages-627eea.svg?logo=ethereum&logoColor=white" alt="Same result as execution-specs on 100,000 random messages"></a>
   <a href="#security"><img src="https://img.shields.io/badge/status-research%2C_unaudited-orange.svg" alt="Status: research, unaudited"></a>
   <a href="#licence"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
 </p>
 
 <p align="center">
-  <a href="#opcodes"><img src="https://img.shields.io/badge/fork-Osaka-627eea.svg?logo=ethereum&logoColor=white" alt="Fork: Osaka"></a>
+  <a href="#forks"><img src="https://img.shields.io/badge/forks-Osaka_%26_Amsterdam-627eea.svg?logo=ethereum&logoColor=white" alt="Forks: Osaka and Amsterdam"></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/proofs_on-x86--64_Linux-555.svg?logo=linux&logoColor=white" alt="Proofs on x86-64 Linux"></a>
   <img src="https://img.shields.io/badge/dependencies-none-555.svg" alt="Dependencies: none">
   <img src="https://img.shields.io/badge/axioms_added-none-555.svg" alt="Axioms added: none">
@@ -26,6 +26,7 @@
 <p align="center">
   <a href="#quick-start">Quick start</a> &middot;
   <a href="#opcodes">Opcodes</a> &middot;
+  <a href="#forks">Forks</a> &middot;
   <a href="#formal-verification">Verification</a> &middot;
   <a href="#testing">Testing</a> &middot;
   <a href="#design">Design</a> &middot;
@@ -40,8 +41,8 @@ compiler checks proofs about the programs it builds. Its proofs go beyond
 memory safety: for every input, an opcode leaves exactly the stack, memory,
 gas, storage, logs and refund that a short specification says, and a transaction
 the receipt, balances, nonces and code. That specification follows Ethereum's own
-[execution-specs](https://github.com/ethereum/execution-specs) for the Osaka
-fork, function by function.
+[execution-specs](https://github.com/ethereum/execution-specs), function by
+function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, the next one.
 
 > [!WARNING]
 > **This is an experiment, and not finished.** It runs whole blocks, with every
@@ -53,21 +54,24 @@ fork, function by function.
 ## Highlights
 
 - 🧮 **Proved to follow a specification, not only to be safe.** That holds for all
-  149 opcodes, the table that picks one by its byte, the loop, and the frames that
+  153 opcodes, the table that picks one by its byte, the loop, and the frames that
   wait while others run.
 - 🧾 **Whole transactions.** Which ones are valid, what they cost, access lists, blobs,
   delegations (EIP-7702), refunds and fees are proved to follow the specification too.
 - 🧊 **Whole blocks.** The protocol's own calls at the start and the end, the
   transactions in order, and the withdrawals are proved to follow it as well. How many
   blobs fit is an input, so it also covers the forks BPO1 and BPO2 that mainnet had since.
-- 🏁 **Passes Ethereum's official tests** for Osaka, BPO1 and BPO2: 14,639 transactions
-  and 20,657 whole blocks. [Some blocks are left out](#testing), since we don't check headers.
+- 🔭 **Ready for the next fork.** [Amsterdam](#forks) changes most prices, charges for new
+  state apart, and gives each block a list of all that it reads and writes. All of that is
+  proved and tested like the rest.
+- 🏁 **Passes Ethereum's official tests** for Osaka, BPO1, BPO2 and Amsterdam: 31,521 transactions
+  and 49,206 whole blocks. [Some blocks are left out](#testing), since we don't check headers.
 - 🧩 **All 18 precompiled contracts.** Nine are proved: `ECRECOVER`, P-256 signatures,
   addition and multiplication on BN254, SHA-256, RIPEMD-160, modular exponentiation,
   BLAKE2 and the identity. The others are tested, with proved prices.
-- 📖 **A specification you can read.** 2,130 lines. Comments name the functions in
+- 📖 **A specification you can read.** 2,840 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
-- ⚖️ **Compared with Ethereum's own.** 700,000 random transactions, 160,000 random blocks
+- ⚖️ **Compared with Ethereum's own.** 360,000 random transactions, 120,000 random blocks
   and 100,000 random messages give the same result here and in execution-specs.
 - 🔐 **Keccak-256 included,** proved from the permutation up.
 - ⏪ **Undo without copies.** execution-specs copies the state before each call.
@@ -85,7 +89,7 @@ fork, function by function.
 | ✅ Nine precompiled contracts, 0x01 to 0x07, 0x09 and 0x100, answer what our specification says, and all 18 take the gas that it says | **Proved** |
 | 🧪 The other nine, which are pairings and all of BLS12-381, compute the right thing | **Tested** against execution-specs, also with the official inputs |
 | ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the nine contracts without a proof |
-| ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, and the requests of EIP-7002 and EIP-7251 | **Proved**, with the same exception |
+| ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
 | ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The nine contracts without a proof aren't covered | **Proved** |
 | ✅ By our specification, every message and every transaction comes to an outcome | **Proved** |
@@ -154,6 +158,7 @@ ended, 1124 gas used, 0 logs, output 0x00000000000000000000000000000000000000000
 | `SLOAD` `SSTORE` `TLOAD` `TSTORE` | ✅ |
 | `PUSH0` to `PUSH32`, `DUP1` to `DUP16`, `SWAP1` to `SWAP16` | ✅ |
 | `LOG0` to `LOG4` | ✅ |
+| `SLOTNUM` `DUPN` `SWAPN` `EXCHANGE`, only in Amsterdam | ✅ |
 | `STOP` `RETURN` `REVERT` `SELFDESTRUCT`, and every byte that is no opcode | ✅ |
 | `CALL` `CALLCODE` `DELEGATECALL` `STATICCALL` `CREATE` `CREATE2` | ✅ |
 
@@ -165,13 +170,35 @@ ended, 1124 gas used, 0 logs, output 0x00000000000000000000000000000000000000000
 | `0x04` | Identity | ✅ | ✅ |
 | `0x05` | Modular exponentiation, up to 1,024 bytes (EIP-7823, EIP-7883) | ✅ | ✅ |
 | `0x09` | BLAKE2 compression | ✅ | ✅ |
-| `0x01` `0x100` | ECRECOVER and P-256 signatures | ✅ | 🧪 |
-| `0x06` to `0x08` | BN254: addition, multiplication, pairing | ✅ | 🧪 |
+| `0x01` `0x100` | ECRECOVER and P-256 signatures | ✅ | ✅ |
+| `0x06` `0x07` | BN254: addition and multiplication | ✅ | ✅ |
+| `0x08` | BN254: pairing | ✅ | 🧪 |
 | `0x0a` | KZG point evaluation | ✅ | 🧪 |
 | `0x0b` to `0x11` | BLS12-381 (EIP-2537) | ✅ | 🧪 |
 
 ✅ is proved, and 🧪 is tested. A contract of the second kind may fail, as far as the
 proofs go. If it doesn't, it took the right price.
+
+## Forks
+
+`Env.fork` says whose rules a message, a transaction or a block follows. BPO1 and BPO2, which
+mainnet had after Osaka, only changed how many blobs fit in a block, and that is an input here.
+
+| Amsterdam's change | EIP |
+|---|---|
+| New accounts, slots and code are paid from gas of their own | [8037](https://eips.ethereum.org/EIPS/eip-8037) |
+| Looking at state and writing to it has other prices | [8038](https://eips.ethereum.org/EIPS/eip-8038) |
+| A transaction starts at 12,000 gas, plus what its target and value need | [2780](https://eips.ethereum.org/EIPS/eip-2780) |
+| Calldata and access lists cost more | [7976](https://eips.ethereum.org/EIPS/eip-7976), [7981](https://eips.ethereum.org/EIPS/eip-7981) |
+| Refunds don't make room in the block | [7778](https://eips.ethereum.org/EIPS/eip-7778) |
+| Ether that moves leaves a log | [7708](https://eips.ethereum.org/EIPS/eip-7708) |
+| `SELFDESTRUCT` never burns ether | [8246](https://eips.ethereum.org/EIPS/eip-8246) |
+| `SLOTNUM`, `DUPN`, `SWAPN` and `EXCHANGE` | [7843](https://eips.ethereum.org/EIPS/eip-7843), [8024](https://eips.ethereum.org/EIPS/eip-8024) |
+| Code of up to 64 KiB | [7954](https://eips.ethereum.org/EIPS/eip-7954) |
+| Two more contracts that ask something of the beacon chain | [8282](https://eips.ethereum.org/EIPS/eip-8282) |
+| Each block has a list of the accounts and slots that it reads and writes | [7928](https://eips.ethereum.org/EIPS/eip-7928) |
+
+Amsterdam isn't final, so this follows it as of the commit that [SOUNDNESS.md](SOUNDNESS.md) names.
 
 ## Formal verification
 
@@ -203,13 +230,13 @@ flowchart LR
   spec["<b>Specification</b><br/>specs/*.antt"]
   code["<b>Code</b><br/>src/*.rt"]
   exe["x86-64 executable"]
-  eels -- "read side by side,<br/>and compared on<br/>100,000 messages" --> spec
+  eels -- "read side by side,<br/>and compared on<br/>random messages" --> spec
   spec <== "proved equal,<br/>for every input" ==> code
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 10,700 lines of
-lemmas, for 7,700 lines of code with its tests and 2,130 of specification. The crate `curves`,
+Rattle's tactics close most goals by themselves. The rest took about 12,000 lines of
+lemmas, for 9,000 lines of code with its tests and 2,840 of specification. The crate `curves`,
 2,300 lines, isn't counted, since only its safety is proved.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
@@ -217,12 +244,17 @@ a jump without its condition, a wrong rotation and a wrong padding byte in
 Keccak, a warm slot that survives a revert, an original value that outlives a
 creation, a static call that sends ether, a failed call that keeps its changes,
 one frame too many, a loop that stops early, wrong prices, swapped words in
-BLAKE2, a sender whose nonce stays, a refund of more than a fifth, and a base fee that
-goes to the block's author. Rattle refused each one.
+BLAKE2, a sender whose nonce stays, a refund of more than a fifth, a base fee that
+goes to the block's author, and 20 in the rules of Amsterdam, such as a callee that the
+block's access list leaves out. Rattle refused each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
 it at once, in 846 of 4,000 messages. That is why both are needed.
+
+Ethereum's official tests found one that we hadn't planted. In Amsterdam, a precompiled
+contract that fails takes the gas that its message had for new state too. Our specification
+gave a part of it back, in 3 of the 16,882 state tests.
 
 ## Testing
 
@@ -243,20 +275,21 @@ word for what they do.
 
 | Test | What it compares | Result |
 |---|---|---|
-| [`tests/official`](tests/official) | whole transactions, with Ethereum's official state tests | 14,639 of 14,639 pass |
-| [`tests/official`](tests/official) | whole blocks, with Ethereum's official blockchain tests | 20,657 of 20,657 pass |
-| [`tests/official`](tests/official) `--random` | whole transactions in random blocks, with execution-specs | 240,000 blocks with 719,873 transactions, 0 failed |
-| [`tests/official`](tests/official) `--random-blocks` | random whole blocks, with execution-specs | 164,000 blocks with 402,920 transactions, 0 failed |
-| [`tests/frames`](tests/frames) | whole messages, with execution-specs | 100,000 messages, 0 differ |
-| [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 968 official inputs and 20,850 random ones, each with several amounts of gas | 31,186 cases, 0 differ |
+| [`tests/official`](tests/official) | whole transactions, with Ethereum's official state tests | Osaka: 14,639 of 14,639 pass<br>Amsterdam: 16,882 of 16,882 pass |
+| [`tests/official`](tests/official) | whole blocks, with Ethereum's official blockchain tests | Osaka, BPO1 and BPO2: 20,657 of 20,657 pass<br>Amsterdam: 28,549 of 28,549 pass |
+| [`tests/official`](tests/official) `--random` | whole transactions in random blocks, with execution-specs | Osaka: 60,000 blocks with 180,137 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 179,878 transactions, 0 failed |
+| [`tests/official`](tests/official) `--random-blocks` | random whole blocks, with execution-specs | Osaka: 60,000 blocks with 147,604 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 148,103 transactions, 0 failed |
+| [`tests/frames`](tests/frames) | whole messages, with execution-specs | Osaka: 50,000 messages, 0 differ<br>Amsterdam: 50,000 messages, 0 differ |
+| [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 965 official inputs and 15,901 random ones, each with several amounts of gas | 30,762 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
 | [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp) | known answers | all pass |
 
-The official blocks are those for Osaka, BPO1 and BPO2, and for the changes between these
-forks. 884 more are left out, with 25 state tests, because the block or transaction is
-wrong in something that isn't here yet. Most have a header with the wrong excess blob
-gas. Others have a bad signature, a wrong root or hash, or a bad deposit. 66 belong to
-Prague, the fork before.
+The official blocks are those for these four forks, and for the changes between them. 5,565
+more are left out, with 25 state tests for each of Osaka and Amsterdam, because the block or
+transaction is wrong in something that isn't here yet. Most have a header with the wrong
+excess blob gas. Others have a bad signature, another access list than the header says, a
+wrong root or hash, or a bad deposit. 66 belong to Prague, which isn't here, and 181 to
+BPO2 in the tests of Amsterdam's first block.
 
 [CONTRIBUTING.md](CONTRIBUTING.md#testing) says how to run them all. There is no CI, to
 save its cost. Run the build yourself before you rely on a commit.

@@ -7,19 +7,22 @@ from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 use Rattle.evm.crate.needs as needs
 from Rattle.evm.specs.Calls use
-    Entered, Entry, address_bytes, begin_creation, builtin_at, call, call_cost, called, code_at, create, created_address,
-    delegate_cost, delegate_of, deploy, enters, give, most, pop_salt, rlp, salted_address, send, stays, warm_both
-from Rattle.evm.specs.Frames use Frame, pay, pop, push, reach, start
+    Entered, Entry, address_bytes, begin_creation, builtin_at, call, call_cost, called, calling_with, calls_new, code_at, create,
+    creating_with, created_address, delegate_cost, delegate_of, deploy, enters, hand_on, lend, most, pop_salt, rlp, salted_address, send, stays,
+    warm_both, with_entry
+from Rattle.evm.specs.Forks use Fork, account_state, creating, first_code_limit, new_account
+from Rattle.evm.specs.Frames use Frame, pay, pay_state, pop, push, reach, start
+from Rattle.evm.specs.Looks use is_found, looks_behind, looks_for, paid_for, paid_to_look, see_if, seen_behind, seen_by_call, seen_by_creation
 from Rattle.evm.specs.Options use then
 from Rattle.evm.specs.Shared use to_address, when
 from Rattle.evm.specs.Stack use Pops
 from Rattle.keccak.specs use keccak256
 from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
 use Rattle.memory.specs as memory
-from Rattle.memory.specs use IsPlace, Meter, after, words
+from Rattle.memory.specs use Gas, IsPlace, Meter, after, words
 from Rattle.word.specs use byte_length
 from Rattle.word.specs.Reading use found
-from Rattle.world.specs use World, account, bump_nonce, checkpoint, is_deployable, touch
+from Rattle.world.specs use Access, World, account, bump_nonce, checkpoint, is_deployable, is_empty, see, touch
 from native.Bool use eqb, leb, ltb
 from native.List use drop, length, length-append, length-drop, take, take_of_length-le
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -164,42 +167,93 @@ paid : (cost : ℕ) (old new : Meter) (result : Option ⊤)
     → after result new ≡ memory.pay cost old → result ≡ some tt → memory.pay cost old ≡ some new
 paid cost old new result is done = sym is ∙ ap (λ it. after it new) done
 
--- The spec's way through a call, once each step's result is known
-call_enters : (op : ℕ) (is_full : Bool) (f : Frame) (w : World)
-    (asked word value in_start in_size out_start out_size : ℕ) (two rest left : List ℕ) (m1 m2 m3 m4 : Meter) (lent gas : ℕ)
+paid_state : (cost : ℕ) (old new : Meter) (result : Option ⊤)
+    → after result new ≡ memory.pay_state cost old → result ≡ some tt → memory.pay_state cost old ≡ some new
+paid_state cost old new result is done = sym is ∙ ap (λ it. after it new) done
+
+-- ---- Calls
+
+-- What a call takes and the memory that it pays for, once each step's result is known
+calls_with : {B : Type 0} (op : ℕ) (f : Frame) (next : (asked to value : ℕ) → (input output : ℕ × ℕ) → Frame → Option B)
+    (asked word value in_start in_size out_start out_size : ℕ) (two rest left : List ℕ) (m1 m2 : Meter)
     → f.stack ≡ asked ∷ word ∷ two
     → (op ≤ 0xf2) × (two ≡ value ∷ rest) ⊎ (0xf2 < op) × (value ≡ 0) × (two ≡ rest)
     → rest ≡ in_start ∷ in_size ∷ out_start ∷ out_size ∷ left
     → memory.reach in_start in_size f.meter ≡ some m1
     → memory.reach out_start out_size m1 ≡ some m2
-    → memory.pay (call_cost op (to_address word) value w) m2 ≡ some m3
+    → calling_with op f next
+      ≡ next asked (to_address word) value (in_start, in_size) (out_start, out_size) (record f { meter = m2; stack = left })
+calls_with op f next asked word value in_start in_size out_start out_size two rest left m1 m2
+    stack_is value_is rest_is first second = grind_qf
+
+-- Looking changes nothing else in the world.
+only_seen : (it : Option (ℕ × Frame)) (w : World) → seen_behind it w ≡ record w { access = (seen_behind it w).access }
+only_seen none w = refl
+only_seen (some (to, f)) w = behind (looks_behind to f w)
+  where
+    behind : (it : Option ℕ) → see_if it (see to w) ≡ record w { access = (see_if it (see to w)).access }
+    behind none = refl
+    behind (some _) = refl
+
+same_cost : (fork : Fork) (op to value : ℕ) (w : World) (access : Access)
+    → call_cost fork op to value (record w { access = access }) ≡ call_cost fork op to value w
+same_cost fork op to value w access = grind_qf
+
+-- A call pays for all that it looks at, and for a new account, one after the other.
+pays_all : (op to value : ℕ) (f g : Frame) (w : World) (m : Meter)
+    → paid_to_look to (not (eqb value 0)) f w ≡ some g
+    → memory.pay (when (calls_new op to value w) (new_account f.fork)) g.meter ≡ some m
+    → pay (call_cost f.fork op to value w) f ≡ some (record f { meter = m })
+pays_all op to value f g w m looked rest = grind_qf
+
+-- The frame that has paid for looking is the same but for its gas.
+looks_only : (to : ℕ) (sends : Bool) (f g : Frame) (w : World) → paid_to_look to sends f w ≡ some g
+    → g ≡ record f { meter = g.meter }
+looks_only to sends f g w looked = grind_qf
+
+-- The spec of a call, once it has its words from the stack
+abbrev calls_then : (op : ℕ) → (is_full : Bool) → World → (asked to value : ℕ) → (input output : ℕ × ℕ) → Frame → Entered
+calls_then op is_full w asked to value input output f =
+    let is_new = calls_new op to value w in
+    then (pay (call_cost f.fork op to value w) f) λ f.
+    then (pay_state (when is_new (account_state f.fork)) f) λ f.
+    cond (eqb op 0xf1 && (f.is_static && not (eqb value 0))) none (
+      hand_on op is_full is_new asked to value (found f.meter.memory input.0 input.1)
+        (cond (eqb output.1 0) 0 output.0, output.1) f w)
+
+call_hands : (op : ℕ) (is_full : Bool) (asked to value : ℕ) (input output : ℕ × ℕ) (f : Frame) (w : World) (m3 m4 : Meter)
+    → pay (call_cost f.fork op to value w) f ≡ some (record f { meter = m3 })
+    → memory.pay_state (when (calls_new op to value w) (account_state f.fork)) m3 ≡ some m4
     → (eqb op 0xf1 && (f.is_static && not (eqb value 0))) ≡ false
-    → lent ≡ min asked (most m3.gas)
-    → gas ≡ lent + when (not (eqb value 0)) 2300
-    → memory.pay lent m3 ≡ some m4
-    → length left < 1024
-    → (is_full || ltb (account w f.address).balance value) ≡ false
-    → let to = to_address word in
-    call op is_full f w ≡ some (
-      enters (called op to value gas (found m4.memory in_start in_size) f w)
-        (cond (eqb out_size 0) 0 out_start, out_size) none (builtin_at w to),
-      record f { returned = []; meter = m4; stack = 0 ∷ left },
-      send f.address (cond (eqb op 0xf2 || eqb op 0xf4) f.address to) value (checkpoint (warm_both to w)))
-call_enters op is_full f w asked word value in_start in_size out_start out_size two rest left m1 m2 m3 m4 lent gas
-    stack_is value_is rest_is first second cost allowed lent_is gas_is handed room goes = grind_qf
+    → calls_then op is_full w asked to value input output f
+      ≡ hand_on op is_full (calls_new op to value w) asked to value (found m4.memory input.0 input.1)
+          (cond (eqb output.1 0) 0 output.0, output.1) (record f { meter = m4 }) w
+call_hands op is_full asked to value input output f w m3 m4 pays states allowed =
+    let is_new = calls_new op to value w in
+    let last : Frame → Entered = λ f. cond (eqb op 0xf1 && (f.is_static && not (eqb value 0))) none (
+      hand_on op is_full is_new asked to value (found f.meter.memory input.0 input.1)
+        (cond (eqb output.1 0) 0 output.0, output.1) f w) in
+    ap (λ it. then it λ f. then (pay_state (when is_new (account_state f.fork)) f) last) pays
+    ∙ ap (λ it. then (then it λ meter. some (record f { meter = meter })) last) states
+    ∙ ap (λ it. cond it none (hand_on op is_full is_new asked to value (found m4.memory input.0 input.1)
+        (cond (eqb output.1 0) 0 output.0, output.1) (record f { meter = m4 }) w)) allowed
 
 pub calls-impl-Frame-call-returns {𝓁} : needs.calls-impl-Frame-call-returns-goal {𝓁}
 calls-impl-Frame-call-returns known =
     let self = known.fields_of-self in
     let old = known.args.self.old in
-    let w = known.args.world.old in
+    let before = known.args.world.old in
+    let w = known.borrow-look.new in
     let op = known.args.op in
+    let is_full = known.args.is_full in
     let word = known.in_ok-pop.field-0 in
-    let to = known.to_address-to.result in
+    let to = to_address word in
     let value = known.if-op-le242.value in
     let from = known.in_ok-from.field-0 in
     let place = known.in_ok-place.field-0 in
-    let bytes = known.borrow-pay-2.new.memory in
+    let m2 = known.borrow-reach-2.new in
+    let m3 = known.borrow-pay.new in
+    let m4 = known.borrow-pay_state.new in
     let asked = known.in_ok-asked.field-0 in
     let in_start = known.in_ok-in_start.field-0 in
     let in_size = known.in_ok-in_size.field-0 in
@@ -208,11 +262,10 @@ calls-impl-Frame-call-returns known =
     let two = known.borrow-pop-2.new in
     let rest = known.if-op-le242.self-stack in
     let left = known.borrow-pop-6.new in
-    let lent = known.match-to_u64.lent in
-    let gas = known.if-sends-2.gas in
-    let target = known.fields_of-target in
-    let to_is : to ≡ to_address word = known.to_address-to.ensures.value in
-    -- ---- The stack
+    let is_new = calls_new op to value w in
+    let to_is : known.to_address-to.result ≡ to = known.to_address-to.ensures.value in
+    let fork_is : old.fork ≡ self.fork = ap (λ (it : Frame). it.fork) self.is in
+    -- ---- The stack and memory
     let stack_is : old.stack ≡ asked ∷ word ∷ two =
       ap (λ (it : Frame). it.stack) self.is
       ∙ popped self.stack known.pop-asked.result known.borrow-pop.new asked known.pop-asked.ensures.value known.in_ok-asked.is
@@ -230,83 +283,126 @@ calls-impl-Frame-call-returns known =
       ∙ ap (λ it. in_start ∷ it) (popped _ _ _ in_size known.pop-in_size.ensures.value known.in_ok-in_size.is
         ∙ ap (λ it. in_size ∷ it) (popped _ _ _ out_start known.pop-out_start.ensures.value known.in_ok-out_start.is
           ∙ ap (λ it. out_start ∷ it) (popped _ _ _ out_size known.pop-out_size.ensures.value known.in_ok-out_size.is))) in
-    let room : length left < 1024 = grind only (known.push.ensures.value, known.in_ok-push.is) in
-    let pushed : known.borrow-push.new ≡ 0 ∷ left =
-      grind only (known.push.ensures.value, known.in_ok-push.is, known.zero.ensures.value) in
-    -- ---- Gas
-    let sends_is : known.sends.result ≡ not (eqb value 0) = known.sends.is ∙ ap not known.is_zero.ensures.value in
-    let target_is = known.fields_of-target.is in
-    let code_is : target.code ≡ code_at w to = grind only (target_is, known.target-target.ensures.code) in
-    let extra : target.cost ≡ delegate_cost w to = grind only (target_is, known.target-target.ensures.cost) in
-    let delegate_is : target.delegate ≡ delegate_of (account w to).code =
-      grind only (target_is, known.target-target.ensures.delegate) in
-    let cost_is : known.if-sends.cost ≡ call_cost op to value w =
-      grind only (known.if-sends.branch, sends_is, known.access_cost.ensures.value, known.cost.is, extra) in
-    let lent_is : lent ≡ min asked (most known.borrow-pay.new.gas) =
-      grind only (known.match-to_u64.branch, known.to_u64.ensures.value, known.most-most.ensures.value,
-        known.most-most.range, known.gas.ensures.value) in
-    let gas_is : gas ≡ lent + when (not (eqb value 0)) 2300 = grind only (known.if-sends-2.branch, sends_is) in
-    let meter_is : old.meter ≡ self.meter = ap (λ (it : Frame). it.meter) self.is in
     let first : memory.reach in_start in_size old.meter ≡ some known.borrow-reach.new =
-      ap (memory.reach in_start in_size) meter_is
+      ap (λ (it : Frame). memory.reach in_start in_size it.meter) self.is
       ∙ reached in_start in_size _ _ _ from known.reach-from.ensures.value known.in_ok-from.is in
     let second = reached out_start out_size _ _ _ place known.reach-place.ensures.value known.in_ok-place.is in
-    let costs : memory.pay (call_cost op (to_address word) value w) known.borrow-reach-2.new ≡ some known.borrow-pay.new =
-      ap (λ n. memory.pay n known.borrow-reach-2.new) (ap (λ it. call_cost op it value w) (sym to_is) ∙ sym cost_is)
-      ∙ paid known.if-sends.cost _ _ _ known.pay.ensures.value known.in_ok-pay.is in
-    let handed = paid lent _ _ _ known.pay-2.ensures.value known.in_ok-pay-2.is in
-    -- ---- What is refused
+    -- ---- What was paid for looking
+    let f : Frame = record old { meter = m2; stack = left } in
+    let g = known.borrow-look-2.new in
+    let sends_is : known.sends.result ≡ not (eqb value 0) = known.sends.is ∙ ap not known.is_zero.ensures.value in
+    let coded : Frame = record {
+      fork = self.fork; code = self.code; input = self.input; address = self.address; caller = self.caller;
+      value = self.value; is_static = self.is_static; returned = self.returned; pc = self.pc; meter = m2; stack = left
+    } in
+    let coded_is : f ≡ coded = ap (λ (it : Frame). record it { meter = m2; stack = left }) self.is in
+    let looked : paid_to_look to (not (eqb value 0)) f before ≡ some g =
+      ap₂ (λ f to. paid_to_look to (not (eqb value 0)) f before) coded_is (sym to_is)
+      ∙ ap (λ sends. paid_to_look known.to_address-to.result sends coded before) (sym sends_is)
+      ∙ sym known.look-target.ensures.paid ∙ ap (λ it. after (is_found it) g) known.in_ok-target.is in
+    let seen : w ≡ record before { access = w.access } =
+      known.look-target.ensures.seen
+      ∙ only_seen (paid_for known.to_address-to.result known.sends.result coded before) before
+      ∙ ap (λ (it : World). record before { access = it.access }) (sym known.look-target.ensures.seen) in
+    -- ---- The rest of its cost
+    let code_is = ap (λ (it : Frame). it.meter) known.fields_of-self-2.is in
+    let was_new : is_new ≡ calls_new op to value before = ap (calls_new op to value) seen in
+    let new_is : known.after-if-op-eq241-2.is_new ≡ is_new =
+      grind only (known.after-if-op-eq241-2.branch, sends_is, to_is) in
+    let account_is : known.if-is_new.value ≡ when (calls_new op to value before) (new_account old.fork) =
+      grind only (known.if-is_new.branch, new_is, was_new, fork_is) in
+    let state_is : known.if-is_new-2.value ≡ when is_new (account_state old.fork) =
+      grind only (known.if-is_new-2.branch, new_is, fork_is) in
+    let pays : pay (call_cost old.fork op to value w) f ≡ some (record f { meter = m3 }) =
+      ap (λ n. pay n f) (ap (call_cost old.fork op to value) seen ∙ same_cost old.fork op to value before w.access)
+      ∙ pays_all op to value f g before m3 looked
+          (ap₂ memory.pay (sym account_is) code_is ∙ paid _ _ _ _ known.pay.ensures.value known.in_ok-pay.is) in
+    let states : memory.pay_state (when is_new (account_state old.fork)) m3 ≡ some m4 =
+      ap (λ n. memory.pay_state n m3) (sym state_is)
+      ∙ paid_state _ _ _ _ known.pay_state.ensures.value known.in_ok-pay_state.is in
     let static_is : old.is_static ≡ self.is_static = ap (λ (it : Frame). it.is_static) self.is in
-    let me : old.address ≡ self.address = ap (λ (it : Frame). it.address) self.is in
     let allowed : (eqb op 0xf1 && (old.is_static && not (eqb value 0))) ≡ false =
-      grind only (known.not-then-op-eq241-2.branch, sends_is, static_is) in
-    let goes : (known.args.is_full || ltb (account w old.address).balance value) ≡ false =
-      grind only (known.if-is_full.is, known.if-is_poor.is, known.is_below-is_poor.ensures.value, known.balance.ensures.value, me) in
-    -- ---- What runs
-    let input : known.to_vec.result ≡ found bytes in_start in_size =
-      grind (with_elements, known.to_vec.ensures.value, known.read.ensures.value, known.memory.ensures.value,
-        found-asked in_start in_size from known.borrow-reach.new.memory bytes
+      grind only (known.not-then-op-eq241.branch, sends_is, static_is) in
+    -- ---- What it hands on
+    let input : known.to_vec-input.result ≡ found m4.memory in_start in_size =
+      grind (with_elements, known.to_vec-input.ensures.value, known.read.ensures.value, known.memory.ensures.value,
+        found-asked in_start in_size from known.borrow-reach.new.memory m4.memory
           (known.reach-from.ensures.place from known.in_ok-from.is)) in
     let output : place ≡ (cond (eqb out_size 0) 0 out_start, out_size) =
-      place_is out_start out_size place known.borrow-reach-2.new.memory
-        (known.reach-place.ensures.place place known.in_ok-place.is) in
-    let address_is : known.if-is_own.address ≡ cond (eqb op 0xf2 || eqb op 0xf4) old.address to =
-      grind only (known.if-is_own.branch, known.after-if-op-eq242.branch, me) in
-    let builtin_is : known.builtin-builtin.result ≡ builtin_at w to =
-      known.builtin-builtin.ensures.value w delegate_is in
-    let child_is : known.new-child.result ≡ called op to value gas (found bytes in_start in_size) old w =
-      grind only (known.new-child.ensures.value, known.if-op-eq244-2.branch, known.if-op-eq244-3.branch,
-        known.after-if-is_static.branch, code_is, input, address_is, self.is) in
-    let world_is : known.args.world.new
-        ≡ send old.address (cond (eqb op 0xf2 || eqb op 0xf4) old.address to) value (checkpoint (warm_both to w)) =
-      grind only (known.send.ensures.value, known.checkpoint.ensures.value, known.warm_both.ensures.value, address_is, me) in
-    let frame_is : known.args.self.new
-        ≡ record old { returned = []; meter = known.borrow-pay-2.new; stack = 0 ∷ left } =
-      grind only (known.end-self, known.new-returned.ensures.value, pushed, self.is) in
-    let through = call_enters op known.args.is_full old w asked word value in_start in_size out_start out_size two rest left
-      known.borrow-reach.new known.borrow-reach-2.new known.borrow-pay.new known.borrow-pay-2.new lent gas
-      stack_is value_is rest_is first second costs allowed lent_is gas_is handed room goes in
-    grind only (through, child_is, output, builtin_is, frame_is, world_is, to_is)
+      place_is out_start out_size place m2.memory (known.reach-place.ensures.place place known.in_ok-place.is) in
+    let goes : Frame = record f { meter = m4 } in
+    let goes_is : goes ≡ record g { meter = m4 } =
+      ap (λ (it : Frame). record it { meter = m4 }) (sym (looks_only to (not (eqb value 0)) f g before looked)) in
+    let spec : call op is_full old (seen_by_call op old before)
+        ≡ hand_on op is_full is_new asked to value (found m4.memory in_start in_size)
+            (cond (eqb out_size 0) 0 out_start, out_size) goes w =
+      ap (call op is_full old) (sym known.prove)
+      ∙ calls_with op old (calls_then op is_full w) asked word value in_start in_size out_start out_size two rest left
+          known.borrow-reach.new m2 stack_is value_is rest_is first second
+      ∙ call_hands op is_full asked to value (in_start, in_size) (out_start, out_size) f w m3 m4 pays states allowed in
+    let its = known.fields_of-self-2 in
+    let last : Frame = record {
+      fork = its.fork; code = its.code; input = its.input; address = its.address; caller = its.caller;
+      value = its.value; is_static = its.is_static; returned = its.returned; pc = its.pc; meter = m4; stack = its.stack
+    } in
+    let last_is : last ≡ goes =
+      ap (λ (it : Frame). record it { meter = m4 }) (sym known.fields_of-self-2.is) ∙ sym goes_is in
+    let input_is = known.to_vec-input.result in
+    ap (λ f. with_entry known.hand_on.result f known.args.world.new) known.end-self
+    ∙ known.hand_on.ensures.value
+    ∙ ap₂ (λ is_new to. hand_on op is_full is_new asked to value input_is place last w) new_is to_is
+    ∙ ap₂ (λ input place. hand_on op is_full is_new asked to value input place last w) input output
+    ∙ ap (λ f. hand_on op is_full is_new asked to value (found m4.memory in_start in_size)
+        (cond (eqb out_size 0) 0 out_start, out_size) f w) last_is
+    ∙ sym spec
 
 -- ---- Creations
 
--- What a creation comes to, once it is known whether it is refused and what the new address is
-abbrev deployed : (refused : Bool) (address value gas : ℕ) (code : List ℕ) → Frame → World → Entry × Frame × World
-deployed refused address value gas code f w =
-    let next = bump_nonce f.address (touch address w) in
-    cond refused (stays, give gas f, w)
-      (cond (is_deployable (account w address))
-        (enters (start code [] address f.address value false gas) (0, 0) (some address) none,
-          f,
-          begin_creation f.address address value next)
-        (stays, f, next))
+-- What a creation comes to, once all is paid for and the new address is known
+abbrev deployed : (address value gas : ℕ) (code : List ℕ) → Frame → (w next : World) → Entry × Frame × World
+deployed address value gas code f w next =
+    cond (is_deployable (account w address))
+      (enters (start f.fork code [] address f.address value false (lend gas f)) (0, 0) (some address)
+          (is_empty (account w address)) none,
+        f,
+        begin_creation f.fork f.address address value next)
+      (stays, f, next)
 
-deploys : (op : ℕ) (is_full : Bool) (value salt gas : ℕ) (code : List ℕ) (f : Frame) (w : World) (refused : Bool) (address : ℕ)
-    → (is_full || (ltb (account w f.address).balance value || eqb (account w f.address).nonce (2 ^ 64 - 1))) ≡ refused
+-- The steps of `deploy`, for any refusal and any address
+abbrev deploys_with : (refused : Bool) (address value : ℕ) (code : List ℕ) → Frame → World → Entered
+deploys_with refused address value code f w =
+    let next = bump_nonce f.address (touch address w) in
+    cond refused (some (stays, f, w))
+      (then (pay_state (when (is_empty (account w address)) (account_state f.fork)) f) λ f.
+        let gas = most f.meter.gas.left in
+        then (pay gas f) λ f. some (deployed address value gas code f w next))
+
+deploys_paid : (address value gas : ℕ) (code : List ℕ) (f : Frame) (w : World) (m1 m2 : Meter)
+    → memory.pay_state (when (is_empty (account w address)) (account_state f.fork)) f.meter ≡ some m1
+    → gas ≡ most m1.gas.left
+    → memory.pay gas m1 ≡ some m2
+    → deploys_with false address value code f w ≡ some (deployed address value gas code (record f { meter = m2 }) w
+        (bump_nonce f.address (touch address w)))
+deploys_paid address value gas code f w m1 m2 state gas_is handed =
+    let next = bump_nonce f.address (touch address w) in
+    ap (λ it. then (then it λ meter. some (record f { meter = meter })) λ f.
+        then (pay (most f.meter.gas.left) f) λ g. some (deployed address value (most f.meter.gas.left) code g w next)) state
+    ∙ ap (λ gas. then (then (memory.pay gas m1) λ meter. some (record f { meter = meter })) λ g.
+        some (deployed address value gas code g w next)) (sym gas_is)
+    ∙ ap (λ it. then (then it λ meter. some (record f { meter = meter })) λ g.
+        some (deployed address value gas code g w next)) handed
+
+deploys : (op : ℕ) (is_full : Bool) (value salt gas : ℕ) (code : List ℕ) (f : Frame) (w : World) (address : ℕ) (m1 m2 : Meter)
+    → (is_full || (ltb (account w f.address).balance value || eqb (account w f.address).nonce (2 ^ 64 - 1))) ≡ false
     → cond (eqb op 0xf5) (salted_address f.address salt code) (created_address f.address (account w f.address).nonce) ≡ address
-    → deploy op is_full value salt gas code f w ≡ deployed refused address value gas code f w
-deploys op is_full value salt gas code f w refused address refused_is address_is =
-    ap₂ (λ refused address. deployed refused address value gas code f w) refused_is address_is
+    → memory.pay_state (when (is_empty (account w address)) (account_state f.fork)) f.meter ≡ some m1
+    → gas ≡ most m1.gas.left
+    → memory.pay gas m1 ≡ some m2
+    → deploy op is_full value salt code f w ≡ some (deployed address value gas code (record f { meter = m2 }) w
+        (bump_nonce f.address (touch address w)))
+deploys op is_full value salt gas code f w address m1 m2 refused address_is state gas_is handed =
+    ap₂ (λ refused address. deploys_with refused address value code f w) refused address_is
+    ∙ deploys_paid address value gas code f w m1 m2 state gas_is handed
 
 -- The address that the code chose
 chosen : (op : ℕ) (code seen : List ℕ) (me salt nonce new : ℕ)
@@ -321,116 +417,226 @@ chosen op code seen me salt nonce new same (inr it) =
     let is : eqb op 0xf5 ≡ false = grind only (it.0) in
     ap (λ b. cond b (salted_address me salt code) (created_address me nonce)) is ∙ sym it.1
 
-pub calls-impl-Frame-deploy-returns-then-not-is_free {𝓁} : needs.calls-impl-Frame-deploy-returns-then-not-is_free-goal {𝓁}
-calls-impl-Frame-deploy-returns-then-not-is_free known =
-    let old = known.args.self.old in
-    let w = known.args.world.old in
-    let address = known.if-op-eq245.address in
-    let me : old.address ≡ known.fields_of-self.address = ap (λ (it : Frame). it.address) known.fields_of-self.is in
-    let nonce : (account w old.address).nonce ≡ known.nonce-nonce.result =
-      ap (λ it. (account w it).nonce) me ∙ sym known.nonce-nonce.ensures.value in
-    let refused : (known.args.is_full || (ltb (account w old.address).balance known.args.value
-          || eqb (account w old.address).nonce (2 ^ 64 - 1))) ≡ false =
-      grind only (known.if-is_full.is, known.if-is_below.is, known.is_below.ensures.value, known.balance.ensures.value,
-        known.if-nonce-eq18446744073709551615.is, nonce, me) in
-    let chooses : cond (eqb known.args.op 0xf5) (salted_address old.address known.args.salt known.args.code)
-          (created_address old.address (account w old.address).nonce) ≡ address =
-      ap₂ (λ me nonce. cond (eqb known.args.op 0xf5) (salted_address me known.args.salt known.args.code) (created_address me nonce)) me nonce
-      ∙ elim known.if-op-eq245.branch [
-        | inl way ↦ chosen _ known.args.code way.deref.result.now known.fields_of-self.address known.args.salt known.nonce-nonce.result address (grind (with_elements, way.deref.ensures.value))
-            (inl (way.if-op-eq245.is, way.address-is ∙ way.salted_address-address.ensures.value))
-        | inr way ↦ chosen _ _ known.args.code known.fields_of-self.address known.args.salt known.nonce-nonce.result address refl
-            (inr (way.if-op-eq245.is, way.address-is ∙ way.created_address-address.ensures.value))
-        ] in
-    let taken : is_deployable (account w address) ≡ false = sym known.is_deployable-is_free.ensures.value ∙ known.if-not-is_free.is in
-    let spec = deploys known.args.op known.args.is_full known.args.value known.args.salt known.args.gas known.args.code old w
-      false address refused chooses in
-    let world_is : known.args.world.new ≡ bump_nonce old.address (touch address w) =
-      known.end-world ∙ known.bump_nonce.ensures.value ∙ ap₂ bump_nonce (sym me) known.touch.ensures.value in
-    ap₂ (λ f w. (stays, f, w)) known.end-self world_is
-    ∙ sym (spec ∙ ap (λ free. cond free
-        (enters (start known.args.code [] address old.address known.args.value false known.args.gas) (0, 0) (some address) none,
-          old, begin_creation old.address address known.args.value (bump_nonce old.address (touch address w)))
-        (stays, old, bump_nonce old.address (touch address w))) taken)
+deploys_unpaid : (address value : ℕ) (code : List ℕ) (f : Frame) (w : World)
+    → memory.pay_state (when (is_empty (account w address)) (account_state f.fork)) f.meter ≡ none
+    → deploys_with false address value code f w ≡ none
+deploys_unpaid address value code f w state = grind only (state)
 
-pub calls-impl-Frame-deploy-returns {𝓁} : needs.calls-impl-Frame-deploy-returns-goal {𝓁}
-calls-impl-Frame-deploy-returns known =
+-- The address is looked at once nothing stands in the way.
+looked_for : (op : ℕ) (is_full : Bool) (value salt : ℕ) (code : List ℕ) (f : Frame) (w : World) (address : ℕ)
+    → (is_full || (ltb (account w f.address).balance value || eqb (account w f.address).nonce (2 ^ 64 - 1))) ≡ false
+    → cond (eqb op 0xf5) (salted_address f.address salt code) (created_address f.address (account w f.address).nonce) ≡ address
+    → see_if (looks_for op is_full value salt code f w) w ≡ see address w
+looked_for op is_full value salt code f w address refused address_is =
+    ap₂ (λ refused address. see_if (cond refused none (some address)) w) refused address_is
+
+pub calls-impl-Frame-deploy-returns-in_err-pay_state {𝓁} : needs.calls-impl-Frame-deploy-returns-in_err-pay_state-goal {𝓁}
+calls-impl-Frame-deploy-returns-in_err-pay_state known =
+    let self = known.fields_of-self in
     let old = known.args.self.old in
-    let w = known.args.world.old in
+    let before = known.args.world.old in
     let address = known.if-op-eq245.address in
+    let w = see address before in
+    let seen : known.borrow-see.new ≡ w = known.see.ensures.value in
+    let op = known.args.op in
+    let salt = known.args.salt in
+    let code = known.args.code in
     let value = known.args.value in
-    let me : old.address ≡ known.fields_of-self.address = ap (λ (it : Frame). it.address) known.fields_of-self.is in
+    let me : old.address ≡ self.address = ap (λ (it : Frame). it.address) self.is in
     let nonce : (account w old.address).nonce ≡ known.nonce-nonce.result =
       ap (λ it. (account w it).nonce) me ∙ sym known.nonce-nonce.ensures.value in
     let refused : (known.args.is_full || (ltb (account w old.address).balance value
           || eqb (account w old.address).nonce (2 ^ 64 - 1))) ≡ false =
       grind only (known.if-is_full.is, known.if-is_below.is, known.is_below.ensures.value, known.balance.ensures.value,
         known.if-nonce-eq18446744073709551615.is, nonce, me) in
-    let chooses : cond (eqb known.args.op 0xf5) (salted_address old.address known.args.salt known.args.code)
+    let chooses : cond (eqb op 0xf5) (salted_address old.address salt code)
           (created_address old.address (account w old.address).nonce) ≡ address =
-      ap₂ (λ me nonce. cond (eqb known.args.op 0xf5) (salted_address me known.args.salt known.args.code) (created_address me nonce)) me nonce
+      ap₂ (λ me nonce. cond (eqb op 0xf5) (salted_address me salt code) (created_address me nonce)) me nonce
       ∙ elim known.if-op-eq245.branch [
-        | inl way ↦ chosen _ known.args.code way.deref.result.now known.fields_of-self.address known.args.salt known.nonce-nonce.result address (grind (with_elements, way.deref.ensures.value))
+        | inl way ↦ chosen _ code way.deref.result.now self.address salt known.nonce-nonce.result address
+            (grind (with_elements, way.deref.ensures.value))
             (inl (way.if-op-eq245.is, way.address-is ∙ way.salted_address-address.ensures.value))
-        | inr way ↦ chosen _ _ known.args.code known.fields_of-self.address known.args.salt known.nonce-nonce.result address refl
+        | inr way ↦ chosen _ _ code self.address salt known.nonce-nonce.result address refl
             (inr (way.if-op-eq245.is, way.address-is ∙ way.created_address-address.ensures.value))
         ] in
-    let free : is_deployable (account w address) ≡ true = sym known.is_deployable-is_free.ensures.value ∙ known.if-not-is_free.is in
-    let spec = deploys known.args.op known.args.is_full value known.args.salt known.args.gas known.args.code old w
-      false address refused chooses in
-    let next : known.borrow-bump_nonce.new ≡ bump_nonce old.address (touch address w) =
-      known.bump_nonce.ensures.value ∙ ap₂ bump_nonce (sym me) known.touch.ensures.value in
-    let world_is : known.args.world.new ≡ begin_creation old.address address value (bump_nonce old.address (touch address w)) =
-      known.begin_creation.ensures.value ∙ ap₂ (λ me w. begin_creation me address value w) (sym me) next in
-    let code_is : known.new-2.result ≡ known.args.code = known.new-2.ensures.value ∙ known.new.ensures.value in
-    let child : known.new-child.result ≡ start known.args.code [] address old.address value false known.args.gas =
+    let new_is : known.is_empty-is_new.result ≡ is_empty (account w address) =
+      known.is_empty-is_new.ensures.value ∙ ap (λ w. is_empty (account w address)) seen in
+    let state_is : known.if-is_new.value ≡ when (is_empty (account w address)) (account_state self.fork) =
+      grind only (known.if-is_new.branch, new_is) in
+    let state : memory.pay_state (when (is_empty (account w address)) (account_state old.fork)) old.meter ≡ none =
+      ap₂ memory.pay_state
+        (ap (λ (it : Frame). when (is_empty (account w address)) (account_state it.fork)) self.is ∙ sym state_is)
+        (ap (λ (it : Frame). it.meter) self.is)
+      ∙ sym known.pay_state.ensures.value ∙ ap (λ it. after it known.borrow-pay_state.new) known.in_err-pay_state.is in
+    sym (ap (deploy op known.args.is_full value salt code old)
+          (looked_for op known.args.is_full value salt code old before address refused chooses)
+      ∙ ap₂ (λ refused address. deploys_with refused address value code old w) refused chooses
+      ∙ deploys_unpaid address value code old w state)
+
+pub calls-impl-Frame-deploy-returns-then-not-is_free {𝓁} : needs.calls-impl-Frame-deploy-returns-then-not-is_free-goal {𝓁}
+calls-impl-Frame-deploy-returns-then-not-is_free known =
+    let self = known.fields_of-self in
+    let old = known.args.self.old in
+    let before = known.args.world.old in
+    let address = known.if-op-eq245.address in
+    -- The world once the address was looked at, where every account is as before
+    let w = see address before in
+    let seen : known.borrow-see.new ≡ w = known.see.ensures.value in
+    let value = known.args.value in
+    let gas = known.most-gas.result in
+    let code = known.args.code in
+    let m1 = known.borrow-pay_state.new in
+    let m2 = known.borrow-pay.new in
+    let me : old.address ≡ self.address = ap (λ (it : Frame). it.address) self.is in
+    let nonce : (account w old.address).nonce ≡ known.nonce-nonce.result =
+      ap (λ it. (account w it).nonce) me ∙ sym known.nonce-nonce.ensures.value in
+    let refused : (known.args.is_full || (ltb (account w old.address).balance value
+          || eqb (account w old.address).nonce (2 ^ 64 - 1))) ≡ false =
+      grind only (known.if-is_full.is, known.if-is_below.is, known.is_below.ensures.value, known.balance.ensures.value,
+        known.if-nonce-eq18446744073709551615.is, nonce, me) in
+    let chooses : cond (eqb known.args.op 0xf5) (salted_address old.address known.args.salt code)
+          (created_address old.address (account w old.address).nonce) ≡ address =
+      ap₂ (λ me nonce. cond (eqb known.args.op 0xf5) (salted_address me known.args.salt code) (created_address me nonce)) me nonce
+      ∙ elim known.if-op-eq245.branch [
+        | inl way ↦ chosen _ code way.deref.result.now self.address known.args.salt known.nonce-nonce.result address
+            (grind (with_elements, way.deref.ensures.value))
+            (inl (way.if-op-eq245.is, way.address-is ∙ way.salted_address-address.ensures.value))
+        | inr way ↦ chosen _ _ code self.address known.args.salt known.nonce-nonce.result address refl
+            (inr (way.if-op-eq245.is, way.address-is ∙ way.created_address-address.ensures.value))
+        ] in
+    let new_is : known.is_empty-is_new.result ≡ is_empty (account w address) =
+      known.is_empty-is_new.ensures.value ∙ ap (λ w. is_empty (account w address)) seen in
+    let state_is : known.if-is_new.value ≡ when (is_empty (account w address)) (account_state self.fork) =
+      grind only (known.if-is_new.branch, new_is) in
+    let state : memory.pay_state (when (is_empty (account w address)) (account_state old.fork)) old.meter ≡ some m1 =
+      ap₂ memory.pay_state
+        (ap (λ (it : Frame). when (is_empty (account w address)) (account_state it.fork)) self.is ∙ sym state_is)
+        (ap (λ (it : Frame). it.meter) self.is)
+      ∙ paid_state _ _ _ _ known.pay_state.ensures.value known.in_ok-pay_state.is in
+    let gas_is : gas ≡ most m1.gas.left =
+      known.most-gas.ensures.value ∙ ap most (known.left.ensures.value ∙ ap (λ (it : Gas). it.left) known.gas.ensures.value) in
+    let handed = paid gas _ _ _ known.pay.ensures.value known.in_ok-pay.is in
+    let spec =
+      ap (deploy known.args.op known.args.is_full value known.args.salt code old)
+        (looked_for known.args.op known.args.is_full value known.args.salt code old before address refused chooses)
+      ∙ deploys known.args.op known.args.is_full value known.args.salt gas code old w address m1 m2
+          refused chooses state gas_is handed in
+    let now : Frame = record old { meter = m2 } in
+    let now_is : known.args.self.new ≡ now = known.end-self ∙ ap (λ (it : Frame). record it { meter = m2 }) (sym self.is) in
+    let next = bump_nonce old.address (touch address w) in
+    let taken : is_deployable (account w address) ≡ false =
+      ap (λ w. is_deployable (account w address)) (sym seen) ∙ sym known.is_deployable-is_free.ensures.value
+      ∙ known.if-not-is_free.is in
+    let world_is : known.args.world.new ≡ next =
+      known.end-world ∙ known.bump_nonce.ensures.value ∙ ap₂ bump_nonce (sym me) (known.touch.ensures.value ∙ ap (touch address) seen) in
+    ap₂ (λ f w. some (stays, f, w)) now_is world_is
+    ∙ sym (spec ∙ ap (λ free. some (cond free
+        (enters (start now.fork code [] address now.address value false (lend gas now)) (0, 0) (some address)
+            (is_empty (account w address)) none,
+          now, begin_creation now.fork now.address address value next)
+        (stays, now, next))) taken)
+
+pub calls-impl-Frame-deploy-returns {𝓁} : needs.calls-impl-Frame-deploy-returns-goal {𝓁}
+calls-impl-Frame-deploy-returns known =
+    let self = known.fields_of-self in
+    let old = known.args.self.old in
+    let before = known.args.world.old in
+    let address = known.if-op-eq245.address in
+    -- The world once the address was looked at, where every account is as before
+    let w = see address before in
+    let seen : known.borrow-see.new ≡ w = known.see.ensures.value in
+    let value = known.args.value in
+    let gas = known.most-gas.result in
+    let code = known.args.code in
+    let m1 = known.borrow-pay_state.new in
+    let m2 = known.borrow-pay.new in
+    let me : old.address ≡ self.address = ap (λ (it : Frame). it.address) self.is in
+    let nonce : (account w old.address).nonce ≡ known.nonce-nonce.result =
+      ap (λ it. (account w it).nonce) me ∙ sym known.nonce-nonce.ensures.value in
+    let refused : (known.args.is_full || (ltb (account w old.address).balance value
+          || eqb (account w old.address).nonce (2 ^ 64 - 1))) ≡ false =
+      grind only (known.if-is_full.is, known.if-is_below.is, known.is_below.ensures.value, known.balance.ensures.value,
+        known.if-nonce-eq18446744073709551615.is, nonce, me) in
+    let chooses : cond (eqb known.args.op 0xf5) (salted_address old.address known.args.salt code)
+          (created_address old.address (account w old.address).nonce) ≡ address =
+      ap₂ (λ me nonce. cond (eqb known.args.op 0xf5) (salted_address me known.args.salt code) (created_address me nonce)) me nonce
+      ∙ elim known.if-op-eq245.branch [
+        | inl way ↦ chosen _ code way.deref.result.now self.address known.args.salt known.nonce-nonce.result address
+            (grind (with_elements, way.deref.ensures.value))
+            (inl (way.if-op-eq245.is, way.address-is ∙ way.salted_address-address.ensures.value))
+        | inr way ↦ chosen _ _ code self.address known.args.salt known.nonce-nonce.result address refl
+            (inr (way.if-op-eq245.is, way.address-is ∙ way.created_address-address.ensures.value))
+        ] in
+    let new_is : known.is_empty-is_new.result ≡ is_empty (account w address) =
+      known.is_empty-is_new.ensures.value ∙ ap (λ w. is_empty (account w address)) seen in
+    let state_is : known.if-is_new.value ≡ when (is_empty (account w address)) (account_state self.fork) =
+      grind only (known.if-is_new.branch, new_is) in
+    let state : memory.pay_state (when (is_empty (account w address)) (account_state old.fork)) old.meter ≡ some m1 =
+      ap₂ memory.pay_state
+        (ap (λ (it : Frame). when (is_empty (account w address)) (account_state it.fork)) self.is ∙ sym state_is)
+        (ap (λ (it : Frame). it.meter) self.is)
+      ∙ paid_state _ _ _ _ known.pay_state.ensures.value known.in_ok-pay_state.is in
+    let gas_is : gas ≡ most m1.gas.left =
+      known.most-gas.ensures.value ∙ ap most (known.left.ensures.value ∙ ap (λ (it : Gas). it.left) known.gas.ensures.value) in
+    let handed = paid gas _ _ _ known.pay.ensures.value known.in_ok-pay.is in
+    let spec =
+      ap (deploy known.args.op known.args.is_full value known.args.salt code old)
+        (looked_for known.args.op known.args.is_full value known.args.salt code old before address refused chooses)
+      ∙ deploys known.args.op known.args.is_full value known.args.salt gas code old w address m1 m2
+          refused chooses state gas_is handed in
+    let now : Frame = record old { meter = m2 } in
+    let now_is : known.args.self.new ≡ now = known.end-self ∙ ap (λ (it : Frame). record it { meter = m2 }) (sym self.is) in
+    let next = bump_nonce old.address (touch address w) in
+    let free : is_deployable (account w address) ≡ true =
+      ap (λ w. is_deployable (account w address)) (sym seen) ∙ sym known.is_deployable-is_free.ensures.value
+      ∙ known.if-not-is_free.is in
+    let fork_is : old.fork ≡ self.fork = ap (λ (it : Frame). it.fork) self.is in
+    let next_is : known.borrow-bump_nonce.new ≡ next =
+      known.bump_nonce.ensures.value ∙ ap₂ bump_nonce (sym me) (known.touch.ensures.value ∙ ap (touch address) seen) in
+    let world_is : known.args.world.new ≡ begin_creation old.fork old.address address value next =
+      known.begin_creation.ensures.value
+      ∙ ap₂ (λ fork me. begin_creation fork me address value known.borrow-bump_nonce.new) (sym fork_is) (sym me)
+      ∙ ap (begin_creation old.fork old.address address value) next_is in
+    let code_is : known.new-2.result ≡ code = known.new-2.ensures.value ∙ known.new.ensures.value in
+    let lent_is : known.lend.result ≡ lend gas now =
+      known.lend.ensures.value ∙ ap (λ (it : Frame). lend gas (record it { meter = m2 })) (sym self.is) in
+    let child : known.new-child.result ≡ start old.fork code [] address old.address value false (lend gas now) =
       known.new-child.ensures.value
-      ∙ ap₂ (λ code input. start code input address known.fields_of-self.address value false known.args.gas) code_is known.new-3.ensures.value
-      ∙ ap (λ me. start known.args.code [] address me value false known.args.gas) (sym me) in
-    ap (λ child. (enters child (0, 0) (some address) none, known.args.self.new, known.args.world.new)) child
-    ∙ ap₂ (λ f w. (enters (start known.args.code [] address old.address value false known.args.gas) (0, 0) (some address) none, f, w))
-        known.end-self world_is
-    ∙ sym (spec ∙ ap (λ free. cond free
-        (enters (start known.args.code [] address old.address value false known.args.gas) (0, 0) (some address) none,
-          old, begin_creation old.address address value (bump_nonce old.address (touch address w)))
-        (stays, old, bump_nonce old.address (touch address w))) free)
+      ∙ ap₂ (λ code input. start self.fork code input address self.address value false known.lend.result)
+          code_is known.new-3.ensures.value
+      ∙ ap₂ (λ fork me. start fork code [] address me value false known.lend.result) (sym fork_is) (sym me)
+      ∙ ap (start old.fork code [] address old.address value false) lent_is in
+    ap₂ (λ child is_new. some (enters child (0, 0) (some address) is_new none, known.args.self.new, known.args.world.new))
+      child new_is
+    ∙ ap₂ (λ f w0. some (
+        enters (start old.fork code [] address old.address value false (lend gas now)) (0, 0) (some address)
+          (is_empty (account w address)) none, f, w0))
+        now_is world_is
+    ∙ sym (spec ∙ ap (λ free. some (cond free
+        (enters (start now.fork code [] address now.address value false (lend gas now)) (0, 0) (some address)
+            (is_empty (account w address)) none,
+          now, begin_creation now.fork now.address address value next)
+        (stays, now, next))) free)
 
 -- A frame that has paid, with the place for the answer on its stack
 abbrev frame_of : Frame → Meter → List ℕ → Frame
 frame_of f meter stack = record f { returned = []; meter = meter; stack = stack }
 
--- What `create` does before it deploys, whatever comes next
-abbrev create_then : (op : ℕ) → Frame → ((value salt gas : ℕ) → List ℕ → Frame → Entered) → Entered
-create_then op f next =
-    pop f λ value f. pop f λ start_at f. pop f λ size f. pop_salt op f λ salt f.
-    then (reach start_at size f) λ f.
-    then (pay (32000 + cond (eqb op 0xf5) 8 2 * words size) f) λ f.
-    cond (f.is_static || ltb 49152 size) none (
-      let code = found f.meter.memory start_at size in
-      let gas = most f.meter.gas in
-      then (pay gas f) λ f. then (push 0 (record f { returned = [] })) λ f.
-      next value salt gas code f)
-
 -- The spec's way through a creation that can be paid for
-create_pays : (op : ℕ) (f : Frame) (next : (value salt gas : ℕ) → List ℕ → Frame → Entered)
-    (value start_at size salt gas : ℕ) (three left : List ℕ) (m1 m2 m3 : Meter)
+create_pays : {B : Type 0} (op : ℕ) (f : Frame) (next : (value salt : ℕ) → List ℕ → Frame → Option B)
+    (value start_at size salt : ℕ) (three left : List ℕ) (m1 m2 : Meter)
     → f.stack ≡ value ∷ start_at ∷ size ∷ three
     → (op ≡ 0xf5) × (three ≡ salt ∷ left) ⊎ (¬ (op ≡ 0xf5)) × (salt ≡ 0) × (three ≡ left)
     → memory.reach start_at size f.meter ≡ some m1
-    → memory.pay (32000 + cond (eqb op 0xf5) 8 2 * words size) m1 ≡ some m2
-    → (f.is_static || ltb 49152 size) ≡ false
-    → gas ≡ most m2.gas
-    → memory.pay gas m2 ≡ some m3
+    → memory.pay (creating f.fork + cond (eqb op 0xf5) 8 2 * words size) m1 ≡ some m2
+    → (f.is_static || ltb (first_code_limit f.fork) size) ≡ false
     → length left < 1024
-    → create_then op f next ≡ next value salt gas (found m2.memory start_at size) (frame_of f m3 (0 ∷ left))
-create_pays op f next value start_at size salt gas three left m1 m2 m3
-    stack_is salt_is first cost allowed gas_is handed room = grind_qf
+    → creating_with op f next ≡ next value salt (found m2.memory start_at size) (frame_of f m2 (0 ∷ left))
+create_pays op f next value start_at size salt three left m1 m2 stack_is salt_is first cost allowed room = grind_qf
 
-same_memory : (cost : ℕ) (old new : Meter) → memory.pay cost old ≡ some new → new.memory ≡ old.memory
-same_memory cost old new is = grind_qf
-
-pub calls-impl-Frame-create-returns {𝓁} : needs.calls-impl-Frame-create-returns-goal {𝓁}
-calls-impl-Frame-create-returns known =
+-- What a creation does before it deploys is the same for what it looks at and for what it comes to.
+pub calls-impl-Frame-create-prove {𝓁} : needs.calls-impl-Frame-create-prove-goal {𝓁}
+calls-impl-Frame-create-prove known =
     let self = known.fields_of-self in
     let old = known.args.self.old in
     let op = known.args.op in
@@ -441,10 +647,9 @@ calls-impl-Frame-create-returns known =
     let at = known.in_ok-at.field-0 in
     let three = known.borrow-pop-3.new in
     let left = known.if-op-eq245.self-stack in
-    let gas = known.most-gas.result in
     let m1 = known.borrow-reach.new in
     let m2 = known.borrow-pay.new in
-    let m3 = known.borrow-pay-2.new in
+    let fork = known.fields_of-self.fork in
     let code = known.to_vec-code.result in
     let stack_is : old.stack ≡ value ∷ start_at ∷ size ∷ three =
       ap (λ (it : Frame). it.stack) self.is
@@ -463,38 +668,57 @@ calls-impl-Frame-create-returns known =
     let first : memory.reach start_at size old.meter ≡ some m1 =
       ap (memory.reach start_at size) (ap (λ (it : Frame). it.meter) self.is)
       ∙ reached start_at size _ _ _ at known.reach-at.ensures.value known.in_ok-at.is in
-    let cost_is : 32000 + known.if-op-eq245-2.value ≡ 32000 + cond (eqb op 0xf5) 8 2 * words size =
-      grind only (known.if-op-eq245-2.branch, known.div_ceil-words.ensures.value, place.0) in
-    let cost : memory.pay (32000 + cond (eqb op 0xf5) 8 2 * words size) m1 ≡ some m2 =
+    let fork_is : old.fork ≡ fork = ap (λ (it : Frame). it.fork) self.is in
+    let cost_is : known.creating.result + known.if-op-eq245-2.value
+        ≡ creating old.fork + cond (eqb op 0xf5) 8 2 * words size =
+      ap₂ (λ a b. a + b) (known.creating.ensures.value ∙ ap creating (sym fork_is))
+        (grind only (known.if-op-eq245-2.branch, known.div_ceil-words.ensures.value, place.0)) in
+    let cost : memory.pay (creating old.fork + cond (eqb op 0xf5) 8 2 * words size) m1 ≡ some m2 =
       ap (λ n. memory.pay n m1) (sym cost_is) ∙ paid _ _ _ _ known.pay.ensures.value known.in_ok-pay.is in
     let static_is : old.is_static ≡ false = ap (λ (it : Frame). it.is_static) self.is ∙ known.if-is_static.is in
-    let allowed : (old.is_static || ltb 49152 size) ≡ false = grind only (static_is, known.if-at-gt49152.is, place.0) in
-    let gas_is : gas ≡ most m2.gas = known.most-gas.ensures.value ∙ ap most known.gas.ensures.value in
-    let handed = paid gas _ _ _ known.pay-2.ensures.value known.in_ok-pay-2.is in
+    let limit : known.first_code_limit.result ≡ first_code_limit old.fork =
+      known.first_code_limit.ensures.value ∙ ap first_code_limit (sym fork_is) in
+    let allowed : (old.is_static || ltb (first_code_limit old.fork) size) ≡ false =
+      ap (λ n. old.is_static || ltb n size) (sym limit)
+      ∙ grind only (static_is, known.if-at-first_code_limit.is, place.0) in
     let room : length left < 1024 = grind only (known.push.ensures.value, known.in_ok-push.is) in
     let pushed : known.borrow-push.new ≡ 0 ∷ left =
       grind only (known.push.ensures.value, known.in_ok-push.is, known.zero.ensures.value) in
     let code_is : code ≡ found m2.memory start_at size =
       grind only (with_elements, known.to_vec-code.ensures.value, known.read.ensures.value, known.memory.ensures.value)
-      ∙ found-asked start_at size at m1.memory m3.memory place
-      ∙ ap (λ it. found it start_at size) (same_memory gas m2 m3 handed) in
-    let spec : create op known.args.is_full old known.args.world.old
-        ≡ some (deploy op known.args.is_full value salt gas (found m2.memory start_at size) (frame_of old m3 (0 ∷ left))
-            known.args.world.old) =
-      create_pays op old (λ value salt gas code f. some (deploy op known.args.is_full value salt gas code f known.args.world.old))
-        value start_at size salt gas three left m1 m2 m3 stack_is salt_is first cost allowed gas_is handed room in
-    let frame_is : record old { returned = known.new-returned.result; meter = m3; stack = known.borrow-push.new }
-        ≡ frame_of old m3 (0 ∷ left) =
-      ap₂ (λ returned stack. record old { returned = returned; meter = m3; stack = stack }) known.new-returned.ensures.value pushed in
+      ∙ found-asked start_at size at m1.memory m2.memory place in
+    let frame_is : record old { returned = known.new-returned.result; meter = m2; stack = known.borrow-push.new }
+        ≡ frame_of old m2 (0 ∷ left) =
+      ap₂ (λ returned stack. record old { returned = returned; meter = m2; stack = stack }) known.new-returned.ensures.value pushed in
     let before : Frame = record {
-      code = self.code; input = self.input; address = self.address; caller = self.caller; value = self.value;
-      is_static = self.is_static; returned = known.new-returned.result; pc = self.pc; meter = m3;
+      fork = self.fork; code = self.code; input = self.input; address = self.address; caller = self.caller; value = self.value;
+      is_static = self.is_static; returned = known.new-returned.result; pc = self.pc; meter = m2;
       stack = known.borrow-push.new
     } in
-    let before_is : before ≡ frame_of old m3 (0 ∷ left) =
-      ap (λ (it : Frame). record it { returned = known.new-returned.result; meter = m3; stack = known.borrow-push.new }) (sym self.is)
+    let before_is : before ≡ frame_of old m2 (0 ∷ left) =
+      ap (λ (it : Frame). record it { returned = known.new-returned.result; meter = m2; stack = known.borrow-push.new }) (sym self.is)
       ∙ frame_is in
-    ap (λ f. some (known.deploy.result, f, known.args.world.new)) known.end-self
-    ∙ ap some (known.deploy.ensures.value
-      ∙ ap₂ (λ code f. deploy op known.args.is_full value salt gas code f known.args.world.old) code_is before_is)
-    ∙ sym spec
+    let pays : (B : Type 0) → (next : (value salt : ℕ) → List ℕ → Frame → Option B)
+        → creating_with op old next ≡ next value salt code before =
+      λ _ next. create_pays op old next value start_at size salt three left m1 m2 stack_is salt_is first cost allowed room
+        ∙ ap₂ (next value salt) (sym code_is) (sym before_is) in
+    (ap (λ it. see_if it known.args.world.old)
+        (pays ℕ (λ value salt code f. looks_for op known.args.is_full value salt code f known.args.world.old)),
+      λ w. pays (Entry × Frame × World) (λ value salt code f. deploy op known.args.is_full value salt code f w))
+
+pub calls-impl-Frame-create-returns {𝓁} : needs.calls-impl-Frame-create-returns-goal {𝓁}
+calls-impl-Frame-create-returns known =
+    let op = known.args.op in
+    let is_full = known.args.is_full in
+    let self = known.fields_of-self in
+    let w = seen_by_creation op is_full known.args.self.old known.args.world.old in
+    let now : Frame = record {
+      fork = self.fork; code = self.code; input = self.input; address = self.address; caller = self.caller;
+      value = self.value; is_static = self.is_static; returned = known.new-returned.result; pc = self.pc;
+      meter = known.borrow-pay.new; stack = known.borrow-push.new
+    } in
+    ap (λ f. with_entry known.deploy.result f known.args.world.new) known.end-self
+    ∙ known.deploy.ensures.value
+    ∙ ap (deploy op is_full known.in_ok-value.field-0 known.if-op-eq245.salt known.to_vec-code.result now)
+        (sym known.prove.0)
+    ∙ sym (known.prove.1 w)

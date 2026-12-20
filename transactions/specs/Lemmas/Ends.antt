@@ -3,7 +3,8 @@
 from Rattle.evm.specs.Frames use Env
 from Rattle.precompiles.specs.Lemmas.Ends use message-ends
 from Rattle.transactions.specs use
-    Executes, Receipt, Transaction, Used, env_for, is_valid, message, prepared, ran, receipt, refused, settled
+    Executes, Receipt, Transaction, Used, env_for, is_valid, launched, left_after, prepared, ran, receipt, refused,
+    settled
 from Rattle.world.specs use World
 from std.Bool use Bool, false, true
 from std.Option use Option, none, some
@@ -17,5 +18,6 @@ transaction-ends env used tx w = chosen (is_valid env used tx w) refl
         → (result : Option Receipt) × (after : World) × Executes env used tx w result after
     chosen false is = (none, w, refused is)
     chosen true is =
-      let it = message-ends (env_for env tx) (message tx (prepared env tx w)) in
-      (some (receipt tx it.0 it.1), settled env tx it.0 it.1, ran it.0 it.1 is it.2)
+      let it = message-ends (env_for env tx) (launched env tx (prepared env tx w)).1 in
+      let left = left_after env tx w it.0 in
+      (some (receipt env.fork tx left it.0 it.1), settled env tx left it.1, ran it.0 it.1 is it.2)

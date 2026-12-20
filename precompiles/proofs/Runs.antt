@@ -3,9 +3,9 @@ mod Runs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.evm.specs.Calls use Ending
 from Rattle.evm.specs.Frames use Env
-from Rattle.evm.specs.Machines use Turn, with_machine
+from Rattle.evm.specs.Machines use Turn, reply, with_machine
 use Rattle.precompiles.crate.needs as needs
-from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs use Answers, Reply
 from Rattle.precompiles.specs.Runs use Comes, answered, later, over
 from Rattle.world.specs use World
 from std.Logic use inl, inr
@@ -40,15 +40,16 @@ run-complete-loop-turn-preserved known ending after rest =
               rest))
     | inr way ↦
         let address = way.in-Asks.field-0 in
-        let answer = way.answer-ending.result in
-        let allowed : Answers address machine.frame.input machine.frame.meter.gas answer =
+        let answer = way.answer-reply.result in
+        let allowed : Answers address machine.frame.input machine.frame.meter.gas.left answer =
           subst (λ gas. Answers address machine.frame.input gas answer) way.gas.ensures.value
             (subst (λ input. Answers address input way.gas.result answer) way.input.ensures.value
-              way.answer-ending.ensures.value) in
+              way.answer-reply.ensures.value) in
         same (ap (λ turn. with_machine turn machine world) way.in-Asks.is)
           (answered address machine world answer allowed
-            (same (sym way.finish-turn.ensures.value
-                ∙ ap₂ (λ turn m. with_machine turn m way.borrow-finish.new) (sym way.turn-is) (sym way.machine-is)
+            (same (ap (λ (it : Reply). reply it.is_ok it.gas it.output machine world) way.fields_of-reply.is
+                ∙ sym way.reply-turn.ensures.value
+                ∙ ap₂ (λ turn m. with_machine turn m way.borrow-reply.new) (sym way.turn-is) (sym way.machine-is)
                 ∙ ap (with_machine known.match-turn.turn known.match-turn.machine) (sym way.world-is))
               rest))
     ])

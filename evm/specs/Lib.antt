@@ -4,6 +4,7 @@ pub mod Options
 pub from Options use *
 pub mod Stack
 pub use Rattle.evm.specs.Stack as stack
+pub mod Forks
 pub mod Frames
 pub from Frames use Env, Frame, start
 pub mod Opcodes
@@ -12,6 +13,9 @@ pub mod Shared
 pub use Rattle.evm.specs.Shared as shared
 pub mod Calls
 pub use Rattle.evm.specs.Calls as calls
+pub use Rattle.evm.specs.Forks as forks
+pub mod Looks
+pub use Rattle.evm.specs.Looks as looks
 pub mod Running
 pub use Rattle.evm.specs.Running as running
 pub mod Machines

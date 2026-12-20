@@ -1,0 +1,185 @@
+//! What a block reads and writes (EIP-7928)
+
+use crate::Account;
+use code::Code;
+use std::marker::Model;
+use std::rc::Rc;
+use tables::{Grid, Table, in_order};
+use word::U256;
+
+ghost { use Rattle.tables.specs as tables };
+
+/// What an account has since an index, each time that this differs from before
+#[derive(Drop)]
+struct Changes {
+    balances: Vec<(u64, U256)>,
+    nonces: Vec<(u64, u64)>,
+    codes: Vec<(u64, Rc<Code>)>,
+}
+
+impl Model for Changes {
+    ghost Value = { specs.Changes };
+    ghost Changes = { λ balances nonces codes. record { balances = balances; nonces = nonces; codes = codes } };
+}
+
+impl Changes {
+    fn new() -> Changes
+        ensures { result ≡ specs.no_changes }
+    {
+        Changes { balances: Vec::new(), nonces: Vec::new(), codes: Vec::new() }
+    }
+}
+
+/// An account in a block's access list. Each change has its index and the new value.
+#[derive(Drop)]
+pub struct AccountAccess {
+    pub address: U256,
+    /// The slots that changed
+    pub writes: Vec<(U256, Vec<(u64, U256)>)>,
+    /// The slots that were only looked at
+    pub reads: Vec<U256>,
+    pub balances: Vec<(u64, U256)>,
+    pub nonces: Vec<(u64, u64)>,
+    pub codes: Vec<(u64, Rc<Code>)>,
+}
+
+impl Model for AccountAccess {
+    ghost Value = { specs.AccountAccess };
+    ghost AccountAccess = {
+        λ address writes reads balances nonces codes.
+        record {
+            address = address; writes = writes; reads = reads; balances = balances; nonces = nonces; codes = codes
+        }
+    };
+}
+
+/// All that a block has read and written so far
+#[derive(Drop)]
+pub struct Access {
+    accounts: Table<()>,
+    slots: Grid<()>,
+    changes: Table<Changes>,
+    writes: Grid<Vec<(u64, U256)>>,
+}
+
+impl Model for Access {
+    ghost Value = { specs.Access };
+    ghost Access = {
+        λ accounts slots changes writes.
+        record {
+            accounts = accounts;
+            slots = slots;
+            changes = λ address. specs.or_no_changes (changes address);
+            writes = λ address key. specs.or_no_writes (writes address key)
+        }
+    };
+}
+
+impl Access {
+    pub(crate) fn new() -> Access
+        ensures { result ≡ specs.no_access }
+    {
+        Access { accounts: Table::new(), slots: Grid::new(), changes: Table::new(), writes: Grid::new() }
+    }
+
+    #[inline]
+    pub(crate) fn see(&mut self, address: U256)
+        ensures {
+            self.new ≡ record self.old { accounts = tables.update self.old.accounts address (Some tt) }
+        }
+    {
+        self.accounts.insert(address, ());
+    }
+
+    #[inline]
+    pub(crate) fn see_slot(&mut self, address: U256, key: U256)
+        ensures {
+            self.new ≡ record self.old { slots = tables.put self.old.slots address key (Some tt) }
+        }
+    {
+        self.slots.insert(address, key, ());
+    }
+
+    /// Takes down what an account is at the end of an index.
+    pub(crate) fn note_account(&mut self, index: u64, address: U256, was: &Account, now: &Account)
+        ensures { self.new ≡ specs.with_account index address was.now now.now self.old }
+    {
+        let mut it = match self.changes.remove(address) {
+            Some(it) => it,
+            None => Changes::new(),
+        };
+        if !was.balance().is(&now.balance()) {
+            it.balances.push((index, now.balance()));
+        }
+        if was.nonce() != now.nonce() {
+            it.nonces.push((index, now.nonce()));
+        }
+        if !was.hash().is(&now.hash()) {
+            it.codes.push((index, now.code()));
+        }
+        self.changes.insert(address, it);
+    }
+
+    /// Takes down what a slot holds at the end of an index.
+    pub(crate) fn note_slot(&mut self, index: u64, address: U256, key: U256, was: U256, now: U256)
+        ensures { self.new ≡ specs.with_slot index address key was now self.old }
+    {
+        if !was.is(&now) {
+            let mut list = match self.writes.remove(address, key) {
+                Some(list) => list,
+                None => Vec::new(),
+            };
+            list.push((index, now));
+            self.writes.insert(address, key, list);
+        }
+    }
+
+    fn writes_to(&self, address: U256, key: U256) -> Vec<(u64, U256)>
+        ensures { result ≡ self.now.writes address key }
+    {
+        match self.writes.get(address, key) {
+            Some(list) => list.clone(),
+            None => Vec::new(),
+        }
+    }
+
+    fn changes_of(&self, address: U256) -> Changes
+        ensures { result ≡ self.now.changes address }
+    {
+        match self.changes.get(address) {
+            Some(it) => {
+                Changes { balances: it.balances.clone(), nonces: it.nonces.clone(), codes: it.codes.clone() }
+            }
+            None => Changes::new(),
+        }
+    }
+
+    /// What the block's access list says of an account
+    fn entry(&self, address: U256) -> AccountAccess
+        ensures { specs.IsEntry self.now address result }
+    {
+        let mut writes = Vec::new();
+        let mut reads = Vec::new();
+        for key in in_order(self.slots.keys(address)) {
+            let list = self.writes_to(address, key);
+            if list.is_empty() {
+                reads.push(key);
+            } else {
+                writes.push((key, list));
+            }
+        }
+        let Changes { balances, nonces, codes } = self.changes_of(address);
+        AccountAccess { address, writes, reads, balances, nonces, codes }
+    }
+
+    /// The block's access list, in rising order of the addresses
+    pub(crate) fn list(&self) -> Vec<AccountAccess>
+        ensures { specs.Lists self.now result }
+    {
+        let mut list = Vec::new();
+        for address in in_order(self.accounts.keys()) {
+            list.push(self.entry(address));
+        }
+        list
+    }
+}

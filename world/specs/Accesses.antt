@@ -1,0 +1,106 @@
+-- What a block reads and writes. EIP-7928. EELS: `block_access_lists.py`
+--
+-- Index 0 stands for the system calls before the transactions, i + 1 for transaction i, and the last one for all that
+-- comes after them.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Rattle.tables.specs use Rising, empty_grid, has, is_held, nothing
+from RattleGenerated.Prelude use ⊤
+from native.List use length
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What an account has since an index, each time that this differs from before. EELS: AccountData
+pub record Changes : Type 0 where
+  pub balances : List (ℕ × ℕ)
+  pub nonces : List (ℕ × ℕ)
+  pub codes : List (ℕ × List ℕ)
+
+abbrev pub no_changes : Changes
+no_changes = record { balances = []; nonces = []; codes = [] }
+
+-- EELS: BlockAccessListBuilder, and `state_tracker.py` (BlockState, its account_reads and storage_reads)
+pub record Access : Type 0 where
+  -- The accounts and slots that were looked at, also if what looked at them was undone
+  pub accounts : ℕ → Option ⊤
+  pub slots : ℕ → ℕ → Option ⊤
+  pub changes : ℕ → Changes
+  -- What a slot holds since an index, as above
+  pub writes : ℕ → ℕ → List (ℕ × ℕ)
+
+abbrev pub no_access : Access
+no_access = record {
+  accounts = nothing; slots = empty_grid; changes = λ _. no_changes; writes = λ _ _. []
+}
+
+-- EELS: add_balance_change, add_nonce_change, add_code_change, add_storage_write
+abbrev pub changed : {A : Type 0} → (is_same : Bool) → (index : ℕ) → (now : A) → List (ℕ × A) → List (ℕ × A)
+changed is_same index now list = cond is_same list (list ++ [ (index, now) ])
+
+-- ---- The list in the end
+
+-- EELS: AccountChanges
+pub record AccountAccess : Type 0 where
+  pub address : ℕ
+  -- The slots that changed, each with its changes, and those that didn't
+  pub writes : List (ℕ × List (ℕ × ℕ))
+  pub reads : List ℕ
+  pub balances : List (ℕ × ℕ)
+  pub nonces : List (ℕ × ℕ)
+  pub codes : List (ℕ × List ℕ)
+
+abbrev pub written : (changes : ℕ → List (ℕ × ℕ)) → (slots : List ℕ) → List (ℕ × List (ℕ × ℕ))
+written _ [] = []
+written changes (slot ∷ rest) =
+    elim (changes slot) [ [] ↦ written changes rest | first ∷ more ↦ (slot, first ∷ more) ∷ written changes rest ]
+
+abbrev pub only_read : (changes : ℕ → List (ℕ × ℕ)) → (slots : List ℕ) → List ℕ
+only_read _ [] = []
+only_read changes (slot ∷ rest) =
+    elim (changes slot) [ [] ↦ slot ∷ only_read changes rest | _ ∷ _ ↦ only_read changes rest ]
+
+-- All that a list has, in rising order
+pub record Orders (held : ℕ → Option ⊤) (list : List ℕ) : Type 0 where
+  pub rises : Rising list
+  pub has_all : (key : ℕ) → has key list ≡ is_held (held key)
+
+abbrev pub entry : Access → (address : ℕ) → (slots : List ℕ) → AccountAccess
+entry access address slots =
+    let its = access.changes address in
+    record {
+      address = address;
+      writes = written (access.writes address) slots;
+      reads = only_read (access.writes address) slots;
+      balances = its.balances;
+      nonces = its.nonces;
+      codes = its.codes
+    }
+
+abbrev pub IsEntry : Access → (address : ℕ) → AccountAccess → Type 0
+IsEntry access address it = (slots : List ℕ) × Orders (access.slots address) slots × (it ≡ entry access address slots)
+
+abbrev pub Entries : Access → (addresses : List ℕ) → List AccountAccess → Type 0
+Entries _ [] [] = ⊤
+Entries access (address ∷ addresses) (it ∷ list) = IsEntry access address it × Entries access addresses list
+Entries _ _ _ = ⊥
+
+-- EELS: _build_from_builder
+abbrev pub Lists : Access → List AccountAccess → Type 0
+Lists access list = (addresses : List ℕ) × Orders access.accounts addresses × Entries access addresses list
+
+-- How many accounts and slots it has. EELS: validate_block_access_list_gas_limit
+abbrev pub items : List AccountAccess → ℕ
+items [] = 0
+items (it ∷ rest) = suc (length it.writes + length it.reads + items rest)
+
+-- ---- How the code keeps them. Nothing here matters to a caller.
+
+abbrev pub or_no_changes : Option Changes → Changes
+or_no_changes none = no_changes
+or_no_changes (some it) = it
+
+abbrev pub or_no_writes : Option (List (ℕ × ℕ)) → List (ℕ × ℕ)
+or_no_writes none = []
+or_no_writes (some list) = list

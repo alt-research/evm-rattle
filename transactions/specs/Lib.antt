@@ -2,32 +2,45 @@
 -- calculate_intrinsic_cost), `fork.py` (check_transaction, process_transaction), `utils/message.py` (prepare_message),
 -- `vm/interpreter.py` (process_message_call), `vm/eoa_delegation.py` (set_delegation)
 --
+-- Two forks are here. Amsterdam counts gas for work and gas for new state apart, and takes some costs only once the
+-- transaction has begun.
+--
 -- EELS has five types of transactions. Here there is one, and what a type doesn't have is left out. The gas price of a
 -- legacy transaction is both its highest fee and its highest tip.
 --
 -- A reviewer can skip `Lemmas`.
 
 from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
-from Rattle.evm.specs.Calls use Ending, address_bytes, created_address, is_designation
+from Rattle.evm.specs.Calls use
+    Ending, address_bytes, created_address, delegate_cost, failed, is_designation, only
+from Rattle.evm.specs.Forks use Fork, account_state, amsterdam, burns, first_code_limit, osaka
 from Rattle.evm.specs.Frames use Env
-from Rattle.evm.specs.Machines use Turn, message_call, message_create
+from Rattle.evm.specs.Looks use see_code
+from Rattle.evm.specs.Machines use Turn, done, message_call, message_create
 pub from Rattle.evm.specs.Machines use with_machine
+pub from Rattle.evm.specs.Options use after, then
+from Rattle.evm.specs.Shared use when
+from Rattle.memory.specs use Gas
 pub from Rattle.memory.specs use words
-from Rattle.precompiles.specs use Answers
-from Rattle.precompiles.specs.Runs use Comes
+pub use Rattle.memory.specs.Paying as paying
+pub from Rattle.precompiles.specs use Answers
+pub from Rattle.precompiles.specs.Runs use Comes
+pub from Rattle.tables.specs use has
 from Rattle.world.specs use
-    Account, World, add_refund, bump_nonce, delete_destroyed, has_no_code, is_empty, pay_in, set_account, set_code,
-    touch, touch_slot
+    Account, World, add_refund, bump_nonce, checkpoint, commit, delete_destroyed, has_no_code, is_empty, pay_in,
+    revert, see, set_account, set_code, touch, touch_slot
 pub from Rattle.world.specs use account
 from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 pub use Rattle.transactions.specs.Costs as costs
 pub mod Costs
+pub use Rattle.transactions.specs.Prices as prices
+pub mod Prices
 pub mod Lemmas
 
 -- ---- What a transaction says. Its signature and those of its authorizations are checked before.
@@ -69,11 +82,17 @@ pub record Transaction : Type 0 where
 -- What the transactions before it in its block used
 pub record Used : Type 0 where
   pub gas : ℕ
+  -- For new state, from Amsterdam on
+  pub state_gas : ℕ
   pub blob_gas : ℕ
 
 pub record Receipt : Type 0 where
   pub is_ok : Bool
+  -- What the sender paid for
   pub gas_used : ℕ
+  -- What counts for the block's limit. EIP-7778, EIP-8037
+  pub block_gas : ℕ
+  pub state_gas : ℕ
   pub output : List ℕ
 
 abbrev pub creates : Transaction → Bool
@@ -94,18 +113,30 @@ abbrev pub tokens : (input : List ℕ) → ℕ
 tokens [] = 0
 tokens (byte ∷ rest) = cond (eqb byte 0) 1 4 + tokens rest
 
-abbrev pub access_cost : List Access → ℕ
-access_cost [] = 0
-access_cost (it ∷ rest) = 2400 + 1900 * length it.keys + access_cost rest
+abbrev pub access_cost : (account key : ℕ) → List Access → ℕ
+access_cost _ _ [] = 0
+access_cost account key (it ∷ rest) = account + key * length it.keys + access_cost account key rest
 
-abbrev pub base_cost : Transaction → ℕ
-base_cost tx =
-    21000 + 4 * tokens tx.input + cond (creates tx) (32000 + 2 * words (length tx.input)) 0
-    + access_cost tx.access_list + 25000 * length (authorized tx)
+-- What it costs to reach the account that the transaction is for. EIP-2780
+abbrev pub recipient_cost : Fork → Transaction → ℕ
+recipient_cost osaka tx = cond (creates tx) (prices.creation osaka) 0
+recipient_cost amsterdam tx =
+    elim tx.to [
+    | none ↦ prices.creation amsterdam
+    | some to ↦ cond (eqb to tx.sender) 0 (3000 + cond (eqb tx.value 0) 0 6000)
+    ]
 
--- It costs at least this in the end. EIP-7623
-abbrev pub floor_cost : Transaction → ℕ
-floor_cost tx = 21000 + 10 * tokens tx.input
+abbrev pub base_cost : Fork → Transaction → ℕ
+base_cost fork tx =
+    prices.base fork + recipient_cost fork tx + 4 * tokens tx.input + cond (creates tx) (2 * words (length tx.input)) 0
+    + access_cost (prices.listed_account fork) (prices.listed_key fork) tx.access_list
+    + prices.authorization fork * length (authorized tx)
+
+-- It costs at least this in the end. EIP-7623, EIP-7976, EIP-7981
+abbrev pub floor_cost : Fork → Transaction → ℕ
+floor_cost osaka tx = prices.base osaka + 10 * tokens tx.input
+floor_cost amsterdam tx =
+    prices.base amsterdam + recipient_cost amsterdam tx + 64 * length tx.input + access_cost (64 * 20) (64 * 32) tx.access_list
 
 -- EELS: `vm/gas.py` (calculate_total_blob_gas)
 abbrev pub blob_gas : Transaction → ℕ
@@ -114,11 +145,11 @@ blob_gas tx = 2 ^ 17 * length (blob_hashes tx)
 -- ---- Which transactions are valid
 
 -- EELS: validate_transaction. EIP-2681, EIP-3860, EIP-7825
-abbrev pub is_well_formed : Transaction → Bool
-is_well_formed tx =
-    leb tx.gas (2 ^ 24)
-    && (leb (max (base_cost tx) (floor_cost tx)) tx.gas
-    && (not (creates tx && ltb 49152 (length tx.input))
+abbrev pub is_well_formed : Fork → Transaction → Bool
+is_well_formed fork tx =
+    leb tx.gas (prices.most_gas fork)
+    && (leb (max (base_cost fork tx) (floor_cost fork tx)) (min tx.gas (2 ^ 24))
+    && (not (creates tx && ltb (first_code_limit fork) (length tx.input))
     && (ltb tx.nonce (2 ^ 64 - 1)
     && leb tx.max_tip tx.max_fee)))
 
@@ -150,10 +181,13 @@ abbrev pub has_valid_authorizations : Transaction → Bool
 has_valid_authorizations tx =
     elim tx.authorizations [ none ↦ true | some list ↦ not (creates tx) && ltb 0 (length list) ]
 
--- EIP-7691, EIP-7892
+-- All of a transaction's gas may go into new state, and up to 2 ^ 24 of it into work. EELS: `vm/gas.py`
+-- (check_block_gas_capacity). EIP-7691, EIP-7892, EIP-8037
 abbrev pub fits_block : Env → Used → Transaction → Bool
 fits_block env used tx =
-    leb (used.gas + tx.gas) env.gas_limit && leb (used.blob_gas + blob_gas tx) (env.blob_limit * 2 ^ 17)
+    leb (used.gas + min tx.gas (2 ^ 24)) env.gas_limit
+    && (leb (used.state_gas + tx.gas) env.gas_limit
+    && leb (used.blob_gas + blob_gas tx) (env.blob_limit * 2 ^ 17))
 
 -- What the sender may have to pay
 abbrev pub most_cost : Transaction → ℕ
@@ -166,7 +200,7 @@ is_sender tx a =
 
 abbrev pub is_valid : Env → Used → Transaction → World → Bool
 is_valid env used tx w =
-    is_well_formed tx
+    is_well_formed env.fork tx
     && (is_chain env tx.chain_id
     && (leb env.base_fee tx.max_fee
     && (has_valid_blobs env tx
@@ -215,29 +249,128 @@ designation address = cond (eqb address 0) [] (0xef ∷ 0x01 ∷ 0x00 ∷ addres
 abbrev pub may_delegate : (nonce : ℕ) → Account → Bool
 may_delegate nonce a = (has_no_code a.code || is_designation a.code) && eqb a.nonce nonce
 
-abbrev pub delegate_to : (authority address : ℕ) → World → World
-delegate_to authority address w =
-    let refund = cond (is_empty (account w authority)) 0 12500 in
-    bump_nonce authority (set_code authority (designation address) (add_refund refund w))
+-- ---- What the transaction pays for at its start
+
+-- At most 2 ^ 24 gas can go into work. What a transaction has beyond that pays only for new state, and only Amsterdam
+-- lets it have more. EELS: `vm/gas.py` (allocate_evm_gas). EIP-8037
+abbrev pub granted : Fork → Transaction → Gas
+granted fork tx =
+    let all = tx.gas - base_cost fork tx in
+    let left = min all (2 ^ 24 - base_cost fork tx) in
+    record { left = left; state = all - left; spilled = 0 }
+
+-- How far a transaction's authorizations are
+pub record Opening : Type 0 where
+  pub gas : Gas
+  -- The accounts that somebody has paid for writing to. EELS: accounts_with_paid_writes
+  pub written : List ℕ
+  -- The accounts that delegated before the transaction, or whose designation is paid for. EELS: delegated_before_tx,
+  -- delegation_set_for
+  pub designated : List ℕ
+
+-- What a delegation costs when it is made: the account if it is new, the first write to it, and the designation. EELS:
+-- the charges of set_delegation
+abbrev pub pay_delegation : Fork → (authority address : ℕ) → (is_new : Bool) → Opening → Option Opening
+pay_delegation fork authority address is_new it =
+    let is_first = not (has authority it.written) in
+    let is_undesignated = not (eqb address 0) && not (has authority it.designated) in
+    then (paying.pay_state (when is_new (account_state fork)) it.gas) λ gas.
+    then (paying.pay (when is_first (prices.account_write fork)) gas) λ gas.
+    then (paying.pay_state (when is_undesignated (prices.designation_state fork)) gas) λ gas.
+    some (record {
+      gas = gas;
+      written = cond is_first (it.written ++ [ authority ]) it.written;
+      designated = cond is_undesignated (it.designated ++ [ authority ]) it.designated
+    })
+
+-- What can fail, with the world that it leaves either way: to have looked at an account isn't undone.
+abbrev pub go_on : {A B : Type 0} → Option A × World → (A → World → Option B × World) → Option B × World
+go_on (none, w) _ = (none, w)
+go_on (some it, w) next = next it w
+
+abbrev pub delegate_to : Fork → (authority address : ℕ) → Opening → World → Option Opening × World
+delegate_to fork authority address it w =
+    let is_new = is_empty (account w authority) in
+    go_on (pay_delegation fork authority address is_new it, w) λ it w.
+    (some it,
+      bump_nonce authority (set_code authority (designation address)
+        (add_refund (cond is_new 0 (prices.known_authority fork)) w)))
 
 -- EELS: validate_authorization and set_delegation
-abbrev pub delegate : (chain_id : ℕ) → Authorization → World → World
-delegate chain_id it w =
+abbrev pub delegate : Fork → (chain_id : ℕ) → Authorization → Opening → World → Option Opening × World
+delegate fork chain_id it opening w =
     cond ((eqb it.chain_id 0 || eqb it.chain_id chain_id) && ltb it.nonce (2 ^ 64 - 1))
       (elim it.authority [
-      | none ↦ w
+      | none ↦ (some opening, w)
       | some authority ↦
-          let w = touch authority w in
-          cond (may_delegate it.nonce (account w authority)) (delegate_to authority it.address w) w
+          let w = see authority (touch authority w) in
+          cond (may_delegate it.nonce (account w authority)) (delegate_to fork authority it.address opening w)
+            (some opening, w)
       ])
-      w
+      (some opening, w)
 
-abbrev pub delegate_each : (chain_id : ℕ) → List Authorization → World → World
-delegate_each _ [] w = w
-delegate_each chain_id (it ∷ rest) w = delegate_each chain_id rest (delegate chain_id it w)
+abbrev pub delegate_each : Fork → (chain_id : ℕ) → List Authorization → Opening → World → Option Opening × World
+delegate_each _ _ [] opening w = (some opening, w)
+delegate_each fork chain_id (it ∷ rest) opening w =
+    go_on (delegate fork chain_id it opening w) (delegate_each fork chain_id rest)
 
+-- The accounts among those that signed authorizations which have delegated
+abbrev pub delegated : World → List Authorization → List ℕ
+delegated _ [] = []
+delegated w (it ∷ rest) =
+    elim it.authority [
+    | none ↦ delegated w rest
+    | some authority ↦ cond (is_designation (account w authority).code) [ authority ] [] ++ delegated w rest
+    ]
+
+-- The accounts that the transaction itself writes to. A creation has no authorizations.
+abbrev pub written : Transaction → List ℕ
+written tx = elim tx.to [ none ↦ [ tx.sender ] | some to ↦ tx.sender ∷ cond (eqb tx.value 0) [] [ to ] ]
+
+abbrev pub opening : Transaction → Gas → World → Opening
+opening tx gas w = record { gas = gas; written = written tx; designated = delegated w (authorized tx) }
+
+-- What the first frame costs before it starts: an account that is new, and a look at the account whose code runs
+-- instead. EELS: the rest of create_evm, charge_value_transfer_to_non_alive_account, resolve_delegated_code_address
+abbrev pub pay_first : Fork → Transaction → World → Gas → Option Gas
+pay_first osaka _ _ gas = some gas
+pay_first amsterdam tx w gas =
+    elim tx.to [
+    | none ↦
+        paying.pay_state
+          (when (is_empty (account w (created_address tx.sender tx.nonce))) (account_state amsterdam)) gas
+    | some to ↦
+        then (paying.pay_state (when (not (eqb tx.value 0) && is_empty (account w to)) (account_state amsterdam)) gas) λ gas.
+        paying.pay (delegate_cost amsterdam w to) gas
+    ]
+
+-- What it looks at for that: where the message goes, and once all is paid, the account whose code runs instead. EIP-7928
+abbrev pub see_first : Transaction → (is_paid : Bool) → World → World
+see_first tx is_paid w =
+    elim tx.to [
+    | none ↦ see (created_address tx.sender tx.nonce) w
+    | some to ↦ cond is_paid (see_code to w) (see to w)
+    ]
+
+-- What the first frame starts with. Delegations stay even if that frame fails, and so do their costs.
+pub record Ready : Type 0 where
+  pub gas : Gas
+  -- What is left for new state if the frame fails. EELS: state_gas_baseline
+  pub kept : ℕ
+  -- The gas that went into the state of delegations. EELS: state_gas_committed_spill
+  pub committed : ℕ
+
+abbrev pub readied : Env → Transaction → World → Option Ready × World
+readied env tx w =
+    go_on (delegate_each env.fork env.chain_id (authorized tx) (opening tx (granted env.fork tx) w) w) λ it w.
+    let had = it.gas in
+    let paid = pay_first env.fork tx w (record had { spilled = 0 }) in
+    (then paid λ gas. some (record { gas = gas; kept = had.state; committed = had.spilled }),
+      see_first tx (elim paid [ some _ ↦ true | none ↦ false ]) w)
+
+-- A transaction looks at its sender and at the block's author in any case, at the latest when it pays them.
 abbrev pub prepared : Env → Transaction → World → World
-prepared env tx w = delegate_each env.chain_id (authorized tx) (warmed env tx (charge env tx w))
+prepared env tx w = see env.coinbase (see tx.sender (warmed env tx (charge env tx w)))
 
 -- ---- The message
 
@@ -249,31 +382,69 @@ block_part env = record env { origin = 0; gas_price = 0; blobs = [] }
 abbrev pub env_for : Env → Transaction → Env
 env_for env tx = record env { origin = tx.sender; gas_price = gas_price env tx; blobs = blob_hashes tx }
 
-abbrev pub message : Transaction → World → Turn
-message tx w =
-    let gas = tx.gas - base_cost tx in
+abbrev pub message : Fork → Transaction → Gas → World → Turn
+message fork tx gas w =
     elim tx.to [
-    | none ↦ message_create tx.sender (created_address tx.sender tx.nonce) tx.value tx.input gas w
-    | some to ↦ message_call tx.sender to tx.value tx.input gas w
+    | none ↦ message_create fork tx.sender (created_address tx.sender tx.nonce) tx.value tx.input gas w
+    | some to ↦ message_call fork tx.sender to tx.value tx.input gas w
     ]
 
--- ---- What happens after it. EELS: the rest of process_transaction
+abbrev pub launch : Env → Transaction → Option Ready × World → Ready × Turn
+launch env tx (none, w) =
+    (record { gas = only 0; kept = (granted env.fork tx).state; committed = 0 }, done failed (revert w))
+launch env tx (some it, w) = (it, message env.fork tx it.gas (commit w))
+
+-- If the gas doesn't suffice to get there, all that is undone, and what there was for new state is left. EELS:
+-- `vm/interpreter.py` (process_top_level)
+abbrev pub launched : Env → Transaction → World → Ready × Turn
+launched env tx w = launch env tx (readied env tx (checkpoint w))
+
+-- ---- What happens after it. EELS: the rest of process_transaction, and `vm/gas.py` (settle_transaction_gas)
+
+-- What is left in the end, with all the gas that went into new state as `spilled`
+abbrev pub remaining : Ready → Ending → Gas
+remaining ready ending =
+    cond ending.is_ok (record (ending.gas) { spilled = ready.committed + ending.gas.spilled })
+      (record { left = ending.gas.left; state = ready.kept; spilled = ready.committed })
+
+-- The gas that is gone, before anything comes back
+abbrev pub gone : Transaction → Gas → ℕ
+gone tx gas = tx.gas - (gas.left + gas.state)
 
 -- The gas that the sender pays for. EIP-3529, EIP-7623
-abbrev pub spent : Transaction → Ending → (refund : ℕ) → ℕ
-spent tx ending refund =
-    let before = tx.gas - ending.gas in max (before - min (before / 5) refund) (floor_cost tx)
+abbrev pub spent : Fork → Transaction → Gas → (refund : ℕ) → ℕ
+spent fork tx gas refund = let before = gone tx gas in max (before - min (before / 5) refund) (floor_cost fork tx)
 
-abbrev pub settled : Env → Transaction → Ending → World → World
-settled env tx ending w =
-    let gas = spent tx ending w.tallies.now.refund in
+-- The gas that went into new state. EELS: tx_state_gas_used
+abbrev pub state_spent : Fork → Transaction → Gas → ℕ
+state_spent fork tx gas = (granted fork tx).state + gas.spilled - gas.state
+
+-- The gas that counts as work in the block. In Amsterdam, refunds don't change that. EIP-7778
+abbrev pub block_spent : Fork → Transaction → Gas → (refund : ℕ) → ℕ
+block_spent osaka tx gas refund = spent osaka tx gas refund
+block_spent amsterdam tx gas _ = max (gone tx gas - state_spent amsterdam tx gas) (floor_cost amsterdam tx)
+
+abbrev pub settled : Env → Transaction → Gas → World → World
+settled env tx left w =
+    let gas = spent env.fork tx left w.tallies.now.refund in
     let price = gas_price env tx in
-    delete_destroyed
+    delete_destroyed (burns env.fork)
       (pay_in env.coinbase ((price - env.base_fee) * gas) (pay_in tx.sender (price * (tx.gas - gas)) w))
 
-abbrev pub receipt : Transaction → Ending → World → Receipt
-receipt tx ending w =
-    record { is_ok = ending.is_ok; gas_used = spent tx ending w.tallies.now.refund; output = ending.output }
+abbrev pub receipt : Fork → Transaction → (left : Gas) → Ending → World → Receipt
+receipt fork tx left ending w =
+    let refund = w.tallies.now.refund in
+    record {
+      is_ok = ending.is_ok;
+      gas_used = spent fork tx left refund;
+      block_gas = block_spent fork tx left refund;
+      state_gas = state_spent fork tx left;
+      output = ending.output
+    }
+
+-- What a transaction leaves if its message ends like this
+abbrev pub left_after : Env → Transaction → World → Ending → Gas
+left_after env tx w ending = remaining (launched env tx (prepared env tx w)).0 ending
 
 -- `Executes env used tx w receipt after`: in the world `w`, the transaction comes to this receipt and this world. An
 -- invalid one has no receipt and changes nothing.
@@ -281,5 +452,6 @@ pub data Executes (env : Env) (used : Used) (tx : Transaction) (w : World) : Opt
   refused : is_valid env used tx w ≡ false → Executes env used tx w none w
   ran : (ending : Ending) (after : World)
       → is_valid env used tx w ≡ true
-      → Comes Answers (env_for env tx) (message tx (prepared env tx w)) ending after
-      → Executes env used tx w (some (receipt tx ending after)) (settled env tx ending after)
+      → Comes Answers (env_for env tx) (launched env tx (prepared env tx w)).1 ending after
+      → Executes env used tx w (some (receipt env.fork tx (left_after env tx w ending) ending after))
+          (settled env tx (left_after env tx w ending) after)

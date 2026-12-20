@@ -4,19 +4,28 @@
 -- deposits from the logs (EIP-6110), which are part of the outcome here.
 --
 -- EELS has a fresh state for each transaction, for each of its own calls and for the withdrawals. Here
--- `next_transaction` makes the world fresh after each.
+-- `next_transaction` and `next_call` make the world fresh after each.
+--
+-- Amsterdam lists all that a block reads and writes (EIP-7928). That list is part of the outcome. Its encoding and its
+-- hash, which the header has, are not here.
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use big_endian
-from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Calls use Ending, delegate_cost
+from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
 from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Looks use see_code
 from Rattle.evm.specs.Machines use message_system
+from Rattle.memory.specs use Gas
 from Rattle.precompiles.specs use Answers
 from Rattle.precompiles.specs.Runs use Comes
-from Rattle.transactions.specs use Executes, Receipt, Transaction, Used, blob_gas
-from Rattle.world.specs use Log, World, account, has_no_code, next_transaction, pay_in
+from Rattle.transactions.specs use Executes, Receipt, Transaction, Used, blob_gas, builtins, touch_each
+from Rattle.world.specs use
+    AccountAccess, Lists, Log, World, account, has_no_code, items, next_block, next_call, next_transaction,
+    note_changes, pay_in, see, touch
 from native.Bool use leb
-from std.Bool use false, true
+from native.List use length
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -42,9 +51,26 @@ pub record Executed : Type 0 where
 
 pub record Outcome : Type 0 where
   pub results : List Executed
-  -- What two contracts ask of the beacon chain. EIP-7002 and EIP-7251
-  pub withdrawal_requests : List ℕ
-  pub consolidation_requests : List ℕ
+  -- What contracts ask of the beacon chain, one answer from each of `queues`
+  pub requests : List (List ℕ)
+  -- All that the block reads and writes. There is no such list in Osaka, and then this is empty.
+  pub accesses : List AccountAccess
+
+-- ---- The list of what a block reads and writes. EIP-7928
+
+-- Ends one index of the list, and makes the world fresh for the next. Index 0 is for the calls before the transactions,
+-- i + 1 for transaction i, and one more for all that comes after them. EELS: incorporate_tx_into_block
+abbrev pub close : Fork → (index : ℕ) → World → World
+close osaka _ w = next_transaction w
+close amsterdam index w = next_transaction (note_changes index w)
+
+abbrev pub IsList : Fork → World → List AccountAccess → Type 0
+IsList osaka _ list = list ≡ []
+IsList amsterdam w list = Lists w.access list
+
+-- Each account and each slot in the list needs its part of the block's gas. EELS: validate_block_access_list_gas_limit
+abbrev pub fits : (gas_limit : ℕ) → List AccountAccess → Bool
+fits gas_limit list = leb (items list) (gas_limit / 2000)
 
 -- ---- The protocol's own calls. EELS: process_unchecked_system_transaction
 
@@ -55,13 +81,30 @@ system = 0xfffffffffffffffffffffffffffffffffffffffe
 abbrev pub system_env : Env → Env
 system_env env = record env { origin = system; gas_price = env.base_fee; blobs = [] }
 
--- `Calls env to input w ending after`: in the world `w`, the call of this contract ends like this. It has 30 million
--- gas, which nobody pays for, and how it ends doesn't matter to the block.
+-- What is warm when such a call starts. EELS: create_evm
+abbrev pub system_warmed : Env → (to : ℕ) → World → World
+system_warmed env to w =
+    elim env.fork [
+    | osaka ↦ w
+    | amsterdam ↦ touch to (touch system (touch_each builtins (touch env.coinbase w)))
+    ]
+
+-- Such a call has 30 million gas, which nobody pays for. In Amsterdam, it also has gas for 16 new slots, and it pays for
+-- a look at the account that the contract delegates to. EELS: SYSTEM_TRANSACTION_GAS, SYSTEM_MAX_SSTORES_PER_CALL
+abbrev pub system_gas : Fork → (to : ℕ) → World → Gas
+system_gas osaka _ _ = record { left = 30000000; state = 0; spilled = 0 }
+system_gas amsterdam to w =
+    record { left = 30000000 - delegate_cost amsterdam w to; state = 16 * (64 * 1530); spilled = 0 }
+
+-- `Calls env to input w ending after`: in the world `w`, the call of this contract ends like this. How it ends doesn't
+-- matter to the block.
 abbrev pub Calls : Env → (to : ℕ) → (input : List ℕ) → World → Ending → World → Type 0
 Calls env to input w ending after =
+    let v = system_warmed env to w in
     (last : World)
-    × Comes Answers (system_env env) (message_system system to input 30000000 w) ending last
-    × (after ≡ next_transaction last)
+    × Comes Answers (system_env env) (message_system env.fork system to input (system_gas env.fork to v) (see_code to v))
+        ending last
+    × (after ≡ next_call last)
 
 -- The block is invalid if the contract isn't there, or if the call fails. EELS: process_checked_system_transaction
 pub data Asks (env : Env) (to : ℕ) (w : World) : Option (List ℕ) → World → Type 0 where
@@ -83,42 +126,48 @@ history = 0x0000f90827f1c53a10cb7a02335b175320002935
 
 abbrev pub Begins : Env → Block → World → World → Type 0
 Begins env block w after =
-    (first : Ending) × (middle : World) × (second : Ending)
-    × Calls env beacon_roots (big_endian 32 block.beacon_root) (next_transaction w) first middle
-    × Calls env history (big_endian 32 block.parent_hash) middle second after
+    (first : Ending) × (middle : World) × (second : Ending) × (last : World)
+    × Calls env beacon_roots (big_endian 32 block.beacon_root) (next_block w) first middle
+    × Calls env history (big_endian 32 block.parent_hash) middle second last
+    × (after ≡ close env.fork 0 last)
 
 -- ---- The transactions
 
 abbrev pub nothing : Used
-nothing = record { gas = 0; blob_gas = 0 }
+nothing = record { gas = 0; state_gas = 0; blob_gas = 0 }
 
 abbrev pub use_more : Used → Transaction → Receipt → Used
-use_more used tx receipt = record { gas = used.gas + receipt.gas_used; blob_gas = used.blob_gas + blob_gas tx }
+use_more used tx receipt = record {
+    gas = used.gas + receipt.block_gas;
+    state_gas = used.state_gas + receipt.state_gas;
+    blob_gas = used.blob_gas + blob_gas tx
+  }
 
 -- One more result at the front
-abbrev pub followed : Executed → Option (List Executed) → Option (List Executed)
+abbrev pub followed : {A : Type 0} → A → Option (List A) → Option (List A)
 followed _ none = none
 followed it (some rest) = some (it ∷ rest)
 
--- `Runs env used txs w results after`: what these transactions come to, after others that used so much. A single
--- invalid one makes the block invalid, and then there are no results.
-pub data Runs (env : Env) : Used → List Transaction → World → Option (List Executed) → World → Type 0 where
-  finished : {used : Used} {w : World} → Runs env used [] w (some []) w
-  refuses : {used : Used} {tx : Transaction} {rest : List Transaction} {w after : World}
-      → Executes env used tx w none after → Runs env used (tx ∷ rest) w none after
-  goes_on : {used : Used} {tx : Transaction} {rest : List Transaction} {w after last : World} {receipt : Receipt}
-            {results : Option (List Executed)}
+-- `Runs env index used txs w results after`: what these transactions come to, after others that used so much. The first
+-- of them has this index in the block's access list. A single invalid one makes the block invalid, and then there are no
+-- results.
+pub data Runs (env : Env) : (index : ℕ) → Used → List Transaction → World → Option (List Executed) → World → Type 0 where
+  finished : {index : ℕ} {used : Used} {w : World} → Runs env index used [] w (some []) w
+  refuses : {index : ℕ} {used : Used} {tx : Transaction} {rest : List Transaction} {w after : World}
+      → Executes env used tx w none after → Runs env index used (tx ∷ rest) w none after
+  goes_on : {index : ℕ} {used : Used} {tx : Transaction} {rest : List Transaction} {w after last : World}
+            {receipt : Receipt} {results : Option (List Executed)}
       → Executes env used tx w (some receipt) after
-      → Runs env (use_more used tx receipt) rest (next_transaction after) results last
-      → Runs env used (tx ∷ rest) w (followed (record { receipt = receipt; logs = after.tallies.now.logs }) results)
-          last
+      → Runs env (index + 1) (use_more used tx receipt) rest (close env.fork index after) results last
+      → Runs env index used (tx ∷ rest) w
+          (followed (record { receipt = receipt; logs = after.tallies.now.logs }) results) last
 
 -- ---- The end
 
 -- EELS: process_withdrawals
 abbrev pub pay_each : List Withdrawal → World → World
 pay_each [] w = w
-pay_each (it ∷ rest) w = pay_each rest (pay_in it.address (it.amount * 10 ^ 9) w)
+pay_each (it ∷ rest) w = pay_each rest (pay_in it.address (it.amount * 10 ^ 9) (see it.address w))
 
 -- EIP-7002. EELS: WITHDRAWAL_REQUEST_PREDEPLOY_ADDRESS
 abbrev pub withdrawal_queue : ℕ
@@ -128,23 +177,29 @@ withdrawal_queue = 0x00000961ef480eb55e80d19ad83579a64c007002
 abbrev pub consolidation_queue : ℕ
 consolidation_queue = 0x0000bbddc7ce488642fb579f8b00f3a590007251
 
+-- EIP-8282. EELS: BUILDER_DEPOSIT_CONTRACT_ADDRESS
+abbrev pub builder_deposits : ℕ
+builder_deposits = 0x0000bff46984e3725691fa540a8c7589300d8282
+
+-- EIP-8282. EELS: BUILDER_EXIT_CONTRACT_ADDRESS
+abbrev pub builder_exits : ℕ
+builder_exits = 0x000064d678505ad48f8ccb093bc65613800e8282
+
 -- EELS: process_general_purpose_requests
-pub data Closes (env : Env) (results : List Executed) (w : World) : Option Outcome → World → Type 0 where
-  no_withdrawals : {after : World} → Asks env withdrawal_queue w none after → Closes env results w none after
-  no_consolidations : {withdrawals : List ℕ} {middle after : World}
-      → Asks env withdrawal_queue w (some withdrawals) middle
-      → Asks env consolidation_queue middle none after
-      → Closes env results w none after
-  closes : {withdrawals consolidations : List ℕ} {middle after : World}
-      → Asks env withdrawal_queue w (some withdrawals) middle
-      → Asks env consolidation_queue middle (some consolidations) after
-      → Closes env results w
-          (some (record {
-            results = results;
-            withdrawal_requests = withdrawals;
-            consolidation_requests = consolidations
-          }))
-          after
+abbrev pub queues : Fork → List ℕ
+queues osaka = [ withdrawal_queue, consolidation_queue ]
+queues amsterdam = [ withdrawal_queue, consolidation_queue, builder_deposits, builder_exits ]
+
+-- `Asks_each env queues w answers after`: what each of these contracts asks. If one doesn't answer, there are none.
+pub data Asks_each (env : Env) : List ℕ → World → Option (List (List ℕ)) → World → Type 0 where
+  all_asked : {w : World} → Asks_each env [] w (some []) w
+  no_answer : {to : ℕ} {rest : List ℕ} {w after : World}
+      → Asks env to w none after → Asks_each env (to ∷ rest) w none after
+  one_answer : {to : ℕ} {rest : List ℕ} {w middle after : World} {answer : List ℕ}
+               {answers : Option (List (List ℕ))}
+      → Asks env to w (some answer) middle
+      → Asks_each env rest middle answers after
+      → Asks_each env (to ∷ rest) w (followed answer answers) after
 
 -- ---- The whole block
 
@@ -158,11 +213,23 @@ pub data Applies (env : Env) (block : Block) (w : World) : Option Outcome → Wo
   is_refused : {begin after : World}
       → leb (2 ^ 64) env.gas_limit ≡ false
       → Begins env block w begin
-      → Runs env nothing block.transactions begin none after
+      → Runs env 1 nothing block.transactions begin none after
       → Applies env block w none after
-  applies : {begin middle after : World} {results : List Executed} {outcome : Option Outcome}
+  has_no_answer : {begin middle after : World} {results : List Executed}
       → leb (2 ^ 64) env.gas_limit ≡ false
       → Begins env block w begin
-      → Runs env nothing block.transactions begin (some results) middle
-      → Closes env results (pay_each block.withdrawals middle) outcome after
-      → Applies env block w outcome after
+      → Runs env 1 nothing block.transactions begin (some results) middle
+      → Asks_each env (queues env.fork) (pay_each block.withdrawals middle) none after
+      → Applies env block w none after
+  applies : {begin middle last after : World} {results : List Executed} {requests : List (List ℕ)}
+            {accesses : List AccountAccess}
+      → leb (2 ^ 64) env.gas_limit ≡ false
+      → Begins env block w begin
+      → Runs env 1 nothing block.transactions begin (some results) middle
+      → Asks_each env (queues env.fork) (pay_each block.withdrawals middle) (some requests) last
+      → after ≡ close env.fork (length block.transactions + 1) last
+      → IsList env.fork after accesses
+      → Applies env block w
+          (cond (fits env.gas_limit accesses)
+            (some (record { results = results; requests = requests; accesses = accesses })) none)
+          after

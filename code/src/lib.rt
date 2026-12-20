@@ -79,6 +79,7 @@ impl Code {
     pub fn byte_at(&self, place: usize) -> u8
         requires { place ≤ length self.now }
         ensures { result ≡ specs.byte_at self.now place }
+        ensures inside { place < 2 ^ 63 }
     {
         self.bytes[place]
     }

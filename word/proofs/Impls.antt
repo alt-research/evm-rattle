@@ -1,12 +1,15 @@
--- Words as keys: `==` is equality, and equal words have equal hashes.
+-- Words as keys: `==` is equality, equal words have equal hashes, and their order is that of numbers.
 
 from Prim.Native.Nat use ℕ
+use Rattle.core.specs.Lemmas.Traits.Cmp as cmp_lemmas
+use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial
 use Rattle.core.specs.Traits.Cmp as cmp
 from Rattle.core.specs.Traits.Hash use State
 from Rattle.word.specs.Keys use hash_of, is_same
 from native.Bool use eqb-eq-true_iff
 from std.Bool use true
-from std.Path use ap, ◌≡◌
+from std.Option use some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌≡◌
 
 pub keys-impl-PartialEq-for-U256-laws : cmp.IsPartialEquivalence is_same
 keys-impl-PartialEq-for-U256-laws = record {
@@ -23,3 +26,20 @@ keys-impl-Eq-for-U256-laws = record {
 
 pub keys-impl-Hash-for-U256-respects_eq : (x y : ℕ) → is_same x y ≡ true → (state : State) → hash_of x state ≡ hash_of y state
 keys-impl-Hash-for-U256-respects_eq x y same state = ap (λ it. hash_of it state) ((eqb-eq-true_iff x y).0 same)
+
+pub same_if_equal : (x y : ℕ) → is_same x y ≡ cmp.is_eq (cmp.nat_cmp x y)
+same_if_equal x y = grind
+
+pub keys-impl-PartialOrd-for-U256-laws : cmp.IsPartialOrder is_same λ x y. some (cmp.nat_cmp x y)
+keys-impl-PartialOrd-for-U256-laws =
+    let same : (λ x y. cmp.is_eq (cmp.nat_cmp x y)) ≡ is_same = fun_ext λ x. fun_ext λ y. sym (same_if_equal x y) in
+    subst (λ eq. cmp.IsPartialOrder eq λ x y. some (cmp.nat_cmp x y)) same (partial.of_total cmp_lemmas.nat_total)
+
+pub keys-impl-Ord-for-U256-total : cmp.IsTotalOrder cmp.nat_cmp
+keys-impl-Ord-for-U256-total = cmp_lemmas.nat_total
+
+pub keys-impl-Ord-for-U256-matches_partial_cmp : (x y : ℕ) → some (cmp.nat_cmp x y) ≡ some (cmp.nat_cmp x y)
+keys-impl-Ord-for-U256-matches_partial_cmp _ _ = refl
+
+pub keys-impl-Ord-for-U256-matches_eq : (x y : ℕ) → is_same x y ≡ cmp.is_eq (cmp.nat_cmp x y)
+keys-impl-Ord-for-U256-matches_eq = same_if_equal

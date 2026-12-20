@@ -84,24 +84,36 @@ impl Model for Transaction {
 #[derive(Drop)]
 pub struct Used {
     pub gas: u64,
+    /// For new state, since Amsterdam
+    pub state_gas: u64,
     pub blob_gas: u64,
 }
 
 impl Model for Used {
     ghost Value = { specs.Used };
-    ghost Used = { λ gas blob_gas. record { gas = gas; blob_gas = blob_gas } };
+    ghost Used = { λ gas state_gas blob_gas. record { gas = gas; state_gas = state_gas; blob_gas = blob_gas } };
 }
 
 /// The logs are in `World::tallies`.
 #[derive(Drop)]
 pub struct Receipt {
     pub is_ok: bool,
+    /// What the sender paid for
     pub gas_used: u64,
+    /// What counts for the block's limit. Until Amsterdam, this is `gas_used`.
+    pub block_gas: u64,
+    /// What went into new state, since Amsterdam
+    pub state_gas: u64,
     /// What the message returned. For a creation, this is the new contract's code.
     pub output: Vec<u8>,
 }
 
 impl Model for Receipt {
     ghost Value = { specs.Receipt };
-    ghost Receipt = { λ is_ok gas_used output. record { is_ok = is_ok; gas_used = gas_used; output = output } };
+    ghost Receipt = {
+        λ is_ok gas_used block_gas state_gas output.
+        record {
+            is_ok = is_ok; gas_used = gas_used; block_gas = block_gas; state_gas = state_gas; output = output
+        }
+    };
 }

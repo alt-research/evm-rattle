@@ -95,4 +95,19 @@ impl Stack {
         self.items[len - 1 - n] = top;
         Some(())
     }
+
+    /// Swaps the words at two places, counted from 0 at the top.
+    pub fn exchange(&mut self, n: usize, m: usize) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.stack.exchange n m self.old }
+    {
+        let len = self.items.len();
+        if n >= len || m >= len {
+            return None;
+        }
+        let a = self.items[len - 1 - n];
+        let b = self.items[len - 1 - m];
+        self.items[len - 1 - n] = b;
+        self.items[len - 1 - m] = a;
+        Some(())
+    }
 }

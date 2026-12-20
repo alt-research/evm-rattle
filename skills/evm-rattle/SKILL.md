@@ -9,8 +9,8 @@ description: Run Ethereum contracts, transactions and blocks from a Rattle progr
 
 It runs one message, a call or a creation, with all the calls and creations that this leads to, a whole transaction
 with its checks and fees, or a whole block. The precompiled contracts are here too. There are no signatures of
-transactions, no headers, no state roots, no RLP and no RPC. The fork is Osaka. It is research, and unaudited: say so to whoever wants to depend
-on it.
+transactions, no headers, no state roots, no RLP and no RPC. It knows two forks, Osaka and Amsterdam, and `env.fork`
+says which. It is research, and unaudited: say so to whoever wants to depend on it.
 
 ## Only to try a contract
 
@@ -69,7 +69,7 @@ rattle_binary(
 `src/main.rs`. This contract adds 1 to its slot 0, and returns nothing:
 
 ```rust
-use evm::{Env, Machine};
+use evm::{Env, Fork, Gas, Machine};
 use precompiles::complete;
 use tables::Table;
 use word::U256;
@@ -89,6 +89,7 @@ fn main() {
     world.warm_up(caller);
 
     let env = Env {
+        fork: Fork::Osaka,
         origin: caller,
         gas_price: zero,
         blobs: Vec::new(),
@@ -101,13 +102,15 @@ fn main() {
         base_fee: zero,
         blob_base_fee: U256::from_u64(1),
         blob_limit: 9,
+        slot_number: zero,
         hashes: Table::new(),
     };
 
-    let start = Machine::call(&mut world, caller, contract, zero, Vec::new(), 100_000);
+    let gas = Gas::new(100_000, 0);
+    let start = Machine::call(Fork::Osaka, &mut world, caller, contract, zero, Vec::new(), gas);
     let ending = complete(start, &env, &mut world);
     let now = world.storage(contract, zero).to_u64();
-    println!("ok: {}, gas left: {}, slot 0: {:?}", ending.is_ok, ending.gas, now);
+    println!("ok: {}, gas left: {}, slot 0: {:?}", ending.is_ok, ending.gas.left(), now);
 }
 ```
 
@@ -125,7 +128,7 @@ of undefined behaviour too, and fails if it can't.
 Add `"@evm_rattle//transactions"` to the `deps`. This `src/main.rs` sends 5 wei to the contract above:
 
 ```rust
-use evm::Env;
+use evm::{Env, Fork};
 use tables::Table;
 use transactions::{Transaction, Used, execute};
 use word::U256;
@@ -144,6 +147,7 @@ fn main() {
     world.start_storage(contract, zero, U256::from_u64(41));
 
     let mut env = Env {
+        fork: Fork::Osaka,
         origin: zero,
         gas_price: zero,
         blobs: Vec::new(),
@@ -156,6 +160,7 @@ fn main() {
         base_fee: U256::from_u64(7),
         blob_base_fee: U256::from_u64(1),
         blob_limit: 9,
+        slot_number: zero,
         hashes: Table::new(),
     };
 
@@ -174,7 +179,7 @@ fn main() {
         authorizations: None,
     };
 
-    let used = Used { gas: 0, blob_gas: 0 };
+    let used = Used { gas: 0, state_gas: 0, blob_gas: 0 };
     match execute(&mut world, &mut env, &used, transaction) {
         None => println!("invalid"),
         Some(receipt) => {
@@ -194,7 +199,7 @@ It prints `ok: true, gas used: 26010, slot 0: Some(42), balance: Some(999791915)
 - **An invalid transaction** gives `None` and changes nothing.
 - **Legacy transactions** have their gas price as `max_fee` and as `max_tip`.
 - **The logs** are in `world.tallies()` until `world.next_transaction()`. Call that before the next
-  transaction, and add the gas to `used`.
+  transaction, and add `block_gas` and `state_gas` of the receipt, and the blobs' gas, to `used`.
 - **`execute` warms accounts up by itself,** takes the fees, and deletes accounts.
 - **The block's own work** isn't in `execute`: withdrawals, and the calls that the protocol makes.
 
@@ -222,18 +227,30 @@ match execute_block(&mut world, &mut env, block) {
 ```
 
 - **An invalid block** gives `None`, and the world is then of no use. Keep another if you need the one before.
-- **The contracts of EIP-7002 and EIP-7251 have to be in the world**, with their code. Without them every block is
-  invalid. The calls of EIP-4788 and EIP-2935 do nothing if their contracts are missing.
+- **The contracts of EIP-7002 and EIP-7251 have to be in the world**, with their code, and in Amsterdam the two of
+  EIP-8282. Without them every block is invalid. The calls of EIP-4788 and EIP-2935 do nothing if their contracts are
+  missing.
+- **In Amsterdam,** `outcome.accesses` is the block's access list (EIP-7928). Comparing its hash with the header's is
+  yours.
 - **Yours:** the header with its hashes and roots, `base_fee` and `blob_base_fee`, the signatures, and the deposits,
   which are in the logs (EIP-6110).
+
+## Which fork
+
+Set `fork: Fork::Osaka` or `fork: Fork::Amsterdam` in `Env`, and give `Machine::call` and `Machine::create` the same one.
+`blob_limit` is how many blobs fit in a block: 9 in Osaka, 15 since BPO1, and 21 since BPO2 and in Amsterdam.
+
+Amsterdam pays for new state with gas of its own. `Gas::new(left, state)` has `left` for work and `state` for new state,
+which takes from `left` once `state` is used up. In Osaka, `state` is 0. `slot_number` is what `SLOTNUM` gives, and only
+Amsterdam has that opcode.
 
 ## What you have to take care of
 
 This is for messages that you send without a transaction around them.
 
-- **Your own precompiled contracts.** `complete` answers those of Osaka. To add some, write the
-  loop yourself: `machine.run` stops with `Turn::Asks(address)`, and then `machine.finish` takes
-  how the contract ended. `precompiles/src/run.rt` shows it, with `answer` for the others.
+- **Your own precompiled contracts.** `complete` answers those of Ethereum. To add some, write the
+  loop yourself: `machine.run` stops with `Turn::Asks(address)`, and then `machine.reply` takes
+  what the contract answered. `precompiles/src/run.rt` shows it, with `answer` for the others.
 - **Undoing.** `Machine` undoes what a failed call or creation did, also for the first message.
   Don't take a `checkpoint` of your own for that.
 - **What a transaction does is yours:** its cost (21,000 and more), the refund, the nonce of the

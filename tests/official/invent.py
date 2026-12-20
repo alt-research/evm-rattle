@@ -4,19 +4,17 @@ they do."""
 import random
 from collections import Counter
 
-from ethereum.forks.osaka import fork
-from ethereum.forks.osaka.state_tracker import get_account
-from ethereum.forks.osaka.transactions import calculate_intrinsic_cost
-from ethereum.forks.osaka.utils.address import compute_contract_address
-from ethereum.forks.osaka.vm import eoa_delegation
-from ethereum.forks.osaka.vm.instructions import Ops
 from ethereum_types.numeric import Uint
 
 import lines
-from lines import Transaction, address, whole
+from lines import IS_AMSTERDAM, Ops, Transaction, address, eoa_delegation, fork, part, whole
 
-WORD, TOP, MOST_GAS, BLOB, LARGEST = 2**256, 2**64 - 1, 2**24, 2**17, 49152
+WORD, TOP, BLOB = 2**256, 2**64 - 1, 2**17
 NUMBER, TIME = 1000, 1_800_000_000
+# How much gas a transaction can have for work, and in all. They differ in Amsterdam, where the rest is for new state.
+MOST_WORK, MOST_GAS = 2**24, 2**32 - 1 if IS_AMSTERDAM else 2**24
+# How long code can be, and the code that gives it
+MOST_CODE, LARGEST = (int(getattr(part("vm.interpreter"), f"MAX_{name}_SIZE")) for name in ("CODE", "INIT_CODE"))
 
 # Who sends, three contracts, accounts that delegate to a contract, to a precompiled contract, to an account that
 # delegates itself, and to themselves, one with only a balance, one that isn't there, and the usual author of blocks
@@ -29,7 +27,7 @@ OTHERS = [0, 18, 0xFF, 0x101]
 
 
 def created(sender, nonce):
-    return whole(compute_contract_address(address(sender), Uint(nonce)))
+    return whole(part("utils.address").compute_contract_address(address(sender), Uint(nonce)))
 
 
 def often(chance):
@@ -114,7 +112,8 @@ class Program:
             self.keep()
         elif kind < 55:
             names = "ORIGIN GASPRICE CALLER CALLVALUE COINBASE SELFBALANCE BASEFEE BLOBBASEFEE GAS GASLIMIT ADDRESS"
-            self.op(random.choice([*names.split(), "CHAINID", "NUMBER", "TIMESTAMP", "PREVRANDAO", "CALLDATASIZE"]))
+            names += " CHAINID NUMBER TIMESTAMP PREVRANDAO CALLDATASIZE" + " SLOTNUM" * IS_AMSTERDAM
+            self.op(random.choice(names.split()))
             self.keep()
         elif kind < 58:
             self.run("BLOBHASH", random.choice([0, 1, 5, 6, number()]))
@@ -229,7 +228,7 @@ def first_code(places, nested=0):
     elif kind < 66:
         return gives(b"\xef" + random.randbytes(random.randrange(3)))
     elif kind < 72:
-        program.run("RETURN", 0, random.choice([0, 1, 24576, 24577]))
+        program.run("RETURN", 0, random.choice([0, 1, MOST_CODE, MOST_CODE + 1]))
     elif kind < 75:
         return b""
     elif nested < 2:
@@ -282,9 +281,11 @@ class Block:
         self.base_fee = random.choice([0, 1, 7, 7, 1000, 10**9])
         self.excess = random.choice([0, 0, 10_000_000, 90_000_000])
         # Osaka, BPO1 and BPO2
-        self.most_blobs = random.choice([9, 9, 15, 21])
+        self.most_blobs = 21 if IS_AMSTERDAM else random.choice([9, 9, 15, 21])
         self.blob_fee = lines.blob_base_fee(self.excess, self.most_blobs)
-        limits = [100_000, 2_000_000, 4_000_000, MOST_GAS - 1, MOST_GAS, MOST_GAS + 1]
+        limits = [100_000, 2_000_000, 4_000_000, MOST_WORK - 1, MOST_WORK, MOST_WORK + 1]
+        if IS_AMSTERDAM:
+            limits += [MOST_GAS - 1, 2 * MOST_GAS]
         self.gas_limit = random.choice(limits) if often(0.4) else 60_000_000
         # Whether it has mostly transactions with blobs, so that there are too many
         self.is_for_blobs = often(0.12)
@@ -292,6 +293,7 @@ class Block:
         self.favourite = random.choice(CONTRACTS)
         self.author = random.choice([*[AUTHOR] * 4, SENDER, A, RICH, ABSENT, TO_A, 2, places[-1], places[-2]])
         self.chain = random.choice([1, 1, 1, 5, TOP])
+        self.slot = random.choice([0, 1, TOP, random.getrandbits(64)])
 
     def aim(self, state):
         """The target, the value and the input of the next transaction, if they aren't to be just any"""
@@ -300,14 +302,25 @@ class Block:
     def show(self):
         randao = random.getrandbits(256)
         fees = [self.base_fee, randao, self.excess]
-        return lines.show_block(NUMBER, TIME, self.author, self.gas_limit, *fees, self.chain, self.most_blobs)
+        return lines.show_block(
+            NUMBER, TIME, self.author, self.gas_limit, *fees, self.chain, self.most_blobs, self.slot
+        )
+
+    def left(self, output):
+        """The most gas and blobs that the next transaction can have. `output` is what the block has so far."""
+        work = self.gas_limit - int(output.block_gas_used)
+        gas = min(MOST_GAS, work)
+        if IS_AMSTERDAM:
+            gas = min(MOST_GAS, self.gas_limit - int(output.block_state_gas_used))
+            gas = min(gas, work) if work < MOST_WORK else gas
+        return gas, self.most_blobs - int(output.blob_gas_used) // BLOB
 
 
 # ---- Transactions
 
 # What can be wrong with one. Each name is a reason to refuse it, and the last ones need a certain kind of transaction.
 FLAWS = [
-    "gas under its cost", "gas over 2^24", "gas over the block's", "nonce", "nonce", "fee under the base fee",
+    "gas under its cost", "gas over the most", "gas over the block's", "nonce", "nonce", "fee under the base fee",
     "tip over the fee", "one wei short", "product over a word", "chain", "sender is a contract",
     "first code too long", "no blobs", "too many blobs", "blob version", "blob fee", "no authorizations",
     "kind can't create",
@@ -361,7 +374,32 @@ def invent_authorization(state, block, sender, to, signed):
     return (chain, place, min(max(nonce, 0), TOP), None if flaw == 3 else who)
 
 
-def invent_transaction(state, block, gas_left, blobs_left, places):
+def costs(tx, chain):
+    """What a transaction costs before it runs, and the least that it costs for its input"""
+    read = lines.read_transaction(tx.show(), chain)
+    if IS_AMSTERDAM:
+        cost = part("transactions").calculate_intrinsic_cost(read, address(tx.sender))
+        return int(cost.execution), int(cost.calldata_floor)
+    cost = part("transactions").calculate_intrinsic_cost(read)
+    return int(cost.regular), int(cost.calldata_floor)
+
+
+def invent_gas(need, top):
+    """How much gas a transaction has that needs so much to start, and that can have at most `top`"""
+    more = [0, 1, 100, random.randrange(5000), random.randrange(100_000)]
+    if IS_AMSTERDAM:
+        # New state costs much more, and what is over 2^24 is only for that.
+        over = MOST_WORK - need + random.choice([0, 1, random.randrange(200_000), random.randrange(5_000_000)])
+        account = int(part("vm.gas").StateGasCosts.NEW_ACCOUNT) + random.choice([-1, 0, 1, random.randrange(5000)])
+        more += [random.randrange(600_000), account, *[4_000_000] * 5, over, over, over, MOST_GAS]
+    else:
+        more += [*[2_000_000] * 5, MOST_GAS]
+    return min(need + random.choice(more), top)
+
+
+def invent_transaction(state, block, left, places):
+    """`left` is how much gas and how many blobs there is room for."""
+    top, blobs_left = left
     flaws = set(random.sample(FLAWS, random.choice([1, 1, 1, 2]))) if often(0.25) else set()
     kind = "blobs" if block.is_for_blobs and often(0.8) else random.choice(KINDS)
     if flaws & {"no blobs", "too many blobs", "blob version", "blob fee"}:
@@ -418,16 +456,19 @@ def invent_transaction(state, block, gas_left, blobs_left, places):
             fee = random.choice([WORD // (BLOB * count) + 1, WORD // (BLOB * count), WORD - 1])
         tx.blobs, blob_cost = (fee, hashes), fee * BLOB * count
 
-    cost = calculate_intrinsic_cost(lines.read_transaction(tx.show(), block.chain))
-    need, top = max(int(cost.regular), int(cost.calldata_floor)), min(MOST_GAS, gas_left)
-    more = random.choice([0, 1, 100, random.randrange(5000), random.randrange(100_000), *[2_000_000] * 5, MOST_GAS])
-    tx.gas = min(need + more, top)
+    if not aim:
+        value = random.choice([0, 0, 0, 1, 1000, None])
+    # In Amsterdam, the cost depends on whether there is a value.
+    tx.value = int(value != 0 or bool(flaws & {"one wei short", "product over a word"}))
+    cost = costs(tx, block.chain)
+    need = max(cost)
+    tx.gas = invent_gas(need, top)
     if "gas under its cost" in flaws:
-        tx.gas = random.choice([need - 1, need - 1, min(int(cost.regular), int(cost.calldata_floor)), 0])
-    elif "gas over 2^24" in flaws:
+        tx.gas = random.choice([need - 1, need - 1, min(cost), 0])
+    elif "gas over the most" in flaws:
         tx.gas = random.choice([MOST_GAS + 1, MOST_GAS + 1, TOP])
     elif "gas over the block's" in flaws:
-        tx.gas = min(gas_left + 1, MOST_GAS + 1)
+        tx.gas = top + 1
 
     base = block.base_fee
     tx.max_fee = random.choice([base, base + 1, 2 * base + 7, base + random.randrange(10**10)])
@@ -448,7 +489,7 @@ def invent_transaction(state, block, gas_left, blobs_left, places):
         tx.max_tip = tx.max_fee
 
     rest = balance - tx.gas * tx.max_fee - blob_cost
-    tx.value = max(min(value if aim else random.choice([0, 0, 0, 1, 1000, rest]), rest), 0)
+    tx.value = max(rest if value is None else min(value, rest), 0)
     if "one wei short" in flaws:
         tx.value = max(rest + 1, 0)
     if "product over a word" in flaws and often(0.5):
@@ -464,25 +505,27 @@ def invent_transaction(state, block, gas_left, blobs_left, places):
 NOTED = Counter()
 
 
-def counting_authorization(message, authorization):
-    who = check(message, authorization)
+def counting_authorization(*what):
+    who = check(*what)
     NOTED["authorization works" if who is not None else "authorization is skipped"] += 1
     return who
 
 
 def counting_deletion(state, place):
-    has_ether = int(get_account(state, place).balance) > 0
+    has_ether = int(part("state_tracker").get_account(state, place).balance) > 0
     NOTED["deletes a contract" + (" that got ether after it destroyed itself" if has_ether else "")] += 1
     delete(state, place)
 
 
-check, delete = eoa_delegation.validate_authorization, fork.destroy_account
-eoa_delegation.validate_authorization, fork.destroy_account = counting_authorization, counting_deletion
+DELETION = "clear_account_preserving_balance" if IS_AMSTERDAM else "destroy_account"
+check, delete = eoa_delegation.validate_authorization, getattr(fork, DELETION)
+eoa_delegation.validate_authorization = counting_authorization
+setattr(fork, DELETION, counting_deletion)
 
 
-def outcomes(tx, block, replay, before, gas_left, cost):
-    """What to count of a transaction that has just run. `before` is what the sender had, and `gas_left` what the block
-    had."""
+def outcomes(tx, block, replay, before, top, cost):
+    """What to count of a transaction that has just run. `before` is what the sender had, `top` the most gas that it
+    could have, and `cost` what it costs before it runs."""
     if replay.error is not None:
         yield "invalid"
         yield f"invalid: {type(replay.error).__name__}"
@@ -498,22 +541,28 @@ def outcomes(tx, block, replay, before, gas_left, cost):
         yield f"valid: with authorizations, message {'works' if end.error is None else 'fails'}"
     if tx.access:
         yield "valid: with an access list"
-    floor = int(cost.calldata_floor)
-    if tx.gas == max(int(cost.regular), floor):
+    if tx.gas == max(cost):
         yield "valid: no gas to spare"
-    if tx.gas == MOST_GAS:
-        yield "valid: 2^24 gas"
-    if tx.gas == gas_left:
+    if tx.gas >= MOST_WORK:
+        yield f"valid: {'more than ' if tx.gas > MOST_WORK else ''}2^24 gas"
+    if tx.gas == top:
         yield "valid: all gas of the block"
     if tx.to is None and len(tx.input) == LARGEST:
         yield "valid: the longest first code"
     if tx.sender in DELEGATED:
         yield "valid: the sender delegates"
     spent = tx.gas - int(end.gas_left)
+    if IS_AMSTERDAM:
+        left, new = int(end.state_gas_left), int(end.state_gas_used)
+        spent -= left
+        if new:
+            yield f"valid: new state {'is less than before' if new < 0 else 'costs gas'}"
+        if tx.gas > MOST_WORK and left == 0 and end.error is None:
+            yield "valid: uses up the gas for new state"
     refund = int(end.refund_counter)
     if refund:
         yield f"valid: refund {'over' if refund > spent // 5 else 'up to'} a fifth"
-    if spent - min(refund, spent // 5) < floor:
+    if spent - min(refund, spent // 5) < cost[1]:
         yield "valid: pays the floor cost"
     if block.author == tx.sender:
         yield "valid: the sender is the block's author"
@@ -538,14 +587,12 @@ def invent_block(seed, index):
     replay = lines.Replay(shown, hashes, before, block.excess)
     seen, found = Counter(), []
     for i in range(random.choice([1, 2, 3, 4, 5])):
-        gas_left = block.gas_limit - int(replay.output.block_gas_used)
-        blobs_left = block.most_blobs - int(replay.output.blob_gas_used) // BLOB
-        tx = invent_transaction(state, block, gas_left, blobs_left, places)
-        fields = tx.show()
-        cost = calculate_intrinsic_cost(lines.read_transaction(fields, block.chain))
+        left = block.left(replay.output)
+        tx = invent_transaction(state, block, left, places)
+        fields, cost = tx.show(), costs(tx, block.chain)
         result, logs = replay.run(fields)
         seen["transactions"] += 1
-        seen.update(outcomes(tx, block, replay, state.get(tx.sender, (0, 0))[1], gas_left, cost))
+        seen.update(outcomes(tx, block, replay, state.get(tx.sender, (0, 0))[1], left[0], cost))
         state = replay.after()
         found.append([fields, result, lines.show_logs(logs), lines.show_accounts(state)])
     seen += NOTED

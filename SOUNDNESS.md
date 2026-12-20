@@ -7,12 +7,16 @@ has the details of the tools.
 
 ## What is proved
 
-**The opcodes.** `evm/specs` has a function for each of the 149 opcodes. It takes a frame
+**Two forks.** Everything below holds for Osaka and for Amsterdam. The numbers that differ are
+in `evm/specs/Forks.antt` and `transactions/specs/Prices.antt`, and what else differs says so
+where it happens.
+
+**The opcodes.** `evm/specs` has a function for each of the 153 opcodes. It takes a frame
 (code, input, stack, memory, gas, program counter) and a world (accounts, storage,
 transient storage, warm accounts and slots, logs, refund). It gives the next ones, or
 says that the frame stops with an error. For every frame, world and block, the code
 gives the same. An opcode that stops with an error has left the world as it was just
-before that opcode.
+before that opcode, except that the world remembers what the opcode looked at.
 
 **The table.** Each byte runs the opcode that `evm/specs/Running.antt` lists for it. A
 byte that is no opcode stops the frame.
@@ -67,9 +71,16 @@ specification says that a new transaction forgets.
 two contracts, for the beacon chain's root (EIP-4788) and for the hash of the block before
 (EIP-2935). Then the transactions run in order, each in what the ones before have left of the
 block's gas and blobs. Then come the withdrawals (EIP-4895), and the calls of two contracts
-that ask something of the beacon chain (EIP-7002, EIP-7251). When `execute_block` returns, it
-has refused the block or come to the outcome and the world that the specification gives. A
-single invalid transaction makes the block invalid.
+that ask something of the beacon chain (EIP-7002, EIP-7251), and in Amsterdam of two more
+(EIP-8282). When `execute_block` returns, it has refused the block or come to the outcome and
+the world that the specification gives. A single invalid transaction makes the block invalid.
+
+**The block's access list** (EIP-7928). The world remembers every account and slot that
+something looked at, also in frames that failed. `evm/specs/Looks.antt` says what each opcode
+looks at. After each transaction, `note_changes` compares each account and slot with what it
+was before, and takes down what is new. `world/specs/Accesses.antt` says which list comes out
+of that: each account once, in rising order, with its slots in rising order. A block whose
+list is too long for its gas limit is refused. The list's encoding and its hash aren't here.
 
 **The parts below.** 256-bit arithmetic equals arithmetic on whole numbers modulo
 2^256. Keccak-256 equals the sponge of FIPS 202 with Keccak's own padding. Memory
@@ -96,7 +107,7 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 
 | Question | What we have instead |
 |---|---|
-| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 700,000 random transactions, 160,000 random blocks and 100,000 random messages gave the same result in both. So did Ethereum's official tests for Osaka, BPO1 and BPO2: 14,639 transactions and 20,657 blocks, without [884 blocks](README.md#testing) that depend on what isn't here yet |
+| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 360,000 random transactions, 120,000 random blocks and 100,000 random messages gave the same result in both. So did Ethereum's official tests for Osaka, BPO1, BPO2 and Amsterdam: 31,521 transactions and 49,206 blocks, without [5,565 blocks](README.md#testing) that depend on what isn't here yet |
 | Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
 | Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
 | Do pairings and the contracts on BLS12-381 compute the right thing? | These nine contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
@@ -139,14 +150,20 @@ on paper, and not a proof.
   value is never below zero.
 - **The base fee for blobs** is an input, and so is how many fit in a block. Whoever starts
   the EVM works them out. execution-specs has a fork for each change of that number.
+- **Gas for new state** that comes back is capped at 2^64 - 1, like other gas. No transaction has
+  more than 2^32.
+- **A failed precompiled contract or opcode** takes all gas of its frame at once. execution-specs
+  first gives back what the frame paid for new state from its other gas, and then takes that too.
 - **A block with room for 2^64 gas** or more is refused. A block's limit differs from the one
   before by less than a 1024th, so no chain gets there.
 - **A fresh world.** execution-specs makes a new state for each transaction and each call of the
   protocol, and adds its changes to the block's. Here there is one world, and
   `next_transaction` forgets between them what shouldn't last.
+- **A block's access list** has the accounts and slots that something looked at.
+  execution-specs also adds those that only changed. Here every change comes after a look.
 
 execution-specs is read at commit `10b6ce9c664e44099bca63387faf88504fa68e1f`, in its
-fork `osaka`.
+forks `osaka` and `amsterdam`. Amsterdam isn't live yet, and its rules may still change.
 
 ## What the proofs rest on
 

@@ -1,6 +1,6 @@
 //! A frame's gas, and the memory that it has bought
 
-use crate::Memory;
+use crate::{Gas, Memory};
 use std::marker::Model;
 use word::U256;
 
@@ -9,11 +9,11 @@ ghost { from Rattle.word.specs.Reading use found, padded };
 
 #[derive(Drop)]
 pub struct Meter {
-    gas: u64,
+    gas: Gas,
     /// What the memory has cost so far
     spent: u64,
     memory: Memory,
-    ghost paid: { (spent ≡ specs.cost (length memory / 32)) × (gas + spent < 2 ^ 64) },
+    ghost paid: { (spent ≡ specs.cost (length memory / 32)) × (gas.left + gas.spilled + spent < 2 ^ 64) },
 }
 
 impl Model for Meter {
@@ -33,14 +33,15 @@ fn cost_to(end: u64) -> Option<u64>
 }
 
 impl Meter {
-    pub fn new(gas: u64) -> Meter
+    pub fn new(gas: Gas) -> Meter
         ensures { result ≡ record { gas = gas; memory = [] } }
     {
+        gas.bounded();
         Meter { gas, spent: 0, memory: Memory::new() }
     }
 
     #[inline]
-    pub fn gas(&self) -> u64
+    pub fn gas(&self) -> Gas
         ensures { result ≡ self.now.gas }
     {
         self.gas
@@ -57,11 +58,23 @@ impl Meter {
     pub fn pay(&mut self, cost: u64) -> Option<()>
         ensures { specs.after result self.new ≡ specs.pay cost self.old }
     {
-        if self.gas < cost {
-            return None;
-        }
-        self.gas -= cost;
-        Some(())
+        self.gas.pay(cost)
+    }
+
+    /// Pays for something that is new in Ethereum's state.
+    #[inline]
+    pub fn pay_state(&mut self, cost: u64) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.pay_state cost self.old }
+    {
+        self.gas.pay_state(cost)
+    }
+
+    /// Takes back what was paid for something that isn't new after all.
+    #[inline]
+    pub fn refund_state(&mut self, amount: u64)
+        ensures { self.new ≡ specs.refund_state amount self.old }
+    {
+        self.gas.refund_state(amount);
     }
 
     /// Takes back gas that a call didn't use.
@@ -69,9 +82,23 @@ impl Meter {
     pub fn give(&mut self, amount: u64)
         ensures { self.new ≡ specs.give amount self.old }
     {
-        let sum = self.gas.saturating_add(amount);
-        let room = u64::MAX - self.spent;
-        self.gas = if sum < room { sum } else { room };
+        let sum = self.gas.left.saturating_add(amount);
+        let room = u64::MAX - self.spent - self.gas.spilled;
+        self.gas.left = if sum < room { sum } else { room };
+    }
+
+    /// Takes over the gas that a call left which went well. It had all that this frame has for new state.
+    pub fn merge(&mut self, more: Gas)
+        ensures { self.new ≡ specs.merge more self.old }
+    {
+        let room = (u64::MAX - self.spent) as u128;
+        let state = more.state as u128;
+        let spilled = self.gas.spilled as u128 + more.spilled as u128;
+        let back = if state < spilled { state } else { spilled };
+        let kept = if spilled - back < room { spilled - back } else { room };
+        let sum = self.gas.left as u128 + more.left as u128 + back;
+        let left = if sum < room - kept { sum } else { room - kept };
+        self.gas = Gas { left: left as u64, state: (state - back) as u64, spilled: kept as u64 };
     }
 
     /// Pays for an access to memory and makes room for it. Returns where it starts and its size. One of no
@@ -138,10 +165,7 @@ impl Meter {
         let spent = self.spent;
         let cost = cost_to(end)?;
         let more = cost - spent;
-        if self.gas < more {
-            return None;
-        }
-        self.gas -= more;
+        self.gas.pay(more)?;
         self.spent = cost;
         self.memory.grow(end);
         Some(())

@@ -1,0 +1,113 @@
+-- The forks of Ethereum whose rules this EVM knows, and the numbers in which they differ. EELS: `vm/gas.py` (GasCosts,
+-- StateGasCosts) of each fork
+--
+-- Amsterdam charges twice for what is new in Ethereum's state: gas for the work, and gas for the bytes that every node
+-- has to keep from then on, 1530 for each. EIP-8037, EIP-8038
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from Rattle.memory.specs use words
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+
+pub data Fork : Type 0 where
+  osaka : Fork
+  amsterdam : Fork
+
+-- Whether ether leaves a log when it moves (EIP-7708), and whether there are SLOTNUM (EIP-7843), and DUPN, SWAPN and
+-- EXCHANGE (EIP-8024)
+abbrev pub is_amsterdam : Fork → Bool
+is_amsterdam osaka = false
+is_amsterdam amsterdam = true
+
+-- Whether a contract that destroys itself takes ether with it. EIP-8246
+abbrev pub burns : Fork → Bool
+burns osaka = true
+burns amsterdam = false
+
+-- ---- Accounts
+
+-- An account that nothing in the transaction used before. EIP-2929
+abbrev pub cold_account : Fork → ℕ
+cold_account osaka = 2600
+cold_account amsterdam = 3000
+
+-- What an opcode pays for another account's code beside the account
+abbrev pub code_access : Fork → ℕ
+code_access osaka = 0
+code_access amsterdam = 100
+
+-- A call that sends ether. The 2300 gas that come with it for the other contract are in here.
+abbrev pub sending : Fork → ℕ
+sending osaka = 9000
+sending amsterdam = 11300
+
+-- A CALL that sends ether to an empty account
+abbrev pub new_account : Fork → ℕ
+new_account osaka = 25000
+new_account amsterdam = 0
+
+-- A SELFDESTRUCT that does
+abbrev pub new_heir : Fork → ℕ
+new_heir osaka = 25000
+new_heir amsterdam = 9000
+
+-- CREATE and CREATE2
+abbrev pub creating : Fork → ℕ
+creating osaka = 32000
+creating amsterdam = 12000
+
+-- The state of an account that was empty: 120 bytes
+abbrev pub account_state : Fork → ℕ
+account_state osaka = 0
+account_state amsterdam = 120 * 1530
+
+-- ---- A new contract's code
+
+abbrev pub keeping_code : Fork → (size : ℕ) → ℕ
+keeping_code osaka size = 200 * size
+keeping_code amsterdam size = 6 * words size
+
+abbrev pub code_state : Fork → (size : ℕ) → ℕ
+code_state osaka _ = 0
+code_state amsterdam size = 1530 * size
+
+-- EIP-170, EIP-7954
+abbrev pub code_limit : Fork → ℕ
+code_limit osaka = 24576
+code_limit amsterdam = 65536
+
+-- EIP-3860, EIP-7954
+abbrev pub first_code_limit : Fork → ℕ
+first_code_limit fork = 2 * code_limit fork
+
+-- ---- Storage
+
+-- What a write costs for the slot alone. EIP-2929
+abbrev pub warm_write : Fork → ℕ
+warm_write osaka = 0
+warm_write amsterdam = 100
+
+-- The first write that changes a slot, by what it held before the transaction. EIP-2200
+abbrev pub first_write : Fork → (original : ℕ) → ℕ
+first_write osaka original = cond (eqb original 0) 20000 (5000 - 2100)
+first_write amsterdam _ = 10000
+
+-- Any other write
+abbrev pub next_write : Fork → ℕ
+next_write osaka = 100
+next_write amsterdam = 0
+
+-- What comes back once a slot is cleared. EIP-3529
+abbrev pub clearing : Fork → ℕ
+clearing osaka = 4800
+clearing amsterdam = 11616
+
+-- What comes back once a slot holds again what it held before the transaction
+abbrev pub restoring : Fork → (original : ℕ) → ℕ
+restoring osaka original = cond (eqb original 0) (20000 - 100) (5000 - 2100 - 100)
+restoring amsterdam _ = 10000
+
+-- The state of a slot that held nothing: 64 bytes
+abbrev pub slot_state : Fork → ℕ
+slot_state osaka = 0
+slot_state amsterdam = 64 * 1530

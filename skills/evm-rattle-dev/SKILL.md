@@ -71,7 +71,7 @@ with the others that differ.
 
 - [ ] `bazel build //...` exits with 0
 - [ ] `tests/frames` with a new seed and at least 10,000 messages: 0 differ
-- [ ] `tests/official`: 0 failed, with the official tests and with `--random` blocks of a new seed
+- [ ] `tests/official`: 0 failed, with the official tests, and with `--random` and `--random-blocks` of a new seed
 - [ ] `tests/contracts` with a new seed, if you touched a precompiled contract: 0 differ
 - [ ] The README's table and numbers, and `SOUNDNESS.md`, still say the truth
 - [ ] No new `proved = False`, `unproved`, axiom or `unsafe`

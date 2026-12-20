@@ -5,12 +5,12 @@
 <h1 align="center">evm-rattle</h1>
 
 <p align="center">
-  <strong>An Ethereum Virtual Machine in Rattle, proved to do what its specification says, from opcodes to whole transactions</strong>
+  <strong>An Ethereum Virtual Machine in Rattle, proved to do what its specification says, from opcodes to whole blocks</strong>
 </p>
 
 <p align="center">
   <a href="#formal-verification"><img src="https://img.shields.io/badge/opcodes_proved-149_of_149-brightgreen.svg" alt="Opcodes proved: 149 of 149"></a>
-  <a href="#testing"><img src="https://img.shields.io/badge/official_state_tests-19%2C517_of_19%2C517-brightgreen.svg?logo=ethereum&logoColor=white" alt="Ethereum's official state tests: 19,517 of 19,517"></a>
+  <a href="#testing"><img src="https://img.shields.io/badge/official_tests-35%2C296_of_35%2C296-brightgreen.svg?logo=ethereum&logoColor=white" alt="Ethereum's official tests: 35,296 of 35,296 cases"></a>
   <a href="#testing"><img src="https://img.shields.io/badge/same_as_execution--specs-100%2C000_messages-627eea.svg?logo=ethereum&logoColor=white" alt="Same result as execution-specs on 100,000 random messages"></a>
   <a href="#security"><img src="https://img.shields.io/badge/status-research%2C_unaudited-orange.svg" alt="Status: research, unaudited"></a>
   <a href="#licence"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
@@ -44,11 +44,11 @@ the receipt, balances, nonces and code. That specification follows Ethereum's ow
 fork, function by function.
 
 > [!WARNING]
-> **This is an experiment, and not finished.** It runs whole transactions, with
-> every opcode and every precompiled contract. Whole blocks and the signatures of
-> transactions are still to come, and the contracts for pairings and for the curve
-> BLS12-381 are tested but not proved. Nobody has audited it, and Rattle is itself a research preview
-> with known holes.
+> **This is an experiment, and not finished.** It runs whole blocks, with every
+> opcode and every precompiled contract. It doesn't check signatures, headers or the
+> roots of the state, and the contracts for pairings and for the curve BLS12-381 are
+> tested but not proved. Nobody has audited it, and Rattle is itself a research
+> preview with known holes.
 
 ## Highlights
 
@@ -57,15 +57,18 @@ fork, function by function.
   wait while others run.
 - 🧾 **Whole transactions.** Which ones are valid, what they cost, access lists, blobs,
   delegations (EIP-7702), refunds and fees are proved to follow the specification too.
-- 🏁 **Passes Ethereum's official state tests** for Osaka, all 19,517 of them, with a
-  [note on 14](#testing).
+- 🧊 **Whole blocks.** The protocol's own calls at the start and the end, the
+  transactions in order, and the withdrawals are proved to follow it as well. How many
+  blobs fit is an input, so it also covers the forks BPO1 and BPO2 that mainnet had since.
+- 🏁 **Passes Ethereum's official tests** for Osaka, BPO1 and BPO2: 14,639 transactions
+  and 20,657 whole blocks. [Some blocks are left out](#testing), since we don't check headers.
 - 🧩 **All 18 precompiled contracts.** Nine are proved: `ECRECOVER`, P-256 signatures,
   addition and multiplication on BN254, SHA-256, RIPEMD-160, modular exponentiation,
   BLAKE2 and the identity. The others are tested, with proved prices.
-- 📖 **A specification you can read.** 2,020 lines. Comments name the functions in
+- 📖 **A specification you can read.** 2,130 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
-- ⚖️ **Compared with Ethereum's own.** 700,000 random transactions and 100,000 random
-  messages give the same result here and in execution-specs.
+- ⚖️ **Compared with Ethereum's own.** 700,000 random transactions, 160,000 random blocks
+  and 100,000 random messages give the same result here and in execution-specs.
 - 🔐 **Keccak-256 included,** proved from the permutation up.
 - ⏪ **Undo without copies.** execution-specs copies the state before each call.
   Here a list of changes does the same job, and a proof says that nobody can
@@ -82,12 +85,13 @@ fork, function by function.
 | ✅ Nine precompiled contracts, 0x01 to 0x07, 0x09 and 0x100, answer what our specification says, and all 18 take the gas that it says | **Proved** |
 | 🧪 The other nine, which are pairings and all of BLS12-381, compute the right thing | **Tested** against execution-specs, also with the official inputs |
 | ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the nine contracts without a proof |
+| ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, and the requests of EIP-7002 and EIP-7251 | **Proved**, with the same exception |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
 | ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The nine contracts without a proof aren't covered | **Proved** |
 | ✅ By our specification, every message and every transaction comes to an outcome | **Proved** |
 | ✅ The programs have no undefined behaviour, down to the executable | **Proved** |
-| 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official state tests and against execution-specs, and read beside it |
-| ⏳ Signatures of transactions, RLP, and whole blocks | Not here yet |
+| 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official tests and against execution-specs, and read beside it |
+| ⏳ Signatures of transactions, RLP, headers, and the roots of state and receipts | Not here yet |
 
 [SOUNDNESS.md](SOUNDNESS.md) says what each of these is worth.
 
@@ -204,8 +208,8 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 10,300 lines of
-lemmas, for 7,500 lines of code with its tests and 2,020 of specification. The crate `curves`,
+Rattle's tactics close most goals by themselves. The rest took about 10,700 lines of
+lemmas, for 7,700 lines of code with its tests and 2,130 of specification. The crate `curves`,
 2,300 lines, isn't counted, since only its safety is proved.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
@@ -229,27 +233,30 @@ output, storage, logs, the refund, balances, nonces, code, the sets of warm acco
 and slots, and the accounts to delete. The random messages reach every line of
 execution-specs' call and creation opcodes.
 
-[`tests/official`](tests/official) runs Ethereum's own
-[state tests](https://github.com/ethereum/execution-spec-tests), release 5.4.0, for the
-fork Osaka. Each is one transaction, valid or not. It compares the gas used, the output,
-the logs, and all balances, nonces, code and storage. It also invents blocks with up to
-five transactions each, most of them at some limit, and takes execution-specs' word for
-what they do.
+[`tests/official`](tests/official) runs Ethereum's own tests,
+[release 21.0.3](https://github.com/ethereum/execution-specs/releases/tag/tests%40v21.0.3).
+A state test is one transaction, valid or not, and a blockchain test is a chain of whole
+blocks. It compares the gas used, the output, the logs, the requests, and all balances,
+nonces, code and storage. It also invents transactions, most of them at some limit, and
+whole blocks with withdrawals and broken system contracts, and takes execution-specs'
+word for what they do.
 
 | Test | What it compares | Result |
 |---|---|---|
-| [`tests/official`](tests/official) | whole transactions, with Ethereum's official state tests | 19,517 of 19,517 pass |
+| [`tests/official`](tests/official) | whole transactions, with Ethereum's official state tests | 14,639 of 14,639 pass |
+| [`tests/official`](tests/official) | whole blocks, with Ethereum's official blockchain tests | 20,657 of 20,657 pass |
 | [`tests/official`](tests/official) `--random` | whole transactions in random blocks, with execution-specs | 240,000 blocks with 719,873 transactions, 0 failed |
+| [`tests/official`](tests/official) `--random-blocks` | random whole blocks, with execution-specs | 164,000 blocks with 402,920 transactions, 0 failed |
 | [`tests/frames`](tests/frames) | whole messages, with execution-specs | 100,000 messages, 0 differ |
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 968 official inputs and 20,850 random ones, each with several amounts of gas | 31,186 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
 | [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp) | known answers | all pass |
 
-For 14 of the official tests, we compare with execution-specs instead of the published
-result. They expect a creation to fail where an address has storage but no code
-([EIP-7610](https://eips.ethereum.org/EIPS/eip-7610)), and execution-specs has since
-[dropped that rule](https://github.com/ethereum/execution-specs/pull/3508). We don't run
-the official tests of whole blocks yet.
+The official blocks are those for Osaka, BPO1 and BPO2, and for the changes between these
+forks. 884 more are left out, with 25 state tests, because the block or transaction is
+wrong in something that isn't here yet. Most have a header with the wrong excess blob
+gas. Others have a bad signature, a wrong root or hash, or a bad deposit. 66 belong to
+Prague, the fork before.
 
 [CONTRIBUTING.md](CONTRIBUTING.md#testing) says how to run them all. There is no CI, to
 save its cost. Run the build yourself before you rely on a commit.
@@ -302,6 +309,7 @@ flowchart LR
 | [`curves/`](curves) | Pairings, and the curve BLS12-381. Tested, not proved |
 | [`precompiles/`](precompiles) | The precompiled contracts with their prices, and messages from start to end |
 | [`transactions/`](transactions) | Whole transactions: their checks, costs and fees |
+| [`blocks/`](blocks) | Whole blocks: the protocol's own calls, the transactions and the withdrawals |
 | [`examples/run`](examples/run) | The program of the quick start |
 
 ```mermaid
@@ -316,7 +324,7 @@ flowchart BT
   word --> field --> weierstrass --> points["secp256k1,<br/>p256, bn254"] --> precompiles
   evm --> precompiles
   precompiles --> transactions
-  transactions --> official["tests/official"]
+  transactions --> blocks --> official["tests/official"]
   precompiles --> run["examples/run"]
   precompiles --> tests["tests/frames,<br/>tests/contracts"]
 ```

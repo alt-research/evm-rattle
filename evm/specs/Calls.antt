@@ -92,6 +92,10 @@ abbrev pub warm_both : (to : ℕ) → World → World
 warm_both to w =
     elim (delegate_of (account w to).code) [ none ↦ touch to w | some delegate ↦ touch delegate (touch to w) ]
 
+-- For a message of the protocol itself, only the account that the called one delegates to is warm.
+abbrev pub warm_delegate : (to : ℕ) → World → World
+warm_delegate to w = elim (delegate_of (account w to).code) [ none ↦ w | some delegate ↦ touch delegate w ]
+
 -- The precompiled contract that runs, if it is called directly
 abbrev pub builtin_at : World → (to : ℕ) → Option ℕ
 builtin_at w to =

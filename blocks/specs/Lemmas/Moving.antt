@@ -1,0 +1,128 @@
+-- What a block does depends only on the block's part of the environment, and its gas stays within the limit.
+
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.blocks.specs use
+    Asks, Calls, Closes, Executed, Outcome, Runs, answers, closes, fails, finished, followed, goes_on, is_missing,
+    no_consolidations, no_withdrawals, refuses
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Frames use Env
+from Rattle.transactions.specs use
+    Blobs, Executes, Receipt, Transaction, Used, are_versioned, base_cost, blob_gas, blob_hashes, block_part, creates,
+    fits_block, floor_cost, has_valid_blobs, is_valid, ran, refused
+from Rattle.world.specs use World, has_no_code
+from native.Bool use leb, ltb
+from native.List use length
+from std.Bool use Bool, not, true, ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+-- ---- Only the block's part matters
+
+to_part : {env : Env} {used : Used} {tx : Transaction} {w after : World} {receipt : Option Receipt}
+        → Executes env used tx w receipt after → Executes (block_part env) used tx w receipt after
+to_part (refused is) = refused is
+to_part (ran ending after valid comes) = ran ending after valid comes
+
+from_part : {env : Env} {used : Used} {tx : Transaction} {w after : World} {receipt : Option Receipt}
+          → Executes (block_part env) used tx w receipt after → Executes env used tx w receipt after
+from_part (refused is) = refused is
+from_part (ran ending after valid comes) = ran ending after valid comes
+
+pub moved : {env env' : Env} {used : Used} {tx : Transaction} {w after : World} {receipt : Option Receipt}
+          → block_part env ≡ block_part env' → Executes env used tx w receipt after
+          → Executes env' used tx w receipt after
+moved {env} {env'} {used} {tx} {w} {after} {receipt} same it =
+    from_part (subst (λ part. Executes part used tx w receipt after) same (to_part it))
+
+pub moved_call : (env env' : Env) (to : ℕ) (input : List ℕ) (w : World) {ending : Ending} {after : World}
+               → block_part env ≡ block_part env' → Calls env to input w ending after
+               → Calls env' to input w ending after
+moved_call env env' to input w {ending} {after} same it =
+    subst (λ part. Calls part to input w ending after) same it
+
+pub moved_ask : {env env' : Env} {to : ℕ} {w after : World} {answer : Option (List ℕ)}
+              → block_part env ≡ block_part env' → Asks env to w answer after → Asks env' to w answer after
+moved_ask _ (is_missing is) = is_missing is
+moved_ask {env} {env'} {to} {w} same (fails calls is) = fails (moved_call env env' to [] w same calls) is
+moved_ask {env} {env'} {to} {w} same (answers calls is) = answers (moved_call env env' to [] w same calls) is
+
+pub moved_runs : {env env' : Env} {used : Used} {txs : List Transaction} {w after : World}
+                 {results : Option (List Executed)}
+               → block_part env ≡ block_part env' → Runs env used txs w results after
+               → Runs env' used txs w results after
+moved_runs _ finished = finished
+moved_runs same (refuses it) = refuses (moved same it)
+moved_runs same (goes_on it rest) = goes_on (moved same it) (moved_runs same rest)
+
+pub moved_close : {env env' : Env} {results : List Executed} {w after : World} {outcome : Option Outcome}
+                → block_part env ≡ block_part env' → Closes env results w outcome after
+                → Closes env' results w outcome after
+moved_close same (no_withdrawals first) = no_withdrawals (moved_ask same first)
+moved_close same (no_consolidations first second) = no_consolidations (moved_ask same first) (moved_ask same second)
+moved_close same (closes first second) = closes (moved_ask same first) (moved_ask same second)
+
+-- ---- The gas
+
+-- What a transaction that has run leaves of its block
+abbrev pub Within : Env → Used → Transaction → Option Receipt → Type 0
+Within _ _ _ none = Unit {0}
+Within env used tx (some receipt) =
+    (used.gas + receipt.gas_used ≤ env.gas_limit)
+    × (used.blob_gas + blob_gas tx ≤ env.blob_limit * 2 ^ 17)
+    × (length (blob_hashes tx) ≤ 6)
+
+-- The parts of `is_valid` that matter here
+parts : (small enough formed chain fee blobs authorizations fits sender : Bool)
+      → (small && (enough && formed)) && (chain && (fee && (blobs && (authorizations && (fits && sender))))) ≡ true
+      → (enough ≡ true) × (blobs ≡ true) × (fits ≡ true)
+parts small enough formed chain fee blobs authorizations fits sender is = (grind_qf, grind_qf, grind_qf)
+
+few : (created : Bool) (price : ℕ) (blobs : Option Blobs)
+    → (elim blobs [
+      | none ↦ true
+      | some blobs ↦
+          not created
+          && (ltb 0 (length blobs.hashes)
+          && (leb (length blobs.hashes) 6 && (leb price blobs.max_fee && are_versioned blobs.hashes)))
+      ])
+      ≡ true
+    → length (elim blobs [ none ↦ [] | some blobs ↦ blobs.hashes ]) ≤ 6
+few _ _ none _ = omega
+few created price (some blobs) is = grind
+
+few_blobs : (env : Env) (tx : Transaction) → has_valid_blobs env tx ≡ true → length (blob_hashes tx) ≤ 6
+few_blobs env tx is = few (creates tx) env.blob_base_fee tx.blobs is
+
+at_most : (gas left refund floor : ℕ) → floor ≤ gas
+        → (let before = gas - left in max (before - min (before / 5) refund) floor) ≤ gas
+at_most gas left refund floor fits = omega
+
+pub within : {env : Env} {used : Used} {tx : Transaction} {w after : World} {receipt : Option Receipt}
+           → Executes env used tx w receipt after → Within env used tx receipt
+within (refused _) = tt
+within {env} {used} {tx} {w} (ran ending after valid _) =
+    let found : (leb (max (base_cost tx) (floor_cost tx)) tx.gas ≡ true)
+        × (has_valid_blobs env tx ≡ true)
+        × (fits_block env used tx ≡ true) =
+      parts _ _ _ _ _ _ _ _ _ valid in
+    let enough = found.0 in
+    let fits = found.2 in
+    let floor : floor_cost tx ≤ tx.gas = grind_qf only (enough) in
+    let spent = at_most tx.gas ending.gas after.tallies.now.refund (floor_cost tx) floor in
+    (grind_qf only (spent, fits), grind_qf only (fits), few_blobs env tx found.1)
+
+-- ---- Results in front
+
+abbrev pub preceded : List Executed → Option (List Executed) → Option (List Executed)
+preceded _ none = none
+preceded before (some rest) = some (before ++ rest)
+
+pub one_more : (before : List Executed) (it : Executed) (rest : Option (List Executed))
+             → preceded before (followed it rest) ≡ preceded (before ++ [ it ]) rest
+one_more _ _ none = refl
+one_more before it (some rest) = ap some (sym (append_assoc before [ it ] rest))
+
+pub without_code : (code : List ℕ) → length code ≡ 0 → has_no_code code ≡ true
+without_code [] _ = refl
+without_code (x ∷ code) is = grind

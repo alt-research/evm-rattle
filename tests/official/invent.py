@@ -9,15 +9,14 @@ from ethereum.forks.osaka.state_tracker import get_account
 from ethereum.forks.osaka.transactions import calculate_intrinsic_cost
 from ethereum.forks.osaka.utils.address import compute_contract_address
 from ethereum.forks.osaka.vm import eoa_delegation
-from ethereum.forks.osaka.vm.gas import calculate_blob_gas_price
 from ethereum.forks.osaka.vm.instructions import Ops
-from ethereum_types.numeric import U64, Uint
+from ethereum_types.numeric import Uint
 
 import lines
 from lines import Transaction, address, whole
 
 WORD, TOP, MOST_GAS, BLOB, LARGEST = 2**256, 2**64 - 1, 2**24, 2**17, 49152
-NUMBER = 1000
+NUMBER, TIME = 1000, 1_800_000_000
 
 # Who sends, three contracts, accounts that delegate to a contract, to a precompiled contract, to an account that
 # delegates itself, and to themselves, one with only a balance, one that isn't there, and the usual author of blocks
@@ -245,8 +244,8 @@ def slots(chance):
     return {key: random.choice([1, 2, number() or 1]) for key in range(8) if often(chance)}
 
 
-def invent_state(nonce, places):
-    """`nonce` is the usual sender's."""
+def invent_state(nonce, places, spare=0):
+    """`nonce` is the usual sender's. There is room for at least `spare` more ether."""
     delegates = lambda to: b"\xef\x01\x00" + address(to)  # noqa: E731
     # An account that delegates has a nonce of at least 1, since the authorization raises it. With 0, the specification
     # would delete the account with its storage when it loses its ether and its delegation.
@@ -273,7 +272,7 @@ def invent_state(nonce, places):
         found[random.choice([2, 4, 4])] = (1, random.choice([0, 1]), code, slots(0.3))
     if often(0.08):
         # As much as there can be without more than a word in all
-        rest = sum(balance for _, balance, _, _ in found.values()) - found[SENDER][1]
+        rest = sum(balance for _, balance, _, _ in found.values()) - found[SENDER][1] + spare
         found[SENDER] = (nonce, WORD - 1 - rest, b"", {})
     return found
 
@@ -282,7 +281,9 @@ class Block:
     def __init__(self, places):
         self.base_fee = random.choice([0, 1, 7, 7, 1000, 10**9])
         self.excess = random.choice([0, 0, 10_000_000, 90_000_000])
-        self.blob_fee = int(calculate_blob_gas_price(U64(self.excess)))
+        # Osaka, BPO1 and BPO2
+        self.most_blobs = random.choice([9, 9, 15, 21])
+        self.blob_fee = lines.blob_base_fee(self.excess, self.most_blobs)
         limits = [100_000, 2_000_000, 4_000_000, MOST_GAS - 1, MOST_GAS, MOST_GAS + 1]
         self.gas_limit = random.choice(limits) if often(0.4) else 60_000_000
         # Whether it has mostly transactions with blobs, so that there are too many
@@ -292,11 +293,14 @@ class Block:
         self.author = random.choice([*[AUTHOR] * 4, SENDER, A, RICH, ABSENT, TO_A, 2, places[-1], places[-2]])
         self.chain = random.choice([1, 1, 1, 5, TOP])
 
+    def aim(self, state):
+        """The target, the value and the input of the next transaction, if they aren't to be just any"""
+        return None
+
     def show(self):
         randao = random.getrandbits(256)
-        return lines.show_block(
-            NUMBER, 1_800_000_000, self.author, self.gas_limit, self.base_fee, randao, self.excess, self.chain
-        )
+        fees = [self.base_fee, randao, self.excess]
+        return lines.show_block(NUMBER, TIME, self.author, self.gas_limit, *fees, self.chain, self.most_blobs)
 
 
 # ---- Transactions
@@ -375,9 +379,14 @@ def invent_transaction(state, block, gas_left, blobs_left, places):
         nonce = random.choice([nonce - 1, nonce + 1, TOP]) % 2**64
 
     may_create = kind not in ("blobs", "signed")
-    creates = "kind can't create" in flaws or "first code too long" in flaws or may_create and often(0.45)
-    to = None if creates else invent_target(state, block, sender)
-    tx = Transaction(sender, nonce, 0, to, 0, 0, 0, block.chain, invent_input(creates, places, flaws))
+    aim = block.aim(state)
+    if aim:
+        creates, (to, value, data) = False, aim
+    else:
+        creates = "kind can't create" in flaws or "first code too long" in flaws or may_create and often(0.45)
+        to = None if creates else invent_target(state, block, sender)
+        data = invent_input(creates, places, flaws)
+    tx = Transaction(sender, nonce, 0, to, 0, 0, 0, block.chain, data)
     if kind == "old" and often(0.5):
         tx.chain = None
     elif "chain" in flaws:
@@ -439,7 +448,7 @@ def invent_transaction(state, block, gas_left, blobs_left, places):
         tx.max_tip = tx.max_fee
 
     rest = balance - tx.gas * tx.max_fee - blob_cost
-    tx.value = max(min(random.choice([0, 0, 0, 1, 1000, rest]), rest), 0)
+    tx.value = max(min(value if aim else random.choice([0, 0, 0, 1, 1000, rest]), rest), 0)
     if "one wei short" in flaws:
         tx.value = max(rest + 1, 0)
     if "product over a word" in flaws and often(0.5):
@@ -530,7 +539,7 @@ def invent_block(seed, index):
     seen, found = Counter(), []
     for i in range(random.choice([1, 2, 3, 4, 5])):
         gas_left = block.gas_limit - int(replay.output.block_gas_used)
-        blobs_left = 9 - int(replay.output.blob_gas_used) // BLOB
+        blobs_left = block.most_blobs - int(replay.output.blob_gas_used) // BLOB
         tx = invent_transaction(state, block, gas_left, blobs_left, places)
         fields = tx.show()
         cost = calculate_intrinsic_cost(lines.read_transaction(fields, block.chain))
@@ -549,7 +558,7 @@ def invent_block(seed, index):
     return text, seen
 
 
-def blocks(seed, first, end):
+def blocks(seed, first, end, invent_block=invent_block):
     """The lines of some of the blocks of a seed, and what to count of them"""
     texts, seen = [], Counter()
     for index in range(first, end):

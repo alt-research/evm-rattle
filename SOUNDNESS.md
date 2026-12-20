@@ -63,6 +63,14 @@ specification gives. `execute` is told the sender and who signed each authorizat
 them from the signatures is not part of this. `World::next_transaction` forgets what the
 specification says that a new transaction forgets.
 
+**Whole blocks.** `blocks/specs` says what a block does to the world. First the protocol calls
+two contracts, for the beacon chain's root (EIP-4788) and for the hash of the block before
+(EIP-2935). Then the transactions run in order, each in what the ones before have left of the
+block's gas and blobs. Then come the withdrawals (EIP-4895), and the calls of two contracts
+that ask something of the beacon chain (EIP-7002, EIP-7251). When `execute_block` returns, it
+has refused the block or come to the outcome and the world that the specification gives. A
+single invalid transaction makes the block invalid.
+
 **The parts below.** 256-bit arithmetic equals arithmetic on whole numbers modulo
 2^256. Keccak-256 equals the sponge of FIPS 202 with Keccak's own padding. Memory
 costs what the formula says. Going back to a checkpoint gives back exactly the
@@ -72,7 +80,7 @@ tables of that moment.
 That includes `run`, the loop of the machine. Each turn leaves less gas than before in the
 running frame and the waiting ones together (`evm/specs/Lemmas/Fuel.antt`). The exceptions are
 the crate `curves`, which may panic or run forever as far as its proofs go, and what calls it:
-`complete` and `execute`.
+`complete`, `execute` and `execute_block`.
 
 **Everything has an outcome.** From any start, the specification takes a message to an ending
 (`message-ends` in `precompiles/specs/Lemmas/Ends.antt`), and a transaction to a refusal or a
@@ -88,12 +96,12 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 
 | Question | What we have instead |
 |---|---|
-| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 700,000 random transactions and 100,000 random messages gave the same result in both. Ethereum's 19,517 official state tests for Osaka pass, 14 of them with the result of today's execution-specs instead of the published one |
+| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 700,000 random transactions, 160,000 random blocks and 100,000 random messages gave the same result in both. So did Ethereum's official tests for Osaka, BPO1 and BPO2: 14,639 transactions and 20,657 blocks, without [884 blocks](README.md#testing) that depend on what isn't here yet |
 | Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
-| Do `complete` and `execute` always end? | The specification does, and so does all code but the crate `curves`, which isn't proved |
+| Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
 | Do pairings and the contracts on BLS12-381 compute the right thing? | These nine contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
-| Do several transactions in a row work? | `next_transaction` is proved. The official state tests have one transaction each, but the random blocks have up to five. Without the call of `next_transaction`, a fifth of their transactions fail |
-| Are the signatures right, and what does a block do around its transactions? | Neither is here yet |
+| Do several transactions in a row work? | `next_transaction` is proved. The official blocks and the random ones have several. Without the call of `next_transaction`, a fifth of the transactions in random blocks fail |
+| Are the signatures right, and does the block fit its header, with its roots, hashes and limits? | Not here yet. Nor are the deposits that a block reads from its logs (EIP-6110) |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |
 | Is it fast? | It isn't measured |
@@ -129,7 +137,13 @@ on paper, and not a proof.
 - **What a transaction costs** is capped at 2^64 - 1, which is more than any may pay.
 - **The refund** counts modulo 2^64, since a single step may make it smaller. Its final
   value is never below zero.
-- **The base fee for blobs** is an input. Whoever starts the EVM works it out.
+- **The base fee for blobs** is an input, and so is how many fit in a block. Whoever starts
+  the EVM works them out. execution-specs has a fork for each change of that number.
+- **A block with room for 2^64 gas** or more is refused. A block's limit differs from the one
+  before by less than a 1024th, so no chain gets there.
+- **A fresh world.** execution-specs makes a new state for each transaction and each call of the
+  protocol, and adds its changes to the block's. Here there is one world, and
+  `next_transaction` forgets between them what shouldn't last.
 
 execution-specs is read at commit `10b6ce9c664e44099bca63387faf88504fa68e1f`, in its
 fork `osaka`.
@@ -143,6 +157,8 @@ fork `osaka`.
 - **The definitions**: the meaning of that form, the logic, and the contracts of the
   standard library.
 - **The machine model**: an x86-64-v3 processor and Linux, as Rattle models them.
+- **Constants**: the compiler works out those that call a function, such as a curve's prime or
+  a contract's address. Proofs see only the value that comes out.
 - **The build**: Rattle's own executable, Bazel and its caches. We build in folders that
   keep caches from earlier builds.
 

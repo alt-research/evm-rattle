@@ -49,28 +49,37 @@ bazel-bin/tests/contracts/contracts contracts.txt
 They should end with `0 of them differ from the specification`, and with `0 differ` for each contract. Pick a seed of your
 own. A run prints the first contracts that differ, with both results.
 
-Ethereum's official state tests take 400 MB to fetch and 8 GB unpacked:
+Ethereum's official tests take 945 MB to fetch, and the folders used here 2 GB unpacked:
 
 ```sh
-curl -LO https://github.com/ethereum/execution-spec-tests/releases/download/v5.4.0/fixtures_develop.tar.gz
-echo 3e2b02d49fe903eda4fd8caca5cbf0d139c470e97e1de9a85299b1b034f97099  fixtures_develop.tar.gz | sha256sum -c
-tar xf fixtures_develop.tar.gz
+curl -LO https://github.com/ethereum/execution-specs/releases/download/tests%40v21.0.3/fixtures.tar.gz
+echo 46bd48fb71a23da084218fe856fe442ab0c8d00c85c1c1aead0d2a965804fd24  fixtures.tar.gz | sha256sum -c
+b=fixtures/blockchain_tests
+tar xf fixtures.tar.gz fixtures/state_tests/for_osaka $b/for_osaka $b/for_bpo1 $b/for_bpo2 \
+    $b/for_praguetoosakaattime15k $b/for_osakatobpo1attime15k $b/for_bpo1tobpo2attime15k
 
-PYTHONPATH=../execution-specs/src python3 tests/official/make.py official fixtures/state_tests    # OUT FIXTURES
-bazel-bin/tests/official/official official/*.txt
+export PYTHONPATH=../execution-specs/src
+python3 tests/official/make.py states fixtures/state_tests    # OUT FIXTURES
+bazel-bin/tests/official/official states/*.txt
+python3 tests/official/make.py chain $b
+bazel-bin/tests/official/official chain/*.txt
 ```
 
-They should end with `19517 passed, 0 failed`.
+They should end with `14639 passed, 0 failed` and `20657 passed, 0 failed`. The second `make.py` takes about 12 minutes
+on 32 cores, and prints why it leaves some blocks out.
 
-The same program runs random blocks, whose transactions are mostly at some limit:
+The same program runs random blocks:
 
 ```sh
-PYTHONPATH=../execution-specs/src python3 tests/official/make.py --random random 20000 7    # OUT COUNT SEED
+python3 tests/official/make.py --random random 20000 7    # OUT COUNT SEED
 bazel-bin/tests/official/official random/*.txt
+python3 tests/official/make.py --random-blocks whole 20000 7
+bazel-bin/tests/official/official whole/*.txt
 ```
 
-It should end with `0 failed`. COUNT is the number of blocks, with 1 to 5 transactions each. `make.py` prints how many
-transactions reach each outcome.
+Both should end with `0 failed`. COUNT is the number of blocks. The first kind has 1 to 5 transactions, most of them at
+some limit, and compares the world after each. The second kind is whole blocks, with withdrawals and with the system
+contracts, some of them missing or broken. `make.py` prints how many reach each outcome.
 
 ## The specification comes first
 

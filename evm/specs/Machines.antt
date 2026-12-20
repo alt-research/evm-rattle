@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.evm.specs.Calls use
     Ending, Entered, begin_creation, builtin_at, call, code_at, create, enters, failed, resume, send, settle, stays,
-    warm_both
+    warm_both, warm_delegate
 from Rattle.evm.specs.Frames use Env, Frame, start
 use Rattle.evm.specs.Running as running
 from Rattle.world.specs use World, account, checkpoint, is_deployable, touch
@@ -105,6 +105,15 @@ message_create creator address value code gas w =
     } in
     cond (ltb (account w creator).balance value || not (is_deployable (account w address))) (done failed w)
       (goes_on m (begin_creation creator address value (touch address w)))
+
+-- A message that the protocol sends at the start or the end of a block, without ether. The contract isn't warm.
+-- EELS: `fork.py` (process_unchecked_system_transaction)
+abbrev pub message_system : (caller to : ℕ) → (input : List ℕ) → (gas : ℕ) → World → Turn
+message_system caller to input gas w =
+    let frame = start (code_at w to) input to caller 0 false gas in
+    let m : Machine = record { frame = frame; creates = none; below = [] } in
+    let next = checkpoint (warm_delegate to w) in
+    elim (builtin_at w to) [ none ↦ goes_on m next | some address ↦ asks address m next ]
 
 -- ---- Turns
 

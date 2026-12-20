@@ -73,7 +73,7 @@ fn fits_block(tx: &Transaction, env: &Env, used: &Used) -> bool
     ensures { result ≡ specs.fits_block env.now used.now tx.now }
 {
     let gas = U256::from_u64(used.gas).add(U256::from_u64(tx.gas));
-    !env.gas_limit.is_below(gas) && used.blob_gas as u128 + blob_gas(tx) as u128 <= 9 << 17
+    !env.gas_limit.is_below(gas) && used.blob_gas as u128 + blob_gas(tx) as u128 <= (env.blob_limit as u128) << 17
 }
 
 #[total]

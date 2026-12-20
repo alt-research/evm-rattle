@@ -1,15 +1,15 @@
 ---
 name: evm-rattle
-description: Run Ethereum contracts and transactions from a Rattle program with the evm-rattle crates - set up accounts and storage, send a message or a whole transaction, and read its output, gas, logs and storage. Use it when a Rattle project needs an EVM, 256-bit words or Keccak-256, or when someone wants to try a contract on the proved interpreter.
+description: Run Ethereum contracts, transactions and blocks from a Rattle program with the evm-rattle crates - set up accounts and storage, send a message, a whole transaction or a whole block, and read its output, gas, logs and storage. Use it when a Rattle project needs an EVM, 256-bit words or Keccak-256, or when someone wants to try a contract on the proved interpreter.
 ---
 
 # Using evm-rattle
 
 ## What it can do today
 
-It runs one message, a call or a creation, with all the calls and creations that this leads to, or a whole
-transaction with its checks and fees. The precompiled contracts are here too. There are no blocks, no signatures of
-transactions, no RLP and no RPC. The fork is Osaka. It is research, and unaudited: say so to whoever wants to depend
+It runs one message, a call or a creation, with all the calls and creations that this leads to, a whole transaction
+with its checks and fees, or a whole block. The precompiled contracts are here too. There are no signatures of
+transactions, no headers, no state roots, no RLP and no RPC. The fork is Osaka. It is research, and unaudited: say so to whoever wants to depend
 on it.
 
 ## Only to try a contract
@@ -100,6 +100,7 @@ fn main() {
         chain_id: U256::from_u64(1),
         base_fee: zero,
         blob_base_fee: U256::from_u64(1),
+        blob_limit: 9,
         hashes: Table::new(),
     };
 
@@ -154,6 +155,7 @@ fn main() {
         chain_id: U256::from_u64(1),
         base_fee: U256::from_u64(7),
         blob_base_fee: U256::from_u64(1),
+        blob_limit: 9,
         hashes: Table::new(),
     };
 
@@ -194,7 +196,36 @@ It prints `ok: true, gas used: 26010, slot 0: Some(42), balance: Some(999791915)
 - **The logs** are in `world.tallies()` until `world.next_transaction()`. Call that before the next
   transaction, and add the gas to `used`.
 - **`execute` warms accounts up by itself,** takes the fees, and deletes accounts.
-- **The block's own work is yours:** withdrawals, and the calls that the system makes.
+- **The block's own work** isn't in `execute`: withdrawals, and the calls that the protocol makes.
+
+## A whole block
+
+Add `"@evm_rattle//blocks"` to the `deps`. `env` is as above, and `world` is what the block before has left:
+
+```rust
+use blocks::{Block, Withdrawal, execute_block};
+
+let block = Block {
+    parent_hash,                 // the hash of the block before
+    beacon_root,                 // the header's parent_beacon_block_root
+    transactions: vec![transaction],
+    withdrawals: vec![Withdrawal { address: sender, amount: 3 }],     // 3 * 10^9 wei
+};
+match execute_block(&mut world, &mut env, block) {
+    None => println!("invalid"),
+    Some(outcome) => {
+        for it in &outcome.results {
+            println!("{} gas, {} logs", it.receipt.gas_used, it.logs.len());
+        }
+    }
+}
+```
+
+- **An invalid block** gives `None`, and the world is then of no use. Keep another if you need the one before.
+- **The contracts of EIP-7002 and EIP-7251 have to be in the world**, with their code. Without them every block is
+  invalid. The calls of EIP-4788 and EIP-2935 do nothing if their contracts are missing.
+- **Yours:** the header with its hashes and roots, `base_fee` and `blob_base_fee`, the signatures, and the deposits,
+  which are in the logs (EIP-6110).
 
 ## What you have to take care of
 

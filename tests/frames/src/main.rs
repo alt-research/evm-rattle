@@ -73,6 +73,7 @@ fn read_env(line: &str) -> Env {
         chain_id: n[7],
         base_fee: n[8],
         blob_base_fee: n[9],
+        blob_limit: 9,
         hashes,
     }
 }

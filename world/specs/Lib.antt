@@ -246,6 +246,9 @@ retire address to w =
     let w = transfer address to (account w address).balance w in
     cond (was_created w address) (destroy address (set_account address (with_balance 0 (account w address)) w)) w
 
+abbrev pub without_tallies : World → World
+without_tallies w = record w { tallies = nothing_yet.tallies }
+
 abbrev pub add_log : Log → World → World
 add_log entry w =
     let now = w.tallies.now in

@@ -358,6 +358,14 @@ impl World {
         &self.tallies
     }
 
+    /// Moves the transaction's logs out of the world.
+    pub fn take_logs(&mut self) -> Vec<Log>
+        ensures { result ≡ self.old.tallies.now.logs }
+        ensures rest { self.new ≡ specs.without_tallies self.old }
+    {
+        std::mem::replace(&mut self.tallies, Tallies::new()).into_logs()
+    }
+
     #[inline]
     pub fn add_log(&mut self, entry: Log)
         ensures { self.new ≡ specs.add_log entry self.old }

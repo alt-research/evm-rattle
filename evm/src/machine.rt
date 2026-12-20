@@ -152,6 +152,28 @@ impl Machine {
         }
     }
 
+    /// Starts a message of the protocol itself, which comes before or after the transactions of a block. It brings no
+    /// ether, and the contract that it calls isn't warm.
+    pub fn system(world: &mut World, caller: U256, to: U256, input: Vec<u8>, gas: u64) -> (Machine, Turn)
+        ensures {
+            specs.machines.with_machine result.1 result.0 world.new
+            ≡ specs.machines.message_system caller to input gas world.old
+        }
+    {
+        let target = target(world, to);
+        let builtin = builtin(to, target.delegate);
+        let frame = Frame::new(target.code, input, to, caller, U256::from_u64(0), false, gas);
+        let machine = Machine { frame, creates: None, below: Vec::new() };
+        if let Some(delegate) = target.delegate {
+            world.touch(delegate);
+        }
+        world.checkpoint();
+        match builtin {
+            None => (machine, Turn::GoesOn),
+            Some(address) => (machine, Turn::Asks(address)),
+        }
+    }
+
     /// Starts a message that creates a contract, whose address `created_address` gives. It fails at once without enough
     /// ether, or if a contract is already there.
     pub fn create(world: &mut World, creator: U256, address: U256, value: U256, code: Vec<u8>, gas: u64) -> (Machine, Turn)

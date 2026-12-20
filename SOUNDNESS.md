@@ -97,8 +97,14 @@ returns, and compares their root and the filter of all logs with the block's hea
 Amsterdam has two fields more than one of Osaka. `encode` and `hash` give exactly that. For
 `decode`, the same three things are proved as for a signed transaction: what it gives is a header
 with exactly these bytes, whatever header has these bytes is the one that it gives, and so it
-gives nothing only where no header has these bytes. Nothing here checks a header against the one
-before it yet, as `validate_header` does.
+gives nothing only where no header has these bytes.
+
+**A header after its parent.** `chain/specs` says whether a header may follow another one, as
+`validate_header` of execution-specs does: the number and the time go on, the gas limit moves by
+less than a 1024th, the base fee and the excess blob gas are the ones that the parent leads to,
+the extra data has at most 32 bytes, and the parent's hash is the hash of the parent. `valid`
+gives an answer or none. What is proved: an answer is the one of the specification. So is what
+`base_fee`, `excess` and `blob_price` give. Where they give nothing, nothing is proved.
 
 **The root of the state.** `state/specs` says what the root of a world is for a list of accounts,
 each with a list of its storage keys. An account that isn't empty is in the trie under the hash of
@@ -145,7 +151,7 @@ program, and `complete` and `execute` are the same functions with one that does 
 receipt (`transaction-ends` in `transactions/specs/Lemmas/Ends.antt`).
 
 **No undefined behaviour in the programs.** For `examples/run`, `tests/frames`,
-`tests/contracts`, `tests/decoding`, `tests/heads`, `tests/official`, `tests/roots`, `tests/statetest` and `tests/words`, Rattle has
+`tests/contracts`, `tests/decoding`, `tests/follows`, `tests/heads`, `tests/official`, `tests/roots`, `tests/statetest` and `tests/words`, Rattle has
 checked a proof
 about the executable itself.
 
@@ -161,7 +167,7 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 | Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
 | Do pairings and the contracts on BLS12-381 compute the right thing? | These nine contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
 | Do several transactions in a row work? | `next_transaction` is proved. The official blocks and the random ones have several. Without the call of `next_transaction`, a fifth of the transactions in random blocks fail |
-| Does the block fit its header, with its roots, hashes and limits? | No function here checks that yet. The parts are here: `trie`, `receipts` and `state` give the roots and the filter that a header names, and `tests/official` compares the root of the receipts, the filter and the root of the state with each block's header. The deposits that a block reads from its logs (EIP-6110) aren't here |
+| Does the block fit its header, with its roots, hashes and limits? | No function here checks all of that yet. The parts are here: `chain` checks a header against its parent, `trie`, `receipts` and `state` give the roots and the filter that a header names, and `tests/official` compares the root of the receipts, the filter and the root of the state with each block's header. The deposits that a block reads from its logs (EIP-6110) aren't here |
 | Does whoever runs a block read its transactions with `signed`? | That is theirs to do. The official tests give the fields to `execute`, and `tests/decoding` compares the same transactions from their bytes |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |
@@ -196,6 +202,15 @@ on paper, and not a proof.
 - **Blobs or authorizations in a transaction that creates a contract** are refused as invalid by
   `execute`. In execution-specs, such a transaction can't even be decoded, and `signed` doesn't
   decode it either.
+- **The price of blob gas** is a sum of terms that execution-specs adds up in a loop with no
+  limit. Our specification has a limit of 4096 terms, and says nothing with more. Where it gives
+  a price, the loop has ended, so the two agree there. `blob_price` gives nothing where the sum
+  doesn't fit in 256 bits, which is from a price of about 2^230 on. `base_fee` gives nothing
+  where a step doesn't fit in 256 bits, which needs a base fee of 2^192 or more. Then `valid`
+  has no answer either, unless another check has already failed. `tests/follows` fails if there
+  is no answer for a parent with a base fee below 2^192 and an excess blob gas of at most 150
+  times the fork's fraction. At that excess a unit of blob gas costs e^150 wei, which is about
+  10^65.
 - **A header's numbers** have a size here: the difficulty and the base fee are below 2^256, and
   the block's number, its gas limit, the gas that it used and its time are below 2^64.
   execution-specs reads larger ones, and refuses such a block when it checks the header, or for

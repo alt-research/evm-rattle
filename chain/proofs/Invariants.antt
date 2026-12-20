@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.chain.crate.given use fees-blob_price-given
+from Rattle.chain.specs use terms
+from std.Path use ◌≡◌
+
+abbrev pub fees-blob_price {𝓁} : fees-blob_price-given {𝓁, _}
+fees-blob_price = record {
+  loop-i = λ now.
+    (1 ≤ now.i) × (now.i ≤ 4097) × (0 < now.denominator) × (now.denominator ≡ now.schedule.now.fraction)
+    × (now.numerator ≡ now.excess)
+    × (terms (4097 - now.i) now.i now.accumulated now.output now.numerator now.denominator
+      ≡ terms 4096 1 now.denominator 0 now.numerator now.denominator);
+  loop-i-measure = λ now. 4097 - now.i;
+}

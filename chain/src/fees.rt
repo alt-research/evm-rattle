@@ -1,0 +1,151 @@
+//! The base fee and the excess blob gas that a header has to name
+
+use headers::Header;
+use std::marker::Model;
+use word::{U256, divide_wide};
+
+/// How many blobs a block should have and may have, and how fast their price follows
+#[derive(Drop)]
+pub struct Schedule {
+    pub target: u64,
+    pub most: u64,
+    pub fraction: u64,
+}
+
+impl Model for Schedule {
+    ghost Value = { specs.Schedule };
+    ghost Schedule = { λ target most fraction. record { target = target; most = most; fraction = fraction } };
+}
+
+impl Schedule {
+    pub fn osaka() -> Schedule
+        ensures { result ≡ specs.osaka }
+    {
+        Schedule { target: 6, most: 9, fraction: 5007716 }
+    }
+
+    pub fn bpo1() -> Schedule
+        ensures { result ≡ specs.bpo1 }
+    {
+        Schedule { target: 10, most: 15, fraction: 8346193 }
+    }
+
+    /// Also that of Amsterdam
+    pub fn bpo2() -> Schedule
+        ensures { result ≡ specs.bpo2 }
+    {
+        Schedule { target: 14, most: 21, fraction: 11684671 }
+    }
+}
+
+/// The price of a unit of blob gas. Nothing where it, or a step on the way to it, doesn't fit in 256 bits.
+/// EELS: calculate_blob_gas_price
+pub fn blob_price(schedule: &Schedule, excess: u64) -> Option<U256>
+    ensures { (price : ℕ) → result ≡ Some price → specs.blob_price schedule.now excess ≡ specs.some price }
+{
+    if schedule.fraction == 0 {
+        return None;
+    }
+    let denominator = U256::from_u64(schedule.fraction);
+    let numerator = U256::from_u64(excess);
+    let mut accumulated = denominator;
+    let mut output = U256::from_u64(0);
+    let mut i: u64 = 1;
+    while i <= 4096 {
+        if accumulated.is_zero() {
+            return Some(output.divide(denominator).0);
+        }
+        let (sum, is_over) = output.overflowing_add(accumulated);
+        if is_over {
+            return None;
+        }
+        let (low, high) = accumulated.widening_mul(numerator);
+        let (by, above) = denominator.mul_digit(i, U256::from_u64(0));
+        if above != 0 || !high.is_below(by) {
+            return None;
+        }
+        accumulated = divide_wide(high, low, by).0;
+        output = sum;
+        i += 1;
+    }
+    None
+}
+
+/// The excess blob gas that the next header has to name. Nothing where the price has no answer, or a number doesn't fit
+/// in 64 bits. EELS: calculate_excess_blob_gas
+pub fn excess(schedule: &Schedule, parent: &Header) -> Option<U256>
+    ensures { (wanted : ℕ) → result ≡ Some wanted → specs.excess schedule.now parent.now ≡ specs.some wanted }
+{
+    let was = parent.excess_blob_gas.to_u64()?;
+    let used = parent.blob_gas_used.to_u64()?;
+    let (all, is_over) = U256::from_u64(was).overflowing_add(U256::from_u64(used));
+    let (target, above) = U256::from_u64(schedule.target).mul_digit(131072, U256::from_u64(0));
+    if is_over || above != 0 {
+        return None;
+    }
+    if all.is_below(target) {
+        return Some(U256::from_u64(0));
+    }
+    let price = blob_price(schedule, was)?;
+    let (scaled, above) = price.mul_digit(16, U256::from_u64(0));
+    if above != 0 {
+        return None;
+    }
+    if scaled.is_below(parent.base_fee) {
+        if schedule.most == 0 {
+            return None;
+        }
+        let more = if schedule.most > schedule.target { schedule.most - schedule.target } else { 0 };
+        let (product, above) = U256::from_u64(used).mul_digit(more, U256::from_u64(0));
+        if above != 0 {
+            return None;
+        }
+        let share = product.divide(U256::from_u64(schedule.most)).0;
+        let (sum, is_over) = U256::from_u64(was).overflowing_add(share);
+        if is_over {
+            return None;
+        }
+        return Some(sum);
+    }
+    Some(all.overflowing_sub(target).0)
+}
+
+/// The base fee that the next header has to name. Nothing where a step on the way doesn't fit in 256 bits.
+/// EELS: calculate_base_fee_per_gas, after its check of the gas limit
+pub fn base_fee(parent_limit: u64, parent_used: u64, parent_fee: U256) -> Option<U256>
+    ensures { (fee : ℕ) → result ≡ Some fee → specs.base_fee parent_limit parent_used parent_fee ≡ fee }
+{
+    let half = parent_limit / 2;
+    if parent_used == half {
+        return Some(parent_fee);
+    }
+    if half == 0 {
+        return None;
+    }
+    let (by, above) = U256::from_u64(half).mul_digit(8, U256::from_u64(0));
+    if above != 0 {
+        return None;
+    }
+    if parent_used > half {
+        let (low, high) = parent_fee.widening_mul(U256::from_u64(parent_used - half));
+        if !high.is_below(by) {
+            return None;
+        }
+        let found = divide_wide(high, low, by).0;
+        let step = if found.is_zero() { U256::from_u64(1) } else { found };
+        let (sum, is_over) = parent_fee.overflowing_add(step);
+        if is_over {
+            return None;
+        }
+        return Some(sum);
+    }
+    let (low, high) = parent_fee.widening_mul(U256::from_u64(half - parent_used));
+    if !high.is_below(by) {
+        return None;
+    }
+    let step = divide_wide(high, low, by).0;
+    if parent_fee.is_below(step) {
+        return None;
+    }
+    Some(parent_fee.overflowing_sub(step).0)
+}

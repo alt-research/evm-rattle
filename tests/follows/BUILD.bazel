@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "follows",
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//chain",
+        "//headers",
+        "//tests/lines",
+        "//word",
+        "@rattle//library/std",
+    ],
+)

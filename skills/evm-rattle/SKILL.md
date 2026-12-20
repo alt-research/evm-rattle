@@ -10,7 +10,8 @@ description: Run Ethereum contracts, transactions and blocks from a Rattle progr
 It runs one message, a call or a creation, with all the calls and creations that this leads to, a whole transaction
 with its checks and fees, or a whole block. The precompiled contracts are here too. It reads signed transactions from
 their bytes and finds the sender, reads and hashes block headers, and computes the roots of a block's lists and of the
-state. Nothing checks a header against the one before it, and there is no RPC. It knows two forks, Osaka and
+state, and checks a header against the one before it. No one function checks a whole block from its bytes, and there
+is no RPC. It knows two forks, Osaka and
 Amsterdam, and `env.fork` says which. It is research, and unaudited: say so to whoever wants to depend on it.
 
 ## Only to try a contract
@@ -267,7 +268,27 @@ let name: [u8; 32] = headers::hash(&header, false);
   the shortest encoding, and no byte after the end.
 - **The fields** are `U256`, and `bloom` and `extra` are bytes. In a header of Osaka, `access_list_hash` and
   `slot_number` are 0.
-- **It doesn't check the header:** not against the block before it, and not that `extra` has at most 32 bytes.
+- **It doesn't check the header.** `chain::valid` does that, as the next section says.
+
+## Whether a header may follow its parent
+
+Add `"@evm_rattle//chain"` to the `deps`. `valid` checks a header against the one before it, as `validate_header` of
+execution-specs does:
+
+```rust
+let schedule = chain::Schedule::osaka();    // or bpo1(), or bpo2(), which is also that of Amsterdam
+match chain::valid(&schedule, false, &parent, &header) {    // false: the parent has the fields of Osaka
+    Some(true) => {}
+    Some(false) => return Err("the header can't follow its parent"),
+    None => return Err("no answer"),
+}
+```
+
+- **`None` is no answer,** and not "valid". It comes where the price of blob gas or the base fee is far above any
+  real one. Treat it as a refusal.
+- **`chain::base_fee`, `chain::excess` and `chain::blob_price`** give what the next header has to name. Each gives
+  nothing in the same cases.
+- **It checks the header alone:** not the block's transactions, and not the roots that the header names.
 
 ## Receipts
 

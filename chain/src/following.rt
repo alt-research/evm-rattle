@@ -1,0 +1,64 @@
+//! Whether a header may follow its parent
+
+use headers::{Header, hash};
+use word::U256;
+
+use crate::fees::{Schedule, base_fee, excess};
+
+#[inline]
+fn both(a: bool, b: bool) -> bool
+    ensures { result ≡ (a && b) }
+{
+    a && b
+}
+
+/// EELS: check_gas_limit
+fn fits_limit(gas_limit: u64, parent_limit: u64) -> bool
+    ensures { result ≡ specs.fits_limit gas_limit parent_limit }
+{
+    let most = parent_limit / 1024;
+    gas_limit >= 5000
+        && gas_limit > parent_limit - most
+        && (gas_limit < parent_limit || gas_limit - parent_limit < most)
+}
+
+/// Whether a header may follow its parent, which may be of the fork before. Nothing where the gas of one of them
+/// doesn't fit in 64 bits, or the price of blob gas or the base fee has no answer.
+/// EELS: validate_header
+pub fn valid(schedule: &Schedule, parent_is_amsterdam: bool, parent: &Header, header: &Header) -> Option<bool>
+    ensures {
+        (is_valid : Bool) → result ≡ Some is_valid →
+        specs.valid schedule.now parent_is_amsterdam parent.now header.now ≡ specs.some is_valid
+    }
+{
+    let wanted = excess(schedule, parent)?;
+    let parent_limit = parent.gas_limit.to_u64()?;
+    let parent_used = parent.gas_used.to_u64()?;
+    let gas_limit = header.gas_limit.to_u64()?;
+    let (next, is_over) = parent.number.overflowing_add(U256::from_u64(1));
+    if is_over {
+        return None;
+    }
+    let ommers = U256::new(0xf0a142fd40d49347, 0xd312451b948a7413, 0xab85b567b6ccd41a, 0x1dcc4de8dec75d7a);
+    let named = U256::read(&hash(parent, parent_is_amsterdam), 0);
+    let has_number = !header.number.is_zero();
+    let has_excess = header.excess_blob_gas.is(&wanted);
+    let has_room = !header.gas_limit.is_below(header.gas_used);
+    let has_limit = fits_limit(gas_limit, parent_limit);
+    let is_later = parent.timestamp.is_below(header.timestamp);
+    let is_next = header.number.is(&next);
+    let is_short = header.extra.len() <= 32;
+    let is_easy = header.difficulty.is_zero();
+    let has_nonce = header.nonce.is_zero();
+    let has_ommers = header.ommers_hash.is(&ommers);
+    let has_parent = header.parent_hash.is(&named);
+    let last = both(is_short, both(is_easy, both(has_nonce, both(has_ommers, has_parent))));
+    let later = both(has_limit, both(is_later, both(is_next, last)));
+    let others = both(has_number, both(has_excess, both(has_room, later)));
+    // The base fee has no answer for some parents that no header may follow anyway.
+    if !others {
+        return Some(false);
+    }
+    let fee = base_fee(parent_limit, parent_used, parent.base_fee)?;
+    Some(header.base_fee.is(&fee))
+}

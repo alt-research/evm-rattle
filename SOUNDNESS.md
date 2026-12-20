@@ -100,6 +100,16 @@ with exactly these bytes, whatever header has these bytes is the one that it giv
 gives nothing only where no header has these bytes. Nothing here checks a header against the one
 before it yet, as `validate_header` does.
 
+**The root of the state.** `state/specs` says what the root of a world is for a list of accounts,
+each with a list of its storage keys. An account that isn't empty is in the trie under the hash of
+its address, with its nonce, its balance, the root of its storage and the hash of its code, and a
+slot that doesn't hold 0 is in its account's trie under the hash of its key. That follows
+`state_root` and `encode_account` of execution-specs. `state_root` and `storage_root` give exactly
+that. The specification is only the root of the state if the list has every account that isn't
+empty, each once, and with each all of its keys that hold something, each once. `places` makes
+such a list from a world, and that it does is tested and not proved: `tests/official` compares the
+root after each block with the one that the block's header names.
+
 **Whole blocks.** `blocks/specs` says what a block does to the world. First the protocol calls
 two contracts, for the beacon chain's root (EIP-4788) and for the hash of the block before
 (EIP-2935). Then the transactions run in order, each in what the ones before have left of the
@@ -151,7 +161,7 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 | Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
 | Do pairings and the contracts on BLS12-381 compute the right thing? | These nine contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
 | Do several transactions in a row work? | `next_transaction` is proved. The official blocks and the random ones have several. Without the call of `next_transaction`, a fifth of the transactions in random blocks fail |
-| Does the block fit its header, with its roots, hashes and limits? | Not here yet. Nor are the deposits that a block reads from its logs (EIP-6110) |
+| Does the block fit its header, with its roots, hashes and limits? | No function here checks that yet. The parts are here: `trie`, `receipts` and `state` give the roots and the filter that a header names, and `tests/official` compares the root of the receipts, the filter and the root of the state with each block's header. The deposits that a block reads from its logs (EIP-6110) aren't here |
 | Does whoever runs a block read its transactions with `signed`? | That is theirs to do. The official tests give the fields to `execute`, and `tests/decoding` compares the same transactions from their bytes |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |

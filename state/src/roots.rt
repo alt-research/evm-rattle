@@ -1,0 +1,83 @@
+//! From a world to the root that a block's header names
+
+use keccak::keccak256;
+use rlp::{put_fixed, put_list, put_number, put_string};
+use std::marker::Model;
+use trie::{Entry, nibbles, root};
+use word::U256;
+use world::{Account, World};
+
+/// An account and those of its storage keys that may hold something
+#[derive(Drop)]
+pub struct Place {
+    pub address: U256,
+    pub keys: Vec<U256>,
+}
+
+impl Model for Place {
+    ghost Value = { specs.Place };
+    ghost Place = { λ address keys. record { address = address; keys = keys } };
+}
+
+/// The entries of an account's storage trie
+fn slots(world: &World, address: U256, keys: &[U256]) -> Vec<Entry>
+    ensures { result ≡ specs.slots world.now address keys.now }
+{
+    let mut entries = Vec::new();
+    for key in keys {
+        let held = world.storage(address, *key);
+        if !held.is_zero() {
+            let mut value = Vec::new();
+            put_number(&mut value, held);
+            entries.push(Entry { path: nibbles(&keccak256(&key.to_be_bytes())), value });
+        }
+    }
+    entries
+}
+
+/// The root of an account's storage, from those of its keys that may hold something, each once. EELS: storage_root
+pub fn storage_root(world: &World, address: U256, keys: &[U256]) -> [u8; 32]
+    ensures { result ≡ specs.storage_root world.now address keys.now }
+{
+    root(&slots(world, address, keys))
+}
+
+/// EELS: encode_account
+fn account_bytes(account: &Account, storage: &[u8; 32]) -> Vec<u8>
+    requires { specs.is_empty account.now ≡ false }
+    ensures { result ≡ specs.account_bytes account.now storage.now }
+{
+    let mut fields = Vec::new();
+    put_number(&mut fields, U256::from_u64(account.nonce()));
+    put_number(&mut fields, account.balance());
+    put_string(&mut fields, storage);
+    put_fixed(&mut fields, 32, account.code_hash());
+    let mut out = Vec::new();
+    put_list(&mut out, &fields);
+    out
+}
+
+/// The root of the state, from all accounts that aren't empty, each once and with its keys. EELS: state_root
+pub fn state_root(world: &World, places: &[Place]) -> [u8; 32]
+    ensures { result ≡ specs.state_root world.now places.now }
+{
+    let mut entries = Vec::new();
+    for place in places {
+        let account = world.account(place.address);
+        if !account.is_empty() {
+            let storage = storage_root(world, place.address, &place.keys);
+            let path = nibbles(&keccak256(&place.address.to_be_bytes()[12..]));
+            entries.push(Entry { path, value: account_bytes(&account, &storage) });
+        }
+    }
+    root(&entries)
+}
+
+/// Every account of which the world knows anything, with the keys of which it knows anything
+pub fn places(world: &World) -> Vec<Place> {
+    let mut all = Vec::new();
+    for address in world.addresses() {
+        all.push(Place { address, keys: world.keys(address) });
+    }
+    all
+}

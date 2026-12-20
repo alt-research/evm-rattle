@@ -13,14 +13,14 @@ from ethereum.crypto.hash import keccak256
 from ethereum.exceptions import EthereumException, InvalidSignatureError
 from ethereum.merkle_patricia_trie import Trie, root, trie_set
 from ethereum.state import Account
-from ethereum.state_mpt import State, set_account, set_storage, state_root, store_code
+from ethereum.state_mpt import state_root
 from ethereum_rlp import rlp
 from ethereum_rlp.exceptions import DecodingError
 from ethereum_types.bytes import Bytes
 from ethereum_types.numeric import U64, U256, Uint
 
 import lines
-from lines import FORK, IS_AMSTERDAM, Transaction, address, fork, its_types, number, whole, word
+from lines import FORK, IS_AMSTERDAM, Transaction, address, clean, fork, its_types, number, trie, whole, word
 
 # The networks of the blockchain tests: the fork at the start, and the one from second 15,000 on if there is another
 NETWORKS = {
@@ -109,16 +109,6 @@ def decode(encoded):
     )
 
 
-def clean(state):
-    """The state without zeros and empty accounts, which are the same as none"""
-    found = {}
-    for name, (nonce, balance, code, slots) in state.items():
-        account = (nonce, balance, code, {key: value for key, value in slots.items() if value})
-        if any(account):
-            found[name] = account
-    return found
-
-
 def convert(name, test, entry):
     """The line of a case, and what is wrong with it"""
     env, sender = test["env"], number(test["transaction"]["sender"])
@@ -148,17 +138,6 @@ def convert(name, test, entry):
 
 
 # ---- Blockchain tests
-
-
-def trie(state):
-    """The state as the specification keeps it, so that it has a root"""
-    found = State()
-    for name, (nonce, balance, code, slots) in state.items():
-        code_hash = store_code(found, Bytes(code))
-        set_account(found, address(name), Account(nonce=Uint(nonce), balance=U256(balance), code_hash=code_hash))
-        for key, value in slots.items():
-            set_storage(found, address(name), word(key), U256(value))
-    return found
 
 
 def refusal(error):
@@ -262,7 +241,7 @@ def convert_block(name, item, chain, forks):
         output = replay.output
         # What the header names, and not what the specification computes
         kinds = "".join(str(tx[0] if tx[0] < 0x80 else 0) for tx in own)
-        result[2] = f"{kinds}:{header.receipt_root.hex()}:{header.bloom.hex()}"
+        result[2] = f"{kinds}:{header.receipt_root.hex()}:{header.bloom.hex()}:{header.state_root.hex()}"
         if state_root(trie(clean(seen))) != header.state_root:
             wrong.append("state")
         if receipts_root(spec, block, lines.Run.receipts) != header.receipt_root:

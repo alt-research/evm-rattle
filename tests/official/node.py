@@ -163,6 +163,7 @@ def take(url, most_blobs, n):
             "".join(str(number(tx["type"])) for tx in block["transactions"]),
             block["receiptsRoot"][2:],
             block["logsBloom"][2:],
+            "?",
         ]),
         "?",
         "-",

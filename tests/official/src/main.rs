@@ -14,6 +14,7 @@ use blocks::{Block, Executed, Withdrawal, execute_block};
 use evm::{Env, Fork};
 use lines::{hex, number, numbers, parts, read_block, read_transaction, read_world, short, small};
 use receipts::{bloom, receipt};
+use state::{places, state_root};
 use transactions::{Receipt, Used, execute};
 use trie::ordered_root;
 use world::{AccountAccess, Log, World};
@@ -90,10 +91,10 @@ fn compare_world(world: &World, wanted: &str, wrong: &mut Vec<String>) {
     }
 }
 
-/// The root of the receipts and the filter of all logs, as the block's header names them
-fn compare_header(wanted: &str, results: &[Executed], wrong: &mut Vec<String>) {
+/// The root of the receipts, the filter of all logs and the root of the state, as the block's header names them
+fn compare_header(wanted: &str, results: &[Executed], world: &World, wrong: &mut Vec<String>) {
     let parts: Vec<&str> = wanted.split(':').collect();
-    assert!(parts.len() == 3, "a header is TYPES:RECEIPTS_ROOT:BLOOM");
+    assert!(parts.len() == 4, "a header is TYPES:RECEIPTS_ROOT:BLOOM:STATE_ROOT");
     let kinds = parts[0].as_bytes();
     assert!(kinds.len() == results.len(), "each transaction has a type");
     let (mut encoded, mut logs, mut paid) = (Vec::new(), Vec::new(), 0);
@@ -106,6 +107,9 @@ fn compare_header(wanted: &str, results: &[Executed], wrong: &mut Vec<String>) {
     }
     compare("receipts root", parts[1], &hex(&ordered_root(&encoded)), wrong);
     compare("bloom", parts[2], &hex(&bloom(&logs)), wrong);
+    if parts[3] != "?" {
+        compare("state root", parts[3], &hex(&state_root(world, &places(world))), wrong);
+    }
 }
 
 /// Runs the whole block of a line. Says what is wrong, and how long it took.
@@ -139,7 +143,7 @@ fn run_whole(fields: &[&str]) -> (Vec<String>, u128) {
     let requests: Vec<String> = outcome.requests.iter().map(|it| hex(it)).collect();
     compare("receipts", fields[6], &join(receipts, ";"), &mut wrong);
     compare("logs", fields[7], &join(logs, "|"), &mut wrong);
-    compare_header(fields[8], &outcome.results, &mut wrong);
+    compare_header(fields[8], &outcome.results, &world, &mut wrong);
     compare("requests", fields[9], &requests.join(":"), &mut wrong);
     compare("accesses", fields[10], &show_accesses(&outcome.accesses), &mut wrong);
     compare_world(&world, fields[12], &mut wrong);

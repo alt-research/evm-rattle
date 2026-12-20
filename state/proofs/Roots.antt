@@ -1,0 +1,53 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Roots ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+use Rattle.state.crate.needs as needs
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.keccak.specs use keccak256
+from Rattle.state.specs use Place, account, account_bytes, accounts, entry, is_empty, storage_root
+from Rattle.trie.specs use Entry, nibbles
+from Rattle.world.specs use World
+from native.List use drop
+from std.Bool use cond, false
+from native.List use elements, lengths
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, ◌≡◌
+
+-- An account that isn't empty is in the trie.
+there : (w : World) (place : Place) (rest : List Place) → is_empty (account w place.address) ≡ false →
+    accounts w (place ∷ rest) ≡ [ entry w place ] ++ accounts w rest
+there w place rest is_there = ap (λ it. cond it [] [ entry w place ] ++ accounts w rest) is_there
+
+pub roots-state_root-loop-place-preserved {𝓁} : needs.roots-state_root-loop-place-preserved-goal {𝓁}
+roots-state_root-loop-place-preserved known =
+    let split : known.loop-place.place-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      grind (with_elements, known.next.ensures.value, known.in-Some.is) in
+    elim known.if-not-is_empty.branch [
+      inl way ↦
+        let w = known.args.world.now in
+        let place = known.in-Some.field-0.now in
+        let same_address : place.address ≡ known.fields_of-place.address =
+          ap (λ (it : Place). it.address) known.fields_of-place.is in
+        let same_keys : place.keys ≡ known.fields_of-place.keys =
+          ap (λ (it : Place). it.keys) known.fields_of-place.is in
+        let is_there : is_empty (account w place.address) ≡ false =
+          grind only (same_address, known.account-account.ensures.value, known.is_empty.ensures.value,
+            way.if-not-is_empty.is) in
+        let path : way.nibbles-path.result ≡ nibbles (keccak256 (drop 12 (big_endian 32 place.address))) =
+          grind (with_elements, elements, same_address, way.to_be_bytes.ensures.value, way.index.ensures.value,
+            way.keccak256.ensures.value, way.nibbles-path.ensures.value) in
+        let value : way.account_bytes.result
+            ≡ account_bytes (account w place.address) (storage_root w place.address place.keys) =
+          grind (with_elements, same_address, same_keys, known.account-account.ensures.value,
+            way.deref.ensures.value, way.storage_root-storage.ensures.value, way.account_bytes.ensures.value) in
+        let item : record { path = way.nibbles-path.result; value = way.account_bytes.result } ≡ entry w place =
+          ap₂ (λ (path value : List ℕ). record { path = path; value = value }) path value in
+        grind only (append_assoc, split, known.loop-place.invariant, way.push.ensures.value, way.entries-is, item,
+          there w place known.borrow-next.new is_there)
+    | inr way ↦
+        grind (with_elements, append_assoc, append-nil, split, known.loop-place.invariant, known.fields_of-place.is,
+          known.account-account.ensures.value, known.is_empty.ensures.value, way.if-not-is_empty.is, way.entries-is)
+    ]

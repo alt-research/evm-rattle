@@ -1,0 +1,8 @@
+//! The root of the state: of all accounts, each with the root of its storage
+#![targets("x86_64-linux")]
+#![total]
+
+mod roots;
+mod tests;
+
+pub use roots::{Place, places, state_root, storage_root};

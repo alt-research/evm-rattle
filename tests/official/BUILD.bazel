@@ -7,8 +7,10 @@ rattle_binary(
     deps = [
         "//blocks",
         "//evm",
+        "//receipts",
         "//tests/lines",
         "//transactions",
+        "//trie",
         "//word",
         "//world",
         "@rattle//library/std",

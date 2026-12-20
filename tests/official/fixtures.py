@@ -260,6 +260,9 @@ def convert_block(name, item, chain, forks):
         wrong.append(f"the line gives {replay.error!r}")
     elif reason is None:
         output = replay.output
+        # What the header names, and not what the specification computes
+        kinds = "".join(str(tx[0] if tx[0] < 0x80 else 0) for tx in own)
+        result[2] = f"{kinds}:{header.receipt_root.hex()}:{header.bloom.hex()}"
         if state_root(trie(clean(seen))) != header.state_root:
             wrong.append("state")
         if receipts_root(spec, block, lines.Run.receipts) != header.receipt_root:

@@ -237,6 +237,27 @@ let root: [u8; 32] = trie::ordered_root(&transactions);    // transactions: Vec<
   differ, and no value may be empty. For the state, the key is the Keccak-256 hash of the address or of the storage key.
 - **It builds the whole trie each time.** Nothing here keeps a trie that changes.
 
+## Receipts
+
+Add `"@evm_rattle//receipts"` to the `deps`. A block's header also names the root of its receipts, and a filter of all
+its logs. Both come from what `execute_block` returns:
+
+```rust
+let (mut encoded, mut logs, mut gas) = (Vec::new(), Vec::new(), 0);
+for (kind, it) in kinds.iter().zip(&outcome.results) {    // kinds: each transaction's type, 0 to 4
+    gas += it.receipt.gas_used;
+    encoded.push(receipts::receipt(*kind, it.receipt.is_ok, gas, &it.logs));
+    for log in &it.logs {
+        logs.push(Log { address: log.address, topics: log.topics.clone(), bytes: log.bytes.clone() });
+    }
+}
+let root: [u8; 32] = trie::ordered_root(&encoded);
+let filter: [u8; 256] = receipts::bloom(&logs);
+```
+
+- **The gas** in a receipt is what the block's transactions have used up to and with this one.
+- **The type** is the first byte of a signed transaction, and 0 for a legacy one, whose first byte is 0xc0 or more.
+
 ## A whole block
 
 Add `"@evm_rattle//blocks"` to the `deps`. `env` is as above, and `world` is what the block before has left:

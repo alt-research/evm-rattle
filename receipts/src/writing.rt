@@ -1,0 +1,43 @@
+//! A receipt's bytes
+
+use rlp::{put_fixed, put_list, put_number, put_string};
+use word::U256;
+use world::Log;
+
+use crate::blooms::bloom;
+
+fn put_log(out: &mut Vec<u8>, log: &Log)
+    ensures { out.new ≡ out.old ++ specs.log log.now }
+{
+    let mut topics = Vec::new();
+    for topic in &log.topics {
+        put_fixed(&mut topics, 32, *topic);
+    }
+    let mut fields = Vec::new();
+    put_fixed(&mut fields, 20, log.address);
+    put_list(&mut fields, &topics);
+    put_string(&mut fields, &log.bytes);
+    put_list(out, &fields);
+}
+
+/// The receipt of a transaction of the type `kind`, as it is in the trie of a block's receipts. `cumulative` is the
+/// gas that the block's transactions have paid for so far, with this one. EELS: make_receipt, encode_receipt
+pub fn receipt(kind: u8, is_ok: bool, cumulative: u64, logs: &[Log]) -> Vec<u8>
+    ensures { result ≡ specs.receipt kind is_ok cumulative logs.now }
+{
+    let mut all = Vec::new();
+    for log in logs {
+        put_log(&mut all, log);
+    }
+    let mut fields = Vec::new();
+    put_number(&mut fields, U256::from_u64(if is_ok { 1 } else { 0 }));
+    put_number(&mut fields, U256::from_u64(cumulative));
+    put_string(&mut fields, &bloom(logs));
+    put_list(&mut fields, &all);
+    let mut out = Vec::new();
+    if kind != 0 {
+        out.push(kind);
+    }
+    put_list(&mut out, &fields);
+    out
+}

@@ -10,10 +10,12 @@
 use std::thread;
 use std::time::Instant;
 
-use blocks::{Block, Withdrawal, execute_block};
+use blocks::{Block, Executed, Withdrawal, execute_block};
 use evm::{Env, Fork};
 use lines::{hex, number, numbers, parts, read_block, read_transaction, read_world, short, small};
+use receipts::{bloom, receipt};
 use transactions::{Receipt, Used, execute};
+use trie::ordered_root;
 use world::{AccountAccess, Log, World};
 
 /// How many failures are shown without `--all`
@@ -88,11 +90,29 @@ fn compare_world(world: &World, wanted: &str, wrong: &mut Vec<String>) {
     }
 }
 
+/// The root of the receipts and the filter of all logs, as the block's header names them
+fn compare_header(wanted: &str, results: &[Executed], wrong: &mut Vec<String>) {
+    let parts: Vec<&str> = wanted.split(':').collect();
+    assert!(parts.len() == 3, "a header is TYPES:RECEIPTS_ROOT:BLOOM");
+    let kinds = parts[0].as_bytes();
+    assert!(kinds.len() == results.len(), "each transaction has a type");
+    let (mut encoded, mut logs, mut paid) = (Vec::new(), Vec::new(), 0);
+    for (kind, it) in kinds.iter().zip(results) {
+        paid += it.receipt.gas_used;
+        encoded.push(receipt(kind - b'0', it.receipt.is_ok, paid, &it.logs));
+        for log in &it.logs {
+            logs.push(Log { address: log.address, topics: log.topics.clone(), bytes: log.bytes.clone() });
+        }
+    }
+    compare("receipts root", parts[1], &hex(&ordered_root(&encoded)), wrong);
+    compare("bloom", parts[2], &hex(&bloom(&logs)), wrong);
+}
+
 /// Runs the whole block of a line. Says what is wrong, and how long it took.
 fn run_whole(fields: &[&str]) -> (Vec<String>, u128) {
     let mut env = read_block(fields[1], fields[2]);
     let fork = env.fork;
-    let mut world = read_world(fields[10]);
+    let mut world = read_world(fields[11]);
     let roots = numbers(fields[3]);
     let mut transactions = Vec::new();
     for transaction in parts(fields[4], '|') {
@@ -119,9 +139,10 @@ fn run_whole(fields: &[&str]) -> (Vec<String>, u128) {
     let requests: Vec<String> = outcome.requests.iter().map(|it| hex(it)).collect();
     compare("receipts", fields[6], &join(receipts, ";"), &mut wrong);
     compare("logs", fields[7], &join(logs, "|"), &mut wrong);
-    compare("requests", fields[8], &requests.join(":"), &mut wrong);
-    compare("accesses", fields[9], &show_accesses(&outcome.accesses), &mut wrong);
-    compare_world(&world, fields[11], &mut wrong);
+    compare_header(fields[8], &outcome.results, &mut wrong);
+    compare("requests", fields[9], &requests.join(":"), &mut wrong);
+    compare("accesses", fields[10], &show_accesses(&outcome.accesses), &mut wrong);
+    compare_world(&world, fields[12], &mut wrong);
     (wrong, nanos)
 }
 

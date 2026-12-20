@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.receipts.crate.given use blooms-bloom-given, writing-put_log-given, writing-receipt-given
+from Rattle.receipts.specs use each, log, logs_added, topics_added
+from Rattle.rlp.specs use fixed
+from native.List use replicate
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub blooms-bloom {𝓁} : blooms-bloom-given {𝓁, _}
+blooms-bloom = record {
+  loop-log = λ now. logs_added now.bloom now.log-iterator ≡ logs_added (replicate 256 0) now.logs.now;
+  loop-topic = λ now. topics_added now.bloom now.topic-iterator ≡ topics_added now.bloom-initial now.log.now.topics;
+}
+
+abbrev pub writing-put_log {𝓁} : writing-put_log-given {𝓁, _}
+writing-put_log = record {
+  loop-topic = λ now. now.topics ++ each (fixed 32) now.topic-iterator ≡ each (fixed 32) now.log.now.topics;
+}
+
+abbrev pub writing-receipt {𝓁} : writing-receipt-given {𝓁, _}
+writing-receipt = record {
+  loop-log = λ now. now.all ++ each log now.log-iterator ≡ each log now.logs.now;
+}

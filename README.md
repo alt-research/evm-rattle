@@ -47,7 +47,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 > [!WARNING]
 > **This is an experiment, and not finished.** It runs whole blocks, with every
 > opcode and every precompiled contract, reads signed transactions, and computes the roots of
-> a block's lists. It doesn't check headers, receipts or the root of the state, and the contracts for pairings and for the curve
+> a block's lists and its receipts. It doesn't check headers or the root of the state, and the contracts for pairings and for the curve
 > BLS12-381 are tested but not proved. Nobody has audited it, and Rattle is itself a research
 > preview with known holes.
 
@@ -102,7 +102,8 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ By our specification, every message and every transaction comes to an outcome | **Proved** |
 | ✅ The programs have no undefined behaviour, down to the executable | **Proved** |
 | 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official tests and against execution-specs, and read beside it |
-| ⏳ Headers, receipts, and the root of the state | Not here yet |
+| ✅ A receipt's bytes and the filter of a block's logs are what our specification says | **Proved** |
+| ⏳ Headers, and the root of the state | Not here yet |
 
 [SOUNDNESS.md](SOUNDNESS.md) says what each of these is worth.
 
@@ -256,7 +257,8 @@ goes to the block's author, 20 in the rules of Amsterdam, such as a callee that 
 block's access list leaves out, and 18 in reading signed transactions, such as a number with
 a zero in front, a type 5, one byte after the end, or the wrong one of the two keys, and
 16 in the roots of tries, such as a branch with 15 children, a node of 32 bytes that isn't
-hashed, or a key that starts at 1. Rattle refused each one.
+hashed, or a key that starts at 1, and 12 in receipts, such as a filter of 1024 bits, 1 for a
+failure, or a log's bytes before its topics. Rattle refused each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
@@ -286,7 +288,7 @@ word for what they do.
 | Test | What it compares | Result |
 |---|---|---|
 | [`tests/official`](tests/official) | whole transactions, with Ethereum's official state tests | Osaka: 14,639 of 14,639 pass<br>Amsterdam: 16,882 of 16,882 pass |
-| [`tests/official`](tests/official) | whole blocks, with Ethereum's official blockchain tests | Osaka, BPO1 and BPO2: 20,657 of 20,657 pass<br>Amsterdam: 28,549 of 28,549 pass |
+| [`tests/official`](tests/official) | whole blocks, with Ethereum's official blockchain tests, and the root of the receipts and the filter of the logs with each block's header | Osaka, BPO1 and BPO2: 20,657 of 20,657 pass<br>Amsterdam: 28,549 of 28,549 pass |
 | [`tests/official`](tests/official) `--random` | whole transactions in random blocks, with execution-specs | Osaka: 60,000 blocks with 180,137 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 179,878 transactions, 0 failed |
 | [`tests/official`](tests/official) `--random-blocks` | random whole blocks, with execution-specs | Osaka: 60,000 blocks with 147,604 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 148,103 transactions, 0 failed |
 | [`tests/official/node.py`](tests/official/node.py) | whole blocks of the public testnet Hoodi, with what an Erigon node says of them | 2,997 blocks with 106,102 transactions, 0 failed |
@@ -296,7 +298,7 @@ word for what they do.
 | [`tests/statetest`](tests/statetest) | each step of Ethereum's official state tests, with execution-specs | Osaka: 14,664 tests with 12,670,982 steps, 0 differ<br>Amsterdam: 16,907 tests with 13,712,829 steps, 0 differ |
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 965 official inputs and 15,901 random ones, each with several amounts of gas | 30,762 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
-| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie) and the curves | known answers | all pass |
+| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`receipts`](receipts) and the curves | known answers | all pass |
 
 The official blocks are those for these four forks, and for the changes between them. 5,565
 more are left out, with 25 state tests for each of Osaka and Amsterdam, because the block or
@@ -359,6 +361,7 @@ flowchart LR
 | [`rlp/`](rlp) | RLP, Ethereum's encoding: reading and writing strings, numbers and lists |
 | [`signed/`](signed) | Signed transactions: from their bytes to the sender and all that the EVM needs |
 | [`trie/`](trie) | The root of a Merkle Patricia trie, as for a block's transactions and withdrawals |
+| [`receipts/`](receipts) | A receipt's bytes, and the filter of a block's logs |
 | [`blocks/`](blocks) | Whole blocks: the protocol's own calls, the transactions and the withdrawals |
 | [`examples/run`](examples/run) | The program of the quick start |
 
@@ -375,6 +378,8 @@ flowchart BT
   evm --> precompiles
   precompiles --> transactions
   transactions --> blocks --> official["tests/official"]
+  rlp --> receipts --> official
+  trie --> official
   transactions --> steps["tests/statetest"]
   rlp --> signed
   points --> signed

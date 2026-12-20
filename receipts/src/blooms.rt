@@ -1,0 +1,39 @@
+//! Filters of 2048 bits. Each address and each topic of a log sets three of them.
+
+use keccak::keccak256;
+use world::Log;
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian };
+
+/// Sets the bit that two bytes of a hash name.
+fn mark(bloom: &mut [u8; 256], hashed: &[u8; 32], i: usize)
+    requires { i ≤ 4 }
+    ensures { bloom.new ≡ specs.marked bloom.old (specs.place hashed.now i) }
+{
+    let at = 2047 - (hashed[i] as usize * 256 + hashed[i + 1] as usize) % 2048;
+    bloom[at / 8] |= 1u8 << (7 - at % 8);
+}
+
+/// EELS: add_to_bloom
+fn add(bloom: &mut [u8; 256], entry: &[u8])
+    ensures { bloom.new ≡ specs.added bloom.old entry.now }
+{
+    let hashed = keccak256(entry);
+    mark(bloom, &hashed, 0);
+    mark(bloom, &hashed, 2);
+    mark(bloom, &hashed, 4);
+}
+
+/// The filter of these logs. EELS: logs_bloom
+pub fn bloom(logs: &[Log]) -> [u8; 256]
+    ensures { result ≡ specs.bloom logs.now }
+{
+    let mut bloom = [0u8; 256];
+    for log in logs {
+        add(&mut bloom, &log.address.to_be_bytes()[12..]);
+        for topic in &log.topics {
+            add(&mut bloom, &topic.to_be_bytes());
+        }
+    }
+    bloom
+}

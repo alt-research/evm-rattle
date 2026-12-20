@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌
+from Rattle.requests.crate.given use deposits-deposits-given, hashing-requests_hash-given
+from Rattle.requests.specs use add, deposits, each, typed
+from native.List use length
+from std.List use ◌++◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub deposits-deposits {𝓁} : deposits-deposits-given {𝓁, _}
+deposits-deposits = record {
+  loop-log = λ now. deposits now.logs.now ≡ add (some now.out) (deposits now.log-iterator);
+}
+
+abbrev pub hashing-requests_hash {𝓁} : hashing-requests_hash-given {𝓁, _}
+hashing-requests_hash = record {
+  loop-answer = λ now.
+    (now.all ++ each now.kind now.answer-iterator ≡ typed 0 now.deposits.now ++ each 1 now.answers.now)
+    × (now.kind + length now.answer-iterator ≡ 1 + length now.answers.now);
+}

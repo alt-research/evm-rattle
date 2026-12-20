@@ -1,0 +1,14 @@
+//! What a block asks of the beacon chain
+//!
+//! `specs/Lib.antt` says which logs are deposits, and what the hash of a block's requests is. Nothing here panics,
+//! and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod deposits;
+mod hashing;
+mod tests;
+
+pub use deposits::{deposit, deposits};
+pub use hashing::requests_hash;

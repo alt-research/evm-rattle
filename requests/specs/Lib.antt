@@ -1,0 +1,90 @@
+-- What a block asks of the beacon chain: the deposits in its logs, and the hash of all its requests, which the
+-- block's header names. EELS: `requests.py` (extract_deposit_data, parse_deposit_requests, compute_requests_hash)
+-- and process_general_purpose_requests in `fork.py`. EIPs 6110 and 7685
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.sha256.specs use sha256
+pub from Rattle.world.specs use Log
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- Deposits
+
+-- The contract that takes the deposits of validators
+abbrev pub deposit_contract : ℕ
+deposit_contract = 0x00000000219ab540356cbb839cbe05303d7705fa
+
+-- The first topic of its log of a deposit
+abbrev pub deposit_event : ℕ
+deposit_event = 0x649bbc62d0e31342afea4e5cd82d4049e7e1ee912fc0889aa790803be39038c5
+
+-- `size` bytes from `at` on
+abbrev pub part : (bytes : List ℕ) (at size : ℕ) → List ℕ
+part bytes at size = take size (drop at bytes)
+
+-- Whether the 32 bytes at `at` are this number
+abbrev pub word_is : (bytes : List ℕ) (at wanted : ℕ) → Bool
+word_is bytes at wanted = eqb (of_big_endian (part bytes at 32)) wanted
+
+-- The log names five fields in the way of Solidity: where each one starts, and there its size.
+abbrev pub is_deposit : List ℕ → Bool
+is_deposit bytes =
+    eqb (length bytes) 576
+    && (word_is bytes 0 160
+    && (word_is bytes 32 256
+    && (word_is bytes 64 320
+    && (word_is bytes 96 384
+    && (word_is bytes 128 512
+    && (word_is bytes 160 48
+    && (word_is bytes 256 32
+    && (word_is bytes 320 8
+    && (word_is bytes 384 96
+    && word_is bytes 512 8)))))))))
+
+-- The public key, the withdrawal credentials, the amount, the signature and the index
+abbrev pub deposit_data : List ℕ → List ℕ
+deposit_data bytes =
+    part bytes 192 48 ++ (part bytes 288 32 ++ (part bytes 352 8 ++ (part bytes 416 96 ++ part bytes 544 8)))
+
+-- The deposit of a log's bytes, or nothing if they have another shape. EELS: extract_deposit_data
+abbrev pub deposit : List ℕ → Option (List ℕ)
+deposit bytes = cond (is_deposit bytes) (some (deposit_data bytes)) none
+
+abbrev pub first_is : List ℕ → ℕ → Bool
+first_is [] _ = false
+first_is (first ∷ _) wanted = eqb first wanted
+
+abbrev pub is_event : Log → Bool
+is_event log = eqb log.address deposit_contract && first_is log.topics deposit_event
+
+abbrev pub add : Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+add none _ = none
+add (some _) none = none
+add (some a) (some b) = some (a ++ b)
+
+-- The deposits of these logs, one after the other. Nothing if one of them has another shape, and then the block
+-- is invalid. EELS: parse_deposit_requests
+abbrev pub deposits : List Log → Option (List ℕ)
+deposits [] = some []
+deposits (log ∷ rest) = cond (is_event log) (add (deposit log.bytes) (deposits rest)) (deposits rest)
+
+-- ---- The hash of all requests
+
+-- What a kind of request adds to what is hashed: nothing if there is no request of this kind, and else the hash
+-- of the kind and the requests. EIP-7685
+abbrev pub typed : (kind : ℕ) (bytes : List ℕ) → List ℕ
+typed kind bytes = cond (eqb (length bytes) 0) [] (sha256 (kind ∷ bytes))
+
+-- The kinds from `kind` on, one for each answer
+abbrev pub each : (kind : ℕ) → List (List ℕ) → List ℕ
+each _ [] = []
+each kind (answer ∷ rest) = typed kind answer ++ each (kind + 1) rest
+
+-- Deposits are kind 0, and what the contracts of the protocol answer are the kinds from 1 on: withdrawals,
+-- consolidations and, since Amsterdam, the deposits and the exits of builders. EELS: compute_requests_hash
+abbrev pub requests_hash : (deposits : List ℕ) (answers : List (List ℕ)) → List ℕ
+requests_hash deposits answers = sha256 (typed 0 deposits ++ each 1 answers)

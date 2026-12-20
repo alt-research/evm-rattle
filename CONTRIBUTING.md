@@ -118,6 +118,15 @@ bazel-bin/tests/parts/parts parts.txt
 That should end with `0 differ`. `make.py` also says how many blocks that a test takes for valid execution-specs can't
 read, which should be 0.
 
+The deposits in 20,000 lists of random logs, and the hash of the requests:
+
+```sh
+python3 tests/asks/make.py asks.txt 20000 7    # OUT COUNT SEED
+bazel-bin/tests/asks/asks asks.txt
+```
+
+That should end with `0 differ`.
+
 The program for the official tests also runs random blocks:
 
 ```sh

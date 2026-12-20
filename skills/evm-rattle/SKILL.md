@@ -8,9 +8,10 @@ description: Run Ethereum contracts, transactions and blocks from a Rattle progr
 ## What it can do today
 
 It runs one message, a call or a creation, with all the calls and creations that this leads to, a whole transaction
-with its checks and fees, or a whole block. The precompiled contracts are here too. It reads signed transactions from
-their bytes and finds the sender, reads and hashes block headers, splits a block's bytes into its parts, and computes the roots of a block's lists and of the
-state, and checks a header against the one before it. No one function checks a whole block from its bytes, and there
+with its checks and fees, or a whole block. The precompiled contracts are here too. It reads signed transactions
+from their bytes and finds the sender, reads and hashes block headers, splits a block's bytes into its parts, finds
+a block's deposits and hashes its requests, and computes the roots of a block's lists and of the state, and checks a
+header against the one before it. No one function checks a whole block from its bytes, and there
 is no RPC. It knows two forks, Osaka and
 Amsterdam, and `env.fork` says which. It is research, and unaudited: say so to whoever wants to depend on it.
 
@@ -311,6 +312,26 @@ for entry in &body.transactions {
   whose transaction is then refused.
 - **A block with ommers** gives `None`. There are none since the Merge.
 
+## What a block asks of the beacon chain
+
+Add `"@evm_rattle//requests"` to the `deps`. A header names the hash of the block's requests (EIP-7685): the deposits
+in its logs (EIP-6110), and what the protocol's contracts answer, which `execute_block` returns.
+
+```rust
+let mut logs = Vec::new();                           // all logs of the block, in their order
+for it in &outcome.results {
+    for log in &it.logs {
+        logs.push(Log { address: log.address, topics: log.topics.clone(), bytes: log.bytes.clone() });
+    }
+}
+let deposits = requests::deposits(&logs)?;           // None: a deposit's log of another shape: an invalid block
+let hash = requests::requests_hash(&deposits, &outcome.requests);
+```
+
+- **`deposits`** takes only the logs of the deposit contract of mainnet whose first topic is the deposit's event.
+- **`requests_hash`** takes fewer than 255 answers. Osaka has two and Amsterdam four.
+- Comparing the hash with the header's `requests_hash` is yours.
+
 ## Receipts
 
 Add `"@evm_rattle//receipts"` to the `deps`. A block's header also names the root of its receipts, and a filter of all
@@ -361,8 +382,8 @@ match execute_block(&mut world, &mut env, block) {
   missing.
 - **In Amsterdam,** `outcome.accesses` is the block's access list (EIP-7928). Comparing its hash with the header's is
   yours.
-- **Yours:** the header with its hashes and roots, `base_fee` and `blob_base_fee`, and the deposits, which are in the
-  logs (EIP-6110).
+- **Yours:** the header with its hashes and roots, `base_fee` and `blob_base_fee`, and the deposits, which
+  `requests::deposits` finds in the logs (EIP-6110).
 
 ## Which fork
 

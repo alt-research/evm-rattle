@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "requests",
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sha256",
+        "//word",
+        "//world",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "requests_test",
+    size = "small",
+    crate = ":requests",
+)

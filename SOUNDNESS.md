@@ -131,14 +131,16 @@ block with this header after the block with the header `parent`, and that it tak
 holds of it and of the worlds before and after. The bytes of the access list are proved to be
 what `whole/specs` says, too.
 
-Three things about `apply` are not proved. The other direction: that it gives a header for
+Two things about `apply` are not proved. The other direction: that it gives a header for
 every block of which `Accepted` holds. It gives none, for one, where a sum of gas doesn't fit in
-64 bits or the protocol's contracts give 255 answers or more, which no real block does. Then the root
-of the state: `Accepted` says that the header names the root over some list of accounts and
-keys of the world after, and not that this list is all of them, which is the row about the
-state's accounts in the table below. And that `Accepted` says what `state_transition` of
-execution-specs does, which is tested as all of our specification is: with every block of the
-official tests from its bytes, valid or not, and with one bit changed.
+64 bits or the protocol's contracts give 255 answers or more, which no real block does. And that
+`Accepted` says what `state_transition` of execution-specs does, which is tested as all of our
+specification is: with every block of the official tests from its bytes, valid or not, and with
+one bit changed.
+
+The root of the state in `Accepted` is the root over a list that has every account and key of
+which the world after holds anything, and no other, in rising order. There is only one such
+list.
 
 **A header after its parent.** `chain/specs` says whether a header may follow another one, as
 `validate_header` of execution-specs does: the number and the time go on, the gas limit moves by
@@ -154,8 +156,11 @@ slot that doesn't hold 0 is in its account's trie under the hash of its key. Tha
 `state_root` and `encode_account` of execution-specs. `state_root` and `storage_root` give exactly
 that. The specification is only the root of the state if the list has every account that isn't
 empty, each once, and with each all of its keys that hold something, each once. `places` makes
-such a list from a world, and that it does is tested and not proved: `tests/official` compares the
-root after each block with the one that the block's header names.
+such a list from a world, and that is proved: its list has every account of which the world holds
+anything and no other, in the rising order of their addresses, each with every key of which the
+world holds anything and no other, in rising order. `Covers` in `state/specs` says so, and
+`only_one` in `state/proofs` proves that only one list is like that. So a block's state root is
+compared with the root over a list that the world alone fixes.
 
 **Whole blocks.** `blocks/specs` says what a block does to the world. First the protocol calls
 two contracts, for the beacon chain's root (EIP-4788) and for the hash of the block before

@@ -3,6 +3,7 @@
 use keccak::keccak256;
 use rlp::{put_fixed, put_list, put_number, put_string};
 use std::marker::Model;
+use tables::in_order;
 use trie::{Entry, nibbles, root};
 use word::U256;
 use world::{Account, World};
@@ -73,11 +74,15 @@ pub fn state_root(world: &World, places: &[Place]) -> [u8; 32]
     root(&entries)
 }
 
-/// Every account of which the world knows anything, with the keys of which it knows anything
-pub fn places(world: &World) -> Vec<Place> {
+/// Every account of which the world knows anything, with the keys of which it knows anything, all in rising order
+pub fn places(world: &World) -> Vec<Place>
+    ensures { specs.Covers world.now result }
+{
+    let listed = in_order(world.addresses());
     let mut all = Vec::new();
-    for address in world.addresses() {
-        all.push(Place { address, keys: world.keys(address) });
+    for address in &listed {
+        let keys = in_order(world.keys(*address));
+        all.push(Place { address: *address, keys });
     }
     all
 }

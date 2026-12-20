@@ -5,12 +5,15 @@ from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.keccak.specs use keccak256
 from Rattle.rlp.specs use fixed, number, sequence, string
+from Rattle.tables.specs use Rising, has, is_held
 from Rattle.trie.specs use Entry, nibbles, root
 pub from Rattle.world.specs use Account, World, account, hash_of, is_empty, storage
+from RattleGenerated.Prelude use ⊤
 from native.Bool use eqb
 from native.List use drop
 from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
 
 -- An account and those of its storage keys that may hold something
 pub record Place : Type 0 where
@@ -56,3 +59,24 @@ accounts w (it ∷ rest) = cond (is_empty (account w it.address)) [] [ entry w i
 -- that hold something, each once. EELS: state_root
 abbrev pub state_root : World → List Place → List ℕ
 state_root w places = root (accounts w places)
+
+-- ---- All of the state
+
+abbrev pub addresses : List Place → List ℕ
+addresses [] = []
+addresses (place ∷ rest) = place.address ∷ addresses rest
+
+-- Each place has every key under which the world holds anything for its account, and no other key, in rising order
+abbrev pub HasKeys : World → List Place → Type 0
+HasKeys _ [] = ⊤
+HasKeys w (place ∷ rest) =
+    ((key : ℕ) → has key place.keys ≡ is_held (w.slots.now place.address key)) × Rising place.keys × HasKeys w rest
+
+-- These places are all of the state: every account of which the world holds anything is among them, and no other,
+-- in the rising order of their addresses, and each has all its keys in rising order. So none comes twice, and only one
+-- list is such a list: `proofs/Places.antt` has that as `only_one`.
+abbrev pub Covers : World → List Place → Type 0
+Covers w places =
+    ((address : ℕ) → has address (addresses places) ≡ is_held (w.accounts.now 0 address))
+    × Rising (addresses places)
+    × HasKeys w places

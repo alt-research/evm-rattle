@@ -1,0 +1,112 @@
+//! From bytes to the fields of a transaction
+
+use rlp::list;
+use std::marker::Model;
+use transactions::Access;
+use word::U256;
+
+use crate::lists::{Approval, signature};
+use crate::parts::{call, extras, fees};
+
+ghost { from Rattle.signed.specs.Lemmas.Clean use clean };
+
+/// A transaction of any type as it was sent. What its type doesn't have is 0 or empty.
+#[derive(Drop)]
+pub struct Signed {
+    /// 0 is a legacy transaction, and the others are as in EIP-2718.
+    pub kind: u8,
+    pub chain_id: U256,
+    pub nonce: U256,
+    pub max_tip: U256,
+    pub max_fee: U256,
+    pub gas: U256,
+    pub to: Option<U256>,
+    pub value: U256,
+    pub input: Vec<u8>,
+    pub access_list: Vec<Access>,
+    pub max_blob_fee: U256,
+    pub hashes: Vec<U256>,
+    pub approvals: Vec<Approval>,
+    pub v: U256,
+    pub r: U256,
+    pub s: U256,
+}
+
+impl Model for Signed {
+    ghost Value = { specs.Signed };
+    ghost Signed = {
+        λ kind chain_id nonce max_tip max_fee gas to value input access_list max_blob_fee hashes approvals v r s.
+        record {
+            kind = kind; chain_id = chain_id; nonce = nonce; max_tip = max_tip; max_fee = max_fee; gas = gas; to = to;
+            value = value; input = input; access_list = access_list; max_blob_fee = max_blob_fee; hashes = hashes;
+            approvals = approvals; v = v; r = r; s = s
+        }
+    };
+}
+
+/// The items of the list that these bytes are, with nothing after it
+fn whole(bytes: &[u8]) -> Option<&[u8]>
+    ensures found { (it : _) → result ≡ Some it → bytes.now ≡ specs.sequence it.now }
+    ensures only { (it : _) → result ≡ Some it → (items : List ℕ) → bytes.now ≡ specs.sequence items → it.now ≡ items }
+    ensures missing { result ≡ None → (items : List ℕ) → bytes.now ≢ specs.sequence items }
+{
+    let (items, end) = list(bytes)?;
+    if end.len() > 0 { None } else { Some(items) }
+}
+
+/// The type and the fields. EIP-2718
+fn envelope(bytes: &[u8]) -> Option<(u8, &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it → (bytes.now ≡ specs.envelope it.0 it.1.now) × (it.0 ≤ 4)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (kind : ℕ) (fields : List ℕ) → kind ≤ 4 →
+        bytes.now ≡ specs.envelope kind fields → (it.0 ≡ kind) × (it.1.now ≡ fields)
+    }
+    ensures missing {
+        result ≡ None → (kind : ℕ) (fields : List ℕ) → kind ≤ 4 → bytes.now ≢ specs.envelope kind fields
+    }
+{
+    if bytes.len() == 0 {
+        return None;
+    }
+    let kind = bytes[0];
+    if kind >= 0xc0 {
+        let fields = whole(bytes)?;
+        return Some((0, fields));
+    }
+    if kind == 0 || kind > 4 {
+        return None;
+    }
+    let fields = whole(&bytes[1..])?;
+    Some((kind, fields))
+}
+
+/// The transaction that these bytes are, and those of its bytes that are signed
+pub fn decode(bytes: &[u8]) -> Option<(Signed, &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (bytes.now ≡ specs.encode it.0) × specs.Fits it.0 × (it.1.now ≡ specs.payload it.0)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (tx : specs.Signed) → specs.Fits tx → bytes.now ≡ specs.encode tx →
+        it.0 ≡ clean tx
+    }
+    ensures missing { result ≡ None → (tx : specs.Signed) → specs.Fits tx → bytes.now ≢ specs.encode tx }
+{
+    let (kind, fields) = envelope(bytes)?;
+    let (first, others) = fees(fields, kind)?;
+    let (called, others) = call(others, kind)?;
+    let (more, others) = extras(others, kind)?;
+    let (v, r, s) = signature(others, 32)?;
+    let signed = fields.split_at(fields.len() - others.len()).0;
+    let (chain_id, nonce, max_tip, max_fee, gas) = first;
+    let (to, value, read) = called;
+    let (access_list, max_blob_fee, hashes, approvals) = more;
+    let input = read.to_vec();
+    let tx = Signed {
+        kind, chain_id, nonce, max_tip, max_fee, gas, to, value, input, access_list, max_blob_fee, hashes, approvals,
+        v, r, s,
+    };
+    Some((tx, signed))
+}

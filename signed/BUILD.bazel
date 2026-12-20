@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "signed",
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//keccak",
+        "//rlp",
+        "//secp256k1",
+        "//transactions",
+        "//word",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "signed_test",
+    size = "small",
+    crate = ":signed",
+)

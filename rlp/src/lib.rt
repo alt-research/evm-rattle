@@ -1,0 +1,10 @@
+//! RLP, Ethereum's encoding of strings of bytes, of numbers, and of lists of these
+#![targets("x86_64-linux")]
+#![total]
+
+mod reading;
+mod tests;
+mod writing;
+
+pub use reading::{fixed, list, number, string};
+pub use writing::{put_fixed, put_list, put_number, put_string};

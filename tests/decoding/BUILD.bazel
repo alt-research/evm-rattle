@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "decoding",
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//signed",
+        "//tests/lines",
+        "//transactions",
+        "//word",
+        "@rattle//library/std",
+    ],
+)

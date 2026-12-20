@@ -1,0 +1,238 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Parts ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.rlp.specs use fixed, number, sequence, string
+use Rattle.signed.crate.needs as needs
+from Rattle.signed.specs use
+    Each, FitsAccess, FitsApproval, FitsReceiver, IsWord, access, approval, call, each, extras, fees, receiver, when
+from Rattle.signed.specs.Lemmas.Parts use nonce_size, spread_call, spread_extras, spread_fees, word_size
+from native.Bool use eqb, leb
+from std.Bool use cond, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The fees. Each field is where it has to be, if the ones before it are.
+
+pub parts-fees-returns-in_err-nonce-clause-missing {𝓁} : needs.parts-fees-returns-in_err-nonce-clause-missing-goal {𝓁}
+parts-fees-returns-in_err-nonce-clause-missing known _ chain_id nonce max_tip max_fee gas rest
+    small_chain small_nonce small_tip small_fee small_gas same =
+    let start = same ∙ spread_fees known.args.kind chain_id nonce max_tip max_fee gas rest in
+    let at_chain_id = known.optional-chain_id.ensures.only known.in_ok-chain_id.field-0 known.in_ok-chain_id.is chain_id
+      (number nonce ++ (when (leb 2 known.args.kind) (number max_tip) ++ (number max_fee
+        ++ (number gas ++ rest))))
+      (omega only (small_chain, nonce_size)) start in
+    known.number-nonce.ensures.missing known.in_err-nonce.is nonce
+      (when (leb 2 known.args.kind) (number max_tip) ++ (number max_fee ++ (number gas ++ rest)))
+      (omega only (small_nonce, nonce_size)) at_chain_id.1
+
+pub parts-fees-returns-in_err-max_tip-clause-missing {𝓁} :
+    needs.parts-fees-returns-in_err-max_tip-clause-missing-goal {𝓁}
+parts-fees-returns-in_err-max_tip-clause-missing known _ chain_id nonce max_tip max_fee gas rest
+    small_chain small_nonce small_tip small_fee small_gas same =
+    let start = same ∙ spread_fees known.args.kind chain_id nonce max_tip max_fee gas rest in
+    let at_chain_id = known.optional-chain_id.ensures.only known.in_ok-chain_id.field-0 known.in_ok-chain_id.is chain_id
+      (number nonce ++ (when (leb 2 known.args.kind) (number max_tip) ++ (number max_fee
+        ++ (number gas ++ rest))))
+      (omega only (small_chain, nonce_size)) start in
+    let at_nonce = known.number-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is nonce
+      (when (leb 2 known.args.kind) (number max_tip) ++ (number max_fee ++ (number gas ++ rest)))
+      (omega only (small_nonce, nonce_size)) at_chain_id.1 in
+    known.optional-max_tip.ensures.missing known.in_err-max_tip.is max_tip (number max_fee ++ (number gas ++ rest))
+      (omega only (small_tip, word_size)) at_nonce.1
+
+pub parts-fees-returns-in_err-max_fee-clause-missing {𝓁} :
+    needs.parts-fees-returns-in_err-max_fee-clause-missing-goal {𝓁}
+parts-fees-returns-in_err-max_fee-clause-missing known _ chain_id nonce max_tip max_fee gas rest
+    small_chain small_nonce small_tip small_fee small_gas same =
+    let start = same ∙ spread_fees known.args.kind chain_id nonce max_tip max_fee gas rest in
+    let at_chain_id = known.optional-chain_id.ensures.only known.in_ok-chain_id.field-0 known.in_ok-chain_id.is chain_id
+      (number nonce ++ (when (leb 2 known.args.kind) (number max_tip) ++ (number max_fee
+        ++ (number gas ++ rest))))
+      (omega only (small_chain, nonce_size)) start in
+    let at_nonce = known.number-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is nonce
+      (when (leb 2 known.args.kind) (number max_tip) ++ (number max_fee ++ (number gas ++ rest)))
+      (omega only (small_nonce, nonce_size)) at_chain_id.1 in
+    let at_max_tip = known.optional-max_tip.ensures.only known.in_ok-max_tip.field-0 known.in_ok-max_tip.is max_tip
+      (number max_fee ++ (number gas ++ rest))
+      (omega only (small_tip, word_size)) at_nonce.1 in
+    known.number-max_fee.ensures.missing known.in_err-max_fee.is max_fee (number gas ++ rest)
+      (omega only (small_fee, word_size)) at_max_tip.1
+
+pub parts-fees-returns-in_err-gas-clause-missing {𝓁} : needs.parts-fees-returns-in_err-gas-clause-missing-goal {𝓁}
+parts-fees-returns-in_err-gas-clause-missing known _ chain_id nonce max_tip max_fee gas rest
+    small_chain small_nonce small_tip small_fee small_gas same =
+    let start = same ∙ spread_fees known.args.kind chain_id nonce max_tip max_fee gas rest in
+    let at_chain_id = known.optional-chain_id.ensures.only known.in_ok-chain_id.field-0 known.in_ok-chain_id.is chain_id
+      (number nonce ++ (when (leb 2 known.args.kind) (number max_tip) ++ (number max_fee
+        ++ (number gas ++ rest))))
+      (omega only (small_chain, nonce_size)) start in
+    let at_nonce = known.number-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is nonce
+      (when (leb 2 known.args.kind) (number max_tip) ++ (number max_fee ++ (number gas ++ rest)))
+      (omega only (small_nonce, nonce_size)) at_chain_id.1 in
+    let at_max_tip = known.optional-max_tip.ensures.only known.in_ok-max_tip.field-0 known.in_ok-max_tip.is max_tip
+      (number max_fee ++ (number gas ++ rest))
+      (omega only (small_tip, word_size)) at_nonce.1 in
+    let at_max_fee = known.number-max_fee.ensures.only known.in_ok-max_fee.field-0 known.in_ok-max_fee.is max_fee
+      (number gas ++ rest)
+      (omega only (small_fee, word_size)) at_max_tip.1 in
+    known.number-gas.ensures.missing known.in_err-gas.is gas rest
+      (omega only (small_gas, nonce_size)) at_max_fee.1
+
+pub parts-fees-returns-clause-only {𝓁} : needs.parts-fees-returns-clause-only-goal {𝓁}
+parts-fees-returns-clause-only known it is chain_id nonce max_tip max_fee gas rest
+    small_chain small_nonce small_tip small_fee small_gas same =
+    let start = same ∙ spread_fees known.args.kind chain_id nonce max_tip max_fee gas rest in
+    let at_chain_id = known.optional-chain_id.ensures.only known.in_ok-chain_id.field-0 known.in_ok-chain_id.is chain_id
+      (number nonce ++ (when (leb 2 known.args.kind) (number max_tip) ++ (number max_fee
+        ++ (number gas ++ rest))))
+      (omega only (small_chain, nonce_size)) start in
+    let at_nonce = known.number-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is nonce
+      (when (leb 2 known.args.kind) (number max_tip) ++ (number max_fee ++ (number gas ++ rest)))
+      (omega only (small_nonce, nonce_size)) at_chain_id.1 in
+    let at_max_tip = known.optional-max_tip.ensures.only known.in_ok-max_tip.field-0 known.in_ok-max_tip.is max_tip
+      (number max_fee ++ (number gas ++ rest))
+      (omega only (small_tip, word_size)) at_nonce.1 in
+    let at_max_fee = known.number-max_fee.ensures.only known.in_ok-max_fee.field-0 known.in_ok-max_fee.is max_fee
+      (number gas ++ rest)
+      (omega only (small_fee, word_size)) at_max_tip.1 in
+    let at_gas = known.number-gas.ensures.only known.in_ok-gas.field-0 known.in_ok-gas.is gas
+      rest
+      (omega only (small_gas, nonce_size)) at_max_fee.1 in
+    subst (λ it. (it.0.0 ≡ cond (leb 1 known.args.kind) chain_id 0) × (it.0.1 ≡ nonce)
+        × (it.0.2 ≡ cond (leb 2 known.args.kind) max_tip 0) × (it.0.3 ≡ max_fee) × (it.0.4 ≡ gas) × (it.1.now ≡ rest))
+      (some-injective
+        ( (known.in_ok-chain_id.field-0.0 , known.in_ok-nonce.field-0.0 , known.in_ok-max_tip.field-0.0
+          , known.in_ok-max_fee.field-0.0 , known.in_ok-gas.field-0.0)
+        , known.in_ok-gas.field-0.1 ) it is)
+      (at_chain_id.0 , at_nonce.0 , at_max_tip.0 , at_max_fee.0 , at_gas.0 , at_gas.1)
+
+pub parts-fees-returns-clause-found {𝓁} : needs.parts-fees-returns-clause-found-goal {𝓁}
+parts-fees-returns-clause-found known it is =
+    let one = known.optional-chain_id.ensures.found known.in_ok-chain_id.field-0 known.in_ok-chain_id.is in
+    let two = known.number-nonce.ensures.found known.in_ok-nonce.field-0 known.in_ok-nonce.is in
+    let three = known.optional-max_tip.ensures.found known.in_ok-max_tip.field-0 known.in_ok-max_tip.is in
+    let four = known.number-max_fee.ensures.found known.in_ok-max_fee.field-0 known.in_ok-max_fee.is in
+    let five = known.number-gas.ensures.found known.in_ok-gas.field-0 known.in_ok-gas.is in
+    let kind = known.args.kind in
+    let chain_id = known.in_ok-chain_id.field-0.0 in
+    let nonce = known.in_ok-nonce.field-0.0 in
+    let max_tip = known.in_ok-max_tip.field-0.0 in
+    let max_fee = known.in_ok-max_fee.field-0.0 in
+    let gas = known.in_ok-gas.field-0.0 in
+    let rest = known.in_ok-gas.field-0.1 in
+    let same : known.args.input.now ≡ fees kind chain_id nonce max_tip max_fee gas ++ rest.now =
+      one.0 ∙ ap (λ it. when (leb 1 kind) (number chain_id) ++ it)
+        (two.0 ∙ ap (λ it. number nonce ++ it)
+          (three.0 ∙ ap (λ it. when (leb 2 kind) (number max_tip) ++ it)
+            (four.0 ∙ ap (λ it. number max_fee ++ it) five.0)))
+      ∙ sym (spread_fees kind chain_id nonce max_tip max_fee gas rest.now) in
+    subst (λ it. (known.args.input.now ≡ fees kind it.0.0 it.0.1 it.0.2 it.0.3 it.0.4 ++ it.1.now)
+        × (it.0.0 < 2 ^ 64) × (it.0.1 < 2 ^ 64) × IsWord it.0.2 × IsWord it.0.3 × (it.0.4 < 2 ^ 64))
+      (some-injective ((chain_id , nonce , max_tip , max_fee , gas) , rest) it is)
+      ( same , omega only (one.1, nonce_size) , omega only (two.1, nonce_size) , omega only (three.1, word_size)
+      , omega only (four.1, word_size) , omega only (five.1, nonce_size) )
+
+-- ---- The call
+
+pub parts-call-returns-clause-found {𝓁} : needs.parts-call-returns-clause-found-goal {𝓁}
+parts-call-returns-clause-found known it is =
+    let one = known.receiver-to.ensures.found known.in_ok-to.field-0 known.in_ok-to.is in
+    let two = known.number-value.ensures.found known.in_ok-value.field-0 known.in_ok-value.is in
+    let three = known.string-data.ensures.found known.in_ok-data.field-0 known.in_ok-data.is in
+    let to = known.in_ok-to.field-0.0 in
+    let value = known.in_ok-value.field-0.0 in
+    let input = known.in_ok-data.field-0.0 in
+    let rest = known.in_ok-data.field-0.1 in
+    let same : known.args.input.now ≡ call to value input.now ++ rest.now =
+      one.0 ∙ ap (λ it. receiver to ++ it) (two.0 ∙ ap (λ it. number value ++ it) three)
+      ∙ sym (spread_call to value input.now rest.now) in
+    subst (λ it. (known.args.input.now ≡ call it.0.0 it.0.1 it.0.2.now ++ it.1.now)
+        × FitsReceiver known.args.kind it.0.0 × IsWord it.0.1)
+      (some-injective ((to , value , input) , rest) it is) (same , one.1 , omega only (two.1, word_size))
+
+-- ---- What only some types have
+
+pub parts-blobs-returns-clause-only {𝓁} : needs.parts-blobs-returns-clause-only-goal {𝓁}
+parts-blobs-returns-clause-only known it is max_fee hashes rest small_fee fits same =
+    let flag : known.args.is_there ≡ true = known.if-not-is_there.is in
+    let listed = sequence (each (fixed 32) hashes) in
+    let start : known.args.input.now ≡ number max_fee ++ (listed ++ rest) =
+      same ∙ ap (λ it. when it (number max_fee ++ listed) ++ rest) flag ∙ append_assoc (number max_fee) listed rest in
+    let one = known.number-max_fee.ensures.only known.in_ok-max_fee.field-0 known.in_ok-max_fee.is max_fee
+      (listed ++ rest) (omega only (small_fee, word_size)) start in
+    let two = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is (each (fixed 32) hashes) rest
+      one.1 in
+    let three = known.words-hashes.ensures.only known.in_ok-hashes.field-0 known.in_ok-hashes.is hashes fits two.0 in
+    subst (λ it. (it.0.0 ≡ cond known.args.is_there max_fee 0) × (it.0.1 ≡ cond known.args.is_there hashes [])
+        × (it.1.now ≡ rest))
+      (some-injective
+        ((known.in_ok-max_fee.field-0.0 , known.in_ok-hashes.field-0) , known.in_ok-items.field-0.1) it is)
+      ( one.0 ∙ ap (λ it. cond it max_fee 0) (sym flag) , three ∙ ap (λ it. cond it hashes []) (sym flag) , two.1 )
+
+pub parts-extras-returns-in_err-max_blob_fee-clause-missing {𝓁} :
+    needs.parts-extras-returns-in_err-max_blob_fee-clause-missing-goal {𝓁}
+parts-extras-returns-in_err-max_blob_fee-clause-missing known _ access_list max_blob_fee hashes approvals rest
+    fits_access small_fee fits_hashes fits_approvals same =
+    let start = same ∙ spread_extras known.args.kind access_list max_blob_fee hashes approvals rest in
+    let two = when (eqb known.args.kind 3) (number max_blob_fee ++ sequence (each (fixed 32) hashes)) in
+    let three = when (eqb known.args.kind 4) (sequence (each approval approvals)) in
+    let at_access = known.access_list-accesses.ensures.only known.in_ok-accesses.field-0 known.in_ok-accesses.is
+      access_list (two ++ (three ++ rest)) fits_access start in
+    known.blobs-max_blob_fee.ensures.missing known.in_err-max_blob_fee.is max_blob_fee hashes (three ++ rest)
+      small_fee fits_hashes at_access.1
+
+pub parts-extras-returns-in_err-approvals-clause-missing {𝓁} :
+    needs.parts-extras-returns-in_err-approvals-clause-missing-goal {𝓁}
+parts-extras-returns-in_err-approvals-clause-missing known _ access_list max_blob_fee hashes approvals rest
+    fits_access small_fee fits_hashes fits_approvals same =
+    let start = same ∙ spread_extras known.args.kind access_list max_blob_fee hashes approvals rest in
+    let two = when (eqb known.args.kind 3) (number max_blob_fee ++ sequence (each (fixed 32) hashes)) in
+    let three = when (eqb known.args.kind 4) (sequence (each approval approvals)) in
+    let at_access = known.access_list-accesses.ensures.only known.in_ok-accesses.field-0 known.in_ok-accesses.is
+      access_list (two ++ (three ++ rest)) fits_access start in
+    let at_blobs = known.blobs-max_blob_fee.ensures.only known.in_ok-max_blob_fee.field-0 known.in_ok-max_blob_fee.is
+      max_blob_fee hashes (three ++ rest) small_fee fits_hashes at_access.1 in
+    known.approved-approvals.ensures.missing known.in_err-approvals.is approvals rest fits_approvals at_blobs.2
+
+pub parts-extras-returns-clause-only {𝓁} : needs.parts-extras-returns-clause-only-goal {𝓁}
+parts-extras-returns-clause-only known it is access_list max_blob_fee hashes approvals rest
+    fits_access small_fee fits_hashes fits_approvals same =
+    let start = same ∙ spread_extras known.args.kind access_list max_blob_fee hashes approvals rest in
+    let two = when (eqb known.args.kind 3) (number max_blob_fee ++ sequence (each (fixed 32) hashes)) in
+    let three = when (eqb known.args.kind 4) (sequence (each approval approvals)) in
+    let at_access = known.access_list-accesses.ensures.only known.in_ok-accesses.field-0 known.in_ok-accesses.is
+      access_list (two ++ (three ++ rest)) fits_access start in
+    let at_blobs = known.blobs-max_blob_fee.ensures.only known.in_ok-max_blob_fee.field-0 known.in_ok-max_blob_fee.is
+      max_blob_fee hashes (three ++ rest) small_fee fits_hashes at_access.1 in
+    let at_approvals = known.approved-approvals.ensures.only known.in_ok-approvals.field-0 known.in_ok-approvals.is
+      approvals rest fits_approvals at_blobs.2 in
+    subst (λ it. (it.0.0 ≡ cond (leb 1 known.args.kind) access_list [])
+        × (it.0.1 ≡ cond (eqb known.args.kind 3) max_blob_fee 0) × (it.0.2 ≡ cond (eqb known.args.kind 3) hashes [])
+        × (it.0.3 ≡ cond (eqb known.args.kind 4) approvals []) × (it.1.now ≡ rest))
+      (some-injective
+        ( (known.in_ok-accesses.field-0.0 , known.in_ok-max_blob_fee.field-0.0.0 , known.in_ok-max_blob_fee.field-0.0.1
+          , known.in_ok-approvals.field-0.0)
+        , known.in_ok-approvals.field-0.1 ) it is)
+      (at_access.0 , at_blobs.0 , at_blobs.1 , at_approvals.0 , at_approvals.1)
+
+pub parts-extras-returns-clause-found {𝓁} : needs.parts-extras-returns-clause-found-goal {𝓁}
+parts-extras-returns-clause-found known it is =
+    let one = known.access_list-accesses.ensures.found known.in_ok-accesses.field-0 known.in_ok-accesses.is in
+    let two = known.blobs-max_blob_fee.ensures.found known.in_ok-max_blob_fee.field-0 known.in_ok-max_blob_fee.is in
+    let three = known.approved-approvals.ensures.found known.in_ok-approvals.field-0 known.in_ok-approvals.is in
+    let kind = known.args.kind in
+    let access_list = known.in_ok-accesses.field-0.0 in
+    let max_blob_fee = known.in_ok-max_blob_fee.field-0.0.0 in
+    let hashes = known.in_ok-max_blob_fee.field-0.0.1 in
+    let approvals = known.in_ok-approvals.field-0.0 in
+    let rest = known.in_ok-approvals.field-0.1 in
+    let same : known.args.input.now ≡ extras kind access_list max_blob_fee hashes approvals ++ rest.now =
+      one.0 ∙ ap (λ it. when (leb 1 kind) (sequence (each access access_list)) ++ it)
+        (two.0 ∙ ap (λ it. when (eqb kind 3) (number max_blob_fee ++ sequence (each (fixed 32) hashes)) ++ it) three.0)
+      ∙ sym (spread_extras kind access_list max_blob_fee hashes approvals rest.now) in
+    subst (λ it. (known.args.input.now ≡ extras kind it.0.0 it.0.1 it.0.2 it.0.3 ++ it.1.now)
+        × Each FitsAccess it.0.0 × IsWord it.0.1 × Each IsWord it.0.2 × Each FitsApproval it.0.3)
+      (some-injective ((access_list , max_blob_fee , hashes , approvals) , rest) it is)
+      (same , one.1 , two.1 , two.2 , three.1)

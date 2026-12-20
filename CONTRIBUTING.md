@@ -68,7 +68,16 @@ bazel-bin/tests/official/official chain/*.txt
 They should end with `14639 passed, 0 failed` and `20657 passed, 0 failed`. The second `make.py` takes about 12 minutes
 on 32 cores, and prints why it leaves some blocks out.
 
-The same program runs random blocks:
+Every transaction in these tests, and 100,000 random ones and 100,000 with a mistake, from their bytes:
+
+```sh
+python3 tests/decoding/make.py signed.txt 100000 7 fixtures    # OUT COUNT SEED FIXTURES
+bazel-bin/tests/decoding/decoding signed.txt
+```
+
+That should end with `0 differ`.
+
+The program for the official tests also runs random blocks:
 
 ```sh
 python3 tests/official/make.py --random random 20000 7    # OUT COUNT SEED

@@ -1,0 +1,43 @@
+-- RLP, Ethereum's encoding of strings of bytes, of numbers, and of lists of these. Yellow Paper, appendix B.
+-- EELS: the package `ethereum_rlp`
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.word.specs use byte_length
+from native.Bool use ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- A number's bytes without leading zeros, the highest first. 0 has none. EELS: Uint.to_be_bytes
+abbrev pub shortest : ℕ → List ℕ
+shortest number = drop (32 - byte_length number) (big_endian 32 number)
+
+-- What comes before `size` bytes: `base` is 0x80 for a string, and 0xc0 for a list.
+abbrev pub header : (base size : ℕ) → List ℕ
+header base size = cond (ltb size 0x38) [ base + size ] ((base + 0x37 + byte_length size) ∷ shortest size)
+
+-- One byte below 0x80 is its own encoding.
+abbrev pub is_plain : List ℕ → Bool
+is_plain [] = false
+is_plain (byte ∷ []) = ltb byte 0x80
+is_plain (_ ∷ _ ∷ _) = false
+
+-- EELS: encode_bytes
+abbrev pub string : List ℕ → List ℕ
+string bytes = cond (is_plain bytes) bytes (header 0x80 (length bytes) ++ bytes)
+
+-- A list, from the encodings of its items, one after the other. EELS: encode_sequence
+abbrev pub sequence : (items : List ℕ) → List ℕ
+sequence items = header 0xc0 (length items) ++ items
+
+-- EELS: encode, of a Uint
+abbrev pub number : ℕ → List ℕ
+number n = string (shortest n)
+
+-- A number in all its `size` bytes, such as an address or a hash. EELS: encode, of a FixedBytes
+abbrev pub fixed : (size n : ℕ) → List ℕ
+fixed size n = string (big_endian size n)

@@ -1,0 +1,196 @@
+//! The lists in a transaction. Each function reads all the items of one.
+
+use rlp::{fixed, list, number, put_fixed, put_list, put_number};
+use std::marker::Model;
+use transactions::{Access, Authorization};
+use word::U256;
+
+use crate::signing::signer;
+
+ghost { from std.List use map };
+
+/// An authorization with its signature. EIP-7702
+#[derive(Drop)]
+pub struct Approval {
+    pub chain_id: U256,
+    pub address: U256,
+    pub nonce: U256,
+    pub y_parity: U256,
+    pub r: U256,
+    pub s: U256,
+}
+
+impl Model for Approval {
+    ghost Value = { specs.Approval };
+    ghost Approval = {
+        λ chain_id address nonce y_parity r s.
+        record { chain_id = chain_id; address = address; nonce = nonce; y_parity = y_parity; r = r; s = s }
+    };
+}
+
+/// Words of 32 bytes, such as keys and hashes
+pub fn words(items: &[u8]) -> Option<Vec<U256>>
+    ensures found {
+        (it : _) → result ≡ Some it → (items.now ≡ specs.each (specs.fixed 32) it) × specs.Each specs.IsWord it
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (all : List ℕ) → specs.Each specs.IsWord all →
+        items.now ≡ specs.each (specs.fixed 32) all → it ≡ all
+    }
+    ensures missing {
+        result ≡ None → (all : List ℕ) → specs.Each specs.IsWord all → items.now ≢ specs.each (specs.fixed 32) all
+    }
+{
+    let mut read = Vec::new();
+    let mut rest = items;
+    'items: while rest.len() > 0 {
+        let (word, others) = fixed(rest, 32)?;
+        read.push(word);
+        rest = others;
+    }
+    Some(read)
+}
+
+/// One entry of an access list, and what comes after it. EIP-2930
+fn access(input: &[u8]) -> Option<(Access, &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it → (input.now ≡ specs.access it.0 ++ it.1.now) × specs.FitsAccess it.0
+    }
+    ensures missing {
+        result ≡ None → (entry : specs.Access) (rest : List ℕ) → specs.FitsAccess entry →
+        input.now ≢ specs.access entry ++ rest
+    }
+{
+    let (fields, rest) = list(input)?;
+    let (address, others) = fixed(fields, 20)?;
+    let (items, end) = list(others)?;
+    if end.len() > 0 {
+        return None;
+    }
+    let keys = words(items)?;
+    Some((Access { address, keys }, rest))
+}
+
+pub fn accesses(items: &[u8]) -> Option<Vec<Access>>
+    ensures found {
+        (it : _) → result ≡ Some it → (items.now ≡ specs.each specs.access it) × specs.Each specs.FitsAccess it
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (all : List specs.Access) → specs.Each specs.FitsAccess all →
+        items.now ≡ specs.each specs.access all → it ≡ all
+    }
+    ensures missing {
+        result ≡ None → (all : List specs.Access) → specs.Each specs.FitsAccess all →
+        items.now ≢ specs.each specs.access all
+    }
+{
+    let mut read = Vec::new();
+    let mut rest = items;
+    'items: while rest.len() > 0 {
+        let (entry, others) = access(rest)?;
+        read.push(entry);
+        rest = others;
+    }
+    Some(read)
+}
+
+/// The three numbers of a signature, of which the first has no more than `most` bytes. Nothing comes after them.
+pub fn signature(input: &[u8], most: usize) -> Option<(U256, U256, U256)>
+    requires { most ≤ 32 }
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.number it.0 ++ (specs.number it.1 ++ specs.number it.2)) × (it.0 < 256 ^ most)
+        × specs.IsWord it.1 × specs.IsWord it.2
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (v r s : ℕ) → v < 256 ^ most → specs.IsWord r → specs.IsWord s →
+        input.now ≡ specs.number v ++ (specs.number r ++ specs.number s) → (it.0 ≡ v) × (it.1 ≡ r) × (it.2 ≡ s)
+    }
+    ensures missing {
+        result ≡ None → (v r s : ℕ) → v < 256 ^ most → specs.IsWord r → specs.IsWord s →
+        input.now ≢ specs.number v ++ (specs.number r ++ specs.number s)
+    }
+{
+    let (v, others) = number(input, most)?;
+    let (r, others) = number(others, 32)?;
+    let (s, end) = number(others, 32)?;
+    if end.len() > 0 {
+        return None;
+    }
+    Some((v, r, s))
+}
+
+/// One authorization, and what comes after it
+fn approval(input: &[u8]) -> Option<(Approval, &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it → (input.now ≡ specs.approval it.0 ++ it.1.now) × specs.FitsApproval it.0
+    }
+    ensures missing {
+        result ≡ None → (one : specs.Approval) (rest : List ℕ) → specs.FitsApproval one →
+        input.now ≢ specs.approval one ++ rest
+    }
+{
+    let (fields, rest) = list(input)?;
+    let (chain_id, others) = number(fields, 32)?;
+    let (address, others) = fixed(others, 20)?;
+    let (nonce, others) = number(others, 8)?;
+    let (y_parity, r, s) = signature(others, 1)?;
+    Some((Approval { chain_id, address, nonce, y_parity, r, s }, rest))
+}
+
+pub fn approvals(items: &[u8]) -> Option<Vec<Approval>>
+    ensures found {
+        (it : _) → result ≡ Some it → (items.now ≡ specs.each specs.approval it) × specs.Each specs.FitsApproval it
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (all : List specs.Approval) → specs.Each specs.FitsApproval all →
+        items.now ≡ specs.each specs.approval all → it ≡ all
+    }
+    ensures missing {
+        result ≡ None → (all : List specs.Approval) → specs.Each specs.FitsApproval all →
+        items.now ≢ specs.each specs.approval all
+    }
+{
+    let mut read = Vec::new();
+    let mut rest = items;
+    'items: while rest.len() > 0 {
+        let (one, others) = approval(rest)?;
+        read.push(one);
+        rest = others;
+    }
+    Some(read)
+}
+
+/// Who signed this, if the signature is right
+fn authority(of: &Approval) -> Option<U256>
+    ensures { result ≡ specs.authority of.now }
+{
+    let is_odd = of.y_parity.is(&U256::from_u64(1));
+    if !is_odd && !of.y_parity.is_zero() {
+        return None;
+    }
+    let mut fields = Vec::new();
+    put_number(&mut fields, of.chain_id);
+    put_fixed(&mut fields, 20, of.address);
+    put_number(&mut fields, of.nonce);
+    let mut message = vec![0x05];
+    put_list(&mut message, &fields);
+    signer(&message, is_odd, of.r, of.s)
+}
+
+/// What the approvals say to the EVM
+pub fn authorizations(approvals: &[Approval]) -> Vec<Authorization>
+    requires { specs.Each specs.FitsApproval approvals.now }
+    ensures { result ≡ map specs.authorization approvals.now }
+{
+    let mut all = Vec::new();
+    for one in approvals {
+        all.push(Authorization {
+            chain_id: one.chain_id,
+            address: one.address,
+            nonce: one.nonce.saturating_u64(),
+            authority: authority(one),
+        });
+    }
+    all
+}

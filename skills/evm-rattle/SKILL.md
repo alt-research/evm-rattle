@@ -8,8 +8,8 @@ description: Run Ethereum contracts, transactions and blocks from a Rattle progr
 ## What it can do today
 
 It runs one message, a call or a creation, with all the calls and creations that this leads to, a whole transaction
-with its checks and fees, or a whole block. The precompiled contracts are here too. There are no signatures of
-transactions, no headers, no state roots, no RLP and no RPC. It knows two forks, Osaka and Amsterdam, and `env.fork`
+with its checks and fees, or a whole block. The precompiled contracts are here too. It reads signed transactions from
+their bytes and finds the sender. There are no headers, no state roots and no RPC. It knows two forks, Osaka and Amsterdam, and `env.fork`
 says which. It is research, and unaudited: say so to whoever wants to depend on it.
 
 ## Only to try a contract
@@ -194,14 +194,34 @@ fn main() {
 
 It prints `ok: true, gas used: 26010, slot 0: Some(42), balance: Some(999791915)`.
 
-- **Check the signatures first,** the transaction's own and those of its authorizations. `sender` and
-  `authority` are what they give.
+- **The signatures come first,** the transaction's own and those of its authorizations. `sender` and `authority` are
+  what they give. The next section does that.
 - **An invalid transaction** gives `None` and changes nothing.
 - **Legacy transactions** have their gas price as `max_fee` and as `max_tip`.
 - **The logs** are in `world.tallies()` until `world.next_transaction()`. Call that before the next
   transaction, and add `block_gas` and `state_gas` of the receipt, and the blobs' gas, to `used`.
 - **`execute` warms accounts up by itself,** takes the fees, and deletes accounts.
 - **The block's own work** isn't in `execute`: withdrawals, and the calls that the protocol makes.
+
+## A signed transaction
+
+Add `"@evm_rattle//signed"` to the `deps`. This makes a `Transaction` from the bytes that a wallet sends, such as those
+that `eth_sendRawTransaction` takes:
+
+```rust
+match signed::transaction(&bytes) {
+    None => println!("no valid transaction has these bytes"),
+    Some(transaction) => println!("from {:?}", transaction.sender.to_be_bytes()),
+}
+```
+
+- **All five types** work: legacy, with and without a chain (EIP-155), and EIPs 2930, 1559, 4844 and 7702. A blob
+  transaction is without its blobs, as it is in a block.
+- **`None`** means that the RLP, a size, the type or the signature is wrong. An authorization with a wrong signature is
+  no mistake, and has `authority: None`.
+- **What depends on the chain and the sender's account,** such as the chain's number, the nonce and the fees, `execute`
+  checks.
+- **To write RLP,** `@evm_rattle//rlp` has `put_number`, `put_fixed`, `put_string` and `put_list`.
 
 ## A whole block
 
@@ -232,8 +252,8 @@ match execute_block(&mut world, &mut env, block) {
   missing.
 - **In Amsterdam,** `outcome.accesses` is the block's access list (EIP-7928). Comparing its hash with the header's is
   yours.
-- **Yours:** the header with its hashes and roots, `base_fee` and `blob_base_fee`, the signatures, and the deposits,
-  which are in the logs (EIP-6110).
+- **Yours:** the header with its hashes and roots, `base_fee` and `blob_base_fee`, and the deposits, which are in the
+  logs (EIP-6110).
 
 ## Which fork
 

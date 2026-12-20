@@ -46,9 +46,9 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 
 > [!WARNING]
 > **This is an experiment, and not finished.** It runs whole blocks, with every
-> opcode and every precompiled contract. It doesn't check signatures, headers or the
-> roots of the state, and the contracts for pairings and for the curve BLS12-381 are
-> tested but not proved. Nobody has audited it, and Rattle is itself a research
+> opcode and every precompiled contract, and reads signed transactions. It doesn't check
+> headers or the roots of the state, and the contracts for pairings and for the curve
+> BLS12-381 are tested but not proved. Nobody has audited it, and Rattle is itself a research
 > preview with known holes.
 
 ## Highlights
@@ -58,6 +58,9 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
   wait while others run.
 - 🧾 **Whole transactions.** Which ones are valid, what they cost, access lists, blobs,
   delegations (EIP-7702), refunds and fees are proved to follow the specification too.
+- ✍️ **Signed transactions, from their bytes.** All five types are read from RLP, and the
+  signature gives the sender. It is proved that no other transaction has the same bytes,
+  and that bytes are refused only if no valid one has them.
 - 🧊 **Whole blocks.** The protocol's own calls at the start and the end, the
   transactions in order, and the withdrawals are proved to follow it as well. How many
   blobs fit is an input, so it also covers the forks BPO1 and BPO2 that mainnet had since.
@@ -69,7 +72,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 - 🧩 **All 18 precompiled contracts.** Nine are proved: `ECRECOVER`, P-256 signatures,
   addition and multiplication on BN254, SHA-256, RIPEMD-160, modular exponentiation,
   BLAKE2 and the identity. The others are tested, with proved prices.
-- 📖 **A specification you can read.** 2,840 lines. Comments name the functions in
+- 📖 **A specification you can read.** 3,000 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
 - ⚖️ **Compared with Ethereum's own.** 360,000 random transactions, 120,000 random blocks
   and 100,000 random messages give the same result here and in execution-specs.
@@ -91,13 +94,14 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ Nine precompiled contracts, 0x01 to 0x07, 0x09 and 0x100, answer what our specification says, and all 18 take the gas that it says | **Proved** |
 | 🧪 The other nine, which are pairings and all of BLS12-381, compute the right thing | **Tested** against execution-specs, also with the official inputs |
 | ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the nine contracts without a proof |
+| ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
 | ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
 | ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The nine contracts without a proof aren't covered | **Proved** |
 | ✅ By our specification, every message and every transaction comes to an outcome | **Proved** |
 | ✅ The programs have no undefined behaviour, down to the executable | **Proved** |
 | 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official tests and against execution-specs, and read beside it |
-| ⏳ Signatures of transactions, RLP, headers, and the roots of state and receipts | Not here yet |
+| ⏳ Headers, and the roots of state, transactions and receipts | Not here yet |
 
 [SOUNDNESS.md](SOUNDNESS.md) says what each of these is worth.
 
@@ -237,8 +241,8 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 12,000 lines of
-lemmas, for 9,000 lines of code with its tests and 2,840 of specification. The crate `curves`,
+Rattle's tactics close most goals by themselves. The rest took about 14,000 lines of
+lemmas, for 10,000 lines of code with its tests and 3,000 of specification. The crate `curves`,
 2,300 lines, isn't counted, since only its safety is proved.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
@@ -247,8 +251,10 @@ Keccak, a warm slot that survives a revert, an original value that outlives a
 creation, a static call that sends ether, a failed call that keeps its changes,
 one frame too many, a loop that stops early, wrong prices, swapped words in
 BLAKE2, a sender whose nonce stays, a refund of more than a fifth, a base fee that
-goes to the block's author, and 20 in the rules of Amsterdam, such as a callee that the
-block's access list leaves out. Rattle refused each one.
+goes to the block's author, 20 in the rules of Amsterdam, such as a callee that the
+block's access list leaves out, and 18 in reading signed transactions, such as a number with
+a zero in front, a type 5, one byte after the end, or the wrong one of the two keys.
+Rattle refused each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
@@ -282,11 +288,12 @@ word for what they do.
 | [`tests/official`](tests/official) `--random` | whole transactions in random blocks, with execution-specs | Osaka: 60,000 blocks with 180,137 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 179,878 transactions, 0 failed |
 | [`tests/official`](tests/official) `--random-blocks` | random whole blocks, with execution-specs | Osaka: 60,000 blocks with 147,604 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 148,103 transactions, 0 failed |
 | [`tests/official/node.py`](tests/official/node.py) | whole blocks of the public testnet Hoodi, with what an Erigon node says of them | 2,997 blocks with 106,102 transactions, 0 failed |
+| [`tests/decoding`](tests/decoding) | signed transactions from their bytes, with execution-specs: all in the official tests, random ones, and random ones with a mistake | 25,969 official transactions, 500,000 random ones and 500,000 with a mistake: 0 differ |
 | [`tests/frames`](tests/frames) | whole messages, with execution-specs | Osaka: 50,000 messages, 0 differ<br>Amsterdam: 50,000 messages, 0 differ |
 | [`tests/statetest`](tests/statetest) | each step of Ethereum's official state tests, with execution-specs | Osaka: 14,664 tests with 12,670,982 steps, 0 differ<br>Amsterdam: 16,907 tests with 13,712,829 steps, 0 differ |
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 965 official inputs and 15,901 random ones, each with several amounts of gas | 30,762 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
-| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp) | known answers | all pass |
+| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed) and the curves | known answers | all pass |
 
 The official blocks are those for these four forks, and for the changes between them. 5,565
 more are left out, with 25 state tests for each of Osaka and Amsterdam, because the block or
@@ -346,6 +353,8 @@ flowchart LR
 | [`curves/`](curves) | Pairings, and the curve BLS12-381. Tested, not proved |
 | [`precompiles/`](precompiles) | The precompiled contracts with their prices, and messages from start to end |
 | [`transactions/`](transactions) | Whole transactions: their checks, costs and fees |
+| [`rlp/`](rlp) | RLP, Ethereum's encoding: reading and writing strings, numbers and lists |
+| [`signed/`](signed) | Signed transactions: from their bytes to the sender and all that the EVM needs |
 | [`blocks/`](blocks) | Whole blocks: the protocol's own calls, the transactions and the withdrawals |
 | [`examples/run`](examples/run) | The program of the quick start |
 
@@ -363,6 +372,10 @@ flowchart BT
   precompiles --> transactions
   transactions --> blocks --> official["tests/official"]
   transactions --> steps["tests/statetest"]
+  rlp --> signed
+  points --> signed
+  transactions --> signed
+  signed --> decoding["tests/decoding"]
   precompiles --> run["examples/run"]
   precompiles --> tests["tests/frames,<br/>tests/contracts"]
 ```

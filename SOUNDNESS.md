@@ -63,9 +63,19 @@ what they cost before anything runs, what the sender pays at first, which accoun
 are warm, which accounts delegate, which message starts, and what happens to the gas that is
 left, the refund, the tip and the accounts to delete. When `execute` returns, an invalid
 transaction has changed nothing, and a valid one has come to the receipt and the world that the
-specification gives. `execute` is told the sender and who signed each authorization. Finding
-them from the signatures is not part of this. `World::next_transaction` forgets what the
-specification says that a new transaction forgets.
+specification gives. `execute` is told the sender and who signed each authorization, which is
+what the next part finds out. `World::next_transaction` forgets what the specification says that
+a new transaction forgets.
+
+**Signed transactions.** `rlp/specs` says how RLP writes a string, a number and a list, and
+`signed/specs` which bytes a signed transaction of each of the five types has (EIPs 155, 1559,
+2718, 2930, 4844 and 7702), what is hashed and signed, and which address that gives. If
+`signed::transaction` gives a transaction, then some signed transaction has exactly these bytes,
+and says this. And whatever signed transaction has these bytes, the answer is what that one says,
+or nothing if its signature is wrong. So there are no two ways to read the same bytes, and
+nothing is refused without a reason. `signer` follows `recover_sender` and `recover_authority`,
+with the rule of EIP-2 that s is at most half of the curve's order. Nobody calls this for you:
+`execute` and `execute_block` take a `Transaction`, wherever it comes from.
 
 **Whole blocks.** `blocks/specs` says what a block does to the world. First the protocol calls
 two contracts, for the beacon chain's root (EIP-4788) and for the hash of the block before
@@ -102,7 +112,8 @@ program, and `complete` and `execute` are the same functions with one that does 
 receipt (`transaction-ends` in `transactions/specs/Lemmas/Ends.antt`).
 
 **No undefined behaviour in the programs.** For `examples/run`, `tests/frames`,
-`tests/contracts`, `tests/official`, `tests/statetest` and `tests/words`, Rattle has checked a proof about the executable itself.
+`tests/contracts`, `tests/decoding`, `tests/official`, `tests/statetest` and `tests/words`, Rattle has checked a proof
+about the executable itself.
 
 Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, uses
 `unsafe` or calls foreign code.
@@ -116,7 +127,8 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 | Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
 | Do pairings and the contracts on BLS12-381 compute the right thing? | These nine contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
 | Do several transactions in a row work? | `next_transaction` is proved. The official blocks and the random ones have several. Without the call of `next_transaction`, a fifth of the transactions in random blocks fail |
-| Are the signatures right, and does the block fit its header, with its roots, hashes and limits? | Not here yet. Nor are the deposits that a block reads from its logs (EIP-6110) |
+| Does the block fit its header, with its roots, hashes and limits? | Not here yet. Nor are the deposits that a block reads from its logs (EIP-6110) |
+| Does whoever runs a block read its transactions with `signed`? | That is theirs to do. The official tests give the fields to `execute`, and `tests/decoding` compares the same transactions from their bytes |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |
 | Is it fast? | It isn't measured |
@@ -147,8 +159,12 @@ on paper, and not a proof.
   state has empty accounts, so whoever loads one must not either.
 - **One kind of transaction.** execution-specs has five types. Here there is one, whose parts may
   be missing. A legacy transaction has its gas price as highest fee and as highest tip.
-- **Blobs or authorizations in a transaction that creates a contract** are refused as invalid.
-  In execution-specs, such a transaction can't even be decoded.
+- **Blobs or authorizations in a transaction that creates a contract** are refused as invalid by
+  `execute`. In execution-specs, such a transaction can't even be decoded, and `signed` doesn't
+  decode it either.
+- **Numbers in signed transactions** have a limit here: 2^64 for the nonce and the gas, and 2^256
+  for fees. execution-specs reads larger ones, and then refuses the transaction, since no account
+  has such a nonce or so much ether, and no block so much gas.
 - **What a transaction costs** is capped at 2^64 - 1, which is more than any may pay.
 - **The refund** counts modulo 2^64, since a single step may make it smaller. Its final
   value is never below zero.

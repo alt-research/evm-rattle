@@ -1,0 +1,203 @@
+-- Transactions as they are sent: signed, and in RLP. EELS: `transactions.py` (the five classes, decode_transaction,
+-- chain_id, recover_sender and the signing hashes), `vm/eoa_delegation.py` (recover_authority). EIPs 155, 1559, 2718,
+-- 2930, 4844 and 7702
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.keccak.specs use keccak256
+pub from Rattle.rlp.specs use fixed, number, sequence, string
+use Rattle.secp256k1.specs as secp256k1
+pub from Rattle.transactions.specs use Access, Authorization, Transaction
+pub from Rattle.transactions.specs use then
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, leb, ltb
+from native.List use drop
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- What is sent
+
+-- EIP-7702. EELS: Authorization
+pub record Approval : Type 0 where
+  pub chain_id : ℕ
+  pub address : ℕ
+  pub nonce : ℕ
+  pub y_parity : ℕ
+  pub r : ℕ
+  pub s : ℕ
+
+-- The fields of all five types. The comments say which types have a field, and elsewhere it says nothing.
+pub record Signed : Type 0 where
+  -- 0 is a legacy transaction, 1 EIP-2930, 2 EIP-1559, 3 EIP-4844 and 4 EIP-7702.
+  pub kind : ℕ
+  -- From 1 on
+  pub chain_id : ℕ
+  pub nonce : ℕ
+  -- From 2 on
+  pub max_tip : ℕ
+  -- The gas price below 2
+  pub max_fee : ℕ
+  pub gas : ℕ
+  -- Nothing here means that it creates a contract.
+  pub to : Option ℕ
+  pub value : ℕ
+  pub input : List ℕ
+  -- From 1 on
+  pub access_list : List Access
+  -- In 3
+  pub max_blob_fee : ℕ
+  pub hashes : List ℕ
+  -- In 4
+  pub approvals : List Approval
+  -- From 1 on, the parity of y
+  pub v : ℕ
+  pub r : ℕ
+  pub s : ℕ
+
+-- ---- Its bytes
+
+-- What only some types have
+abbrev pub when : Bool → List ℕ → List ℕ
+when present bytes = cond present bytes []
+
+abbrev pub each : {A : Type 0} → (A → List ℕ) → List A → List ℕ
+each _ [] = []
+each encode (x ∷ xs) = encode x ++ each encode xs
+
+abbrev pub receiver : Option ℕ → List ℕ
+receiver none = string []
+receiver (some address) = fixed 20 address
+
+abbrev pub access : Access → List ℕ
+access it = sequence (fixed 20 it.address ++ sequence (each (fixed 32) it.keys))
+
+abbrev pub approved : Approval → List ℕ
+approved it = number it.chain_id ++ (fixed 20 it.address ++ number it.nonce)
+
+abbrev pub approval : Approval → List ℕ
+approval it = sequence (approved it ++ (number it.y_parity ++ (number it.r ++ number it.s)))
+
+abbrev pub fees : (kind chain_id nonce max_tip max_fee gas : ℕ) → List ℕ
+fees kind chain_id nonce max_tip max_fee gas =
+    when (leb 1 kind) (number chain_id)
+    ++ (number nonce ++ (when (leb 2 kind) (number max_tip) ++ (number max_fee ++ number gas)))
+
+abbrev pub call : (to : Option ℕ) (value : ℕ) (input : List ℕ) → List ℕ
+call to value input = receiver to ++ (number value ++ string input)
+
+abbrev pub extras : (kind : ℕ) → List Access → (max_blob_fee : ℕ) (hashes : List ℕ) → List Approval → List ℕ
+extras kind access_list max_blob_fee hashes approvals =
+    when (leb 1 kind) (sequence (each access access_list))
+    ++ (when (eqb kind 3) (number max_blob_fee ++ sequence (each (fixed 32) hashes))
+    ++ when (eqb kind 4) (sequence (each approval approvals)))
+
+-- The fields that are signed
+abbrev pub payload : Signed → List ℕ
+payload tx =
+    fees tx.kind tx.chain_id tx.nonce tx.max_tip tx.max_fee tx.gas
+    ++ (call tx.to tx.value tx.input ++ extras tx.kind tx.access_list tx.max_blob_fee tx.hashes tx.approvals)
+
+-- EIP-2718: a type from 1 on is the first byte.
+abbrev pub envelope : (kind : ℕ) → List ℕ → List ℕ
+envelope kind fields = when (leb 1 kind) [ kind ] ++ sequence fields
+
+abbrev pub encode : Signed → List ℕ
+encode tx = envelope tx.kind (payload tx ++ (number tx.v ++ (number tx.r ++ number tx.s)))
+
+-- ---- The sizes of the fields
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each _ [] = ⊤
+Each Fits (x ∷ xs) = Fits x × Each Fits xs
+
+abbrev pub IsWord : ℕ → Type 0
+IsWord n = n < 2 ^ 256
+
+abbrev pub IsAddress : ℕ → Type 0
+IsAddress n = n < 2 ^ 160
+
+abbrev pub FitsAccess : Access → Type 0
+FitsAccess it = IsAddress it.address × Each IsWord it.keys
+
+abbrev pub FitsApproval : Approval → Type 0
+FitsApproval it =
+    IsWord it.chain_id × IsAddress it.address × (it.nonce < 2 ^ 64) × (it.y_parity < 2 ^ 8) × IsWord it.r × IsWord it.s
+
+-- Only types below 3 can create a contract.
+abbrev pub FitsReceiver : (kind : ℕ) → Option ℕ → Type 0
+FitsReceiver kind none = kind < 3
+FitsReceiver _ (some address) = IsAddress address
+
+-- EELS reads a nonce of up to 256 bits, and gas and fees of any size. No transaction with more than is allowed here is
+-- valid: the nonce of an account has 64 bits, and no block has so much gas and no account so much ether.
+abbrev pub Fits : Signed → Type 0
+Fits tx =
+    (tx.kind ≤ 4) × (tx.chain_id < 2 ^ 64) × (tx.nonce < 2 ^ 64) × IsWord tx.max_tip × IsWord tx.max_fee
+    × (tx.gas < 2 ^ 64) × FitsReceiver tx.kind tx.to × IsWord tx.value × Each FitsAccess tx.access_list
+    × IsWord tx.max_blob_fee × Each IsWord tx.hashes × Each FitsApproval tx.approvals
+    × IsWord tx.v × IsWord tx.r × IsWord tx.s
+
+-- ---- Who signed it
+
+-- The address of the key whose signature this is. EIP-2 refuses the higher one of the two values of s.
+abbrev pub signer : (message : List ℕ) (parity r s : ℕ) → Option ℕ
+signer message parity r s =
+    cond (leb s (secp256k1.n / 2))
+      (then (secp256k1.recover (of_big_endian (keccak256 message)) r s parity)
+        (λ key. some (of_big_endian (drop 12 (keccak256 key)))))
+      none
+
+-- EELS: recover_authority
+abbrev pub authority : Approval → Option ℕ
+authority it =
+    cond (leb it.y_parity 1) (signer (0x05 ∷ sequence (approved it)) it.y_parity it.r it.s) none
+
+abbrev pub authorization : Approval → Authorization
+authorization it =
+    record { chain_id = it.chain_id; address = it.address; nonce = it.nonce; authority = authority it }
+
+-- EIP-155: the v of a legacy transaction can hold the chain. 27 and 28 hold none.
+abbrev pub is_open : (kind v : ℕ) → Bool
+is_open kind v = eqb kind 0 && (eqb v 27 || eqb v 28)
+
+abbrev pub chain : Signed → Option ℕ
+chain tx = cond (is_open tx.kind tx.v) none (some (cond (eqb tx.kind 0) ((tx.v - 35) / 2) tx.chain_id))
+
+abbrev pub has_parity : (kind v : ℕ) → Bool
+has_parity kind v =
+    cond (eqb kind 0) (is_open kind v || (leb 35 v && ltb ((v - 35) / 2) (2 ^ 64))) (leb v 1)
+
+abbrev pub parity : (kind v : ℕ) → ℕ
+parity kind v = cond (eqb kind 0) (cond (is_open kind v) (v - 27) ((v - 35) % 2)) v
+
+-- What is hashed and signed
+abbrev pub message : Signed → List ℕ
+message tx =
+    cond (eqb tx.kind 0 && leb 35 tx.v)
+      (sequence (payload tx ++ (number ((tx.v - 35) / 2) ++ (number 0 ++ number 0))))
+      (envelope tx.kind (payload tx))
+
+abbrev pub sender : Signed → Option ℕ
+sender tx = cond (has_parity tx.kind tx.v) (signer (message tx) (parity tx.kind tx.v) tx.r tx.s) none
+
+-- ---- What it says to the EVM, if its signature is right
+
+abbrev pub opened : Signed → Option Transaction
+opened tx = then (sender tx) (λ sender. some (record {
+    sender = sender;
+    nonce = tx.nonce;
+    gas = tx.gas;
+    to = tx.to;
+    value = tx.value;
+    input = tx.input;
+    max_fee = tx.max_fee;
+    max_tip = cond (leb 2 tx.kind) tx.max_tip tx.max_fee;
+    chain_id = chain tx;
+    access_list = cond (leb 1 tx.kind) tx.access_list [];
+    blobs = cond (eqb tx.kind 3) (some (record { hashes = tx.hashes; max_fee = tx.max_blob_fee })) none;
+    authorizations = cond (eqb tx.kind 4) (some (map authorization tx.approvals)) none
+  }))

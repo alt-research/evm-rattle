@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Writing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+use Rattle.rlp.crate.needs as needs
+from Rattle.rlp.specs use fixed, string
+from Rattle.rlp.specs.Lemmas.Numbers use digits_most, last_digits
+from native.List use drop
+from std.List use List, ◌++◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub writing-put_header-overflow_add-base-3 {𝓁} : needs.writing-put_header-overflow_add-base-3-goal {𝓁}
+writing-put_header-overflow_add-base-3 known =
+    let size = known.args.size in
+    let few = digits_most 7 size (omega only (known.if-size-lt56.is)) (omega (known.ranges.size, known.wide_words)) in
+    grind (known.requires, few, known.byte_length.ensures.value, known.from_u64-number.ensures.value)
+
+pub writing-put_fixed-returns {𝓁} : needs.writing-put_fixed-returns-goal {𝓁}
+writing-put_fixed-returns known =
+    let size = known.args.size in
+    let n = known.args.number in
+    let last : drop (32 - size) (big_endian 32 n) ≡ big_endian size n =
+      ap (λ it. drop (32 - size) (big_endian it n)) {x = 32} {y = 32 - size + size} (omega only (known.requires))
+      ∙ last_digits (32 - size) size n in
+    let given : known.index.result.now ≡ big_endian size n =
+      grind only (known.index.ensures.value, known.to_be_bytes.ensures.value, last) in
+    known.put_string.ensures.value ∙ ap (λ it. known.args.out.old ++ string it) given

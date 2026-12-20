@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌
+from Rattle.signed.crate.given use
+    lists-accesses-given, lists-approvals-given, lists-authorizations-given, lists-words-given
+from Rattle.signed.specs use
+    Each, FitsAccess, FitsApproval, IsWord, access, approval, authorization, each, fixed
+from native.List use length
+from std.List use map, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub lists-words {𝓁} : lists-words-given {𝓁, _}
+lists-words = record {
+  items = λ now. (now.items.now ≡ each (fixed 32) now.read ++ now.rest.now) × Each IsWord now.read;
+  items-measure = λ now. length now.rest;
+}
+
+abbrev pub lists-accesses {𝓁} : lists-accesses-given {𝓁, _}
+lists-accesses = record {
+  items = λ now. (now.items.now ≡ each access now.read ++ now.rest.now) × Each FitsAccess now.read;
+  items-measure = λ now. length now.rest;
+}
+
+abbrev pub lists-approvals {𝓁} : lists-approvals-given {𝓁, _}
+lists-approvals = record {
+  items = λ now. (now.items.now ≡ each approval now.read ++ now.rest.now) × Each FitsApproval now.read;
+  items-measure = λ now. length now.rest;
+}
+
+abbrev pub lists-authorizations {𝓁} : lists-authorizations-given {𝓁, _}
+lists-authorizations = record {
+  loop-one = λ now.
+    (now.all ++ map authorization now.one-iterator ≡ map authorization now.approvals.now)
+    × Each FitsApproval now.one-iterator;
+}

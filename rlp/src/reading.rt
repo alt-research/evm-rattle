@@ -1,0 +1,127 @@
+//! Reads one item from the front of some bytes. Each thing has just one encoding, and any other is refused.
+
+use word::U256;
+
+ghost { from Rattle.core.specs.Numbers.Bits use of_big_endian };
+ghost { from native.List use drop, length };
+
+const STRING: u8 = 0x80;
+const LIST: u8 = 0xc0;
+
+/// Reads what comes before a string or a list: where its content starts, and its length. The content has to be there.
+fn header(input: &[u8], base: u8) -> Option<(usize, usize)>
+    requires { (base ≡ 0x80) ⊎ (base ≡ 0xc0) }
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.header base it.1 ++ drop it.0 input.now) × (it.0 + it.1 ≤ length input.now)
+    }
+    ensures missing {
+        result ≡ None → (size : ℕ) (rest : List ℕ) → size ≤ length rest → input.now ≢ specs.header base size ++ rest
+    }
+{
+    if input.len() == 0 || input[0] < base || input[0] - base > 0x3f {
+        return None;
+    }
+    let kind = (input[0] - base) as usize;
+    let others = input.len() - 1;
+    if kind < 0x38 {
+        return if kind <= others { Some((1, kind)) } else { None };
+    }
+    let digits = kind - 0x37;
+    if others < digits || input[1] == 0 {
+        return None;
+    }
+    let mut size = 0;
+    let mut i = 0;
+    while i < digits {
+        size = size * 256 + input[1 + i] as usize;
+        i += 1;
+    }
+    if size < 0x38 || size > others - digits {
+        return None;
+    }
+    Some((1 + digits, size))
+}
+
+/// The string that comes first, and what comes after it
+pub fn string(input: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures found { (it : _) → result ≡ Some it → input.now ≡ specs.string it.0.now ++ it.1.now }
+    ensures only {
+        (it : _) → result ≡ Some it → (bytes rest : List ℕ) → input.now ≡ specs.string bytes ++ rest →
+        (it.0.now ≡ bytes) × (it.1.now ≡ rest)
+    }
+    ensures missing { result ≡ None → (bytes rest : List ℕ) → input.now ≢ specs.string bytes ++ rest }
+{
+    if input.len() > 0 && input[0] < STRING {
+        return Some(input.split_at(1));
+    }
+    let (start, size) = header(input, STRING)?;
+    let (bytes, rest) = input[start..].split_at(size);
+    if size == 1 && bytes[0] < STRING {
+        return None;
+    }
+    Some((bytes, rest))
+}
+
+/// The encoded items of the list that comes first, and what comes after it
+pub fn list(input: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures found { (it : _) → result ≡ Some it → input.now ≡ specs.sequence it.0.now ++ it.1.now }
+    ensures only {
+        (it : _) → result ≡ Some it → (items rest : List ℕ) → input.now ≡ specs.sequence items ++ rest →
+        (it.0.now ≡ items) × (it.1.now ≡ rest)
+    }
+    ensures missing { result ≡ None → (items rest : List ℕ) → input.now ≢ specs.sequence items ++ rest }
+{
+    let (start, size) = header(input, LIST)?;
+    Some(input[start..].split_at(size))
+}
+
+/// The number with these bytes, the highest first
+fn of_digits(digits: &[u8]) -> U256
+    requires { length digits.now ≤ 32 }
+    ensures { result ≡ of_big_endian digits.now }
+{
+    let mut word = [0; 32];
+    word[32 - digits.len()..].copy_from_slice(digits);
+    U256::read(&word, 0)
+}
+
+/// The number that comes first, of no more than `most` bytes, and what comes after it
+pub fn number(input: &[u8], most: usize) -> Option<(U256, &[u8])>
+    requires { most ≤ 32 }
+    ensures found {
+        (it : _) → result ≡ Some it → (input.now ≡ specs.number it.0 ++ it.1.now) × (it.0 < 256 ^ most)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (n : ℕ) (rest : List ℕ) → n < 256 ^ most →
+        input.now ≡ specs.number n ++ rest → (it.0 ≡ n) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (n : ℕ) (rest : List ℕ) → n < 256 ^ most → input.now ≢ specs.number n ++ rest
+    }
+{
+    let (digits, rest) = string(input)?;
+    if digits.len() > most || (digits.len() > 0 && digits[0] == 0) {
+        return None;
+    }
+    Some((of_digits(digits), rest))
+}
+
+/// The number of exactly `size` bytes that comes first, and what comes after it
+pub fn fixed(input: &[u8], size: usize) -> Option<(U256, &[u8])>
+    requires { size ≤ 32 }
+    ensures found {
+        (it : _) → result ≡ Some it → (input.now ≡ specs.fixed size it.0 ++ it.1.now) × (it.0 < 256 ^ size)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (n : ℕ) (rest : List ℕ) → n < 256 ^ size →
+        input.now ≡ specs.fixed size n ++ rest → (it.0 ≡ n) × (it.1.now ≡ rest)
+    }
+    ensures missing { result ≡ None → (n : ℕ) (rest : List ℕ) → input.now ≢ specs.fixed size n ++ rest }
+{
+    let (bytes, rest) = string(input)?;
+    if bytes.len() != size {
+        return None;
+    }
+    Some((of_digits(bytes), rest))
+}

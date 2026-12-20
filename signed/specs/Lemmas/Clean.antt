@@ -1,0 +1,168 @@
+-- A transaction in which the fields that its type doesn't have say nothing. Those fields change neither its bytes nor
+-- what it says, so its bytes can give back no more than this.
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌/◌
+from Rattle.signed.specs use
+    Access, Approval, Authorization, Signed, Transaction, access, approval, authorization, call, each, encode, envelope,
+    fixed, has_parity, is_open, number, opened, parity, payload, sender, sequence, signer, then, when
+from Rattle.transactions.specs use Blobs
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, ◌∙◌, ◌≡◌
+
+abbrev pub cleaned : (chained tipped blobs approved : Bool) → Signed → Signed
+cleaned chained tipped blobs approved tx = record {
+    kind = tx.kind;
+    chain_id = cond chained tx.chain_id 0;
+    nonce = tx.nonce;
+    max_tip = cond tipped tx.max_tip 0;
+    max_fee = tx.max_fee;
+    gas = tx.gas;
+    to = tx.to;
+    value = tx.value;
+    input = tx.input;
+    access_list = cond chained tx.access_list [];
+    max_blob_fee = cond blobs tx.max_blob_fee 0;
+    hashes = cond blobs tx.hashes [];
+    approvals = cond approved tx.approvals [];
+    v = tx.v;
+    r = tx.r;
+    s = tx.s
+  }
+
+abbrev pub clean : Signed → Signed
+clean tx = cleaned (leb 1 tx.kind) (leb 2 tx.kind) (eqb tx.kind 3) (eqb tx.kind 4) tx
+
+-- A field that is asked for twice
+twice : {A : Type 0} (there : Bool) (value other other' : A) →
+    cond there (cond there value other) other' ≡ cond there value other'
+twice true _ _ _ = refl
+twice false _ _ _ = refl
+
+when_twice : {A : Type 0} (encode : A → List ℕ) (there : Bool) (value other : A) →
+    when there (encode (cond there value other)) ≡ when there (encode value)
+when_twice _ true _ _ = refl
+when_twice _ false _ _ = refl
+
+blobs_twice : (there : Bool) (max_fee : ℕ) (hashes : List ℕ) →
+    when there (number (cond there max_fee 0) ++ sequence (each (fixed 32) (cond there hashes [])))
+    ≡ when there (number max_fee ++ sequence (each (fixed 32) hashes))
+blobs_twice true _ _ = refl
+blobs_twice false _ _ = refl
+
+pub payload_clean : (tx : Signed) → payload (clean tx) ≡ payload tx
+payload_clean tx =
+    ap₂ (λ fees extras. fees ++ (call tx.to tx.value tx.input ++ extras))
+      (ap₂ (λ chain tip. chain ++ (number tx.nonce ++ (tip ++ (number tx.max_fee ++ number tx.gas))))
+        (when_twice number (leb 1 tx.kind) tx.chain_id 0) (when_twice number (leb 2 tx.kind) tx.max_tip 0))
+      (ap₂ (λ first others. first ++ others)
+        (when_twice (λ it. sequence (each access it)) (leb 1 tx.kind) tx.access_list [])
+        (ap₂ (λ first others. first ++ others)
+          (blobs_twice (eqb tx.kind 3) tx.max_blob_fee tx.hashes)
+          (when_twice (λ it. sequence (each approval it)) (eqb tx.kind 4) tx.approvals [])))
+
+pub encode_clean : (tx : Signed) → encode (clean tx) ≡ encode tx
+encode_clean tx =
+    ap (λ it. envelope tx.kind (it ++ (number tx.v ++ (number tx.r ++ number tx.s)))) (payload_clean tx)
+
+sender_clean : (tx : Signed) → sender (clean tx) ≡ sender tx
+sender_clean tx =
+    ap (λ it. cond (has_parity tx.kind tx.v)
+        (signer (cond (eqb tx.kind 0 && leb 35 tx.v)
+            (sequence (it ++ (number ((tx.v - 35) / 2) ++ (number 0 ++ number 0)))) (envelope tx.kind it))
+          (parity tx.kind tx.v) tx.r tx.s) none)
+      (payload_clean tx)
+
+chain_twice : (kind chain_id : ℕ) (old : ℕ) →
+    cond (eqb kind 0) old (cond (leb 1 kind) chain_id 0) ≡ cond (eqb kind 0) old chain_id
+chain_twice kind chain_id old = grind only
+
+-- What a transaction says, from the parts that cleaning may change
+said : Signed → (sender : Option ℕ) (chain_id : ℕ) (max_tip : ℕ) → List Access → Option Blobs →
+    Option (List Authorization) → Option Transaction
+said tx signer chain_id max_tip access_list blobs authorizations = then signer (λ sender. some (record {
+    sender = sender;
+    nonce = tx.nonce;
+    gas = tx.gas;
+    to = tx.to;
+    value = tx.value;
+    input = tx.input;
+    max_fee = tx.max_fee;
+    max_tip = max_tip;
+    chain_id = cond (is_open tx.kind tx.v) none (some chain_id);
+    access_list = access_list;
+    blobs = blobs;
+    authorizations = authorizations
+  }))
+
+blobs_of : (hashes : List ℕ) (max_fee : ℕ) → Blobs
+blobs_of hashes max_fee = record { hashes = hashes; max_fee = max_fee }
+
+blobs_said : (there : Bool) (max_fee : ℕ) (hashes : List ℕ) →
+    cond there (some (blobs_of (cond there hashes []) (cond there max_fee 0))) none
+    ≡ cond there (some (blobs_of hashes max_fee)) none
+blobs_said true _ _ = refl
+blobs_said false _ _ = refl
+
+approved_said : (there : Bool) (all : List Approval) →
+    cond there (some (map authorization (cond there all []))) none ≡ cond there (some (map authorization all)) none
+approved_said true _ = refl
+approved_said false _ = refl
+
+pub opened_clean : (tx : Signed) → opened (clean tx) ≡ opened tx
+unfolding said blobs_of
+opened_clean tx =
+    ap₂ (λ sender chain_id. said tx sender chain_id
+        (cond (leb 2 tx.kind) (cond (leb 2 tx.kind) tx.max_tip 0) tx.max_fee)
+        (cond (leb 1 tx.kind) (cond (leb 1 tx.kind) tx.access_list []) [])
+        (cond (eqb tx.kind 3) (some (blobs_of (cond (eqb tx.kind 3) tx.hashes [])
+          (cond (eqb tx.kind 3) tx.max_blob_fee 0))) none)
+        (cond (eqb tx.kind 4) (some (map authorization (cond (eqb tx.kind 4) tx.approvals []))) none))
+      (sender_clean tx) (chain_twice tx.kind tx.chain_id ((tx.v - 35) / 2))
+    ∙ ap₂ (λ max_tip access_list. said tx (sender tx) (cond (eqb tx.kind 0) ((tx.v - 35) / 2) tx.chain_id)
+        max_tip access_list
+        (cond (eqb tx.kind 3) (some (blobs_of (cond (eqb tx.kind 3) tx.hashes [])
+          (cond (eqb tx.kind 3) tx.max_blob_fee 0))) none)
+        (cond (eqb tx.kind 4) (some (map authorization (cond (eqb tx.kind 4) tx.approvals []))) none))
+      (twice (leb 2 tx.kind) tx.max_tip 0 tx.max_fee) (twice (leb 1 tx.kind) tx.access_list [] [])
+    ∙ ap₂ (λ blobs authorizations. said tx (sender tx) (cond (eqb tx.kind 0) ((tx.v - 35) / 2) tx.chain_id)
+        (cond (leb 2 tx.kind) tx.max_tip tx.max_fee) (cond (leb 1 tx.kind) tx.access_list []) blobs authorizations)
+      (blobs_said (eqb tx.kind 3) tx.max_blob_fee tx.hashes) (approved_said (eqb tx.kind 4) tx.approvals)
+
+-- Transactions with the same fields are the same.
+pub same_fields : (a b : Signed) → a.kind ≡ b.kind → a.chain_id ≡ b.chain_id
+    → a.nonce ≡ b.nonce
+    → a.max_tip ≡ b.max_tip
+    → a.max_fee ≡ b.max_fee
+    → a.gas ≡ b.gas
+    → a.to ≡ b.to
+    → a.value ≡ b.value
+    → a.input ≡ b.input
+    → a.access_list ≡ b.access_list
+    → a.max_blob_fee ≡ b.max_blob_fee
+    → a.hashes ≡ b.hashes
+    → a.approvals ≡ b.approvals
+    → a.v ≡ b.v
+    → a.r ≡ b.r
+    → a.s ≡ b.s → a ≡ b
+same_fields a b p_kind p_chain_id p_nonce p_max_tip p_max_fee p_gas p_to p_value p_input p_access_list
+    p_max_blob_fee p_hashes p_approvals p_v p_r p_s = λ i. record {
+    kind = p_kind i;
+    chain_id = p_chain_id i;
+    nonce = p_nonce i;
+    max_tip = p_max_tip i;
+    max_fee = p_max_fee i;
+    gas = p_gas i;
+    to = p_to i;
+    value = p_value i;
+    input = p_input i;
+    access_list = p_access_list i;
+    max_blob_fee = p_max_blob_fee i;
+    hashes = p_hashes i;
+    approvals = p_approvals i;
+    v = p_v i;
+    r = p_r i;
+    s = p_s i
+  }

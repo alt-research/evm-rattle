@@ -1,0 +1,236 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Opening ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.rlp.specs use number, sequence
+use Rattle.signed.crate.needs as needs
+from Rattle.signed.specs use
+    Access, Authorization, Fits, Signed, Transaction, authorization, chain, encode, envelope, has_parity, message,
+    opened, parity, payload, sender, signer, then
+from Rattle.transactions.specs use Blobs
+from Rattle.signed.specs.Lemmas.Clean use clean, opened_clean
+from Rattle.word.specs use of_bool
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Logic use ◌⊎◌
+from std.List use List, [], append_assoc, map, ◌++◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Which of two keys signed
+
+halved : (n half odd : ℕ) → n ≡ half * 2 + odd → odd < 2 → (half ≡ n / 2) × (odd ≡ n % 2)
+halved n half odd whole small = omega
+
+one_of_two : (odd : ℕ) → odd < 2 → odd ≡ of_bool (not (eqb odd 0))
+one_of_two odd small = grind only (small)
+
+-- EIP-155
+later : (kind v : ℕ) → kind ≡ 0 → 35 ≤ v → eqb v 27 ≡ false → eqb v 28 ≡ false →
+    ltb ((v - 35) / 2) (2 ^ 64) ≡ true →
+    (has_parity kind v ≡ true) × (parity kind v ≡ (v - 35) % 2)
+    × (cond (eqb kind 0 && leb 35 v) (some ((v - 35) / 2)) none ≡ some ((v - 35) / 2))
+later kind v legacy low not_27 not_28 small = grind only (legacy, low, not_27, not_28, small)
+
+pub opening-parity-returns-clause-found {𝓁} : needs.opening-parity-returns-clause-found-goal {𝓁}
+opening-parity-returns-clause-found known it is =
+    let v = known.args.v in
+    let chain_id = known.divide-chain_id.result.0 in
+    let odd = known.divide-chain_id.result.1 in
+    let low : 35 ≤ v =
+      grind only (known.is_below.ensures.value, known.from_u64-3.ensures.value, known.if-is_below.is) in
+    let rest : known.sub.result ≡ v - 35 =
+      omega only (known.sub.ensures.value, known.from_u64-4.ensures.value, known.bounded.ensures.value, low) in
+    let parts = halved (v - 35) chain_id odd
+      (sym rest ∙ known.divide-chain_id.ensures.value ∙ ap (λ it. chain_id * it + odd) known.from_u64-5.ensures.value)
+      (subst (λ it. odd < it) known.from_u64-5.ensures.value known.divide-chain_id.ensures.small) in
+    let legacy : known.args.kind ≡ 0 = omega only (known.if-kind-gt0.is) in
+    let not_27 : eqb v 27 ≡ false =
+      ap (eqb v) (sym known.from_u64-2.ensures.value) ∙ sym known.is-2.ensures.value ∙ known.if-is-2.is in
+    let not_28 : eqb v 28 ≡ false =
+      ap (eqb v) (sym known.from_u64-else-is.ensures.value) ∙ sym known.is-else-is.ensures.value
+      ∙ known.if-is-else-is.is in
+    let small : ltb chain_id (2 ^ 64) ≡ true =
+      grind only (known.to_u64.ensures.value, known.is_none.ensures.value, known.if-is_none.is) in
+    let found = later known.args.kind v legacy low not_27 not_28 (sym (ap (λ it. ltb it (2 ^ 64)) parts.0) ∙ small) in
+    subst (λ it. (has_parity known.args.kind v ≡ true) × (parity known.args.kind v ≡ of_bool it.0)
+        × (it.1 ≡ cond (eqb known.args.kind 0 && leb 35 v) (some ((v - 35) / 2)) none))
+      (some-injective (not known.is_zero-2.result , some chain_id) it is)
+      ( found.0
+      , found.1 ∙ sym parts.1 ∙ one_of_two odd (subst (λ it. odd < it) known.from_u64-5.ensures.value
+          known.divide-chain_id.ensures.small) ∙ ap (λ it. of_bool (not it)) (sym known.is_zero-2.ensures.value)
+      , ap some parts.0 ∙ sym found.2 )
+
+-- ---- What was signed
+
+pub opening-message-returns-clause-chained {𝓁} : needs.opening-message-returns-clause-chained-goal {𝓁}
+opening-message-returns-clause-chained known it is =
+    elim known.match-chain_id.branch
+      [ inl way ↦
+          let fields = known.args.fields.now in
+          let copied = equal_clones fields way.to_vec-all.result way.to_vec-all.ensures.value in
+          let chain : way.in-Some.field-0 ≡ it = some-injective way.in-Some.field-0 it (sym way.in-Some.is ∙ is) in
+          let zero = way.from_u64.ensures.value in
+          let last_zero = way.from_u64-in-Some.ensures.value in
+          let first : way.borrow-put_number.new ≡ fields ++ number it =
+            way.put_number.ensures.value ∙ ap₂ (λ a b. a ++ number b) copied chain in
+          let second : way.borrow-put_number-in-Some.new ≡ (fields ++ number it) ++ number 0 =
+            way.put_number-in-Some.ensures.value ∙ ap₂ (λ a b. a ++ number b) first zero in
+          let third : way.borrow-put_number-in-Some-2.new ≡ ((fields ++ number it) ++ number 0) ++ number 0 =
+            way.put_number-in-Some-2.ensures.value ∙ ap₂ (λ a b. a ++ number b) second last_zero in
+          let joined : ((fields ++ number it) ++ number 0) ++ number 0
+              ≡ fields ++ (number it ++ (number 0 ++ number 0)) =
+            append_assoc (fields ++ number it) (number 0) (number 0)
+            ∙ append_assoc fields (number it) (number 0 ++ number 0) in
+          let read : way.deref.result.now ≡ way.borrow-put_number-in-Some-2.new =
+            grind only (with_elements, way.deref.ensures.value) in
+          way.out-is ∙ way.put_list.ensures.value
+          ∙ ap₂ (λ a b. a ++ sequence b) known.new-out.ensures.value (read ∙ third ∙ joined)
+      | inr way ↦ absurd (grind only (way.in-None.is, is)) ]
+
+-- ---- What the EVM runs
+
+true_or_false : (flag : Bool) → (flag ≡ true) ⊎ (flag ≡ false)
+true_or_false true = inl refl
+true_or_false false = inr refl
+
+-- What is hashed depends on the chain in the v of a legacy transaction.
+was_signed : (tx : Signed) (fields made : List ℕ) (old : Option ℕ) → fields ≡ payload tx →
+    old ≡ cond (eqb tx.kind 0 && leb 35 tx.v) (some ((tx.v - 35) / 2)) none →
+    (old ≡ none → made ≡ envelope tx.kind fields) →
+    ((it : ℕ) → old ≡ some it → made ≡ sequence (fields ++ (number it ++ (number 0 ++ number 0)))) →
+    made ≡ message tx
+was_signed tx fields made old signed which is_open is_chained =
+    let flag = eqb tx.kind 0 && leb 35 tx.v in
+    let half = (tx.v - 35) / 2 in
+    let long = λ (it : List ℕ). sequence (it ++ (number half ++ (number 0 ++ number 0))) in
+    elim (true_or_false flag)
+      [ inl late ↦
+          is_chained half (which ∙ ap (λ it. cond it (some half) none) late) ∙ ap long signed
+          ∙ ap (λ it. cond it (long (payload tx)) (envelope tx.kind (payload tx))) (sym late)
+      | inr other ↦
+          is_open (which ∙ ap (λ it. cond it (some half) none) other) ∙ ap (λ it. envelope tx.kind it) signed
+          ∙ ap (λ it. cond it (long (payload tx)) (envelope tx.kind (payload tx))) (sym other) ]
+
+signed_by : (tx : Signed) (made : List ℕ) (is_odd : Bool) → made ≡ message tx → has_parity tx.kind tx.v ≡ true →
+    parity tx.kind tx.v ≡ of_bool is_odd → sender tx ≡ signer made (of_bool is_odd) tx.r tx.s
+signed_by tx made is_odd same is_right which =
+    ap (λ it. cond it (signer (message tx) (parity tx.kind tx.v) tx.r tx.s) none) is_right
+    ∙ ap₂ (λ text it. signer text it tx.r tx.s) (sym same) which
+
+nobody : (tx : Signed) → sender tx ≡ none → opened tx ≡ none
+nobody tx missing = grind only (missing)
+
+pub opening-transaction-opened-requires-clause-listed {𝓁} :
+    needs.opening-transaction-opened-requires-clause-listed-goal {𝓁}
+opening-transaction-opened-requires-clause-listed known =
+    let right = known.decode-tx.ensures.found known.in_ok-tx.field-0 known.in_ok-tx.is in
+    ap (λ it. it.access_list)
+      (known.decode-tx.ensures.only known.in_ok-tx.field-0 known.in_ok-tx.is known.in_ok-tx.field-0.0 right.1 right.0)
+
+pub opening-transaction-returns-clause-only {𝓁} : needs.opening-transaction-returns-clause-only-goal {𝓁}
+opening-transaction-returns-clause-only known tx fits same =
+    known.opened.ensures.value
+    ∙ ap opened (known.decode-tx.ensures.only known.in_ok-tx.field-0 known.in_ok-tx.is tx fits same)
+    ∙ opened_clean tx
+
+pub opening-transaction-returns-clause-found {𝓁} : needs.opening-transaction-returns-clause-found-goal {𝓁}
+opening-transaction-returns-clause-found known tx is =
+    let right = known.decode-tx.ensures.found known.in_ok-tx.field-0 known.in_ok-tx.is in
+    (known.in_ok-tx.field-0.0 , right.0 , right.1 , sym known.opened.ensures.value ∙ is)
+
+somebody : (tx : Signed) (who nonce gas max_tip : ℕ) (chain_id : Option ℕ) (access_list : List Access)
+    (blobs : Option Blobs) (authorizations : Option (List Authorization)) → sender tx ≡ some who →
+    nonce ≡ tx.nonce → gas ≡ tx.gas → max_tip ≡ cond (leb 2 tx.kind) tx.max_tip tx.max_fee → chain_id ≡ chain tx →
+    access_list ≡ cond (leb 1 tx.kind) tx.access_list [] →
+    blobs ≡ cond (eqb tx.kind 3) (some (record { hashes = tx.hashes; max_fee = tx.max_blob_fee })) none →
+    authorizations ≡ cond (eqb tx.kind 4) (some (map authorization tx.approvals)) none →
+    some (record {
+      sender = who; nonce = nonce; gas = gas; to = tx.to; value = tx.value; input = tx.input; max_fee = tx.max_fee;
+      max_tip = max_tip; chain_id = chain_id; access_list = access_list; blobs = blobs;
+      authorizations = authorizations }) ≡ opened tx
+somebody tx who nonce gas max_tip chain_id access_list blobs authorizations signed
+    p_nonce p_gas p_tip p_chain p_access p_blobs p_authorizations =
+    let filled : (sender : ℕ) → Option Transaction = λ sender. some (record {
+      sender = sender; nonce = tx.nonce; gas = tx.gas; to = tx.to; value = tx.value; input = tx.input;
+      max_fee = tx.max_fee; max_tip = cond (leb 2 tx.kind) tx.max_tip tx.max_fee; chain_id = chain tx;
+      access_list = cond (leb 1 tx.kind) tx.access_list [];
+      blobs = cond (eqb tx.kind 3) (some (record { hashes = tx.hashes; max_fee = tx.max_blob_fee })) none;
+      authorizations = cond (eqb tx.kind 4) (some (map authorization tx.approvals)) none }) in
+    (λ i. some (record {
+      sender = who; nonce = p_nonce i; gas = p_gas i; to = tx.to; value = tx.value; input = tx.input;
+      max_fee = tx.max_fee; max_tip = p_tip i; chain_id = p_chain i; access_list = p_access i; blobs = p_blobs i;
+      authorizations = p_authorizations i }))
+    ∙ ap (λ it. then it filled) (sym signed)
+
+in_legacy : (tx : Signed) → tx.kind ≡ 0 → has_parity tx.kind tx.v ≡ true →
+    cond (eqb tx.kind 0 && leb 35 tx.v) (some ((tx.v - 35) / 2)) none ≡ chain tx
+in_legacy tx legacy right = grind only (legacy, right)
+
+in_others : (tx : Signed) → ¬ (tx.kind ≡ 0) → some tx.chain_id ≡ chain tx
+in_others tx other = grind only (other)
+
+pub opening-opened-returns-in_err-sender {𝓁} : needs.opening-opened-returns-in_err-sender-goal {𝓁}
+opening-opened-returns-in_err-sender known =
+    let tx : Signed = record {
+      kind = known.fields_of-tx.kind; chain_id = known.fields_of-tx.chain_id; nonce = known.fields_of-tx.nonce;
+      max_tip = known.fields_of-tx.max_tip; max_fee = known.fields_of-tx.max_fee; gas = known.fields_of-tx.gas;
+      to = known.fields_of-tx.to; value = known.fields_of-tx.value; input = known.fields_of-tx.input;
+      access_list = known.fields_of-tx.access_list; max_blob_fee = known.fields_of-tx.max_blob_fee;
+      hashes = known.fields_of-tx.hashes; approvals = known.fields_of-tx.approvals; v = known.fields_of-tx.v;
+      r = known.fields_of-tx.r; s = known.fields_of-tx.s } in
+    let same : known.args.tx ≡ tx = known.fields_of-tx.is in
+    let kept = known.parity-is_odd.ensures.found known.in_ok-is_odd.field-0 known.in_ok-is_odd.is in
+    let made = was_signed tx known.args.fields.now known.message.result known.in_ok-is_odd.field-0.1
+      (known.requires.signed ∙ ap payload same) kept.2 known.message.ensures.open known.message.ensures.chained in
+    let read : known.deref.result.now ≡ known.message.result = grind only (with_elements, known.deref.ensures.value) in
+    let who = signed_by tx known.deref.result.now known.in_ok-is_odd.field-0.0 (read ∙ made) kept.0 kept.1 in
+    sym (nobody tx (who ∙ sym known.signer-sender.ensures.value ∙ known.in_err-sender.is)) ∙ ap opened (sym same)
+
+pub opening-opened-returns {𝓁} : needs.opening-opened-returns-goal {𝓁}
+opening-opened-returns known =
+    let tx : Signed = record {
+      kind = known.fields_of-tx.kind; chain_id = known.fields_of-tx.chain_id; nonce = known.fields_of-tx.nonce;
+      max_tip = known.fields_of-tx.max_tip; max_fee = known.fields_of-tx.max_fee; gas = known.fields_of-tx.gas;
+      to = known.fields_of-tx.to; value = known.fields_of-tx.value; input = known.fields_of-tx.input;
+      access_list = known.fields_of-tx.access_list; max_blob_fee = known.fields_of-tx.max_blob_fee;
+      hashes = known.fields_of-tx.hashes; approvals = known.fields_of-tx.approvals; v = known.fields_of-tx.v;
+      r = known.fields_of-tx.r; s = known.fields_of-tx.s } in
+    let same : known.args.tx ≡ tx = known.fields_of-tx.is in
+    let kept = known.parity-is_odd.ensures.found known.in_ok-is_odd.field-0 known.in_ok-is_odd.is in
+    let made = was_signed tx known.args.fields.now known.message.result known.in_ok-is_odd.field-0.1
+      (known.requires.signed ∙ ap payload same) kept.2 known.message.ensures.open known.message.ensures.chained in
+    let read : known.deref.result.now ≡ known.message.result = grind only (with_elements, known.deref.ensures.value) in
+    let who = signed_by tx known.deref.result.now known.in_ok-is_odd.field-0.0 (read ∙ made) kept.0 kept.1
+      ∙ sym known.signer-sender.ensures.value ∙ known.in_ok-sender.is in
+    let chained : known.if-kind-eq0.chain_id ≡ chain tx =
+      elim known.if-kind-eq0.branch
+        [ inl way ↦ way.chain_id-is ∙ kept.2 ∙ in_legacy tx way.if-kind-eq0.is kept.0
+        | inr way ↦ way.chain_id-is ∙ in_others tx way.if-kind-eq0.is ] in
+    let tip : known.if-kind-ge2.max_tip ≡ cond (leb 2 tx.kind) tx.max_tip tx.max_fee =
+      grind only (known.if-kind-ge2.branch) in
+    let blobs : known.if-kind-eq3.blobs
+        ≡ cond (eqb tx.kind 3) (some (record { hashes = tx.hashes; max_fee = tx.max_blob_fee })) none =
+      elim known.if-kind-eq3.branch
+        [ inl way ↦ way.blobs-is ∙ grind only (way.if-kind-eq3.is)
+        | inr way ↦ way.blobs-is ∙ grind only (way.if-kind-eq3.is) ] in
+    let approved : known.if-kind-eq4.authorizations
+        ≡ cond (eqb tx.kind 4) (some (map authorization tx.approvals)) none =
+      elim known.if-kind-eq4.branch
+        [ inl way ↦
+            let read : way.deref-then-kind-eq4.result.now ≡ tx.approvals =
+              grind only (with_elements, way.deref-then-kind-eq4.ensures.value) in
+            way.authorizations-is
+            ∙ ap some (way.authorizations.ensures.value ∙ ap (map authorization) read) ∙ grind only (way.if-kind-eq4.is)
+        | inr way ↦ way.authorizations-is ∙ grind only (way.if-kind-eq4.is) ] in
+    let fits = subst Fits same known.requires.fits in
+    somebody tx known.in_ok-sender.field-0 known.saturating_u64.result known.saturating_u64-2.result
+      known.if-kind-ge2.max_tip known.if-kind-eq0.chain_id tx.access_list known.if-kind-eq3.blobs
+      known.if-kind-eq4.authorizations who
+      (omega only (known.saturating_u64.ensures.value, fits.2))
+      (omega only (known.saturating_u64-2.ensures.value, fits.5))
+      tip chained (subst (λ it. it.access_list ≡ cond (leb 1 it.kind) it.access_list []) same known.requires.listed)
+      blobs approved
+    ∙ ap opened (sym same)

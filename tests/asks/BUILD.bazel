@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "asks",
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//requests",
+        "//tests/lines",
+        "//word",
+        "//world",
+        "@rattle//library/std",
+    ],
+)

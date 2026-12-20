@@ -1,0 +1,138 @@
+//! A deposit's log, logs that aren't one, and hashes that execution-specs gives
+
+use word::U256;
+use world::Log;
+
+use super::*;
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a == b
+}
+
+const CONTRACT: U256 = U256::new(0x9cbe05303d7705fa, 0x219ab540356cbb83, 0, 0);
+const EVENT: U256 =
+    U256::new(0xa790803be39038c5, 0xe7e1ee912fc0889a, 0xafea4e5cd82d4049, 0x649bbc62d0e31342);
+
+// Of no requests, which is the hash of no bytes
+const NONE: [u8; 32] = [
+    0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+    0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
+];
+// Of one deposit, and the bytes 7 and 8 as the second answer
+const TWO: [u8; 32] = [
+    0x72, 0xbc, 0x33, 0x98, 0x47, 0xc1, 0x7c, 0xc0, 0x4d, 0x93, 0x10, 0x04, 0xfa, 0xdc, 0x40, 0x89,
+    0xb1, 0x84, 0x9c, 0x17, 0x1b, 0x35, 0x01, 0xf9, 0x19, 0x14, 0xec, 0x3f, 0xce, 0xe0, 0x53, 0xd4,
+];
+// Of two deposits, the byte 5 as the first answer and the byte 9 as the fourth
+const THREE: [u8; 32] = [
+    0xc2, 0xc8, 0xb7, 0xf8, 0x9b, 0x15, 0x8b, 0x9a, 0x86, 0xb6, 0x4e, 0x0a, 0x5e, 0xe8, 0x70, 0x0b,
+    0x68, 0x58, 0xc7, 0x7a, 0xe0, 0x7c, 0x62, 0x65, 0xb3, 0x39, 0xe8, 0xc8, 0xb5, 0x6b, 0x4e, 0xd3,
+];
+
+/// Adds a word of two bytes.
+fn word(out: &mut Vec<u8>, high: u8, low: u8) {
+    out.extend_from_slice(&[0; 30]);
+    out.push(high);
+    out.push(low);
+}
+
+/// Adds a byte and then zeros.
+fn field(out: &mut Vec<u8>, first: u8, zeros: &[u8]) {
+    out.push(first);
+    out.extend_from_slice(zeros);
+}
+
+/// What the contract logs for a deposit whose fields start with 0xaa, 0xbb, 0xcc, 0xdd and 0xee. `first` is where
+/// it says that the public key starts, which is 160.
+fn logged(first: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    word(&mut out, 0, first);
+    word(&mut out, 1, 0);
+    word(&mut out, 1, 0x40);
+    word(&mut out, 1, 0x80);
+    word(&mut out, 2, 0);
+    word(&mut out, 0, 48);
+    field(&mut out, 0xaa, &[0; 47]);
+    out.extend_from_slice(&[0; 16]);
+    word(&mut out, 0, 32);
+    field(&mut out, 0xbb, &[0; 31]);
+    word(&mut out, 0, 8);
+    field(&mut out, 0xcc, &[0; 7]);
+    out.extend_from_slice(&[0; 24]);
+    word(&mut out, 0, 96);
+    field(&mut out, 0xdd, &[0; 95]);
+    word(&mut out, 0, 8);
+    field(&mut out, 0xee, &[0; 7]);
+    out.extend_from_slice(&[0; 24]);
+    out
+}
+
+/// The deposit of `logged(160)`
+fn made() -> Vec<u8> {
+    let mut out = Vec::new();
+    field(&mut out, 0xaa, &[0; 47]);
+    field(&mut out, 0xbb, &[0; 31]);
+    field(&mut out, 0xcc, &[0; 7]);
+    field(&mut out, 0xdd, &[0; 95]);
+    field(&mut out, 0xee, &[0; 7]);
+    out
+}
+
+fn log(address: U256, topics: Vec<U256>, bytes: Vec<u8>) -> Log {
+    Log { address, topics, bytes }
+}
+
+#[test]
+fn finds()
+    panics_only_if { ⊤ }
+{
+    match deposit(&logged(160)) {
+        Some(found) => assert!(same(&found, &made())),
+        None => assert!(false),
+    }
+    // Another start of the public key, a byte too few, and a byte too many
+    assert!(deposit(&logged(161)).is_none());
+    let mut long = logged(160);
+    long.push(0);
+    assert!(deposit(&long).is_none());
+    assert!(deposit(&[]).is_none());
+}
+
+#[test]
+fn gathers()
+    panics_only_if { ⊤ }
+{
+    // A log of another contract, one with another topic and one without topics aren't deposits.
+    let logs = vec![
+        log(CONTRACT, vec![EVENT], logged(160)),
+        log(U256::from_u64(1), vec![EVENT], vec![1, 2]),
+        log(CONTRACT, vec![U256::from_u64(1), EVENT], vec![3]),
+        log(CONTRACT, Vec::new(), vec![4]),
+        log(CONTRACT, vec![EVENT, U256::from_u64(5)], logged(160)),
+    ];
+    let mut twice = made();
+    twice.extend_from_slice(&made());
+    match deposits(&logs) {
+        Some(found) => assert!(same(&found, &twice)),
+        None => assert!(false),
+    }
+    match deposits(&[]) {
+        Some(found) => assert!(found.len() == 0),
+        None => assert!(false),
+    }
+    // A deposit's log of another shape makes the block invalid.
+    let bad = vec![log(CONTRACT, vec![EVENT], logged(160)), log(CONTRACT, vec![EVENT], logged(161))];
+    assert!(deposits(&bad).is_none());
+}
+
+#[test]
+fn hashes()
+    panics_only_if { ⊤ }
+{
+    assert!(same(&requests_hash(&[], &[]), &NONE));
+    assert!(same(&requests_hash(&[], &[Vec::new(), Vec::new()]), &NONE));
+    assert!(same(&requests_hash(&made(), &[Vec::new(), vec![7, 8]]), &TWO));
+    let mut twice = made();
+    twice.extend_from_slice(&made());
+    assert!(same(&requests_hash(&twice, &[vec![5], Vec::new(), Vec::new(), vec![9]]), &THREE));
+}

@@ -1,0 +1,88 @@
+//! The deposits in the logs of a block. EIP-6110
+
+use word::U256;
+use world::Log;
+
+const CONTRACT: U256 = U256::new(0x9cbe05303d7705fa, 0x219ab540356cbb83, 0, 0);
+const EVENT: U256 =
+    U256::new(0xa790803be39038c5, 0xe7e1ee912fc0889a, 0xafea4e5cd82d4049, 0x649bbc62d0e31342);
+
+fn both(a: bool, b: bool) -> bool
+    ensures { result ≡ (a && b) }
+{
+    if a { b } else { false }
+}
+
+/// Whether the 32 bytes at `at` are this number
+fn word_is(bytes: &[u8], at: usize, wanted: u64) -> bool
+    requires { at + 32 ≤ length bytes.now }
+    ensures { result ≡ specs.word_is bytes.now at wanted }
+{
+    U256::read(bytes, at).is(&U256::from_u64(wanted))
+}
+
+/// The deposit of a log's bytes, or nothing if they have another shape
+pub fn deposit(bytes: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.deposit bytes.now }
+{
+    if bytes.len() != 576 {
+        return None;
+    }
+    let at1 = word_is(bytes, 0, 160);
+    let at2 = word_is(bytes, 32, 256);
+    let at3 = word_is(bytes, 64, 320);
+    let at4 = word_is(bytes, 96, 384);
+    let at5 = word_is(bytes, 128, 512);
+    let size1 = word_is(bytes, 160, 48);
+    let size2 = word_is(bytes, 256, 32);
+    let size3 = word_is(bytes, 320, 8);
+    let size4 = word_is(bytes, 384, 96);
+    let size5 = word_is(bytes, 512, 8);
+    let from9 = both(size4, size5);
+    let from8 = both(size3, from9);
+    let from7 = both(size2, from8);
+    let from6 = both(size1, from7);
+    let from5 = both(at5, from6);
+    let from4 = both(at4, from5);
+    let from3 = both(at3, from4);
+    let from2 = both(at2, from3);
+    let all = both(at1, from2);
+    if !all {
+        return None;
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(&bytes[192..240]);
+    out.extend_from_slice(&bytes[288..320]);
+    out.extend_from_slice(&bytes[352..360]);
+    out.extend_from_slice(&bytes[416..512]);
+    out.extend_from_slice(&bytes[544..552]);
+    Some(out)
+}
+
+/// Whether the deposit contract logged a deposit here
+fn is_event(log: &Log) -> bool
+    ensures { result ≡ specs.is_event log.now }
+{
+    if !log.address.is(&CONTRACT) {
+        return false;
+    }
+    if log.topics.len() == 0 {
+        return false;
+    }
+    log.topics[0].is(&EVENT)
+}
+
+/// The deposits of these logs, one after the other. Nothing if one of them has another shape, and then the block is
+/// invalid.
+pub fn deposits(logs: &[Log]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.deposits logs.now }
+{
+    let mut out = Vec::new();
+    for log in logs {
+        if is_event(log) {
+            let one = deposit(&log.bytes)?;
+            out.extend_from_slice(&one);
+        }
+    }
+    Some(out)
+}

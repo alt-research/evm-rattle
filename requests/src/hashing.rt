@@ -1,0 +1,31 @@
+//! The hash of a block's requests. EIP-7685
+
+use sha256::sha256;
+
+/// Adds what a kind of request adds to what is hashed.
+fn add_request(out: &mut Vec<u8>, kind: u8, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ specs.typed kind bytes.now }
+{
+    if bytes.len() == 0 {
+        return;
+    }
+    let mut whole = vec![kind];
+    whole.extend_from_slice(bytes);
+    out.extend_from_slice(&sha256(&whole));
+}
+
+/// The hash that a block's header names: of its deposits, and of what the contracts of the protocol answer, in
+/// their order
+pub fn requests_hash(deposits: &[u8], answers: &[Vec<u8>]) -> [u8; 32]
+    requires { length answers.now < 255 }
+    ensures { result ≡ specs.requests_hash deposits.now answers.now }
+{
+    let mut all = Vec::new();
+    add_request(&mut all, 0, deposits);
+    let mut kind = 1u8;
+    for answer in answers {
+        add_request(&mut all, kind, answer);
+        kind += 1;
+    }
+    sha256(&all)
+}

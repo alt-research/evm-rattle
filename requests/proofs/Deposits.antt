@@ -1,0 +1,67 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Deposits ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+use Rattle.requests.crate.needs as needs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.requests.specs use deposit, deposit_data, is_deposit, part
+from native.List use drop, drop-take, elements, lengths, take
+from std.Bool use true
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- What a range of a slice is
+picked : (bytes : List ℕ) (start size : ℕ) → drop start (take (start + size) bytes) ≡ part bytes start size
+picked bytes start size =
+    let left : start + size - start ≡ size = omega only in
+    drop-take start (start + size) bytes ∙ ap (λ n. take n (drop start bytes)) left
+
+-- Five parts, added one after the other
+joined : (o o1 o2 o3 o4 o5 a b c d e : List ℕ) → o ≡ [] → o1 ≡ o ++ a → o2 ≡ o1 ++ b → o3 ≡ o2 ++ c
+    → o4 ≡ o3 ++ d → o5 ≡ o4 ++ e → o5 ≡ a ++ (b ++ (c ++ (d ++ e)))
+joined o o1 o2 o3 o4 o5 a b c d e none one two three four five =
+    five ∙ ap (λ it. it ++ e) (four ∙ ap (λ it. it ++ d) (three ∙ ap (λ it. it ++ c)
+      (two ∙ ap (λ it. it ++ b) (one ∙ ap (λ it. it ++ a) none))))
+    ∙ append_assoc (a ++ b ++ c) d e ∙ append_assoc (a ++ b) c (d ++ e) ∙ append_assoc a b (c ++ (d ++ e))
+
+pub deposits-deposit-returns {𝓁} : needs.deposits-deposit-returns-goal {𝓁}
+deposits-deposit-returns known =
+    let bytes = known.args.bytes.now in
+    let right : is_deposit bytes ≡ true =
+      grind only (known.if-len-ne576.is, known.len.ensures.value, known.if-not-all.is,
+        known.word_is-at1.ensures.value, known.word_is-at2.ensures.value, known.word_is-at3.ensures.value,
+        known.word_is-at4.ensures.value, known.word_is-at5.ensures.value, known.word_is-size1.ensures.value,
+        known.word_is-size2.ensures.value, known.word_is-size3.ensures.value,
+        known.word_is-size4.ensures.value, known.word_is-size5.ensures.value, known.both-from2.ensures.value,
+        known.both-from3.ensures.value, known.both-from4.ensures.value, known.both-from5.ensures.value,
+        known.both-from6.ensures.value, known.both-from7.ensures.value, known.both-from8.ensures.value,
+        known.both-from9.ensures.value, known.both-all.ensures.value) in
+    let p1 : known.index.result.now ≡ part bytes 192 48 = known.index.ensures.value ∙ picked bytes 192 48 in
+    let p2 : known.index-2.result.now ≡ part bytes 288 32 = known.index-2.ensures.value ∙ picked bytes 288 32 in
+    let p3 : known.index-3.result.now ≡ part bytes 352 8 = known.index-3.ensures.value ∙ picked bytes 352 8 in
+    let p4 : known.index-4.result.now ≡ part bytes 416 96 = known.index-4.ensures.value ∙ picked bytes 416 96 in
+    let p5 : known.index-5.result.now ≡ part bytes 544 8 = known.index-5.ensures.value ∙ picked bytes 544 8 in
+    let a1 : known.borrow-extend_from_slice.new ≡ known.new-out.result ++ known.index.result.now =
+      grind only (with_elements, known.extend_from_slice.ensures.value) in
+    let a2 : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ known.index-2.result.now =
+      grind only (with_elements, known.extend_from_slice-2.ensures.value) in
+    let a3 : known.borrow-extend_from_slice-3.new
+        ≡ known.borrow-extend_from_slice-2.new ++ known.index-3.result.now =
+      grind only (with_elements, known.extend_from_slice-3.ensures.value) in
+    let a4 : known.borrow-extend_from_slice-4.new
+        ≡ known.borrow-extend_from_slice-3.new ++ known.index-4.result.now =
+      grind only (with_elements, known.extend_from_slice-4.ensures.value) in
+    let a5 : known.borrow-extend_from_slice-5.new
+        ≡ known.borrow-extend_from_slice-4.new ++ known.index-5.result.now =
+      grind only (with_elements, known.extend_from_slice-5.ensures.value) in
+    let out : known.borrow-extend_from_slice-5.new ≡ deposit_data bytes =
+      joined known.new-out.result known.borrow-extend_from_slice.new known.borrow-extend_from_slice-2.new
+        known.borrow-extend_from_slice-3.new known.borrow-extend_from_slice-4.new
+        known.borrow-extend_from_slice-5.new (part bytes 192 48) (part bytes 288 32) (part bytes 352 8)
+        (part bytes 416 96) (part bytes 544 8) known.new-out.ensures.value
+        (a1 ∙ ap (λ it. known.new-out.result ++ it) p1)
+        (a2 ∙ ap (λ it. known.borrow-extend_from_slice.new ++ it) p2)
+        (a3 ∙ ap (λ it. known.borrow-extend_from_slice-2.new ++ it) p3)
+        (a4 ∙ ap (λ it. known.borrow-extend_from_slice-3.new ++ it) p4)
+        (a5 ∙ ap (λ it. known.borrow-extend_from_slice-4.new ++ it) p5) in
+    grind only (right, out)

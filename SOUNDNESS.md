@@ -108,6 +108,16 @@ doesn't look into the header or into a legacy transaction, whose bytes it hands 
 and `signed` read those. `sent` and `withdrawal_bytes` give the bytes of a transaction and of a
 withdrawal as the tries of a block hold them.
 
+**What a block asks of the beacon chain.** `requests/specs` says which logs are deposits, as
+`parse_deposit_requests` and `extract_deposit_data` of execution-specs do: a log of the deposit
+contract whose first topic is the deposit's event, with 576 bytes that name five fields where
+they must be and as long as they must be. `deposits` gives the deposits of a block's logs, and
+nothing where such a log has another shape, which makes the block invalid. `requests_hash` gives
+the hash that a header names, as `compute_requests_hash` does for the requests that
+`process_general_purpose_requests` puts together: the deposits are kind 0, what the protocol's
+contracts answer are the kinds from 1 on, and a kind without requests isn't hashed. That
+`sha256` is SHA-256 is proved in its own crate.
+
 **A header after its parent.** `chain/specs` says whether a header may follow another one, as
 `validate_header` of execution-specs does: the number and the time go on, the gas limit moves by
 less than a 1024th, the base fee and the excess blob gas are the ones that the parent leads to,
@@ -160,7 +170,7 @@ program, and `complete` and `execute` are the same functions with one that does 
 receipt (`transaction-ends` in `transactions/specs/Lemmas/Ends.antt`).
 
 **No undefined behaviour in the programs.** For `examples/run`, `tests/frames`,
-`tests/contracts`, `tests/decoding`, `tests/follows`, `tests/heads`, `tests/official`, `tests/parts`, `tests/roots`, `tests/statetest` and `tests/words`, Rattle has
+`tests/asks`, `tests/contracts`, `tests/decoding`, `tests/follows`, `tests/heads`, `tests/official`, `tests/parts`, `tests/roots`, `tests/statetest` and `tests/words`, Rattle has
 checked a proof
 about the executable itself.
 
@@ -176,7 +186,7 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 | Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
 | Do pairings and the contracts on BLS12-381 compute the right thing? | These nine contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
 | Do several transactions in a row work? | `next_transaction` is proved. The official blocks and the random ones have several. Without the call of `next_transaction`, a fifth of the transactions in random blocks fail |
-| Does the block fit its header, with its roots, hashes and limits? | No function here checks all of that yet. The parts are here: `chain` checks a header against its parent, `trie`, `receipts` and `state` give the roots and the filter that a header names, and `tests/official` compares the root of the receipts, the filter and the root of the state with each block's header. The deposits that a block reads from its logs (EIP-6110) aren't here |
+| Does the block fit its header, with its roots, hashes and limits? | No function here checks all of that yet. The parts are here: `chain` checks a header against its parent, `trie`, `receipts` and `state` give the roots and the filter that a header names, and `tests/official` compares the root of the receipts, the filter and the root of the state with each block's header. `requests` finds the deposits in a block's logs and gives the hash of its requests, which nothing compares with a header yet |
 | Does whoever runs a block read its transactions with `signed`? | That is theirs to do. The official tests give the fields to `execute`, and `tests/decoding` compares the same transactions from their bytes |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |
@@ -213,6 +223,8 @@ on paper, and not a proof.
   decode it either.
 - **A block with ommers** isn't a block for `bodies`, which gives nothing for it. execution-specs
   reads such a block, and then refuses it as invalid.
+- **Fewer than 255 answers.** A kind of request is one byte, so `requests_hash` takes fewer than
+  255 answers of the protocol's contracts. Osaka has two and Amsterdam four.
 - **The price of blob gas** is a sum of terms that execution-specs adds up in a loop with no
   limit. Our specification has a limit of 4096 terms, and says nothing with more. Where it gives
   a price, the loop has ended, so the two agree there. `blob_price` gives nothing where the sum

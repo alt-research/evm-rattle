@@ -97,6 +97,7 @@ fn read_block(text: &str, hashes: &str) -> Env {
         base_fee: n[4],
         prev_randao: n[5],
         blob_base_fee: n[6],
+        blob_limit: 9,
         chain_id: n[7],
         hashes: table,
     }

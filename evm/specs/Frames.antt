@@ -50,6 +50,8 @@ pub record Env : Type 0 where
   pub base_fee : ℕ
   -- What `vm/gas.py` (calculate_blob_gas_price) gives. Whoever starts the EVM works it out.
   pub blob_base_fee : ℕ
+  -- How many blobs the block has room for, which no contract can read. EELS: `vm/gas.py` (BLOB_SCHEDULE_MAX)
+  pub blob_limit : ℕ
   -- The hashes of earlier blocks, by their numbers
   pub hashes : ℕ → Option ℕ
 

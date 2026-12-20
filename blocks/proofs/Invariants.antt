@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.blocks.crate.given use applying-pay_each-given, applying-run_each-given
+from Rattle.blocks.specs use Executed, Runs, nothing, pay_each
+from Rattle.blocks.specs.Lemmas.Moving use preceded
+from Rattle.transactions.specs use block_part
+from Rattle.world.specs use World
+from std.List use List
+from std.Option use Option
+from std.Path use ◌≡◌
+
+-- Whatever the transactions that are left come to, all of them come to the same, after the results so far.
+abbrev pub applying-run_each {𝓁} : applying-run_each-given {𝓁, _}
+applying-run_each = record {
+  loop-tx = λ now.
+    (block_part now.env.old ≡ block_part now.args.env.old)
+    × ((results : Option (List Executed)) (last : World)
+      → Runs now.args.env.old now.used now.tx-iterator now.world.old results last
+      → Runs now.args.env.old nothing now.args.transactions now.args.world.old (preceded now.results results) last);
+}
+
+abbrev pub applying-pay_each {𝓁} : applying-pay_each-given {𝓁, _}
+applying-pay_each = record {
+  loop-it = λ now. pay_each now.it-iterator now.world.old ≡ pay_each now.args.withdrawals.now now.args.world.old;
+}

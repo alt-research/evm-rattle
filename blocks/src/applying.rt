@@ -1,0 +1,109 @@
+//! Applies a block to a world
+
+use crate::{Block, Executed, Outcome, Withdrawal};
+use evm::{Ending, Env, Machine};
+use precompiles::complete;
+use transactions::{Transaction, Used, execute};
+use word::U256;
+use world::World;
+
+ghost { from Rattle.transactions.specs use block_part };
+ghost { from Rattle.world.specs use next_transaction };
+
+const SYSTEM: U256 = U256::new(0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffff, 0);
+const BEACON_ROOTS: U256 = U256::new(0xb8bb8522d0beac02, 0xd732807ef1319fb7, 0x000f3df6, 0);
+const HISTORY: U256 = U256::new(0x335b175320002935, 0x27f1c53a10cb7a02, 0x0000f908, 0);
+const WITHDRAWAL_QUEUE: U256 = U256::new(0xd83579a64c007002, 0xef480eb55e80d19a, 0x00000961, 0);
+const CONSOLIDATION_QUEUE: U256 = U256::new(0x8b00f3a590007251, 0xc7ce488642fb579f, 0x0000bbdd, 0);
+
+/// The protocol's own call of a contract, with 30 million gas
+#[partial]
+fn call(world: &mut World, env: &mut Env, to: U256, input: Vec<u8>) -> Ending
+    ensures { specs.Calls env.old to input world.old result world.new }
+    ensures block { block_part env.new ≡ block_part env.old }
+{
+    env.origin = SYSTEM;
+    env.gas_price = env.base_fee;
+    env.blobs = Vec::new();
+    let start = Machine::system(world, SYSTEM, to, input, 30_000_000);
+    let ending = complete(start, env, world);
+    world.next_transaction();
+    ending
+}
+
+/// What a contract asks of the beacon chain. Without the contract, or if its call fails, there is no answer.
+#[partial]
+fn ask(world: &mut World, env: &mut Env, to: U256) -> Option<Vec<u8>>
+    ensures { specs.Asks env.old to world.old result world.new }
+    ensures block { block_part env.new ≡ block_part env.old }
+{
+    if world.account(to).code().len() == 0 {
+        return None;
+    }
+    let ending = call(world, env, to, Vec::new());
+    if ending.is_ok { Some(ending.output) } else { None }
+}
+
+/// Runs the transactions, up to the first invalid one.
+#[partial]
+fn run_each(world: &mut World, env: &mut Env, transactions: Vec<Transaction>) -> Option<Vec<Executed>>
+    requires gas { env.old.gas_limit < 2 ^ 64 }
+    requires blobs { env.old.blob_limit < 2 ^ 32 }
+    ensures { specs.Runs env.old specs.nothing transactions world.old result world.new }
+    ensures block { block_part env.new ≡ block_part env.old }
+{
+    let mut used = Used { gas: 0, blob_gas: 0 };
+    let mut results = Vec::new();
+    for tx in transactions {
+        let blobs = tx.blobs.as_ref().map_or(0, |it| it.hashes.len());
+        let receipt = execute(world, env, &used, tx)?;
+        used = Used { gas: used.gas + receipt.gas_used, blob_gas: used.blob_gas + ((blobs as u64) << 17) };
+        results.push(Executed { receipt, logs: world.take_logs() });
+        world.next_transaction();
+    }
+    Some(results)
+}
+
+#[total]
+fn pay_each(world: &mut World, withdrawals: &[Withdrawal])
+    ensures { world.new ≡ specs.pay_each withdrawals.now world.old }
+{
+    for it in withdrawals {
+        world.pay_in(it.address, U256::from_u64(it.amount).mul(U256::from_u64(1_000_000_000)));
+    }
+}
+
+/// Tells two contracts of the blocks before this one.
+#[partial]
+fn begin(world: &mut World, env: &mut Env, block: &Block)
+    ensures { specs.Begins env.old block.now world.old world.new }
+    ensures block { block_part env.new ≡ block_part env.old }
+{
+    world.next_transaction();
+    call(world, env, BEACON_ROOTS, block.beacon_root.to_be_bytes().to_vec());
+    call(world, env, HISTORY, block.parent_hash.to_be_bytes().to_vec());
+}
+
+#[partial]
+fn close(world: &mut World, env: &mut Env, results: Vec<Executed>) -> Option<Outcome>
+    ensures { specs.Closes env.old results world.old result world.new }
+{
+    let withdrawal_requests = ask(world, env, WITHDRAWAL_QUEUE)?;
+    let consolidation_requests = ask(world, env, CONSOLIDATION_QUEUE)?;
+    Some(Outcome { results, withdrawal_requests, consolidation_requests })
+}
+
+/// Applies a block to the world that the block before has left. An invalid block gives nothing, and then the world is
+/// of no use. `env` is the block's, and this changes only its `origin`, `gas_price` and `blobs`.
+#[partial]
+pub fn execute_block(world: &mut World, env: &mut Env, block: Block) -> Option<Outcome>
+    ensures { specs.Applies env.old block world.old result world.new }
+{
+    if env.gas_limit.to_u64().is_none() {
+        return None;
+    }
+    begin(world, env, &block);
+    let results = run_each(world, env, block.transactions)?;
+    pay_each(world, &block.withdrawals);
+    close(world, env, results)
+}

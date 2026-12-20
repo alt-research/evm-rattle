@@ -150,10 +150,10 @@ abbrev pub has_valid_authorizations : Transaction → Bool
 has_valid_authorizations tx =
     elim tx.authorizations [ none ↦ true | some list ↦ not (creates tx) && ltb 0 (length list) ]
 
--- A block has room for 9 blobs. EIP-7691
+-- EIP-7691, EIP-7892
 abbrev pub fits_block : Env → Used → Transaction → Bool
 fits_block env used tx =
-    leb (used.gas + tx.gas) env.gas_limit && leb (used.blob_gas + blob_gas tx) (9 * 2 ^ 17)
+    leb (used.gas + tx.gas) env.gas_limit && leb (used.blob_gas + blob_gas tx) (env.blob_limit * 2 ^ 17)
 
 -- What the sender may have to pay
 abbrev pub most_cost : Transaction → ℕ
@@ -240,6 +240,10 @@ abbrev pub prepared : Env → Transaction → World → World
 prepared env tx w = delegate_each env.chain_id (authorized tx) (warmed env tx (charge env tx w))
 
 -- ---- The message
+
+-- What stays the same for the whole block
+abbrev pub block_part : Env → Env
+block_part env = record env { origin = 0; gas_price = 0; blobs = [] }
 
 -- What contracts can read of the transaction
 abbrev pub env_for : Env → Transaction → Env

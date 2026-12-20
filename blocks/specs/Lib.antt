@@ -1,0 +1,168 @@
+-- What a block does: the protocol's own calls, the transactions, and the withdrawals. EELS: `fork.py` (apply_body)
+--
+-- This has what changes the world. The header, the roots, the signatures and the encoding are not here. EELS also reads
+-- deposits from the logs (EIP-6110), which are part of the outcome here.
+--
+-- EELS has a fresh state for each transaction, for each of its own calls and for the withdrawals. Here
+-- `next_transaction` makes the world fresh after each.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Machines use message_system
+from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs.Runs use Comes
+from Rattle.transactions.specs use Executes, Receipt, Transaction, Used, blob_gas
+from Rattle.world.specs use Log, World, account, has_no_code, next_transaction, pay_in
+from native.Bool use leb
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub mod Lemmas
+
+-- Ether that comes back from the beacon chain, in units of 10^9 wei. EIP-4895
+pub record Withdrawal : Type 0 where
+  pub address : ℕ
+  pub amount : ℕ
+
+pub record Block : Type 0 where
+  -- The hashes of the block before, and of the beacon chain's
+  pub parent_hash : ℕ
+  pub beacon_root : ℕ
+  pub transactions : List Transaction
+  pub withdrawals : List Withdrawal
+
+-- What a transaction came to
+pub record Executed : Type 0 where
+  pub receipt : Receipt
+  pub logs : List Log
+
+pub record Outcome : Type 0 where
+  pub results : List Executed
+  -- What two contracts ask of the beacon chain. EIP-7002 and EIP-7251
+  pub withdrawal_requests : List ℕ
+  pub consolidation_requests : List ℕ
+
+-- ---- The protocol's own calls. EELS: process_unchecked_system_transaction
+
+-- EELS: SYSTEM_ADDRESS
+abbrev pub system : ℕ
+system = 0xfffffffffffffffffffffffffffffffffffffffe
+
+abbrev pub system_env : Env → Env
+system_env env = record env { origin = system; gas_price = env.base_fee; blobs = [] }
+
+-- `Calls env to input w ending after`: in the world `w`, the call of this contract ends like this. It has 30 million
+-- gas, which nobody pays for, and how it ends doesn't matter to the block.
+abbrev pub Calls : Env → (to : ℕ) → (input : List ℕ) → World → Ending → World → Type 0
+Calls env to input w ending after =
+    (last : World)
+    × Comes Answers (system_env env) (message_system system to input 30000000 w) ending last
+    × (after ≡ next_transaction last)
+
+-- The block is invalid if the contract isn't there, or if the call fails. EELS: process_checked_system_transaction
+pub data Asks (env : Env) (to : ℕ) (w : World) : Option (List ℕ) → World → Type 0 where
+  is_missing : has_no_code (account w to).code ≡ true → Asks env to w none w
+  fails : {ending : Ending} {after : World}
+      → Calls env to [] w ending after → ending.is_ok ≡ false → Asks env to w none after
+  answers : {ending : Ending} {after : World}
+      → Calls env to [] w ending after → ending.is_ok ≡ true → Asks env to w (some ending.output) after
+
+-- ---- The beginning
+
+-- EIP-4788. EELS: BEACON_ROOTS_ADDRESS
+abbrev pub beacon_roots : ℕ
+beacon_roots = 0x000f3df6d732807ef1319fb7b8bb8522d0beac02
+
+-- EIP-2935. EELS: HISTORY_STORAGE_ADDRESS
+abbrev pub history : ℕ
+history = 0x0000f90827f1c53a10cb7a02335b175320002935
+
+abbrev pub Begins : Env → Block → World → World → Type 0
+Begins env block w after =
+    (first : Ending) × (middle : World) × (second : Ending)
+    × Calls env beacon_roots (big_endian 32 block.beacon_root) (next_transaction w) first middle
+    × Calls env history (big_endian 32 block.parent_hash) middle second after
+
+-- ---- The transactions
+
+abbrev pub nothing : Used
+nothing = record { gas = 0; blob_gas = 0 }
+
+abbrev pub use_more : Used → Transaction → Receipt → Used
+use_more used tx receipt = record { gas = used.gas + receipt.gas_used; blob_gas = used.blob_gas + blob_gas tx }
+
+-- One more result at the front
+abbrev pub followed : Executed → Option (List Executed) → Option (List Executed)
+followed _ none = none
+followed it (some rest) = some (it ∷ rest)
+
+-- `Runs env used txs w results after`: what these transactions come to, after others that used so much. A single
+-- invalid one makes the block invalid, and then there are no results.
+pub data Runs (env : Env) : Used → List Transaction → World → Option (List Executed) → World → Type 0 where
+  finished : {used : Used} {w : World} → Runs env used [] w (some []) w
+  refuses : {used : Used} {tx : Transaction} {rest : List Transaction} {w after : World}
+      → Executes env used tx w none after → Runs env used (tx ∷ rest) w none after
+  goes_on : {used : Used} {tx : Transaction} {rest : List Transaction} {w after last : World} {receipt : Receipt}
+            {results : Option (List Executed)}
+      → Executes env used tx w (some receipt) after
+      → Runs env (use_more used tx receipt) rest (next_transaction after) results last
+      → Runs env used (tx ∷ rest) w (followed (record { receipt = receipt; logs = after.tallies.now.logs }) results)
+          last
+
+-- ---- The end
+
+-- EELS: process_withdrawals
+abbrev pub pay_each : List Withdrawal → World → World
+pay_each [] w = w
+pay_each (it ∷ rest) w = pay_each rest (pay_in it.address (it.amount * 10 ^ 9) w)
+
+-- EIP-7002. EELS: WITHDRAWAL_REQUEST_PREDEPLOY_ADDRESS
+abbrev pub withdrawal_queue : ℕ
+withdrawal_queue = 0x00000961ef480eb55e80d19ad83579a64c007002
+
+-- EIP-7251. EELS: CONSOLIDATION_REQUEST_PREDEPLOY_ADDRESS
+abbrev pub consolidation_queue : ℕ
+consolidation_queue = 0x0000bbddc7ce488642fb579f8b00f3a590007251
+
+-- EELS: process_general_purpose_requests
+pub data Closes (env : Env) (results : List Executed) (w : World) : Option Outcome → World → Type 0 where
+  no_withdrawals : {after : World} → Asks env withdrawal_queue w none after → Closes env results w none after
+  no_consolidations : {withdrawals : List ℕ} {middle after : World}
+      → Asks env withdrawal_queue w (some withdrawals) middle
+      → Asks env consolidation_queue middle none after
+      → Closes env results w none after
+  closes : {withdrawals consolidations : List ℕ} {middle after : World}
+      → Asks env withdrawal_queue w (some withdrawals) middle
+      → Asks env consolidation_queue middle (some consolidations) after
+      → Closes env results w
+          (some (record {
+            results = results;
+            withdrawal_requests = withdrawals;
+            consolidation_requests = consolidations
+          }))
+          after
+
+-- ---- The whole block
+
+-- `Applies env block w outcome after`: in the world `w`, the block comes to this outcome and this world. An invalid one
+-- has no outcome, and its world is of no use.
+--
+-- A block with room for 2^64 gas is refused. EELS has no such limit, but a block's gas limit differs from the one
+-- before by less than a 1024th, so no chain gets there.
+pub data Applies (env : Env) (block : Block) (w : World) : Option Outcome → World → Type 0 where
+  is_too_large : leb (2 ^ 64) env.gas_limit ≡ true → Applies env block w none w
+  is_refused : {begin after : World}
+      → leb (2 ^ 64) env.gas_limit ≡ false
+      → Begins env block w begin
+      → Runs env nothing block.transactions begin none after
+      → Applies env block w none after
+  applies : {begin middle after : World} {results : List Executed} {outcome : Option Outcome}
+      → leb (2 ^ 64) env.gas_limit ≡ false
+      → Begins env block w begin
+      → Runs env nothing block.transactions begin (some results) middle
+      → Closes env results (pay_each block.withdrawals middle) outcome after
+      → Applies env block w outcome after

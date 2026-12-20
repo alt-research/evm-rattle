@@ -1,0 +1,192 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Applying ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌^◌
+use Rattle.blocks.crate.needs as needs
+from Rattle.blocks.specs use
+    Applies, Asks, Begins, Block, Calls, Closes, Executed, Runs, answers, applies, beacon_roots, closes,
+    consolidation_queue, fails, history, is_missing, is_refused, is_too_large, no_consolidations, no_withdrawals,
+    nothing, pay_each, withdrawal_queue
+from Rattle.blocks.specs.Lemmas.Moving use moved_ask, moved_call, moved_close, moved_runs, without_code
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Frames use Env
+from Rattle.transactions.specs use block_part
+from Rattle.world.specs use World, account, has_no_code, next_transaction
+from native.Bool use leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, []
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub applying-ask-returns-then-len-eq0 {𝓁} : needs.applying-ask-returns-then-len-eq0-goal {𝓁}
+applying-ask-returns-then-len-eq0 known =
+    let env = known.args.env.old in
+    let to = known.args.to in
+    let w = known.args.world.old in
+    let code : (account w to).code ≡ known.deref-code.result.now = grind in
+    let is : has_no_code (account w to).code ≡ true =
+      without_code (account w to).code
+        (ap length code ∙ sym known.len.ensures.value ∙ known.if-len-eq0.is) in
+    subst (λ after. Asks env to w none after) (sym known.end-world) (is_missing is)
+
+pub applying-ask-returns {𝓁} : needs.applying-ask-returns-goal {𝓁}
+applying-ask-returns known =
+    let env = known.args.env.old in
+    let to = known.args.to in
+    let w = known.args.world.old in
+    let after = known.args.world.new in
+    let ending = known.call-ending.result in
+    let calls : Calls env to [] w ending after =
+      subst (λ input. Calls env to input w ending after) known.new.ensures.value known.call-ending.ensures.value in
+    let parts = known.fields_of-ending in
+    elim known.if-is_ok.branch [
+    | inl way ↦
+        subst (λ answer. Asks env to w answer after)
+          (ap (λ (it : Ending). some it.output) parts.is ∙ sym way.value-is)
+          (answers calls (ap (λ (it : Ending). it.is_ok) parts.is ∙ way.if-is_ok.is))
+    | inr way ↦
+        subst (λ answer. Asks env to w answer after) (sym way.value-is)
+          (fails calls (ap (λ (it : Ending). it.is_ok) parts.is ∙ way.if-is_ok.is))
+    ]
+
+pub applying-begin-returns {𝓁} : needs.applying-begin-returns-goal {𝓁}
+applying-begin-returns known =
+    let env = known.args.env.old in
+    let block = known.args.block.now in
+    let first = known.call.result in
+    let middle = known.borrow-call.new in
+    let second = known.call-2.result in
+    let after = known.args.world.new in
+    let root : known.to_vec.result ≡ big_endian 32 block.beacon_root =
+      equal_clones _ _ known.to_vec.ensures.value ∙ known.to_be_bytes.ensures.value
+      ∙ ap (λ (it : Block). big_endian 32 it.beacon_root) (sym known.fields_of-block.is) in
+    let hash : known.to_vec-2.result ≡ big_endian 32 block.parent_hash =
+      equal_clones _ _ known.to_vec-2.ensures.value ∙ known.to_be_bytes-2.ensures.value
+      ∙ ap (λ (it : Block). big_endian 32 it.parent_hash) (sym known.fields_of-block.is) in
+    ( first, middle, second
+    , subst (λ w. Calls env beacon_roots (big_endian 32 block.beacon_root) w first middle)
+        known.next_transaction.ensures.value
+        (subst (λ input. Calls env beacon_roots input known.borrow-next_transaction.new first middle) root
+          known.call.ensures.value)
+    , moved_call known.borrow-call-2.new env history (big_endian 32 block.parent_hash) middle known.call.ensures.block
+        (subst (λ input. Calls known.borrow-call-2.new history input middle second after) hash
+          known.call-2.ensures.value)
+    )
+
+pub applying-close-returns-in_err-withdrawal_requests {𝓁}
+    : needs.applying-close-returns-in_err-withdrawal_requests-goal {𝓁}
+applying-close-returns-in_err-withdrawal_requests known =
+    let env = known.args.env.old in
+    let w = known.args.world.old in
+    subst (λ after. Closes env known.args.results w none after) (sym known.end-world)
+      (no_withdrawals
+        (subst (λ answer. Asks env withdrawal_queue w answer known.borrow-ask.new) known.in_err-withdrawal_requests.is
+          known.ask-withdrawal_requests.ensures.value))
+
+pub applying-close-returns-in_err-consolidation_requests {𝓁}
+    : needs.applying-close-returns-in_err-consolidation_requests-goal {𝓁}
+applying-close-returns-in_err-consolidation_requests known =
+    let env = known.args.env.old in
+    no_consolidations
+      (subst (λ answer. Asks env withdrawal_queue known.args.world.old answer known.borrow-ask.new)
+        known.in_ok-withdrawal_requests.is known.ask-withdrawal_requests.ensures.value)
+      (moved_ask known.ask-withdrawal_requests.ensures.block
+        (subst
+          (λ answer. Asks known.borrow-ask-2.new consolidation_queue known.borrow-ask.new answer known.args.world.new)
+          known.in_err-consolidation_requests.is known.ask-consolidation_requests.ensures.value))
+
+pub applying-close-returns {𝓁} : needs.applying-close-returns-goal {𝓁}
+applying-close-returns known =
+    let env = known.args.env.old in
+    closes
+      (subst (λ answer. Asks env withdrawal_queue known.args.world.old answer known.borrow-ask.new)
+        known.in_ok-withdrawal_requests.is known.ask-withdrawal_requests.ensures.value)
+      (moved_ask known.ask-withdrawal_requests.ensures.block
+        (subst
+          (λ answer. Asks known.borrow-ask-2.new consolidation_queue known.borrow-ask.new answer known.args.world.new)
+          known.in_ok-consolidation_requests.is known.ask-consolidation_requests.ensures.value))
+
+-- ---- The whole block
+
+abbrev is_absent : Option ℕ → Bool
+is_absent limit = elim limit [ some _ ↦ false | none ↦ true ]
+
+-- What the test of the gas limit says
+too_large : (limit : ℕ) → is_absent (cond (ltb limit (2 ^ 64)) (some limit) none) ≡ true → leb (2 ^ 64) limit ≡ true
+too_large limit is = grind
+
+not_too_large : (limit : ℕ) → is_absent (cond (ltb limit (2 ^ 64)) (some limit) none) ≡ false
+              → leb (2 ^ 64) limit ≡ false
+not_too_large limit is = grind
+
+pub applying-execute_block-returns-then-is_none {𝓁} : needs.applying-execute_block-returns-then-is_none-goal {𝓁}
+applying-execute_block-returns-then-is_none known =
+    let env = known.args.env.old in
+    let w = known.args.world.old in
+    let limit : known.fields_of-env.gas_limit ≡ env.gas_limit =
+      sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is) in
+    let is : leb (2 ^ 64) env.gas_limit ≡ true =
+      too_large env.gas_limit
+        (subst (λ limit. is_absent (cond (ltb limit (2 ^ 64)) (some limit) none) ≡ true) limit
+          (ap is_absent (sym known.to_u64.ensures.value) ∙ sym known.is_none.ensures.value ∙ known.if-is_none.is)) in
+    subst (λ after. Applies env known.args.block w none after) (sym known.end-world) (is_too_large is)
+
+-- A block that isn't too large, up to its transactions
+pub applying-execute_block-returns-in_err-results {𝓁} : needs.applying-execute_block-returns-in_err-results-goal {𝓁}
+applying-execute_block-returns-in_err-results known =
+    let env = known.args.env.old in
+    let block = known.args.block in
+    let w = known.args.world.old in
+    let start = known.borrow-begin.new in
+    let after = known.borrow-run_each.new in
+    let limit : known.fields_of-env.gas_limit ≡ env.gas_limit =
+      sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is) in
+    let is : leb (2 ^ 64) env.gas_limit ≡ false =
+      not_too_large env.gas_limit
+        (subst (λ limit. is_absent (cond (ltb limit (2 ^ 64)) (some limit) none) ≡ false) limit
+          (ap is_absent (sym known.to_u64.ensures.value) ∙ sym known.is_none.ensures.value ∙ known.if-is_none.is)) in
+    let runs : Runs env nothing block.transactions start none after =
+      moved_runs known.begin.ensures.block
+        (subst (λ txs. Runs known.borrow-begin-2.new nothing txs start none after)
+          (ap (λ (it : Block). it.transactions) (sym known.fields_of-block.is))
+          (subst
+            (λ results. Runs known.borrow-begin-2.new nothing known.fields_of-block.transactions start results after)
+            known.in_err-results.is known.run_each-results.ensures.value)) in
+    subst (λ after. Applies env block w none after) (sym known.end-world)
+      (is_refused is known.begin.ensures.value runs)
+
+pub applying-execute_block-returns {𝓁} : needs.applying-execute_block-returns-goal {𝓁}
+applying-execute_block-returns known =
+    let env = known.args.env.old in
+    let block = known.args.block in
+    let start = known.borrow-begin.new in
+    let middle = known.borrow-run_each.new in
+    let after = known.args.world.new in
+    let results = known.in_ok-results.field-0 in
+    let limit : known.fields_of-env.gas_limit ≡ env.gas_limit =
+      sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is) in
+    let is : leb (2 ^ 64) env.gas_limit ≡ false =
+      not_too_large env.gas_limit
+        (subst (λ limit. is_absent (cond (ltb limit (2 ^ 64)) (some limit) none) ≡ false) limit
+          (ap is_absent (sym known.to_u64.ensures.value) ∙ sym known.is_none.ensures.value ∙ known.if-is_none.is)) in
+    let runs : Runs env nothing block.transactions start (some results) middle =
+      moved_runs known.begin.ensures.block
+        (subst (λ txs. Runs known.borrow-begin-2.new nothing txs start (some results) middle)
+          (ap (λ (it : Block). it.transactions) (sym known.fields_of-block.is))
+          (subst
+            (λ results. Runs known.borrow-begin-2.new nothing known.fields_of-block.transactions start results middle)
+            known.in_ok-results.is known.run_each-results.ensures.value)) in
+    let list : known.deref.result.now ≡ known.fields_of-block.withdrawals = grind in
+    let paid : known.borrow-pay_each.new ≡ pay_each block.withdrawals middle =
+      known.pay_each.ensures.value
+      ∙ ap (λ withdrawals. pay_each withdrawals middle)
+          (list ∙ ap (λ (it : Block). it.withdrawals) (sym known.fields_of-block.is)) in
+    let closed : Closes env results (pay_each block.withdrawals middle) known.close.result after =
+      moved_close (known.run_each-results.ensures.block ∙ known.begin.ensures.block)
+        (subst (λ w. Closes known.borrow-run_each-2.new results w known.close.result after) paid
+          known.close.ensures.value) in
+    applies is known.begin.ensures.value runs closed

@@ -53,6 +53,7 @@ fn env() -> Env {
         chain_id: U256::from_u64(1),
         base_fee: zero,
         blob_base_fee: U256::from_u64(1),
+        blob_limit: 9,
         hashes: Table::new(),
     }
 }

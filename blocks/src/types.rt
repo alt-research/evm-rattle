@@ -1,0 +1,71 @@
+//! What goes into a block, and what comes out
+
+use std::marker::Model;
+use transactions::{Receipt, Transaction};
+use word::U256;
+use world::Log;
+
+/// Ether that comes back from the beacon chain. EIP-4895
+#[derive(Drop)]
+pub struct Withdrawal {
+    pub address: U256,
+    /// In units of 10^9 wei
+    pub amount: u64,
+}
+
+impl Model for Withdrawal {
+    ghost Value = { specs.Withdrawal };
+    ghost Withdrawal = { λ address amount. record { address = address; amount = amount } };
+}
+
+#[derive(Drop)]
+pub struct Block {
+    pub parent_hash: U256,
+    /// The root of the beacon chain's block before
+    pub beacon_root: U256,
+    pub transactions: Vec<Transaction>,
+    pub withdrawals: Vec<Withdrawal>,
+}
+
+impl Model for Block {
+    ghost Value = { specs.Block };
+    ghost Block = {
+        λ parent_hash beacon_root transactions withdrawals.
+        record {
+            parent_hash = parent_hash; beacon_root = beacon_root; transactions = transactions;
+            withdrawals = withdrawals
+        }
+    };
+}
+
+/// What a transaction came to
+#[derive(Drop)]
+pub struct Executed {
+    pub receipt: Receipt,
+    pub logs: Vec<Log>,
+}
+
+impl Model for Executed {
+    ghost Value = { specs.Executed };
+    ghost Executed = { λ receipt logs. record { receipt = receipt; logs = logs } };
+}
+
+#[derive(Drop)]
+pub struct Outcome {
+    pub results: Vec<Executed>,
+    /// What the contract of EIP-7002 asks of the beacon chain
+    pub withdrawal_requests: Vec<u8>,
+    /// What the contract of EIP-7251 asks of it
+    pub consolidation_requests: Vec<u8>,
+}
+
+impl Model for Outcome {
+    ghost Value = { specs.Outcome };
+    ghost Outcome = {
+        λ results withdrawal_requests consolidation_requests.
+        record {
+            results = results; withdrawal_requests = withdrawal_requests;
+            consolidation_requests = consolidation_requests
+        }
+    };
+}

@@ -95,6 +95,7 @@ fn settle(world: &mut World, env: &Env, sender: U256, left: u64, used: u64)
 #[partial]
 pub fn execute(world: &mut World, env: &mut Env, used: &Used, tx: Transaction) -> Option<Receipt>
     ensures { specs.Executes env.old used.now tx world.old result world.new }
+    ensures block { specs.block_part env.new ≡ specs.block_part env.old }
 {
     let (base, floor) = costs(&tx);
     if !is_valid(&tx, base, floor, env, used, world) {

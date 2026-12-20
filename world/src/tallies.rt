@@ -47,6 +47,12 @@ impl Tallies {
         &self.logs
     }
 
+    pub fn into_logs(self) -> Vec<Log>
+        ensures { result ≡ self.now.logs }
+    {
+        self.logs
+    }
+
     pub fn refund(&self) -> u64
         ensures { result ≡ self.now.now.refund }
     {

@@ -1,0 +1,8 @@
+//! Whole blocks: the protocol's own calls, the transactions and the withdrawals
+#![targets("x86_64-linux")]
+
+mod applying;
+mod types;
+
+pub use applying::execute_block;
+pub use types::{Block, Executed, Outcome, Withdrawal};

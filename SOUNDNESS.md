@@ -99,6 +99,15 @@ Amsterdam has two fields more than one of Osaka. `encode` and `hash` give exactl
 with exactly these bytes, whatever header has these bytes is the one that it gives, and so it
 gives nothing only where no header has these bytes.
 
+**The parts of a block.** `bodies/specs` says which bytes a block has, as `rlp.encode` gives them
+for a `Block` of execution-specs: a list of the header, the transactions, the ommers, of which
+there are none since the Merge, and the withdrawals. For `decode`, the same three things are
+proved as for a header: what it gives is a block with exactly these bytes, whatever block has
+these bytes is the one that it gives, and so it gives nothing only where no block has them. It
+doesn't look into the header or into a legacy transaction, whose bytes it hands on: `headers`
+and `signed` read those. `sent` and `withdrawal_bytes` give the bytes of a transaction and of a
+withdrawal as the tries of a block hold them.
+
 **A header after its parent.** `chain/specs` says whether a header may follow another one, as
 `validate_header` of execution-specs does: the number and the time go on, the gas limit moves by
 less than a 1024th, the base fee and the excess blob gas are the ones that the parent leads to,
@@ -151,7 +160,7 @@ program, and `complete` and `execute` are the same functions with one that does 
 receipt (`transaction-ends` in `transactions/specs/Lemmas/Ends.antt`).
 
 **No undefined behaviour in the programs.** For `examples/run`, `tests/frames`,
-`tests/contracts`, `tests/decoding`, `tests/follows`, `tests/heads`, `tests/official`, `tests/roots`, `tests/statetest` and `tests/words`, Rattle has
+`tests/contracts`, `tests/decoding`, `tests/follows`, `tests/heads`, `tests/official`, `tests/parts`, `tests/roots`, `tests/statetest` and `tests/words`, Rattle has
 checked a proof
 about the executable itself.
 
@@ -202,6 +211,8 @@ on paper, and not a proof.
 - **Blobs or authorizations in a transaction that creates a contract** are refused as invalid by
   `execute`. In execution-specs, such a transaction can't even be decoded, and `signed` doesn't
   decode it either.
+- **A block with ommers** isn't a block for `bodies`, which gives nothing for it. execution-specs
+  reads such a block, and then refuses it as invalid.
 - **The price of blob gas** is a sum of terms that execution-specs adds up in a loop with no
   limit. Our specification has a limit of 4096 terms, and says nothing with more. Where it gives
   a price, the loop has ended, so the two agree there. `blob_price` gives nothing where the sum

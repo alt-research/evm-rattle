@@ -1,0 +1,33 @@
+//! Writes the parts of a block that are hashed
+
+use rlp::{put_fixed, put_list, put_number};
+
+use crate::reading::{Entry, Withdrawal};
+
+/// The list with these encoded items, such as the header of a block from the encodings of its fields
+pub fn listed(items: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.sequence items.now }
+{
+    let mut out = Vec::new();
+    put_list(&mut out, items);
+    out
+}
+
+/// The bytes that say what a transaction is: the ones that are signed over, hashed, and put in the trie
+pub fn sent(entry: &Entry) -> Vec<u8>
+    ensures { result ≡ specs.sent entry.now }
+{
+    if entry.is_typed { entry.bytes.to_vec() } else { listed(&entry.bytes) }
+}
+
+/// A withdrawal as it stands in a block, and in the trie of withdrawals
+pub fn withdrawal_bytes(it: &Withdrawal) -> Vec<u8>
+    ensures { result ≡ specs.withdrawal it.now }
+{
+    let mut fields = Vec::new();
+    put_number(&mut fields, it.index);
+    put_number(&mut fields, it.validator);
+    put_fixed(&mut fields, 20, it.address);
+    put_number(&mut fields, it.amount);
+    listed(&fields)
+}

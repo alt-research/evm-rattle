@@ -46,7 +46,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 
 > [!WARNING]
 > **This is an experiment, and not finished.** It runs whole blocks, with every
-> opcode and every precompiled contract, reads signed transactions and block headers, and computes the roots of
+> opcode and every precompiled contract, reads signed transactions, block headers and the parts of a block from their bytes, and computes the roots of
 > a block's lists, its receipts and the state, and checks a header against the one before it. No one function checks a whole block from its bytes yet, and the contracts for pairings and for the curve
 > BLS12-381 are tested but not proved. Nobody has audited it, and Rattle is itself a research
 > preview with known holes.
@@ -106,6 +106,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ The bytes of a header give the one header that has these bytes, and other bytes are refused. A header's bytes and its hash, which names the block, are what our specification says | **Proved** |
 | ✅ The root of the state, from given accounts and storage keys, is what our specification says | **Proved** |
 | 🧪 The accounts and keys that it is given are all that the state has, each once | **Tested** with the state roots of all official blocks |
+| ✅ The bytes of a block give its header, its transactions and its withdrawals, in the one way that these bytes can be read, and other bytes are refused | **Proved** |
 | ✅ Whether a header may follow the one before it, with its base fee, its gas limit and its excess blob gas, is what our specification says, wherever the check gives an answer | **Proved** |
 | 🧪 It gives an answer unless the price of blob gas or the base fee is far above any real one | **Tested** |
 | ⏳ One function that takes a block's bytes and checks all of it against its header | Not here yet |
@@ -268,7 +269,8 @@ one byte after the last field, or the fields of Amsterdam in a header of Osaka, 
 root of the state, such as a storage key that isn't hashed, an address of 21 bytes, or the
 balance before the nonce, and 24 in the checks of a header against its parent, such as a base
 fee that changes by a quarter, extra data of 33 bytes, or a gas limit that grows by a full
-1024th. Rattle refused each one.
+1024th, and 15 in reading a block's parts, such as bytes after the block, ommers that are let
+through, or a legacy transaction that is said to have a type. Rattle refused each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
@@ -303,6 +305,7 @@ word for what they do.
 | [`tests/official`](tests/official) `--random-blocks` | random whole blocks, with execution-specs | Osaka: 60,000 blocks with 147,604 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 148,103 transactions, 0 failed |
 | [`tests/official/node.py`](tests/official/node.py) | whole blocks of the public testnet Hoodi, with what an Erigon node says of them | 2,997 blocks with 106,102 transactions, 0 failed |
 | [`tests/decoding`](tests/decoding) | signed transactions from their bytes, with execution-specs: all in the official tests, random ones, and random ones with a mistake | 25,969 official transactions, 500,000 random ones and 500,000 with a mistake: 0 differ |
+| [`tests/parts`](tests/parts) | a block's parts from its bytes, with execution-specs: every block of the official tests, valid or not, random ones, and random ones with a mistake | 39,199 official blocks, 100,000 random ones and 100,000 with a mistake: 0 differ |
 | [`tests/roots`](tests/roots) | the roots of tries: the transactions and withdrawals of the official blocks with the roots in their headers, and random tries with execution-specs | 20,265 lists of official blocks and 40,000 random tries, with 2,581,100 entries: 0 differ |
 | [`tests/heads`](tests/heads) | block headers from their bytes, with execution-specs: those of all blocks in the official tests with the hashes that the tests name, random ones, and random ones with a mistake | 39,199 official headers, each read as either fork, 200,000 random ones and 200,000 with a mistake: 0 differ |
 | [`tests/follows`](tests/follows) | whether a header may follow its parent, with `validate_header` of execution-specs: every block of the official tests with the block before it, and random pairs, half of them with one thing wrong | 29,256 pairs of official headers and 200,000 random ones: 0 differ |
@@ -310,7 +313,7 @@ word for what they do.
 | [`tests/statetest`](tests/statetest) | each step of Ethereum's official state tests, with execution-specs | Osaka: 14,664 tests with 12,670,982 steps, 0 differ<br>Amsterdam: 16,907 tests with 13,712,829 steps, 0 differ |
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 965 official inputs and 15,901 random ones, each with several amounts of gas | 30,762 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
-| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`receipts`](receipts), [`headers`](headers), [`state`](state), [`chain`](chain) and the curves | known answers | all pass |
+| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`receipts`](receipts), [`headers`](headers), [`state`](state), [`chain`](chain), [`bodies`](bodies) and the curves | known answers | all pass |
 
 The official blocks are those for these four forks, and for the changes between them. 5,565
 more are left out, with 25 state tests for each of Osaka and Amsterdam, because the block or
@@ -377,6 +380,7 @@ flowchart LR
 | [`headers/`](headers) | Block headers: from their bytes, to their bytes, and their hash |
 | [`state/`](state) | The root of the state: of all accounts, each with the root of its storage |
 | [`chain/`](chain) | Whether a header may follow the one before it: the base fee, the gas limit, the excess blob gas and the rest |
+| [`bodies/`](bodies) | A block from its bytes: the header's bytes, each transaction's bytes, and the withdrawals |
 | [`blocks/`](blocks) | Whole blocks: the protocol's own calls, the transactions and the withdrawals |
 | [`examples/run`](examples/run) | The program of the quick start |
 
@@ -405,6 +409,7 @@ flowchart BT
   rlp --> headers --> heads["tests/heads"]
   keccak --> headers
   headers --> chain --> follows["tests/follows"]
+  rlp --> bodies --> parts["tests/parts"]
   rlp --> trie --> roots["tests/roots"]
   keccak --> trie
   precompiles --> run["examples/run"]

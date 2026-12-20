@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.bodies.crate.given use reading-entries-given, reading-withdrawals-given
+from Rattle.bodies.specs use Each, FitsWithdrawal, each, entry, withdrawal
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub reading-withdrawals {𝓁} : reading-withdrawals-given {𝓁, _}
+reading-withdrawals = record {
+  items = λ now. (now.items.now ≡ each withdrawal now.read ++ now.rest.now) × Each FitsWithdrawal now.read;
+  items-measure = λ now. length now.rest;
+}
+
+abbrev pub reading-entries {𝓁} : reading-entries-given {𝓁, _}
+reading-entries = record {
+  items = λ now. now.items.now ≡ each entry now.read ++ now.rest.now;
+  items-measure = λ now. length now.rest;
+}

@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "bodies",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//rlp",
+        "//signed",
+        "//word",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "bodies_test",
+    size = "small",
+    crate = ":bodies",
+)

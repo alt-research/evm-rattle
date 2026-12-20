@@ -9,7 +9,7 @@ description: Run Ethereum contracts, transactions and blocks from a Rattle progr
 
 It runs one message, a call or a creation, with all the calls and creations that this leads to, a whole transaction
 with its checks and fees, or a whole block. The precompiled contracts are here too. It reads signed transactions from
-their bytes and finds the sender, reads and hashes block headers, and computes the roots of a block's lists and of the
+their bytes and finds the sender, reads and hashes block headers, splits a block's bytes into its parts, and computes the roots of a block's lists and of the
 state, and checks a header against the one before it. No one function checks a whole block from its bytes, and there
 is no RPC. It knows two forks, Osaka and
 Amsterdam, and `env.fork` says which. It is research, and unaudited: say so to whoever wants to depend on it.
@@ -289,6 +289,27 @@ match chain::valid(&schedule, false, &parent, &header) {    // false: the parent
 - **`chain::base_fee`, `chain::excess` and `chain::blob_price`** give what the next header has to name. Each gives
   nothing in the same cases.
 - **It checks the header alone:** not the block's transactions, and not the roots that the header names.
+
+## The parts of a block
+
+Add `"@evm_rattle//bodies"` to the `deps`. `decode` splits a block's bytes into its header, its transactions and its
+withdrawals:
+
+```rust
+let body = bodies::decode(&bytes)?;                                   // None: these bytes aren't a block
+let header = headers::decode(&bodies::listed(&body.header), false)?;  // true for a header of Amsterdam
+for entry in &body.transactions {
+    let transaction = signed::transaction(&bodies::sent(entry))?;     // None: not a transaction, or badly signed
+}
+```
+
+- **`body.header`** has the encodings of the header's fields, without the list around them. `listed` puts the list
+  around them, and those are the bytes that `headers::decode` and `headers::hash` take.
+- **`sent(entry)`** gives a transaction's bytes as `signed` reads them and as the trie of transactions holds them.
+  `withdrawal_bytes` does the same for a withdrawal.
+- **It doesn't look into the header or into a legacy transaction.** So `decode` can give a block whose header or
+  whose transaction is then refused.
+- **A block with ommers** gives `None`. There are none since the Merge.
 
 ## Receipts
 

@@ -108,6 +108,16 @@ bazel-bin/tests/follows/follows follows.txt
 That should end with `0 differ`, and with 0 official pairs without an answer. `make.py` also says how many blocks that
 a test takes for valid execution-specs refuses by their header, which should be 0.
 
+The bytes of every block in these tests, valid or not, 20,000 random blocks and as many with a mistake:
+
+```sh
+python3 tests/parts/make.py parts.txt 20000 7 fixtures    # OUT COUNT SEED FIXTURES
+bazel-bin/tests/parts/parts parts.txt
+```
+
+That should end with `0 differ`. `make.py` also says how many blocks that a test takes for valid execution-specs can't
+read, which should be 0.
+
 The program for the official tests also runs random blocks:
 
 ```sh

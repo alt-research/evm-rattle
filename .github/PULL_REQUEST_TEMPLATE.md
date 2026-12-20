@@ -8,6 +8,7 @@ There is no CI, so please say what you ran and what it printed.
 
 - [ ] `bazel build //...` (x86-64 Linux), exit status 0, or: not run
 - [ ] `tests/frames` with a new seed: `... 0 of them differ from the specification`
+- [ ] `tests/official`, and its random blocks with a new seed: `0 failed`
 - [ ] A test covers the change, and fails without it
 
 ## If it changes a specification

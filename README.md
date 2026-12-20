@@ -64,8 +64,8 @@ fork, function by function.
   proved prices.
 - 📖 **A specification you can read.** 1,820 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
-- ⚖️ **Compared with Ethereum's own.** 100,000 random messages give the same
-  result here and in execution-specs.
+- ⚖️ **Compared with Ethereum's own.** 700,000 random transactions and 100,000 random
+  messages give the same result here and in execution-specs.
 - 🔐 **Keccak-256 included,** proved from the permutation up.
 - ⏪ **Undo without copies.** execution-specs copies the state before each call.
   Here a list of changes does the same job, and a proof says that nobody can
@@ -231,12 +231,15 @@ execution-specs' call and creation opcodes.
 
 [`tests/official`](tests/official) runs Ethereum's own
 [state tests](https://github.com/ethereum/execution-spec-tests), release 5.4.0, for the
-fork Osaka. Each is one transaction, valid or not. It compares the gas used, the logs,
-and all balances, nonces, code and storage.
+fork Osaka. Each is one transaction, valid or not. It compares the gas used, the output,
+the logs, and all balances, nonces, code and storage. It also invents blocks with up to
+five transactions each, most of them at some limit, and takes execution-specs' word for
+what they do.
 
 | Test | What it compares | Result |
 |---|---|---|
 | [`tests/official`](tests/official) | whole transactions, with Ethereum's official state tests | 19,517 of 19,517 pass |
+| [`tests/official`](tests/official) `--random` | whole transactions in random blocks, with execution-specs | 240,000 blocks with 719,873 transactions, 0 failed |
 | [`tests/frames`](tests/frames) | whole messages, with execution-specs | 100,000 messages, 0 differ |
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 968 official inputs and 20,850 random ones, each with several amounts of gas | 31,186 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |

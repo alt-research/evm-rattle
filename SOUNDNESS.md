@@ -77,6 +77,13 @@ nothing is refused without a reason. `signer` follows `recover_sender` and `reco
 with the rule of EIP-2 that s is at most half of the curve's order. Nobody calls this for you:
 `execute` and `execute_block` take a `Transaction`, wherever it comes from.
 
+**Roots.** `trie/specs` says what the root of a Merkle Patricia trie is, from all of its keys
+and values at once, as `patricialize` and `root` do in execution-specs: a leaf for one entry, an
+extension where all keys go on alike, and else a branch, with every node of 32 bytes or more
+replaced by its hash. `root` and `ordered_root` give exactly that. The second is for a block's
+transactions, receipts and withdrawals, whose keys are the encodings of 0, 1, 2 and so on. Nothing
+here keeps a trie that changes, and nobody compares a root with a header yet.
+
 **Whole blocks.** `blocks/specs` says what a block does to the world. First the protocol calls
 two contracts, for the beacon chain's root (EIP-4788) and for the hash of the block before
 (EIP-2935). Then the transactions run in order, each in what the ones before have left of the
@@ -112,7 +119,8 @@ program, and `complete` and `execute` are the same functions with one that does 
 receipt (`transaction-ends` in `transactions/specs/Lemmas/Ends.antt`).
 
 **No undefined behaviour in the programs.** For `examples/run`, `tests/frames`,
-`tests/contracts`, `tests/decoding`, `tests/official`, `tests/statetest` and `tests/words`, Rattle has checked a proof
+`tests/contracts`, `tests/decoding`, `tests/official`, `tests/roots`, `tests/statetest` and `tests/words`, Rattle has
+checked a proof
 about the executable itself.
 
 Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, uses
@@ -162,6 +170,11 @@ on paper, and not a proof.
 - **Blobs or authorizations in a transaction that creates a contract** are refused as invalid by
   `execute`. In execution-specs, such a transaction can't even be decoded, and `signed` doesn't
   decode it either.
+- **A trie's entries** are a list here and a dictionary in execution-specs, so the keys have to
+  differ, and that is for the caller to see to. The specification also counts how many nodes may
+  be inside each other, and `root` allows as many as the longest key has nibbles. With keys that
+  differ, no trie is deeper. That bound is tested and not proved, and so is that the order of
+  the entries doesn't matter.
 - **Numbers in signed transactions** have a limit here: 2^64 for the nonce and the gas, and 2^256
   for fees. execution-specs reads larger ones, and then refuses the transaction, since no account
   has such a nonce or so much ether, and no block so much gas.

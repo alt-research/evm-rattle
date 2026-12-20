@@ -1,0 +1,10 @@
+//! The root of a Merkle Patricia trie, which names all of its keys and values in 32 bytes
+#![targets("x86_64-linux")]
+#![total]
+
+mod nodes;
+mod paths;
+mod tests;
+
+pub use nodes::{ordered_root, root, Entry};
+pub use paths::nibbles;

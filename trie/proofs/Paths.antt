@@ -1,0 +1,47 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Paths ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.trie.crate.needs as needs
+from Rattle.trie.specs use compact, pairs, shared
+from Rattle.trie.specs.Lemmas.Paths use pairs_short, pairs_step, shared_differ, shared_end, shared_same
+from native.List use drop, length, length-drop
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub paths-shared-loop-i-preserved {𝓁} : needs.paths-shared-loop-i-preserved-goal {𝓁}
+paths-shared-loop-i-preserved known =
+    grind (
+      shared_same known.args.a.now known.args.b.now known.loop-i.i known.element-a.is known.element-b.is
+        known.if-a-b.is,
+      known.loop-i.invariant)
+
+pub paths-shared-returns-then-a-b {𝓁} : needs.paths-shared-returns-then-a-b-goal {𝓁}
+paths-shared-returns-then-a-b known =
+    grind (
+      shared_differ known.args.a.now known.args.b.now known.loop-i.i known.element-a.is known.element-b.is
+        known.if-a-b.is,
+      known.loop-i.invariant)
+
+pub paths-compact-loop-i-preserved {𝓁} : needs.paths-compact-loop-i-preserved-goal {𝓁}
+paths-compact-loop-i-preserved known =
+    let path = known.args.path.now in
+    let i = known.loop-i.i in
+    let byte = (known.element-path.value * 16 + known.element-path-2.value) % 256 in
+    let step : pairs (drop i path) ≡ byte ∷ pairs (drop (i + 2) path) =
+      pairs_step path i known.element-path.is known.element-path-2.is in
+    let pushed : known.borrow-push-2.new ≡ known.loop-i.out ++ [ byte ] = known.push-2.ensures.value in
+    let whole : known.borrow-push-2.new ++ pairs (drop (i + 2) path) ≡ compact path known.args.is_leaf =
+      ap (λ it. it ++ pairs (drop (i + 2) path)) pushed
+      ∙ append_assoc known.loop-i.out [ byte ] (pairs (drop (i + 2) path))
+      ∙ ap (λ it. known.loop-i.out ++ it) (sym step)
+      ∙ known.loop-i.invariant.0 in
+    grind (whole, known.loop-i-test.is, known.len-2.ensures.value)
+
+pub paths-compact-returns {𝓁} : needs.paths-compact-returns-goal {𝓁}
+paths-compact-returns known =
+    let path = known.args.path.now in
+    let i = known.loop-i.i in
+    let short : length (drop i path) ≤ 1 =
+      grind only (length-drop i path, known.loop-i-test.is, known.len-2.ensures.value) in
+    grind (pairs_short (drop i path) short, known.loop-i.invariant, append-nil)

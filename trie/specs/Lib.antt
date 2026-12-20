@@ -1,0 +1,106 @@
+-- The root of a Merkle Patricia trie. Yellow Paper, appendix D. EELS: ethereum/merkle_patricia_trie.py
+--
+-- EELS keeps a trie's entries in a dictionary, and here they are a list. The keys have to differ.
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use number, sequence, string
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- A key as nibbles, which are numbers below 16, and the value, which isn't empty
+pub record Entry : Type 0 where
+  pub path : List ℕ
+  pub value : List ℕ
+
+-- EELS: bytes_to_nibble_list
+abbrev pub nibbles : List ℕ → List ℕ
+nibbles [] = []
+nibbles (byte ∷ rest) = (byte / 16) ∷ (byte % 16) ∷ nibbles rest
+
+abbrev pub pairs : List ℕ → List ℕ
+pairs [] = []
+pairs (_ ∷ []) = []
+pairs (high ∷ low ∷ rest) = ((high * 16 + low) % 256) ∷ pairs rest
+
+-- Nibbles two to a byte. The first byte says whether their count is odd, and whether a leaf has them.
+-- EELS: nibble_list_to_compact
+abbrev pub compact : (path : List ℕ) (is_leaf : Bool) → List ℕ
+compact path is_leaf =
+  cond (eqb (length path % 2) 1)
+    (((cond is_leaf 0x20 0 + 0x10 + get_or path 0 0) % 256) ∷ pairs (drop 1 path))
+    (cond is_leaf 0x20 0 ∷ pairs path)
+
+-- EELS: common_prefix_length
+abbrev pub shared : List ℕ → List ℕ → ℕ
+shared [] _ = 0
+shared (_ ∷ _) [] = 0
+shared (x ∷ a) (y ∷ b) = cond (eqb x y) (suc (shared a b)) 0
+
+abbrev pub least : (path : List ℕ) (level : ℕ) → List Entry → ℕ → ℕ
+least _ _ [] found = found
+least path level (entry ∷ rest) found =
+  least path level rest (min found (shared (drop level path) (drop level entry.path)))
+
+-- How many nibbles all the keys have in common from `level` on. EELS: prefix_length in patricialize
+abbrev pub prefix : List Entry → (level : ℕ) → ℕ
+prefix [] _ = 0
+prefix (first ∷ rest) level = least first.path level (first ∷ rest) (length first.path - level)
+
+-- The entries whose keys go on with `nibble` at `level`. EELS: branches in patricialize
+abbrev pub under : (level nibble : ℕ) → List Entry → List Entry
+under _ _ [] = []
+under level nibble (entry ∷ rest) =
+  cond (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) [ entry ] []
+  ++ under level nibble rest
+
+-- The value of the key that ends at `level`. EELS: value in patricialize
+abbrev pub ended : (level : ℕ) → List Entry → List ℕ → List ℕ
+ended _ [] found = found
+ended level (entry ∷ rest) found = ended level rest (cond (eqb (length entry.path) level) entry.value found)
+
+-- A node inside another one: itself if it is short, and else its hash. EELS: encode_internal_node
+abbrev pub child : List ℕ → List ℕ
+child encoded = cond (ltb (length encoded) 32) encoded (string (keccak256 encoded))
+
+-- f 0 ++ f 1 ++ .. ++ f (count - 1)
+abbrev pub each : (ℕ → List ℕ) → (count : ℕ) → List ℕ
+each _ zero = []
+each f (suc count) = each f count ++ f count
+
+-- The encoding of the node for these entries, whose keys are the same up to `level`: a leaf for one entry, an
+-- extension if all keys go on alike, and else a branch. No entries give the empty string.
+-- `fuel` is how many nodes may be inside each other. EELS: patricialize, and rlp.encode of encode_internal_node
+abbrev pub node : (fuel : ℕ) → List Entry → (level : ℕ) → List ℕ
+node _ [] _ = string []
+node _ (only ∷ []) level = sequence (string (compact (drop level only.path) true) ++ string only.value)
+node zero (_ ∷ _ ∷ _) _ = []
+node (suc fuel) (first ∷ second ∷ rest) level =
+  cond (ltb 0 (prefix (first ∷ second ∷ rest) level))
+    (sequence
+      (string (compact (take (prefix (first ∷ second ∷ rest) level) (drop level first.path)) false)
+      ++ child (node fuel (first ∷ second ∷ rest) (level + prefix (first ∷ second ∷ rest) level))))
+    (sequence
+      (each (λ nibble. child (node fuel (under level nibble (first ∷ second ∷ rest)) (suc level))) 16
+      ++ string (ended level (first ∷ second ∷ rest) [])))
+
+abbrev pub longest : List Entry → ℕ → ℕ
+longest [] found = found
+longest (entry ∷ rest) found = longest rest (max found (length entry.path))
+
+-- With keys that differ, no node is deeper than the longest key. EELS: root
+abbrev pub root : List Entry → List ℕ
+root entries = keccak256 (node (longest entries 0) entries 0)
+
+abbrev pub indexed : (index : ℕ) → List (List ℕ) → List Entry
+indexed _ [] = []
+indexed index (value ∷ rest) = record { path = nibbles (number index); value = value } ∷ indexed (suc index) rest
+
+-- The root of the trie whose keys are the encodings of 0, 1, 2 and so on. EELS: the tries in apply_body
+abbrev pub ordered : List (List ℕ) → List ℕ
+ordered values = root (indexed 0 values)

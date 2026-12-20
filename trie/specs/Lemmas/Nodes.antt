@@ -1,0 +1,101 @@
+-- What `node` is for one entry and for more, and how far the keys reach
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use Entry, child, compact, each, ended, least, node, prefix, under
+from native.Bool use eqb, ltb
+from native.List use drop, drop_of_length-le, get_elem?, get_or, length, lengths, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub least_below : (path : List ℕ) (level : ℕ) (entries : List Entry) (found : ℕ)
+  → least path level entries found ≤ found
+least_below _ _ [] _ = omega
+least_below path level (entry ∷ rest) found =
+  let next = min found (shared_of path level entry) in
+  let below : least path level rest next ≤ next = least_below path level rest next in
+  grind (below)
+  where
+    shared_of : List ℕ → ℕ → Entry → ℕ
+    shared_of path level entry = Rattle.trie.specs.shared (drop level path) (drop level entry.path)
+
+-- The keys' common part ends where the first key does.
+pub prefix_fits : (entries : List Entry) (level : ℕ) {first : Entry} → get_elem? entries 0 ≡ some first
+  → prefix entries level ≤ length first.path - level
+prefix_fits [] _ at = absurd (grind (at))
+prefix_fits (entry ∷ rest) level {first} at =
+  let same : entry ≡ first = some-injective _ _ at in
+  subst (λ (it : Entry). prefix (entry ∷ rest) level ≤ length it.path - level) same
+    (least_below entry.path level (entry ∷ rest) (length entry.path - level))
+
+-- Where a list with a condition starts
+first_of : (keep : Bool) (entry : Entry) (tail : List Entry) {found : Entry}
+  → get_elem? (cond keep [ entry ] [] ++ tail) 0 ≡ some found
+  → ((keep ≡ true) × (entry ≡ found)) ⊎ (get_elem? tail 0 ≡ some found)
+first_of true entry tail at = inl (refl , some-injective _ _ at)
+first_of false entry tail at = inr at
+
+-- The keys below a branch go on after it.
+pub under_longer : (level nibble : ℕ) (entries : List Entry) {found : Entry}
+  → get_elem? (under level nibble entries) 0 ≡ some found → level < length found.path
+under_longer _ _ [] at = absurd (grind (at))
+under_longer level nibble (entry ∷ rest) {found} at =
+  elim (first_of (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) entry
+      (under level nibble rest) at) [
+    inl kept ↦
+      let long : level < length entry.path = grind (kept.0) in
+      subst (λ (it : Entry). level < length it.path) kept.1 long
+  | inr later ↦ under_longer level nibble rest later
+  ]
+
+pub only_one : (entries : List Entry) {first : Entry} → length entries ≡ 1 → get_elem? entries 0 ≡ some first
+  → entries ≡ first ∷ []
+only_one [] size _ = absurd (grind (lengths, size))
+only_one (entry ∷ []) _ at = ap (λ it. it ∷ []) (some-injective _ _ at)
+only_one (_ ∷ _ ∷ _) size _ = absurd (grind (lengths, size))
+
+-- A leaf, whose key may end before `level`
+pub node_one : (fuel : ℕ) (entries : List Entry) (level from : ℕ) {first : Entry} → length entries ≡ 1
+  → get_elem? entries 0 ≡ some first
+  → (from ≡ level) ⊎ ((length first.path ≤ level) × (from ≡ length first.path))
+  → node fuel entries level ≡ sequence (string (compact (drop from first.path) true) ++ string first.value)
+node_one fuel entries level from {first} size at way =
+  let leaf : (start : ℕ) → List ℕ =
+    λ (start : ℕ). sequence (string (compact (drop start first.path) true) ++ string first.value) in
+  let one : node fuel entries level ≡ leaf level = ap (λ it. node fuel it level) (only_one entries size at) in
+  elim way [
+    inl same ↦ one ∙ ap leaf (sym same)
+  | inr past ↦
+      let empty : drop level first.path ≡ [] = drop_of_length-le first.path past.0 in
+      let whole : drop (length first.path) first.path ≡ [] = drop_of_length-le first.path omega in
+      one ∙ ap (λ it. sequence (string (compact it true) ++ string first.value)) (empty ∙ sym whole) ∙ ap leaf (sym past.1)
+  ]
+
+-- An extension or a branch
+pub node_more : (fuel : ℕ) (entries : List Entry) (level : ℕ) {first : Entry} → 2 ≤ length entries
+  → get_elem? entries 0 ≡ some first
+  → node (suc fuel) entries level
+    ≡ cond (ltb 0 (prefix entries level))
+        (sequence
+          (string (compact (take (prefix entries level) (drop level first.path)) false)
+          ++ child (node fuel entries (level + prefix entries level))))
+        (sequence
+          (each (λ (nibble : ℕ). child (node fuel (under level nibble entries) (suc level))) 16
+          ++ string (ended level entries [])))
+node_more _ [] _ two _ = absurd (grind (lengths, two))
+node_more _ (_ ∷ []) _ two _ = absurd (grind (lengths, two))
+node_more fuel (entry ∷ second ∷ rest) level {first} _ at =
+  let same : entry ≡ first = some-injective _ _ at in
+  subst (λ (it : Entry).
+      node (suc fuel) (entry ∷ second ∷ rest) level
+      ≡ cond (ltb 0 (prefix (entry ∷ second ∷ rest) level))
+          (sequence
+            (string (compact (take (prefix (entry ∷ second ∷ rest) level) (drop level it.path)) false)
+            ++ child (node fuel (entry ∷ second ∷ rest) (level + prefix (entry ∷ second ∷ rest) level))))
+          (sequence
+            (each (λ (nibble : ℕ). child (node fuel (under level nibble (entry ∷ second ∷ rest)) (suc level))) 16
+            ++ string (ended level (entry ∷ second ∷ rest) []))))
+    same refl

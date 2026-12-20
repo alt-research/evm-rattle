@@ -1,0 +1,51 @@
+//! Keys as nibbles, which are numbers below 16
+
+ghost { from native.List use drop };
+
+/// Two nibbles for each byte, the high one first. EELS: bytes_to_nibble_list
+pub fn nibbles(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.nibbles bytes.now }
+{
+    let mut out = Vec::new();
+    for &byte in bytes {
+        out.push(byte / 16);
+        out.push(byte % 16);
+    }
+    out
+}
+
+/// Nibbles two to a byte, after a byte that says whether their count is odd and whether a leaf has them.
+/// EELS: nibble_list_to_compact
+pub fn compact(path: &[u8], is_leaf: bool) -> Vec<u8>
+    ensures { result ≡ specs.compact path.now is_leaf }
+{
+    let flag: usize = if is_leaf { 0x20 } else { 0 };
+    let mut out = Vec::new();
+    let mut i = 0;
+    if path.len() % 2 == 1 {
+        out.push(((flag + 0x10 + path[0] as usize) % 256) as u8);
+        i = 1;
+    } else {
+        out.push(flag as u8);
+    }
+    while i + 1 < path.len() {
+        out.push(((path[i] as usize * 16 + path[i + 1] as usize) % 256) as u8);
+        i += 2;
+    }
+    out
+}
+
+/// How many nibbles `a` and `b` have in common from `from` on. EELS: common_prefix_length
+pub fn shared(a: &[u8], b: &[u8], from: usize) -> usize
+    ensures { result ≡ specs.shared (drop from a.now) (drop from b.now) }
+{
+    let limit = if a.len() < b.len() { a.len() } else { b.len() };
+    let mut i = from;
+    while i < limit {
+        if a[i] != b[i] {
+            return i - from;
+        }
+        i += 1;
+    }
+    i - from
+}

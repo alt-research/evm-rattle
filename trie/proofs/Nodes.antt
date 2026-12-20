@@ -1,0 +1,204 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Nodes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use sequence, string
+use Rattle.trie.crate.needs as needs
+from Rattle.trie.specs use Entry, child, compact, each, ended, node, prefix, under
+from Rattle.trie.specs.Lemmas.Nodes use node_more, node_one, prefix_fits, under_longer
+from RattleGenerated.Prelude use Some
+from native.Bool use ltb
+from native.List use drop, drop-take, elements, get_elem?, length, lengths, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- A list of two items, as the code builds it
+built : (f : List ℕ → List ℕ) (empty inside first second items start out a b : List ℕ) → empty ≡ []
+  → first ≡ empty ++ a → second ≡ first ++ b → items ≡ second → start ≡ [] → out ≡ start ++ f items
+  → out ≡ f (a ++ b)
+built f empty inside first second items start out a b is_empty is_first is_second is_items is_start is_out =
+    grind only (is_empty, is_first, is_second, is_items, is_start, is_out)
+
+built_after : (f : List ℕ → List ℕ) (first second items start out a b : List ℕ) → first ≡ a
+  → second ≡ first ++ b → items ≡ second → start ≡ [] → out ≡ start ++ f items → out ≡ f (a ++ b)
+built_after f first second items start out a b is_first is_second is_items is_start is_out =
+    grind only (is_first, is_second, is_items, is_start, is_out)
+
+pub nodes-put_child-returns {𝓁} : needs.nodes-put_child-returns-goal {𝓁}
+nodes-put_child-returns known =
+    let old = known.args.out.old in
+    let encoded = known.args.encoded.now in
+    let inside : (is_short : Bool) → List ℕ =
+      λ (is_short : Bool). old ++ cond is_short encoded (string (keccak256 encoded)) in
+    elim known.if-len-lt32.branch [
+      inl way ↦
+        let short : ltb (length encoded) 32 ≡ true =
+          grind only (way.if-len-lt32.is, known.len.ensures.value) in
+        let whole : known.args.out.new ≡ old ++ encoded =
+          grind only (with_elements, way.extend_from_slice.ensures.value) in
+        whole ∙ ap inside (sym short)
+    | inr way ↦
+        let long : ltb (length encoded) 32 ≡ false =
+          grind only (way.if-len-lt32.is, known.len.ensures.value) in
+        let whole : known.args.out.new ≡ old ++ string (keccak256 encoded) =
+          way.put_string.ensures.value ∙ ap (λ (it : List ℕ). old ++ string it) way.keccak256.ensures.value in
+        whole ∙ ap inside (sym long)
+    ]
+
+pub nodes-node-overflow_add-level {𝓁} : needs.nodes-node-overflow_add-level-goal {𝓁}
+nodes-node-overflow_add-level known =
+    let first = known.element-entries.value in
+    let fits : prefix known.args.entries.now known.args.level ≤ length first.path - known.args.level =
+      prefix_fits known.args.entries.now known.args.level known.element-entries.is in
+    let path : first.path ≡ known.fields_of-first.path = ap (λ (it : Entry). it.path) known.fields_of-first.is in
+    grind (with_elements, fits, path, known.prefix-same.ensures.value, known.if-same-gt0.is,
+      known.len-size.ensures.value, known.len-size.range)
+
+pub nodes-node-overflow_add-level-then-same-gt0 {𝓁} : needs.nodes-node-overflow_add-level-then-same-gt0-goal {𝓁}
+nodes-node-overflow_add-level-then-same-gt0 known =
+    let first = known.element-entries.value in
+    let fits : prefix known.args.entries.now known.args.level ≤ length first.path - known.args.level =
+      prefix_fits known.args.entries.now known.args.level known.element-entries.is in
+    let path : first.path ≡ known.fields_of-first.path = ap (λ (it : Entry). it.path) known.fields_of-first.is in
+    grind (with_elements, fits, path, known.prefix-same.ensures.value, known.if-same-gt0.is,
+      known.len-size.ensures.value, known.len-size.range)
+
+pub nodes-node-index-then-same-gt0-requires {𝓁} : needs.nodes-node-index-then-same-gt0-requires-goal {𝓁}
+nodes-node-index-then-same-gt0-requires known =
+    let first = known.element-entries.value in
+    let fits : prefix known.args.entries.now known.args.level ≤ length first.path - known.args.level =
+      prefix_fits known.args.entries.now known.args.level known.element-entries.is in
+    let path : first.path ≡ known.fields_of-first.path = ap (λ (it : Entry). it.path) known.fields_of-first.is in
+    grind (with_elements, fits, path, known.prefix-same.ensures.value, known.if-same-gt0.is,
+      known.len-size.ensures.value, known.len-size.range, known.deref-then-same-gt0.ensures.value)
+
+pub nodes-node-prove {𝓁} : needs.nodes-node-prove-goal {𝓁}
+nodes-node-prove known =
+    let found = known.element-value.value in
+    let at : get_elem? (under known.args.level known.loop-nibble.nibble known.args.entries.now) 0 ≡ Some found =
+      grind (with_elements, known.element-value.is, known.deref-else-len-eq0.ensures.value,
+        known.under-part.ensures.value) in
+    let long : known.args.level < length found.path =
+      under_longer known.args.level known.loop-nibble.nibble known.args.entries.now at in
+    let path : found.path ≡ known.fields_of-value.path = ap (λ (it : Entry). it.path) known.fields_of-value.is in
+    grind (long, path, known.len-reach.ensures.value)
+
+pub nodes-node-returns-then-len-eq1 {𝓁} : needs.nodes-node-returns-then-len-eq1-goal {𝓁}
+nodes-node-returns-then-len-eq1 known =
+    let entries = known.args.entries.now in
+    let level = known.args.level in
+    let from = known.if-level-size.from in
+    let first = known.element-entries.value in
+    let path : first.path ≡ known.fields_of-first.path = ap (λ (it : Entry). it.path) known.fields_of-first.is in
+    let value : first.value ≡ known.fields_of-first.value = ap (λ (it : Entry). it.value) known.fields_of-first.is in
+    let way : (from ≡ level) ⊎ ((length first.path ≤ level) × (from ≡ length first.path)) =
+      elim known.if-level-size.branch [
+        inl below ↦ inl below.from-is
+      | inr past ↦
+          inr (grind only (past.if-level-size.is, path, known.len-size.ensures.value) ,
+            grind only (past.from-is, path, known.len-size.ensures.value))
+      ] in
+    let size : length entries ≡ 1 = grind only (known.if-len-eq1.is, known.len-2.ensures.value) in
+    let leaf : node known.args.fuel entries level
+        ≡ sequence (string (compact (drop from first.path) true) ++ string first.value) =
+      node_one known.args.fuel entries level from size known.element-entries.is way in
+    let slice : known.index.result.now ≡ drop from first.path =
+      grind only (with_elements, known.index.ensures.value, known.deref.ensures.value, path) in
+    let key : known.deref-then-len-eq1.result.now ≡ compact (drop from first.path) true =
+      grind only (with_elements, known.deref-then-len-eq1.ensures.value)
+      ∙ known.compact.ensures.value ∙ ap (λ (it : List ℕ). compact it true) slice in
+    let held : known.deref-then-len-eq1-2.result.now ≡ first.value =
+      grind only (with_elements, known.deref-then-len-eq1-2.ensures.value, value) in
+    let items : known.deref-then-len-eq1-3.result.now ≡ known.borrow-put_string-then-len-eq1-2.new =
+      grind only (with_elements, known.deref-then-len-eq1-3.ensures.value) in
+    let whole : known.borrow-put_list.new
+        ≡ sequence (string (compact (drop from first.path) true) ++ string first.value) =
+      built sequence known.new-inside.result known.new-inside.result known.borrow-put_string-then-len-eq1.new
+        known.borrow-put_string-then-len-eq1-2.new known.deref-then-len-eq1-3.result.now known.new-out.result
+        known.borrow-put_list.new (string (compact (drop from first.path) true)) (string first.value)
+        known.new-inside.ensures.value
+        (known.put_string-then-len-eq1.ensures.value ∙ ap (λ (it : List ℕ). known.new-inside.result ++ string it) key)
+        (known.put_string-then-len-eq1-2.ensures.value
+          ∙ ap (λ (it : List ℕ). known.borrow-put_string-then-len-eq1.new ++ string it) held)
+        items known.new-out.ensures.value known.put_list.ensures.value in
+    whole ∙ sym leaf
+
+pub nodes-node-returns {𝓁} : needs.nodes-node-returns-goal {𝓁}
+nodes-node-returns known =
+    let entries = known.args.entries.now in
+    let level = known.args.level in
+    let fuel = known.args.fuel - 1 in
+    let same = known.prefix-same.result in
+    let first = known.element-entries.value in
+    let path : first.path ≡ known.fields_of-first.path = ap (λ (it : Entry). it.path) known.fields_of-first.is in
+    let fuel_is : known.args.fuel ≡ suc fuel = omega only (known.if-fuel-eq0.is) in
+    let two : 2 ≤ length entries =
+      grind only (known.if-len-eq0.is, known.if-len-eq1.is, known.len.ensures.value, known.len-2.ensures.value) in
+    let extension : List ℕ =
+      sequence
+        (string (compact (take (prefix entries level) (drop level first.path)) false)
+        ++ child (node fuel entries (level + prefix entries level))) in
+    let branch : List ℕ =
+      sequence
+        (each (λ (nibble : ℕ). child (node fuel (under level nibble entries) (suc level))) 16
+        ++ string (ended level entries [])) in
+    let step : node known.args.fuel entries level ≡ cond (ltb 0 (prefix entries level)) extension branch =
+      ap (λ (n : ℕ). node n entries level) fuel_is ∙ node_more fuel entries level two known.element-entries.is in
+    elim known.if-same-gt0.branch [
+      inl way ↦
+        let positive : ltb 0 (prefix entries level) ≡ true =
+          grind only (way.if-same-gt0.is, known.prefix-same.ensures.value) in
+        let slice : way.index-then-same-gt0.result.now ≡ take (prefix entries level) (drop level first.path) =
+          grind (with_elements, elements, lengths, drop-take level (level + same) first.path,
+            way.index-then-same-gt0.ensures.value, way.deref-then-same-gt0.ensures.value, path,
+            known.prefix-same.ensures.value) in
+        let key : way.deref-then-same-gt0-2.result.now
+            ≡ compact (take (prefix entries level) (drop level first.path)) false =
+          grind only (with_elements, way.deref-then-same-gt0-2.ensures.value)
+          ∙ way.compact-then-same-gt0.ensures.value ∙ ap (λ (it : List ℕ). compact it false) slice in
+        let below : way.deref-then-same-gt0-3.result.now ≡ node fuel entries (level + prefix entries level) =
+          grind only (with_elements, way.deref-then-same-gt0-3.ensures.value)
+          ∙ way.node.ensures.value
+          ∙ ap (λ (n : ℕ). node fuel entries (level + n)) known.prefix-same.ensures.value in
+        let items : known.deref-2.result.now ≡ way.borrow-put_child.new =
+          grind only (with_elements, known.deref-2.ensures.value, way.inside-is) in
+        let whole : known.borrow-put_list-2.new ≡ extension =
+          built sequence known.new-inside.result known.new-inside.result way.borrow-put_string-then-same-gt0.new
+            way.borrow-put_child.new known.deref-2.result.now known.new-out.result known.borrow-put_list-2.new
+            (string (compact (take (prefix entries level) (drop level first.path)) false))
+            (child (node fuel entries (level + prefix entries level)))
+            known.new-inside.ensures.value
+            (way.put_string-then-same-gt0.ensures.value
+              ∙ ap (λ (it : List ℕ). known.new-inside.result ++ string it) key)
+            (way.put_child.ensures.value
+              ∙ ap (λ (it : List ℕ). way.borrow-put_string-then-same-gt0.new ++ child it) below)
+            items known.new-out.ensures.value known.put_list-2.ensures.value in
+        whole ∙ sym (step ∙ ap (λ (it : Bool). cond it extension branch) positive)
+    | inr way ↦
+        let none : ltb 0 (prefix entries level) ≡ false =
+          grind only (way.if-same-gt0.is, known.prefix-same.ensures.value) in
+        let all : way.loop-nibble.nibble ≡ 16 =
+          omega only (way.loop-nibble-test.is, way.loop-nibble.invariant.1) in
+        let children : way.loop-nibble.inside
+            ≡ each (λ (nibble : ℕ). child (node fuel (under level nibble entries) (suc level))) 16 =
+          way.loop-nibble.invariant.0
+          ∙ ap (λ (n : ℕ). each (λ (nibble : ℕ). child (node fuel (under level nibble entries) (suc level))) n) all in
+        let held : way.deref-else-same-gt0.result.now ≡ ended level entries [] =
+          grind only (with_elements, way.deref-else-same-gt0.ensures.value) ∙ way.ended.ensures.value in
+        let items : known.deref-2.result.now ≡ way.borrow-put_string-else-same-gt0.new =
+          grind only (with_elements, known.deref-2.ensures.value, way.inside-is) in
+        let whole : known.borrow-put_list-2.new ≡ branch =
+          built_after sequence way.loop-nibble.inside way.borrow-put_string-else-same-gt0.new
+            known.deref-2.result.now known.new-out.result known.borrow-put_list-2.new
+            (each (λ (nibble : ℕ). child (node fuel (under level nibble entries) (suc level))) 16)
+            (string (ended level entries []))
+            children
+            (way.put_string-else-same-gt0.ensures.value
+              ∙ ap (λ (it : List ℕ). way.loop-nibble.inside ++ string it) held)
+            items known.new-out.ensures.value known.put_list-2.ensures.value in
+        whole ∙ sym (step ∙ ap (λ (it : Bool). cond it extension branch) none)
+    ]

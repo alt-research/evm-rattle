@@ -124,10 +124,21 @@ execution-specs does: it refuses more than 8,388,608 bytes, reads the block with
 `signed`, runs the block with `execute_block`, and compares the gas used, the blob gas used, the
 roots of the transactions, the receipts, the withdrawals and the state, the filter of the logs,
 the hash of the requests and, in Amsterdam, the hash of the access list with the header. Each
-of these parts has its own proof, as said above. That `apply` puts them together as
-execution-specs does has no specification and no proof yet: for `apply` and for the bytes of
-the access list, Rattle has checked only that nothing panics. Both are tested with every block
-of the official tests, valid or not, and with one bit changed.
+of these parts has its own proof, as said above, and `whole/specs` puts them together:
+`Accepted rules parent hashes bytes before header after` says that these bytes are a valid
+block with this header after the block with the header `parent`, and that it takes the world
+`before` to the world `after`. It is proved that whenever `apply` gives a header, `Accepted`
+holds of it and of the worlds before and after. The bytes of the access list are proved to be
+what `whole/specs` says, too.
+
+Three things about `apply` are not proved. The other direction: that it gives a header for
+every block of which `Accepted` holds. It gives none, for one, where a sum of gas doesn't fit in
+64 bits or the protocol's contracts give 255 answers or more, which no real block does. Then the root
+of the state: `Accepted` says that the header names the root over some list of accounts and
+keys of the world after, and not that this list is all of them, which is the row about the
+state's accounts in the table below. And that `Accepted` says what `state_transition` of
+execution-specs does, which is tested as all of our specification is: with every block of the
+official tests from its bytes, valid or not, and with one bit changed.
 
 **A header after its parent.** `chain/specs` says whether a header may follow another one, as
 `validate_header` of execution-specs does: the number and the time go on, the gas limit moves by
@@ -197,7 +208,7 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 | Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
 | Do pairings and the contracts on BLS12-381 compute the right thing? | These nine contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
 | Do several transactions in a row work? | `next_transaction` is proved. The official blocks and the random ones have several. Without the call of `next_transaction`, a fifth of the transactions in random blocks fail |
-| Does the block fit its header, with its roots, hashes and limits? | `whole::apply` checks all of that, and its parts are proved: `chain` checks a header against its parent, `trie`, `receipts` and `state` give the roots and the filter that a header names, and `requests` the hash of the requests. That `apply` puts them together as execution-specs does is tested: all 54,705 official blocks from their bytes, of which 7,672 are invalid, and 109,410 with one bit changed, are judged as execution-specs judges them. The bytes of the access list are tested with the same blocks |
+| Does the block fit its header, with its roots, hashes and limits? | `whole::apply` checks all of that, and it is proved that a block which it accepts fits its header as `whole/specs` says: `chain` checks a header against its parent, `trie`, `receipts` and `state` give the roots and the filter that a header names, and `requests` the hash of the requests. That it accepts every valid block, and that `whole/specs` says what execution-specs does, is tested: all 54,705 official blocks from their bytes, of which 7,672 are invalid, and 109,410 with one bit changed, are judged as execution-specs judges them. |
 | Does whoever runs a block read its transactions with `signed`? | That is theirs to do. The official tests give the fields to `execute`, and `tests/decoding` compares the same transactions from their bytes |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |

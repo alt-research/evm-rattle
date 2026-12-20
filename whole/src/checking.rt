@@ -1,8 +1,9 @@
 //! Reads a block, runs it, and compares what comes of it with the block's header.
 
+use std::marker::Model;
 use crate::access_list_bytes;
-use blocks::{Block, Executed, Withdrawal, execute_block};
-use bodies::{Body, decode, listed, sent, withdrawal_bytes};
+use blocks::{Block, Executed, Outcome, Withdrawal, execute_block};
+use bodies::{Body, Entry, decode, listed, sent, withdrawal_bytes};
 use chain::{Schedule, blob_price, valid};
 use evm::{Env, Fork};
 use headers::Header;
@@ -15,7 +16,9 @@ use tables::Table;
 use transactions::Transaction;
 use trie::ordered_root;
 use word::U256;
-use world::{Log, World};
+use world::{AccountAccess, Log, World};
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian };
 
 /// The rules that a block follows
 #[derive(Drop)]
@@ -28,107 +31,275 @@ pub struct Rules {
     pub chain_id: U256,
 }
 
+impl Model for Rules {
+    ghost Value = { specs.Rules };
+    ghost Rules = {
+        λ fork parent_is_amsterdam schedule chain_id.
+        record {
+            fork = fork; parent_is_amsterdam = parent_is_amsterdam; schedule = schedule; chain_id = chain_id
+        }
+    };
+}
+
 /// A block's bytes may be this many at most. EELS: MAX_RLP_BLOCK_SIZE
 const MOST_BYTES: usize = 8_388_608;
 
 #[total]
-fn same(a: &[u8], b: &[u8]) -> bool {
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
     a == b
 }
 
+/// Whether these 32 bytes are the word
 #[total]
-fn is_word(word: U256, bytes: &[u8; 32]) -> bool {
+fn is_word(word: U256, bytes: &[u8; 32]) -> bool
+    ensures { result ≡ true → big_endian 32 word ≡ bytes.now }
+{
     same(&word.to_be_bytes(), bytes)
 }
 
-/// Each transaction as the EVM runs it, with the type that its receipt has, and the blob gas of them all. Nothing
-/// if one isn't a transaction or is badly signed.
+/// The type of a transaction, which its receipt has too
 #[total]
-fn opened(body: &Body) -> Option<(Vec<Transaction>, Vec<u8>, u64)> {
-    let (mut all, mut kinds, mut blob_gas) = (Vec::new(), Vec::new(), 0u64);
-    for entry in &body.transactions {
-        let it = transaction(&sent(entry))?;
-        let kind = if entry.is_typed {
-            if entry.bytes.len() == 0 {
-                return None;
-            }
-            entry.bytes[0]
-        } else {
-            0
+fn kind(entry: &Entry) -> u8
+    ensures { result ≡ specs.kind entry.now }
+{
+    if !entry.is_typed {
+        return 0;
+    }
+    if entry.bytes.len() == 0 {
+        return 0;
+    }
+    entry.bytes[0]
+}
+
+#[total]
+fn kinds(entries: &[Entry]) -> Vec<u8>
+    ensures { result ≡ specs.kinds entries.now }
+{
+    let mut all = Vec::new();
+    for entry in entries {
+        all.push(kind(entry));
+    }
+    all
+}
+
+/// The bytes of each transaction, as the block's trie holds them
+#[total]
+fn all_sent(entries: &[Entry]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.all_sent entries.now }
+{
+    let mut all = Vec::new();
+    for entry in entries {
+        all.push(sent(entry));
+    }
+    all
+}
+
+/// Each transaction as the EVM runs it. Nothing if one isn't a transaction or is badly signed.
+#[total]
+fn opened(entries: &[Entry]) -> Option<Vec<Transaction>>
+    ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
+{
+    let mut all = Vec::new();
+    for entry in entries {
+        all.push(transaction(&sent(entry))?);
+    }
+    Some(all)
+}
+
+/// The blob gas of all transactions, if it fits in 64 bits
+#[total]
+fn blob_gas(txs: &[Transaction]) -> Option<u64>
+    ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.all_blob_gas txs.now }
+{
+    let mut all = 0u64;
+    for tx in txs {
+        let blobs = match &tx.blobs {
+            Some(blobs) => blobs.hashes.len() as u64,
+            None => 0,
         };
-        if let Some(blobs) = &it.blobs {
-            blob_gas = blob_gas.saturating_add((blobs.hashes.len() as u64).saturating_mul(131072));
-        }
-        kinds.push(kind);
-        all.push(it);
+        all = all.checked_add(blobs.checked_mul(131072)?)?;
     }
-    Some((all, kinds, blob_gas))
+    Some(all)
 }
 
-/// The withdrawals as the EVM pays them, and the bytes of each in the block's trie
+/// The withdrawals as the EVM pays them
 #[total]
-fn paid_out(body: &Body) -> Option<(Vec<Withdrawal>, Vec<Vec<u8>>)> {
-    let (mut all, mut encoded) = (Vec::new(), Vec::new());
-    for it in &body.withdrawals {
+fn paid_out(withdrawals: &[bodies::Withdrawal]) -> Option<Vec<Withdrawal>>
+    ensures { (all : _) → result ≡ Some all → all ≡ specs.all_paid withdrawals.now }
+{
+    let mut all = Vec::new();
+    for it in withdrawals {
         all.push(Withdrawal { address: it.address, amount: it.amount.to_u64()? });
-        encoded.push(withdrawal_bytes(it));
     }
-    Some((all, encoded))
+    Some(all)
 }
 
-/// The gas that the block has used, the receipts as the block's trie holds them, and all logs
+/// The bytes of each withdrawal, as the block's trie holds them
 #[total]
-fn receipts_of(fork: Fork, kinds: &[u8], results: &[Executed]) -> Option<(u64, Vec<Vec<u8>>, Vec<Log>)> {
-    if kinds.len() != results.len() {
-        return None;
+fn all_returned(withdrawals: &[bodies::Withdrawal]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.all_returned withdrawals.now }
+{
+    let mut all = Vec::new();
+    for it in withdrawals {
+        all.push(withdrawal_bytes(it));
     }
-    let (mut paid, mut counted, mut state_gas) = (0u64, 0u64, 0u64);
-    let (mut encoded, mut logs) = (Vec::new(), Vec::new());
-    let mut i = 0;
+    all
+}
+
+/// The gas that the block has used, if it fits in 64 bits
+#[total]
+fn gas_used(fork: Fork, results: &[Executed]) -> Option<u64>
+    ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.gas_used fork results.now }
+{
+    let (mut work, mut state) = (0u64, 0u64);
+    for it in results {
+        work = work.checked_add(it.receipt.block_gas)?;
+        state = state.checked_add(it.receipt.state_gas)?;
+    }
+    match fork {
+        Fork::Osaka => Some(work),
+        Fork::Amsterdam => Some(if work < state { state } else { work }),
+    }
+}
+
+/// The receipts as the block's trie holds them. Nothing if there isn't a type for each, or the gas doesn't fit in
+/// 64 bits.
+#[total]
+fn receipts_of(kinds: &[u8], results: &[Executed]) -> Option<Vec<Vec<u8>>>
+    ensures { (all : _) → result ≡ Some all → all ≡ specs.receipts 0 kinds.now results.now }
+{
+    let (mut all, mut paid, mut i) = (Vec::new(), 0u64, 0usize);
     for it in results {
         if i >= kinds.len() {
             return None;
         }
-        paid = paid.saturating_add(it.receipt.gas_used);
-        counted = counted.saturating_add(it.receipt.block_gas);
-        state_gas = state_gas.saturating_add(it.receipt.state_gas);
-        encoded.push(receipt(kinds[i], it.receipt.is_ok, paid, &it.logs));
-        for log in &it.logs {
-            logs.push(Log { address: log.address, topics: log.topics.clone(), bytes: log.bytes.clone() });
-        }
+        paid = paid.checked_add(it.receipt.gas_used)?;
+        all.push(receipt(kinds[i], it.receipt.is_ok, paid, &it.logs));
         i += 1;
     }
-    let used = match fork {
-        Fork::Osaka => counted,
-        Fork::Amsterdam => if counted < state_gas { state_gas } else { counted },
+    Some(all)
+}
+
+#[total]
+fn add_logs(out: &mut Vec<Log>, logs: &[Log])
+    ensures { out.new ≡ out.old ++ logs.now }
+{
+    for log in logs {
+        out.push(Log { address: log.address, topics: log.topics.clone(), bytes: log.bytes.clone() });
+    }
+}
+
+/// All logs of the block, in their order
+#[total]
+fn logs_of(results: &[Executed]) -> Vec<Log>
+    ensures { result ≡ specs.logs results.now }
+{
+    let mut all = Vec::new();
+    for it in results {
+        add_logs(&mut all, &it.logs);
+    }
+    all
+}
+
+/// Whether the header names the hash of the access list, where it names one
+#[total]
+fn list_matches(fork: Fork, hash: U256, accesses: &[AccountAccess]) -> bool
+    ensures { result ≡ true → specs.ListMatches fork hash accesses.now }
+{
+    match fork {
+        Fork::Osaka => true,
+        Fork::Amsterdam => is_word(hash, &keccak256(&access_list_bytes(accesses))),
+    }
+}
+
+/// Whether the header says what came of the block. `blobs` is the blob gas of its transactions.
+#[total]
+fn matches(fork: Fork, header: &Header, body: &Body, blobs: u64, outcome: &Outcome, world: &World) -> bool
+    ensures { result ≡ true → specs.Matches fork header.now body.now blobs outcome.now world.now }
+{
+    let Some(used) = gas_used(fork, &outcome.results) else {
+        return false;
     };
-    Some((used, encoded, logs))
+    if !header.gas_used.is(&U256::from_u64(used)) {
+        return false;
+    }
+    if !header.blob_gas_used.is(&U256::from_u64(blobs)) {
+        return false;
+    }
+    if !is_word(header.transactions_root, &ordered_root(&all_sent(&body.transactions))) {
+        return false;
+    }
+    if !is_word(header.state_root, &state_root(world, &places(world))) {
+        return false;
+    }
+    let Some(encoded) = receipts_of(&kinds(&body.transactions), &outcome.results) else {
+        return false;
+    };
+    if !is_word(header.receipts_root, &ordered_root(&encoded)) {
+        return false;
+    }
+    let logs = logs_of(&outcome.results);
+    if !same(&header.bloom, &bloom(&logs)) {
+        return false;
+    }
+    if !is_word(header.withdrawals_root, &ordered_root(&all_returned(&body.withdrawals))) {
+        return false;
+    }
+    if outcome.requests.len() >= 255 {
+        return false;
+    }
+    let Some(made) = deposits(&logs) else {
+        return false;
+    };
+    if !is_word(header.requests_hash, &requests_hash(&made, &outcome.requests)) {
+        return false;
+    }
+    list_matches(fork, header.access_list_hash, &outcome.accesses)
+}
+
+#[total]
+fn is_amsterdam(fork: Fork) -> bool
+    ensures { result ≡ specs.is_amsterdam fork }
+{
+    match fork {
+        Fork::Osaka => false,
+        Fork::Amsterdam => true,
+    }
+}
+
+/// How many blobs a block has room for
+#[total]
+fn blob_limit(schedule: &Schedule) -> u32
+    ensures { result ≡ min schedule.now.most 65535 }
+{
+    if schedule.most > 0xffff { 0xffff } else { schedule.most as u32 }
 }
 
 /// Applies the block with these bytes to the world that the block before has left, and gives its header. Nothing if
 /// the block is invalid, and then the world is of no use. `parent` is the header of the block before, and `hashes`
 /// has the hashes of the 256 blocks before, by their numbers. EELS: state_transition
 #[partial]
-pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U256>, bytes: &[u8]) -> Option<Header> {
+pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U256>, bytes: &[u8]) -> Option<Header>
+    ensures {
+        (header : _) → result ≡ Some header →
+        specs.Accepted rules.now parent.now hashes bytes.now world.old header world.new
+    }
+{
     if bytes.len() > MOST_BYTES {
         return None;
     }
     let fork = rules.fork;
-    let is_amsterdam = match fork {
-        Fork::Osaka => false,
-        Fork::Amsterdam => true,
-    };
     let body = decode(bytes)?;
-    let header = headers::decode(&listed(&body.header), is_amsterdam)?;
+    let header = headers::decode(&listed(&body.header), is_amsterdam(fork))?;
     if !valid(&rules.schedule, rules.parent_is_amsterdam, parent, &header)? {
         return None;
     }
-    let (transactions, kinds, blob_gas) = opened(&body)?;
-    let (withdrawals, returned) = paid_out(&body)?;
-    let mut sent_all = Vec::new();
-    for entry in &body.transactions {
-        sent_all.push(sent(entry));
-    }
+    let transactions = opened(&body.transactions)?;
+    let blobs = blob_gas(&transactions)?;
+    let withdrawals = paid_out(&body.withdrawals)?;
+    let price = blob_price(&rules.schedule, header.excess_blob_gas.to_u64()?)?;
     let mut env = Env {
         fork,
         origin: U256::from_u64(0),
@@ -141,34 +312,15 @@ pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U2
         gas_limit: header.gas_limit,
         chain_id: rules.chain_id,
         base_fee: header.base_fee,
-        blob_base_fee: blob_price(&rules.schedule, header.excess_blob_gas.to_u64()?)?,
-        blob_limit: if rules.schedule.most > 0xffff { 0xffff } else { rules.schedule.most as u32 },
+        blob_base_fee: price,
+        blob_limit: blob_limit(&rules.schedule),
         slot_number: header.slot_number,
         hashes,
     };
     let block = Block { parent_hash: header.parent_hash, beacon_root: header.beacon_root, transactions, withdrawals };
     let outcome = execute_block(world, &mut env, block)?;
-    let (used, encoded, logs) = receipts_of(fork, &kinds, &outcome.results)?;
-    if outcome.requests.len() >= 255 {
+    if !matches(fork, &header, &body, blobs, &outcome, world) {
         return None;
     }
-    let made = deposits(&logs)?;
-    let gas_is = header.gas_used.is(&U256::from_u64(used));
-    let blobs_are = header.blob_gas_used.is(&U256::from_u64(blob_gas));
-    let sent_are = is_word(header.transactions_root, &ordered_root(&sent_all));
-    let state_is = is_word(header.state_root, &state_root(world, &places(world)));
-    let receipts_are = is_word(header.receipts_root, &ordered_root(&encoded));
-    let logs_are = same(&header.bloom, &bloom(&logs));
-    let returned_are = is_word(header.withdrawals_root, &ordered_root(&returned));
-    let requests_are = is_word(header.requests_hash, &requests_hash(&made, &outcome.requests));
-    let list_is = match fork {
-        Fork::Osaka => true,
-        Fork::Amsterdam => is_word(header.access_list_hash, &keccak256(&access_list_bytes(&outcome.accesses))),
-    };
-    let roots_are = sent_are && state_is && receipts_are && returned_are;
-    if gas_is && blobs_are && roots_are && logs_are && requests_are && list_is {
-        Some(header)
-    } else {
-        None
-    }
+    Some(header)
 }

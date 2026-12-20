@@ -27,7 +27,7 @@ credit you in the advisory unless you would rather not be named.
 
 ## What doesn't
 
-- What the README lists as missing, such as whole transactions
+- What the README lists as missing, such as signatures of transactions and whole blocks
 - Running out of memory on a machine that is too small for the gas allowed
 - Bugs in Rattle itself, which go to
   [its own repository](https://github.com/anthropics/rattle)

@@ -4,7 +4,7 @@ use crate::{Account, Log, Tallies};
 use code::Code;
 use std::marker::Model;
 use std::rc::Rc;
-use tables::{Journal, Table};
+use tables::{Grid, Journal, Table};
 use word::U256;
 
 /// What a storage slot holds, and what it held when the transaction began
@@ -14,15 +14,12 @@ pub struct Slot {
     pub original: U256,
 }
 
-impl Model for Slot {
-    ghost Value = { specs.Slot };
-    ghost Slot = { λ now original. record { now = now; original = original } };
-}
-
 #[derive(Drop)]
 pub struct World {
     accounts: Journal<Account>,
-    slots: Journal<Slot>,
+    slots: Journal<U256>,
+    /// What each slot held before this transaction first wrote to it
+    originals: Grid<U256>,
     transient: Journal<U256>,
     warm: Journal<()>,
     warm_slots: Journal<()>,
@@ -34,10 +31,10 @@ pub struct World {
 impl Model for World {
     ghost Value = { specs.World };
     ghost World = {
-        λ accounts slots transient warm warm_slots destroyed tallies created.
+        λ accounts slots originals transient warm warm_slots destroyed tallies created.
         record {
-            accounts = accounts; slots = slots; transient = transient; warm = warm; warm_slots = warm_slots;
-            destroyed = destroyed; tallies = tallies; created = created
+            accounts = accounts; slots = slots; originals = originals; transient = transient; warm = warm;
+            warm_slots = warm_slots; destroyed = destroyed; tallies = tallies; created = created
         }
     };
 }
@@ -57,6 +54,7 @@ impl World {
         World {
             accounts: Journal::new(),
             slots: Journal::new(),
+            originals: Grid::new(),
             transient: Journal::new(),
             warm: Journal::new(),
             warm_slots: Journal::new(),
@@ -70,7 +68,7 @@ impl World {
     pub fn start_storage(&mut self, address: U256, key: U256, value: U256)
         ensures { self.new ≡ specs.start_storage address key value self.old }
     {
-        self.slots.set(address, key, Slot { now: value, original: value });
+        self.slots.set(address, key, value);
     }
 
     #[inline]
@@ -180,15 +178,17 @@ impl World {
 
     #[inline]
     pub fn slot(&self, address: U256, key: U256) -> Slot
-        ensures {
-            result ≡ record { now = specs.storage self.now address key; original = specs.original self.now address key }
-        }
+        ensures now { result.now ≡ specs.storage self.now address key }
+        ensures original { result.original ≡ specs.original self.now address key }
     {
-        let slot = match self.slots.get(address, key) {
-            Some(slot) => *slot,
-            None => Slot { now: zero(), original: zero() },
-        };
-        if self.was_created(address) { Slot { now: slot.now, original: zero() } } else { slot }
+        let now = self.storage(address, key);
+        if self.was_created(address) {
+            return Slot { now, original: zero() };
+        }
+        match self.originals.get(address, key) {
+            Some(original) => Slot { now, original: *original },
+            None => Slot { now, original: now },
+        }
     }
 
     #[inline]
@@ -196,7 +196,7 @@ impl World {
         ensures { result ≡ specs.storage self.now address key }
     {
         match self.slots.get(address, key) {
-            Some(slot) => slot.now,
+            Some(value) => *value,
             None => zero(),
         }
     }
@@ -205,11 +205,11 @@ impl World {
     pub fn set_storage(&mut self, address: U256, key: U256, value: U256)
         ensures { self.new ≡ specs.set_storage address key value self.old }
     {
-        let original = match self.slots.get(address, key) {
-            Some(slot) => slot.original,
-            None => zero(),
-        };
-        self.slots.set(address, key, Slot { now: value, original });
+        if self.originals.get(address, key).is_none() {
+            let now = self.storage(address, key);
+            self.originals.insert(address, key, now);
+        }
+        self.slots.set(address, key, value);
     }
 
     #[inline]
@@ -314,6 +314,41 @@ impl World {
             self.set_account(address, account);
             self.destroy(address);
         }
+    }
+
+    /// Deletes the accounts that are to go when the transaction ends, with their storage.
+    pub fn delete_destroyed(&mut self)
+        ensures { self.new ≡ specs.delete_destroyed self.old }
+    {
+        let doomed = self.destroyed.keys(zero());
+        for address in doomed {
+            self.accounts.set(zero(), address, Account::new(0, zero(), Vec::new()));
+            self.slots.wipe(address);
+        }
+    }
+
+    /// Adds ether that comes from no account.
+    pub fn pay_in(&mut self, address: U256, amount: U256)
+        ensures { self.new ≡ specs.pay_in address amount self.old }
+    {
+        let mut account = self.account(address);
+        account.set_balance(account.balance().add(amount));
+        self.set_account(address, account);
+    }
+
+    /// Keeps accounts and storage, and forgets what only the last transaction needed, its logs among them.
+    pub fn next_transaction(&mut self)
+        ensures { self.new ≡ specs.next_transaction self.old }
+    {
+        self.accounts.settle();
+        self.slots.settle();
+        self.originals = Grid::new();
+        self.transient = Journal::new();
+        self.warm = Journal::new();
+        self.warm_slots = Journal::new();
+        self.destroyed = Journal::new();
+        self.tallies = Tallies::new();
+        self.created = Table::new();
     }
 
     #[inline]

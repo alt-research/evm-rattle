@@ -1,15 +1,16 @@
 ---
 name: evm-rattle
-description: Run Ethereum contracts from a Rattle program with the evm-rattle crates - set up accounts and storage, give a contract its input and gas, run it, and read its output, gas, logs and storage. Use it when a Rattle project needs an EVM, 256-bit words or Keccak-256, or when someone wants to try a contract on the proved interpreter.
+description: Run Ethereum contracts and transactions from a Rattle program with the evm-rattle crates - set up accounts and storage, send a message or a whole transaction, and read its output, gas, logs and storage. Use it when a Rattle project needs an EVM, 256-bit words or Keccak-256, or when someone wants to try a contract on the proved interpreter.
 ---
 
 # Using evm-rattle
 
 ## What it can do today
 
-It runs one message, a call or a creation, with all the calls and creations that this leads to.
-The precompiled contracts are here too. There are no transactions and no RPC. The fork is Osaka. It is
-research, and unaudited: say so to whoever wants to depend on it.
+It runs one message, a call or a creation, with all the calls and creations that this leads to, or a whole
+transaction with its checks and fees. The precompiled contracts are here too. There are no blocks, no signatures of
+transactions, no RLP and no RPC. The fork is Osaka. It is research, and unaudited: say so to whoever wants to depend
+on it.
 
 ## Only to try a contract
 
@@ -118,14 +119,93 @@ bazel build //:my_app && bazel-bin/my_app
 It prints `ok: true, gas left: 94990, slot 0: Some(42)`. The build proves your program free
 of undefined behaviour too, and fails if it can't.
 
+## A whole transaction
+
+Add `"@evm_rattle//transactions"` to the `deps`. This `src/main.rs` sends 5 wei to the contract above:
+
+```rust
+use evm::Env;
+use tables::Table;
+use transactions::{Transaction, Used, execute};
+use word::U256;
+use world::{Account, World};
+
+fn main() {
+    let zero = U256::from_u64(0);
+    let contract = U256::from_u64(0xc0de);
+    let sender = U256::from_u64(0x5e4de4);
+    // PUSH0 SLOAD PUSH1 1 ADD PUSH0 SSTORE
+    let code = vec![0x5f, 0x54, 0x60, 0x01, 0x01, 0x5f, 0x55];
+
+    let mut world = World::new();
+    world.set_account(contract, Account::new(1, zero, code));
+    world.set_account(sender, Account::new(0, U256::from_u64(1_000_000_000), Vec::new()));
+    world.start_storage(contract, zero, U256::from_u64(41));
+
+    let mut env = Env {
+        origin: zero,
+        gas_price: zero,
+        blobs: Vec::new(),
+        coinbase: U256::from_u64(0xc01bba5e),
+        timestamp: zero,
+        number: zero,
+        prev_randao: zero,
+        gas_limit: U256::from_u64(60_000_000),
+        chain_id: U256::from_u64(1),
+        base_fee: U256::from_u64(7),
+        blob_base_fee: U256::from_u64(1),
+        hashes: Table::new(),
+    };
+
+    let transaction = Transaction {
+        sender,
+        nonce: 0,
+        gas: 100_000,
+        to: Some(contract),
+        value: U256::from_u64(5),
+        input: Vec::new(),
+        max_fee: U256::from_u64(10),
+        max_tip: U256::from_u64(1),
+        chain_id: Some(U256::from_u64(1)),
+        access_list: Vec::new(),
+        blobs: None,
+        authorizations: None,
+    };
+
+    let used = Used { gas: 0, blob_gas: 0 };
+    match execute(&mut world, &mut env, &used, transaction) {
+        None => println!("invalid"),
+        Some(receipt) => {
+            let now = world.storage(contract, zero).to_u64();
+            let left = world.balance(sender).to_u64();
+            println!("ok: {}, gas used: {}, slot 0: {:?}, balance: {:?}", receipt.is_ok, receipt.gas_used, now, left);
+        }
+    }
+    world.next_transaction();
+}
+```
+
+It prints `ok: true, gas used: 26010, slot 0: Some(42), balance: Some(999791915)`.
+
+- **Check the signatures first,** the transaction's own and those of its authorizations. `sender` and
+  `authority` are what they give.
+- **An invalid transaction** gives `None` and changes nothing.
+- **Legacy transactions** have their gas price as `max_fee` and as `max_tip`.
+- **The logs** are in `world.tallies()` until `world.next_transaction()`. Call that before the next
+  transaction, and add the gas to `used`.
+- **`execute` warms accounts up by itself,** takes the fees, and deletes accounts.
+- **The block's own work is yours:** withdrawals, and the calls that the system makes.
+
 ## What you have to take care of
+
+This is for messages that you send without a transaction around them.
 
 - **Your own precompiled contracts.** `complete` answers those of Osaka. To add some, write the
   loop yourself: `machine.run` stops with `Turn::Asks(address)`, and then `machine.finish` takes
   how the contract ended. `precompiles/src/run.rt` shows it, with `answer` for the others.
 - **Undoing.** `Machine` undoes what a failed call or creation did, also for the first message.
   Don't take a `checkpoint` of your own for that.
-- **The transaction around it is yours:** its cost (21,000 and more), the refund, the nonce of the
+- **What a transaction does is yours:** its cost (21,000 and more), the refund, the nonce of the
   sender, the fee, and deleting the accounts in `world.is_destroyed`.
 - **To create a contract**, take its address from `created_address(creator, nonce)`, with the nonce
   from before the transaction, and start with `Machine::create`.

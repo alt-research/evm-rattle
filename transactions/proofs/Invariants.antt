@@ -1,0 +1,53 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌
+from Rattle.transactions.crate.given use
+    checks-are_versioned-given, costs-access_cost-given, costs-tokens-given, warming-delegate_each-given,
+    warming-touch_builtins-given, warming-touch_listed-given, warming-touch_slots-given
+from Rattle.transactions.specs use
+    access_cost, are_versioned, builtins, delegate_each, tokens, touch_each, touch_listed, touch_slots
+from Rattle.transactions.specs.Costs use capped
+from std.Path use ◌≡◌
+
+-- Each loop does to what is left of its list what it had to do to the whole list at first.
+
+abbrev pub checks-are_versioned {𝓁} : checks-are_versioned-given {𝓁, _}
+checks-are_versioned = record {
+  loop-hash = λ now. are_versioned now.hash-iterator ≡ are_versioned now.args.hashes.now;
+}
+
+abbrev pub costs-tokens {𝓁} : costs-tokens-given {𝓁, _}
+costs-tokens = record {
+  loop-byte = λ now. capped (now.tokens + tokens now.byte-iterator) ≡ capped (tokens now.args.input.now);
+}
+
+abbrev pub costs-access_cost {𝓁} : costs-access_cost-given {𝓁, _}
+costs-access_cost = record {
+  loop-access = λ now. capped (now.cost + access_cost now.access-iterator) ≡ capped (access_cost now.args.list.now);
+}
+
+abbrev pub warming-touch_slots {𝓁} : warming-touch_slots-given {𝓁, _}
+warming-touch_slots = record {
+  loop-key = λ now.
+    touch_slots now.args.address now.key-iterator now.world.old
+    ≡ touch_slots now.args.address now.args.keys.now now.args.world.old;
+}
+
+abbrev pub warming-touch_listed {𝓁} : warming-touch_listed-given {𝓁, _}
+warming-touch_listed = record {
+  loop-access = λ now.
+    touch_listed now.access-iterator now.world.old ≡ touch_listed now.args.list.now now.args.world.old;
+}
+
+abbrev pub warming-touch_builtins {𝓁} : warming-touch_builtins-given {𝓁, _}
+warming-touch_builtins = record {
+  loop-address = λ now. touch_each now.address-iterator now.world.old ≡ touch_each builtins now.args.world.old;
+}
+
+abbrev pub warming-delegate_each {𝓁} : warming-delegate_each-given {𝓁, _}
+warming-delegate_each = record {
+  loop-it = λ now.
+    delegate_each now.args.chain_id now.it-iterator now.world.old
+    ≡ delegate_each now.args.chain_id now.args.list.now now.args.world.old;
+}

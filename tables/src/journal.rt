@@ -70,6 +70,23 @@ impl<V> Journal<V> {
         self.undo.push(Undo::Row(row, old));
     }
 
+    /// The keys in a row that hold something, in any order
+    pub fn keys(&self, row: U256) -> Vec<U256>
+        ensures { (key : ℕ) → specs.has key result ≡ specs.is_held (self.now.now row key) }
+    {
+        self.grid.keys(row)
+    }
+
+    /// Forgets all checkpoints and keeps all changes.
+    pub fn settle(&mut self)
+    where
+        V: Drop,
+        ensures { self.new ≡ specs.settle self.old }
+    {
+        self.undo.clear();
+        self.marks.clear();
+    }
+
     /// Remembers how the table is now.
     #[inline]
     pub fn checkpoint(&mut self)

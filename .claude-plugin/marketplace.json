@@ -6,7 +6,7 @@
     {
       "name": "evm-rattle",
       "source": "./",
-      "description": "Skills for the evm-rattle crates: run Ethereum contracts from a Rattle program, or add and prove an opcode"
+      "description": "Skills for the evm-rattle crates: run Ethereum contracts and transactions from a Rattle program, or add and prove an opcode"
     }
   ]
 }

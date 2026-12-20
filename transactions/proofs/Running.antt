@@ -1,0 +1,116 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Running ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, min, ℕ, ◌-◌, ◌^◌, ◌≤◌
+from Rattle.evm.specs.Calls use Ending, created_address
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Machines use Turn, message_call, message_create, with_machine
+from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs.Runs use Comes
+use Rattle.transactions.crate.needs as needs
+from Rattle.transactions.specs use
+    Executes, Receipt, Transaction, base_cost, env_for, floor_cost, is_valid, message, prepared, ran, receipt, refused,
+    settled
+from Rattle.transactions.specs.Costs use capped, settled_with, spent_of
+from Rattle.world.specs use World
+from native.Bool use leb
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+-- `message`, with each part by itself
+abbrev sent : (to : Option ℕ) → (sender nonce value : ℕ) → (input : List ℕ) → (gas : ℕ) → World → Turn
+sent to sender nonce value input gas w = elim to [
+  | none ↦ message_create sender (created_address sender nonce) value input gas w
+  | some to ↦ message_call sender to value input gas w
+  ]
+
+pub running-start-returns {𝓁} : needs.running-start-returns-goal {𝓁}
+running-start-returns known =
+    let it = known.fields_of-tx in
+    let w = known.args.world.old in
+    let here : (to : Option ℕ) → Turn = λ to. sent to it.sender it.nonce it.value it.input known.args.gas w in
+    let whole : Transaction = record {
+      sender = it.sender; nonce = it.nonce; gas = it.gas; to = it.to; value = it.value; input = it.input;
+      max_fee = it.max_fee; max_tip = it.max_tip; chain_id = it.chain_id; access_list = it.access_list;
+      blobs = it.blobs; authorizations = it.authorizations
+    } in
+    let is : known.args.tx ≡ whole = it.is in
+    let gas : known.args.gas ≡ whole.gas - base_cost whole =
+      known.requires ∙ ap (λ (tx : Transaction). tx.gas - base_cost tx) is in
+    let chosen : with_machine known.match-to.value.1 known.match-to.value.0 known.args.world.new ≡ here it.to =
+      elim known.match-to.branch [
+      | inl way ↦
+          ap (λ made. with_machine made.1 made.0 known.args.world.new) way.value-is
+          ∙ way.call.ensures.value ∙ sym (ap here way.in-Some.is)
+      | inr way ↦
+          ap (λ made. with_machine made.1 made.0 known.args.world.new) way.value-is
+          ∙ way.create.ensures.value
+          ∙ ap (λ address. message_create it.sender address it.value it.input known.args.gas w)
+              way.created_address-address.ensures.value
+          ∙ sym (ap here way.in-None.is)
+      ] in
+    chosen ∙ ap (λ gas. sent it.to it.sender it.nonce it.value it.input gas w) gas
+    ∙ sym (ap (λ tx. message tx w) is)
+
+abbrev given : Ending → (used : ℕ) → Option Receipt
+given ending used = some (record { is_ok = ending.is_ok; gas_used = used; output = ending.output })
+
+-- A valid transaction's lowest cost is at most its gas, and that is small.
+small : (gas base floor : ℕ) (a b : Bool)
+      → (leb gas (2 ^ 24) && (leb (max base floor) gas && a)) && b ≡ true
+      → floor ≤ 2 ^ 24
+small gas base floor a b is = grind_qf
+
+pub running-execute-returns-then-not-is_valid {𝓁} : needs.running-execute-returns-then-not-is_valid-goal {𝓁}
+running-execute-returns-then-not-is_valid known =
+    let w = known.args.world.old in
+    subst (λ w'. Executes known.args.env.old known.args.used.now known.args.tx w none w') (sym known.end-world)
+      (refused (sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is))
+
+pub running-execute-returns {𝓁} : needs.running-execute-returns-goal {𝓁}
+running-execute-returns known =
+    let env = known.args.env.old in
+    let block = known.args.used.now in
+    let tx = known.args.tx in
+    let w = known.args.world.old in
+    let ending = known.complete-ending.result in
+    let after = known.borrow-complete.new in
+    let shown = known.show.ensures.value in
+    let start = known.start-start.result in
+    let valid : is_valid env block tx w ≡ true = sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is in
+    let turn : with_machine start.1 start.0 known.borrow-start.new ≡ message tx (prepared env tx w) =
+      known.start-start.ensures.value ∙ ap (message tx) known.prepare.ensures.value in
+    let comes : Comes Answers (env_for env tx) (message tx (prepared env tx w)) ending after =
+      subst (λ seen. Comes Answers seen (message tx (prepared env tx w)) ending after) shown
+        (subst (λ turn. Comes Answers known.borrow-show.new turn ending after) turn
+          known.complete-ending.ensures.value) in
+    let gas : known.fields_of-tx.gas ≡ tx.gas =
+      sym (ap (λ (tx : Transaction). tx.gas) known.fields_of-tx.is) in
+    let sender : known.fields_of-tx.sender ≡ tx.sender =
+      sym (ap (λ (tx : Transaction). tx.sender) known.fields_of-tx.is) in
+    let floor_small : floor_cost tx ≤ 2 ^ 24 = small tx.gas (base_cost tx) (floor_cost tx) _ _ valid in
+    let floor : known.costs-base.result.1 ≡ floor_cost tx = omega only (known.costs-base.ensures.floor, floor_small) in
+    let refund : known.refund.result ≡ after.tallies.now.refund =
+      known.refund.ensures.value ∙ ap (λ tallies. tallies.now.refund) known.tallies.ensures.value in
+    let parts = known.fields_of-ending in
+    let left : parts.gas ≡ ending.gas = sym (ap (λ (ending : Ending). ending.gas) parts.is) in
+    let used : known.spent-used.result ≡ spent_of tx.gas ending.gas after.tallies.now.refund (floor_cost tx) =
+      known.spent-used.ensures.value
+      ∙ ap₂ (λ gas left. spent_of gas left known.refund.result known.costs-base.result.1) gas left
+      ∙ ap₂ (spent_of tx.gas ending.gas) refund floor in
+    let rest : known.saturating_sub.result
+        ≡ tx.gas - spent_of tx.gas ending.gas after.tallies.now.refund (floor_cost tx) =
+      known.saturating_sub.ensures.value ∙ ap₂ ◌-◌ gas used in
+    let answer : Option Receipt =
+      given (record { is_ok = parts.is_ok; gas = parts.gas; output = parts.output }) known.spent-used.result in
+    let says : answer ≡ some (receipt tx ending after) = ap₂ given (sym parts.is) used in
+    let end : known.args.world.new ≡ settled env tx ending after =
+      known.settle.ensures.value
+      ∙ ap₂ (λ seen sender. settled_with seen sender known.saturating_sub.result known.spent-used.result after)
+          shown sender
+      ∙ ap₂ (λ left used. settled_with (env_for env tx) tx.sender left used after) rest used in
+    subst (λ w'. Executes env block tx w answer w') (sym end)
+      (subst (λ it. Executes env block tx w it (settled env tx ending after)) (sym says) (ran ending after valid comes))

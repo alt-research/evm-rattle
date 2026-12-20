@@ -1,0 +1,63 @@
+//! What a transaction costs before anything runs. A cost of 2^64 or more counts as 2^64 - 1, which is still more than
+//! any transaction may pay.
+
+use crate::{Access, Transaction};
+
+#[total]
+fn tokens(input: &[u8]) -> u64
+    ensures { result ≡ specs.costs.capped (specs.tokens input.now) }
+{
+    let mut tokens = 0u64;
+    for &byte in input {
+        tokens = tokens.saturating_add(if byte == 0 { 1 } else { 4 });
+    }
+    tokens
+}
+
+#[total]
+fn access_cost(list: &[Access]) -> u64
+    ensures { result ≡ specs.costs.capped (specs.access_cost list.now) }
+{
+    let mut cost = 0u64;
+    for access in list {
+        let keys = (access.keys.len() as u64).saturating_mul(1900);
+        cost = cost.saturating_add(2400).saturating_add(keys);
+    }
+    cost
+}
+
+#[total]
+fn creation_cost(tx: &Transaction) -> u64
+    ensures { result ≡ cond (specs.creates tx.now) (32000 + 2 * specs.words (length tx.now.input)) 0 }
+{
+    match tx.to {
+        Some(_) => 0,
+        None => 32000 + 2 * (tx.input.len() as u64).div_ceil(32),
+    }
+}
+
+#[total]
+fn authorized(tx: &Transaction) -> usize
+    ensures { result ≡ length (specs.authorized tx.now) }
+{
+    match &tx.authorizations {
+        Some(list) => list.len(),
+        None => 0,
+    }
+}
+
+/// What it costs at first, and what it costs at least in the end
+#[total]
+pub fn costs(tx: &Transaction) -> (u64, u64)
+    ensures base { result.0 ≡ specs.costs.capped (specs.base_cost tx.now) }
+    ensures floor { result.1 ≡ specs.costs.capped (specs.floor_cost tx.now) }
+{
+    let tokens = tokens(&tx.input);
+    let base = tokens
+        .saturating_mul(4)
+        .saturating_add(21000)
+        .saturating_add(creation_cost(tx))
+        .saturating_add(access_cost(&tx.access_list))
+        .saturating_add((authorized(tx) as u64).saturating_mul(25000));
+    (base, tokens.saturating_mul(10).saturating_add(21000))
+}

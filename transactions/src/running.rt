@@ -1,0 +1,112 @@
+//! Runs a transaction from its first check to its last fee
+
+use crate::checks::is_valid;
+use crate::costs::costs;
+use crate::fees::{gas_price, paid, spent};
+use crate::warming::{delegate_each, warm};
+use crate::{Receipt, Transaction, Used};
+use evm::{Env, Machine, Turn, created_address};
+use precompiles::complete;
+use word::U256;
+use world::World;
+
+/// Takes what the sender pays at first, and counts the transaction.
+#[total]
+fn charge(world: &mut World, env: &Env, tx: &Transaction, price: U256)
+    requires { price ≡ specs.gas_price env.now tx.now }
+    requires { length (specs.blob_hashes tx.now) ≤ 6 }
+    requires { specs.paid env.now tx.now ≤ (specs.account world.old tx.now.sender).balance }
+    requires { (specs.account world.old tx.now.sender).nonce < 2 ^ 64 - 1 }
+    ensures { world.new ≡ specs.charge env.now tx.now world.old }
+{
+    let mut account = world.account(tx.sender);
+    let balance = account.balance();
+    balance.bounded();
+    let Some(paid) = paid(tx, env, price) else {
+        return;
+    };
+    account.set_balance(balance.sub(paid));
+    account.set_nonce(account.nonce() + 1);
+    world.set_account(tx.sender, account);
+}
+
+/// All that comes before the message
+#[total]
+fn prepare(world: &mut World, env: &Env, tx: &Transaction, price: U256)
+    requires { price ≡ specs.gas_price env.now tx.now }
+    requires { length (specs.blob_hashes tx.now) ≤ 6 }
+    requires { specs.paid env.now tx.now ≤ (specs.account world.old tx.now.sender).balance }
+    requires { (specs.account world.old tx.now.sender).nonce < 2 ^ 64 - 1 }
+    ensures { world.new ≡ specs.prepared env.now tx.now world.old }
+{
+    charge(world, env, tx, price);
+    warm(world, tx.sender, env.coinbase, &tx.access_list);
+    if let Some(list) = &tx.authorizations {
+        delegate_each(world, env.chain_id, list);
+    }
+}
+
+/// Sets what contracts can read of the transaction.
+#[total]
+fn show(env: &mut Env, tx: &Transaction, price: U256)
+    requires { price ≡ specs.gas_price env.old tx.now }
+    ensures { env.new ≡ specs.env_for env.old tx.now }
+{
+    let mut hashes = Vec::new();
+    if let Some(blobs) = &tx.blobs {
+        hashes.extend_from_slice(&blobs.hashes);
+    }
+    env.origin = tx.sender;
+    env.gas_price = price;
+    env.blobs = hashes;
+}
+
+#[total]
+fn start(world: &mut World, tx: Transaction, gas: u64) -> (Machine, Turn)
+    requires { gas ≡ tx.gas - specs.base_cost tx }
+    ensures { specs.with_machine result.1 result.0 world.new ≡ specs.message tx world.old }
+{
+    match tx.to {
+        Some(to) => Machine::call(world, tx.sender, to, tx.value, tx.input, gas),
+        None => {
+            let address = created_address(tx.sender, tx.nonce);
+            Machine::create(world, tx.sender, address, tx.value, tx.input, gas)
+        }
+    }
+}
+
+/// Gives back what the sender paid for gas that is left, pays the block's author, and deletes what is to go.
+#[total]
+fn settle(world: &mut World, env: &Env, sender: U256, left: u64, used: u64)
+    requires { env.now.base_fee ≤ env.now.gas_price }
+    ensures { world.new ≡ specs.costs.settled_with env.now sender left used world.old }
+{
+    env.gas_price.bounded();
+    let back = env.gas_price.mul(U256::from_u64(left));
+    let tip = env.gas_price.sub(env.base_fee).mul(U256::from_u64(used));
+    world.pay_in(sender, back);
+    world.pay_in(env.coinbase, tip);
+    world.delete_destroyed();
+}
+
+/// Runs a transaction in a block. An invalid one gives nothing and changes nothing. `env` is the block's, and this sets
+/// its `origin`, `gas_price` and `blobs`, which belong to the transaction. Afterwards the transaction's logs are in
+/// `world.tallies()`, until `world.next_transaction()` makes the world ready for the next one.
+#[partial]
+pub fn execute(world: &mut World, env: &mut Env, used: &Used, tx: Transaction) -> Option<Receipt>
+    ensures { specs.Executes env.old used.now tx world.old result world.new }
+{
+    let (base, floor) = costs(&tx);
+    if !is_valid(&tx, base, floor, env, used, world) {
+        return None;
+    }
+    let price = gas_price(&tx, env);
+    prepare(world, env, &tx, price);
+    show(env, &tx, price);
+    let (sender, gas) = (tx.sender, tx.gas);
+    let start = start(world, tx, gas - base);
+    let ending = complete(start, env, world);
+    let used = spent(gas, ending.gas, world.tallies().refund(), floor);
+    settle(world, env, sender, gas.saturating_sub(used), used);
+    Some(Receipt { is_ok: ending.is_ok, gas_used: used, output: ending.output })
+}

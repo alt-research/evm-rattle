@@ -1,0 +1,278 @@
+-- One transaction, from the first check to the last fee. EELS: `transactions.py` (validate_transaction,
+-- calculate_intrinsic_cost), `fork.py` (check_transaction, process_transaction), `utils/message.py` (prepare_message),
+-- `vm/interpreter.py` (process_message_call), `vm/eoa_delegation.py` (set_delegation)
+--
+-- EELS has five types of transactions. Here there is one, and what a type doesn't have is left out. The gas price of a
+-- legacy transaction is both its highest fee and its highest tip.
+
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.evm.specs.Calls use Ending, address_bytes, created_address, is_designation
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Machines use Turn, message_call, message_create
+pub from Rattle.evm.specs.Machines use with_machine
+pub from Rattle.memory.specs use words
+from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs.Runs use Comes
+from Rattle.world.specs use
+    Account, World, add_refund, bump_nonce, delete_destroyed, has_no_code, is_empty, pay_in, set_account, set_code,
+    touch, touch_slot
+pub from Rattle.world.specs use account
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub use Rattle.transactions.specs.Costs as costs
+pub mod Costs
+
+-- ---- What a transaction says. Its signature and those of its authorizations are checked before.
+
+-- EIP-2930
+pub record Access : Type 0 where
+  pub address : ℕ
+  pub keys : List ℕ
+
+-- EIP-4844
+pub record Blobs : Type 0 where
+  pub hashes : List ℕ
+  -- For each unit of blob gas
+  pub max_fee : ℕ
+
+-- EIP-7702
+pub record Authorization : Type 0 where
+  pub chain_id : ℕ
+  pub address : ℕ
+  pub nonce : ℕ
+  -- The account that signed it, if the signature is valid
+  pub authority : Option ℕ
+
+pub record Transaction : Type 0 where
+  pub sender : ℕ
+  pub nonce : ℕ
+  pub gas : ℕ
+  -- Nothing here means that it creates a contract.
+  pub to : Option ℕ
+  pub value : ℕ
+  pub input : List ℕ
+  pub max_fee : ℕ
+  pub max_tip : ℕ
+  pub chain_id : Option ℕ
+  pub access_list : List Access
+  pub blobs : Option Blobs
+  pub authorizations : Option (List Authorization)
+
+-- What the transactions before it in its block used
+pub record Used : Type 0 where
+  pub gas : ℕ
+  pub blob_gas : ℕ
+
+pub record Receipt : Type 0 where
+  pub is_ok : Bool
+  pub gas_used : ℕ
+  pub output : List ℕ
+
+abbrev pub creates : Transaction → Bool
+creates tx = elim tx.to [ none ↦ true | some _ ↦ false ]
+
+abbrev pub authorized : Transaction → List Authorization
+authorized tx = elim tx.authorizations [ none ↦ [] | some list ↦ list ]
+
+abbrev pub blob_hashes : Transaction → List ℕ
+blob_hashes tx = elim tx.blobs [ none ↦ [] | some blobs ↦ blobs.hashes ]
+
+abbrev pub blob_max_fee : Transaction → ℕ
+blob_max_fee tx = elim tx.blobs [ none ↦ 0 | some blobs ↦ blobs.max_fee ]
+
+-- ---- What it costs before anything runs. EELS: calculate_intrinsic_cost
+
+abbrev pub tokens : (input : List ℕ) → ℕ
+tokens [] = 0
+tokens (byte ∷ rest) = cond (eqb byte 0) 1 4 + tokens rest
+
+abbrev pub access_cost : List Access → ℕ
+access_cost [] = 0
+access_cost (it ∷ rest) = 2400 + 1900 * length it.keys + access_cost rest
+
+abbrev pub base_cost : Transaction → ℕ
+base_cost tx =
+    21000 + 4 * tokens tx.input + cond (creates tx) (32000 + 2 * words (length tx.input)) 0
+    + access_cost tx.access_list + 25000 * length (authorized tx)
+
+-- It costs at least this in the end. EIP-7623
+abbrev pub floor_cost : Transaction → ℕ
+floor_cost tx = 21000 + 10 * tokens tx.input
+
+-- EELS: `vm/gas.py` (calculate_total_blob_gas)
+abbrev pub blob_gas : Transaction → ℕ
+blob_gas tx = 2 ^ 17 * length (blob_hashes tx)
+
+-- ---- Which transactions are valid
+
+-- EELS: validate_transaction. EIP-2681, EIP-3860, EIP-7825
+abbrev pub is_well_formed : Transaction → Bool
+is_well_formed tx =
+    leb tx.gas (2 ^ 24)
+    && (leb (max (base_cost tx) (floor_cost tx)) tx.gas
+    && (not (creates tx && ltb 49152 (length tx.input))
+    && (ltb tx.nonce (2 ^ 64 - 1)
+    && leb tx.max_tip tx.max_fee)))
+
+-- The rest is from check_transaction.
+
+abbrev pub is_chain : Env → Option ℕ → Bool
+is_chain _ none = true
+is_chain env (some chain_id) = eqb chain_id env.chain_id
+
+-- The first byte is VERSIONED_HASH_VERSION_KZG.
+abbrev pub are_versioned : List ℕ → Bool
+are_versioned [] = true
+are_versioned (hash ∷ rest) = eqb (hash / 2 ^ 248) 1 && are_versioned rest
+
+-- EIP-4844, EIP-7594
+abbrev pub has_valid_blobs : Env → Transaction → Bool
+has_valid_blobs env tx =
+    elim tx.blobs [
+    | none ↦ true
+    | some blobs ↦
+        not (creates tx)
+        && (ltb 0 (length blobs.hashes)
+        && (leb (length blobs.hashes) 6
+        && (leb env.blob_base_fee blobs.max_fee
+        && are_versioned blobs.hashes)))
+    ]
+
+abbrev pub has_valid_authorizations : Transaction → Bool
+has_valid_authorizations tx =
+    elim tx.authorizations [ none ↦ true | some list ↦ not (creates tx) && ltb 0 (length list) ]
+
+-- A block has room for 9 blobs. EIP-7691
+abbrev pub fits_block : Env → Used → Transaction → Bool
+fits_block env used tx =
+    leb (used.gas + tx.gas) env.gas_limit && leb (used.blob_gas + blob_gas tx) (9 * 2 ^ 17)
+
+-- What the sender may have to pay
+abbrev pub most_cost : Transaction → ℕ
+most_cost tx = tx.max_fee * tx.gas + (blob_max_fee tx * blob_gas tx + tx.value)
+
+-- EIP-3607, EIP-7702
+abbrev pub is_sender : Transaction → Account → Bool
+is_sender tx a =
+    eqb a.nonce tx.nonce && (leb (most_cost tx) a.balance && (has_no_code a.code || is_designation a.code))
+
+abbrev pub is_valid : Env → Used → Transaction → World → Bool
+is_valid env used tx w =
+    is_well_formed tx
+    && (is_chain env tx.chain_id
+    && (leb env.base_fee tx.max_fee
+    && (has_valid_blobs env tx
+    && (has_valid_authorizations tx
+    && (fits_block env used tx
+    && is_sender tx (account w tx.sender))))))
+
+-- ---- What happens before the message. EELS: process_transaction
+
+-- EIP-1559
+abbrev pub gas_price : Env → Transaction → ℕ
+gas_price env tx = min tx.max_tip (tx.max_fee - env.base_fee) + env.base_fee
+
+abbrev pub paid : Env → Transaction → ℕ
+paid env tx = gas_price env tx * tx.gas + env.blob_base_fee * blob_gas tx
+
+abbrev pub charge : Env → Transaction → World → World
+charge env tx w =
+    let a = account w tx.sender in
+    set_account tx.sender (record a { nonce = a.nonce + 1; balance = a.balance - paid env tx }) w
+
+abbrev pub touch_each : List ℕ → World → World
+touch_each [] w = w
+touch_each (address ∷ rest) w = touch_each rest (touch address w)
+
+abbrev pub touch_slots : (address : ℕ) → (keys : List ℕ) → World → World
+touch_slots _ [] w = w
+touch_slots address (key ∷ rest) w = touch_slots address rest (touch_slot address key w)
+
+abbrev pub touch_listed : List Access → World → World
+touch_listed [] w = w
+touch_listed (it ∷ rest) w = touch_listed rest (touch_slots it.address it.keys (touch it.address w))
+
+-- EELS: `vm/precompiled_contracts/mapping.py`
+abbrev pub builtins : List ℕ
+builtins = [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 0x100 ]
+
+-- What is warm from the start. The message adds where it goes. EIP-2929, EIP-2930, EIP-3651
+abbrev pub warmed : Env → Transaction → World → World
+warmed env tx w = touch_listed tx.access_list (touch_each (tx.sender ∷ env.coinbase ∷ builtins) w)
+
+-- The code of an account that lets another one's code run, or no code to stop that
+abbrev pub designation : (address : ℕ) → List ℕ
+designation address = cond (eqb address 0) [] (0xef ∷ 0x01 ∷ 0x00 ∷ address_bytes address)
+
+abbrev pub may_delegate : (nonce : ℕ) → Account → Bool
+may_delegate nonce a = (has_no_code a.code || is_designation a.code) && eqb a.nonce nonce
+
+abbrev pub delegate_to : (authority address : ℕ) → World → World
+delegate_to authority address w =
+    let refund = cond (is_empty (account w authority)) 0 12500 in
+    bump_nonce authority (set_code authority (designation address) (add_refund refund w))
+
+-- EELS: validate_authorization and set_delegation
+abbrev pub delegate : (chain_id : ℕ) → Authorization → World → World
+delegate chain_id it w =
+    cond ((eqb it.chain_id 0 || eqb it.chain_id chain_id) && ltb it.nonce (2 ^ 64 - 1))
+      (elim it.authority [
+      | none ↦ w
+      | some authority ↦
+          let w = touch authority w in
+          cond (may_delegate it.nonce (account w authority)) (delegate_to authority it.address w) w
+      ])
+      w
+
+abbrev pub delegate_each : (chain_id : ℕ) → List Authorization → World → World
+delegate_each _ [] w = w
+delegate_each chain_id (it ∷ rest) w = delegate_each chain_id rest (delegate chain_id it w)
+
+abbrev pub prepared : Env → Transaction → World → World
+prepared env tx w = delegate_each env.chain_id (authorized tx) (warmed env tx (charge env tx w))
+
+-- ---- The message
+
+-- What contracts can read of the transaction
+abbrev pub env_for : Env → Transaction → Env
+env_for env tx = record env { origin = tx.sender; gas_price = gas_price env tx; blobs = blob_hashes tx }
+
+abbrev pub message : Transaction → World → Turn
+message tx w =
+    let gas = tx.gas - base_cost tx in
+    elim tx.to [
+    | none ↦ message_create tx.sender (created_address tx.sender tx.nonce) tx.value tx.input gas w
+    | some to ↦ message_call tx.sender to tx.value tx.input gas w
+    ]
+
+-- ---- What happens after it. EELS: the rest of process_transaction
+
+-- The gas that the sender pays for. EIP-3529, EIP-7623
+abbrev pub spent : Transaction → Ending → (refund : ℕ) → ℕ
+spent tx ending refund =
+    let before = tx.gas - ending.gas in max (before - min (before / 5) refund) (floor_cost tx)
+
+abbrev pub settled : Env → Transaction → Ending → World → World
+settled env tx ending w =
+    let gas = spent tx ending w.tallies.now.refund in
+    let price = gas_price env tx in
+    delete_destroyed
+      (pay_in env.coinbase ((price - env.base_fee) * gas) (pay_in tx.sender (price * (tx.gas - gas)) w))
+
+abbrev pub receipt : Transaction → Ending → World → Receipt
+receipt tx ending w =
+    record { is_ok = ending.is_ok; gas_used = spent tx ending w.tallies.now.refund; output = ending.output }
+
+-- `Executes env used tx w receipt after`: in the world `w`, the transaction comes to this receipt and this world. An
+-- invalid one has no receipt and changes nothing.
+pub data Executes (env : Env) (used : Used) (tx : Transaction) (w : World) : Option Receipt → World → Type 0 where
+  refused : is_valid env used tx w ≡ false → Executes env used tx w none w
+  ran : (ending : Ending) (after : World)
+      → is_valid env used tx w ≡ true
+      → Comes Answers (env_for env tx) (message tx (prepared env tx w)) ending after
+      → Executes env used tx w (some (receipt tx ending after)) (settled env tx ending after)

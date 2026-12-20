@@ -2,14 +2,27 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌-◌, ◌^◌, ◌≤◌
-from Rattle.tables.crate.given use journal-impl-Journal-V-revert-given, journal-impl-Journal-V-revert-loop-self-bound-given
+from Rattle.tables.crate.given use
+    impl-Table-V-keys-given, journal-impl-Journal-V-revert-given, journal-impl-Journal-V-revert-loop-self-bound-given
+from Rattle.tables.specs use has, is_held
 from Rattle.tables.specs.Journals use Below, saved
 from Rattle.std.contracts use
     collections-hash_map-map-HashMap-kept_invariants-Hidden as HashMap-kept-Hidden,
     collections-hash_map-map-HashMap-read-Hidden as HashMap-read-Hidden
+from Rattle.std.specs.Collections.Hashed use value_of
+from native.Bool use eqb
 from native.List use length
+from std.Bool use ◌||◌
 from std.List use reverse, ◌∷◌
 from std.Path use ◌≡◌
+
+-- Each key that holds something is in the new list already, or in what is left of the map.
+abbrev pub impl-Table-V-keys {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    (g : _) → impl-Table-V-keys-given {𝓁, _} g
+impl-Table-V-keys g = record {
+  loop-key = λ now. (key : ℕ)
+    → has key now.keys || is_held (value_of (eqb key) now.key-iterator) ≡ is_held (now.args.self.now key);
+}
 
 -- Each change that is taken back leaves what there was at the checkpoints as it is.
 abbrev pub journal-impl-Journal-V-revert {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →

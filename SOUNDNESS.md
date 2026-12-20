@@ -92,6 +92,14 @@ topic, taken from its Keccak-256 hash. `receipt` and `bloom` give exactly that. 
 them to a block: `tests/official` builds the receipts of each block from what `execute_block`
 returns, and compares their root and the filter of all logs with the block's header.
 
+**Headers.** `headers/specs` says which bytes a header has, as `rlp.encode` gives them for a
+`Header` of execution-specs, and that its hash is the Keccak-256 hash of these bytes. A header of
+Amsterdam has two fields more than one of Osaka. `encode` and `hash` give exactly that. For
+`decode`, the same three things are proved as for a signed transaction: what it gives is a header
+with exactly these bytes, whatever header has these bytes is the one that it gives, and so it
+gives nothing only where no header has these bytes. Nothing here checks a header against the one
+before it yet, as `validate_header` does.
+
 **Whole blocks.** `blocks/specs` says what a block does to the world. First the protocol calls
 two contracts, for the beacon chain's root (EIP-4788) and for the hash of the block before
 (EIP-2935). Then the transactions run in order, each in what the ones before have left of the
@@ -127,7 +135,7 @@ program, and `complete` and `execute` are the same functions with one that does 
 receipt (`transaction-ends` in `transactions/specs/Lemmas/Ends.antt`).
 
 **No undefined behaviour in the programs.** For `examples/run`, `tests/frames`,
-`tests/contracts`, `tests/decoding`, `tests/official`, `tests/roots`, `tests/statetest` and `tests/words`, Rattle has
+`tests/contracts`, `tests/decoding`, `tests/heads`, `tests/official`, `tests/roots`, `tests/statetest` and `tests/words`, Rattle has
 checked a proof
 about the executable itself.
 
@@ -178,6 +186,10 @@ on paper, and not a proof.
 - **Blobs or authorizations in a transaction that creates a contract** are refused as invalid by
   `execute`. In execution-specs, such a transaction can't even be decoded, and `signed` doesn't
   decode it either.
+- **A header's numbers** have a size here: the difficulty and the base fee are below 2^256, and
+  the block's number, its gas limit, the gas that it used and its time are below 2^64.
+  execution-specs reads larger ones, and refuses such a block when it checks the header, or for
+  the gas never comes to it. `decode` gives nothing for them.
 - **A trie's entries** are a list here and a dictionary in execution-specs, so the keys have to
   differ, and that is for the caller to see to. The specification also counts how many nodes may
   be inside each other, and `root` allows as many as the longest key has nibbles. With keys that

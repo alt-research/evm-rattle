@@ -87,6 +87,17 @@ bazel-bin/tests/roots/roots roots.txt
 
 That should end with `0 differ`, too.
 
+The headers of every block in these tests, read as a header of Osaka and as one of Amsterdam, and 100,000 random
+headers of each fork, and as many with a mistake:
+
+```sh
+python3 tests/heads/make.py heads.txt 100000 7 fixtures    # OUT COUNT SEED FIXTURES
+bazel-bin/tests/heads/heads heads.txt
+```
+
+That should end with `0 differ` as well. `make.py` also says for how many headers execution-specs gives another hash
+than the test names, which should be 0.
+
 The program for the official tests also runs random blocks:
 
 ```sh

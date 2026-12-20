@@ -1,0 +1,68 @@
+-- A group of fields and what follows it, as one field after the other
+
+from Prim.Native.Nat use ℕ
+from Rattle.headers.specs use both, counts, later, roots, seal
+from Rattle.rlp.specs use fixed, number, string
+from std.List use List, append_assoc, ◌++◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+pub spread_roots : (parent_hash : ℕ) (ommers_hash : ℕ) (coinbase : ℕ) (state_root : ℕ) (transactions_root : ℕ)
+    (receipts_root : ℕ) (rest : List ℕ) →
+    roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root ++ rest ≡ fixed 32 parent_hash
+      ++ (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ (fixed 32 state_root ++ (fixed 32 transactions_root ++ (fixed
+      32 receipts_root ++ rest)))))
+spread_roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root rest =
+    append_assoc (fixed 32 parent_hash) (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ (fixed 32 state_root ++ (fixed
+        32 transactions_root ++ fixed 32 receipts_root)))) rest
+    ∙ ap (λ it. fixed 32 parent_hash ++ it) (append_assoc (fixed 32 ommers_hash) (fixed 20 coinbase ++ (fixed 32
+        state_root ++ (fixed 32 transactions_root ++ fixed 32 receipts_root))) rest)
+    ∙ ap (λ it. fixed 32 parent_hash ++ (fixed 32 ommers_hash ++ it)) (append_assoc (fixed 20 coinbase) (fixed 32
+        state_root ++ (fixed 32 transactions_root ++ fixed 32 receipts_root)) rest)
+    ∙ ap (λ it. fixed 32 parent_hash ++ (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ it))) (append_assoc (fixed 32
+        state_root) (fixed 32 transactions_root ++ fixed 32 receipts_root) rest)
+    ∙ ap (λ it. fixed 32 parent_hash ++ (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ (fixed 32 state_root ++ it))))
+        (append_assoc (fixed 32 transactions_root) (fixed 32 receipts_root) rest)
+
+pub spread_counts : (bloom : List ℕ) (difficulty : ℕ) (height : ℕ) (gas_limit : ℕ) (gas_used : ℕ) (timestamp : ℕ)
+    (rest : List ℕ) →
+    counts bloom difficulty height gas_limit gas_used timestamp ++ rest ≡ string bloom ++ (number difficulty ++
+      (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest)))))
+spread_counts bloom difficulty height gas_limit gas_used timestamp rest =
+    append_assoc (string bloom) (number difficulty ++ (number height ++ (number gas_limit ++ (number gas_used ++
+        number timestamp)))) rest
+    ∙ ap (λ it. string bloom ++ it) (append_assoc (number difficulty) (number height ++ (number gas_limit ++ (number
+        gas_used ++ number timestamp))) rest)
+    ∙ ap (λ it. string bloom ++ (number difficulty ++ it)) (append_assoc (number height) (number gas_limit ++ (number
+        gas_used ++ number timestamp)) rest)
+    ∙ ap (λ it. string bloom ++ (number difficulty ++ (number height ++ it))) (append_assoc (number gas_limit) (number
+        gas_used ++ number timestamp) rest)
+    ∙ ap (λ it. string bloom ++ (number difficulty ++ (number height ++ (number gas_limit ++ it)))) (append_assoc
+        (number gas_used) (number timestamp) rest)
+
+pub spread_seal : (extra : List ℕ) (prev_randao : ℕ) (nonce : ℕ) (base_fee : ℕ) (rest : List ℕ) →
+    seal extra prev_randao nonce base_fee ++ rest ≡ string extra ++ (fixed 32 prev_randao ++ (fixed 8 nonce ++ (number
+      base_fee ++ rest)))
+spread_seal extra prev_randao nonce base_fee rest =
+    append_assoc (string extra) (fixed 32 prev_randao ++ (fixed 8 nonce ++ number base_fee)) rest
+    ∙ ap (λ it. string extra ++ it) (append_assoc (fixed 32 prev_randao) (fixed 8 nonce ++ number base_fee) rest)
+    ∙ ap (λ it. string extra ++ (fixed 32 prev_randao ++ it)) (append_assoc (fixed 8 nonce) (number base_fee) rest)
+
+pub spread_later : (withdrawals_root : ℕ) (blob_gas_used : ℕ) (excess_blob_gas : ℕ) (beacon_root : ℕ) (requests_hash :
+    ℕ) (rest : List ℕ) →
+    later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash ++ rest ≡ fixed 32 withdrawals_root
+      ++ (number blob_gas_used ++ (number excess_blob_gas ++ (fixed 32 beacon_root ++ (fixed 32 requests_hash ++
+      rest))))
+spread_later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash rest =
+    append_assoc (fixed 32 withdrawals_root) (number blob_gas_used ++ (number excess_blob_gas ++ (fixed 32 beacon_root
+        ++ fixed 32 requests_hash))) rest
+    ∙ ap (λ it. fixed 32 withdrawals_root ++ it) (append_assoc (number blob_gas_used) (number excess_blob_gas ++
+        (fixed 32 beacon_root ++ fixed 32 requests_hash)) rest)
+    ∙ ap (λ it. fixed 32 withdrawals_root ++ (number blob_gas_used ++ it)) (append_assoc (number excess_blob_gas)
+        (fixed 32 beacon_root ++ fixed 32 requests_hash) rest)
+    ∙ ap (λ it. fixed 32 withdrawals_root ++ (number blob_gas_used ++ (number excess_blob_gas ++ it))) (append_assoc
+        (fixed 32 beacon_root) (fixed 32 requests_hash) rest)
+
+pub spread_both : (access_list_hash : ℕ) (slot_number : ℕ) (rest : List ℕ) →
+    both access_list_hash slot_number ++ rest ≡ fixed 32 access_list_hash ++ (number slot_number ++ rest)
+spread_both access_list_hash slot_number rest =
+    append_assoc (fixed 32 access_list_hash) (number slot_number) rest

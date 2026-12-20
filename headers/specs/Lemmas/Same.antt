@@ -1,0 +1,58 @@
+-- Headers with the same fields are the same.
+
+from Rattle.headers.specs use Header
+from std.Path use ◌≡◌
+
+pub same_fields : (a b : Header)
+    → a.parent_hash ≡ b.parent_hash
+    → a.ommers_hash ≡ b.ommers_hash
+    → a.coinbase ≡ b.coinbase
+    → a.state_root ≡ b.state_root
+    → a.transactions_root ≡ b.transactions_root
+    → a.receipts_root ≡ b.receipts_root
+    → a.bloom ≡ b.bloom
+    → a.difficulty ≡ b.difficulty
+    → a.number ≡ b.number
+    → a.gas_limit ≡ b.gas_limit
+    → a.gas_used ≡ b.gas_used
+    → a.timestamp ≡ b.timestamp
+    → a.extra ≡ b.extra
+    → a.prev_randao ≡ b.prev_randao
+    → a.nonce ≡ b.nonce
+    → a.base_fee ≡ b.base_fee
+    → a.withdrawals_root ≡ b.withdrawals_root
+    → a.blob_gas_used ≡ b.blob_gas_used
+    → a.excess_blob_gas ≡ b.excess_blob_gas
+    → a.beacon_root ≡ b.beacon_root
+    → a.requests_hash ≡ b.requests_hash
+    → a.access_list_hash ≡ b.access_list_hash
+    → a.slot_number ≡ b.slot_number
+    → a ≡ b
+same_fields a b p_parent_hash p_ommers_hash p_coinbase p_state_root p_transactions_root p_receipts_root
+    p_bloom p_difficulty p_number p_gas_limit p_gas_used p_timestamp p_extra p_prev_randao p_nonce p_base_fee
+    p_withdrawals_root p_blob_gas_used p_excess_blob_gas p_beacon_root p_requests_hash p_access_list_hash
+    p_slot_number = λ i. record {
+    parent_hash = p_parent_hash i;
+    ommers_hash = p_ommers_hash i;
+    coinbase = p_coinbase i;
+    state_root = p_state_root i;
+    transactions_root = p_transactions_root i;
+    receipts_root = p_receipts_root i;
+    bloom = p_bloom i;
+    difficulty = p_difficulty i;
+    number = p_number i;
+    gas_limit = p_gas_limit i;
+    gas_used = p_gas_used i;
+    timestamp = p_timestamp i;
+    extra = p_extra i;
+    prev_randao = p_prev_randao i;
+    nonce = p_nonce i;
+    base_fee = p_base_fee i;
+    withdrawals_root = p_withdrawals_root i;
+    blob_gas_used = p_blob_gas_used i;
+    excess_blob_gas = p_excess_blob_gas i;
+    beacon_root = p_beacon_root i;
+    requests_hash = p_requests_hash i;
+    access_list_hash = p_access_list_hash i;
+    slot_number = p_slot_number i
+  }

@@ -1,0 +1,89 @@
+//! From a header to its bytes and its hash
+
+use keccak::keccak256;
+use rlp::{put_fixed, put_list, put_number, put_string};
+
+use crate::reading::Header;
+
+fn put_roots(out: &mut Vec<u8>, header: &Header)
+    ensures {
+        out.new ≡ out.old ++ specs.roots header.now.parent_hash header.now.ommers_hash header.now.coinbase
+          header.now.state_root header.now.transactions_root header.now.receipts_root
+    }
+{
+    put_fixed(out, 32, header.parent_hash);
+    put_fixed(out, 32, header.ommers_hash);
+    put_fixed(out, 20, header.coinbase);
+    put_fixed(out, 32, header.state_root);
+    put_fixed(out, 32, header.transactions_root);
+    put_fixed(out, 32, header.receipts_root);
+}
+
+fn put_counts(out: &mut Vec<u8>, header: &Header)
+    ensures {
+        out.new ≡ out.old ++ specs.counts header.now.bloom header.now.difficulty header.now.number
+          header.now.gas_limit header.now.gas_used header.now.timestamp
+    }
+{
+    put_string(out, &header.bloom);
+    put_number(out, header.difficulty);
+    put_number(out, header.number);
+    put_number(out, header.gas_limit);
+    put_number(out, header.gas_used);
+    put_number(out, header.timestamp);
+}
+
+fn put_seal(out: &mut Vec<u8>, header: &Header)
+    ensures {
+        out.new ≡ out.old ++ specs.seal header.now.extra header.now.prev_randao header.now.nonce header.now.base_fee
+    }
+{
+    put_string(out, &header.extra);
+    put_fixed(out, 32, header.prev_randao);
+    put_fixed(out, 8, header.nonce);
+    put_number(out, header.base_fee);
+}
+
+fn put_later(out: &mut Vec<u8>, header: &Header)
+    ensures {
+        out.new ≡ out.old ++ specs.later header.now.withdrawals_root header.now.blob_gas_used
+          header.now.excess_blob_gas header.now.beacon_root header.now.requests_hash
+    }
+{
+    put_fixed(out, 32, header.withdrawals_root);
+    put_number(out, header.blob_gas_used);
+    put_number(out, header.excess_blob_gas);
+    put_fixed(out, 32, header.beacon_root);
+    put_fixed(out, 32, header.requests_hash);
+}
+
+fn put_newest(out: &mut Vec<u8>, header: &Header, is_amsterdam: bool)
+    ensures { out.new ≡ out.old ++ specs.newest is_amsterdam header.now.access_list_hash header.now.slot_number }
+{
+    if is_amsterdam {
+        put_fixed(out, 32, header.access_list_hash);
+        put_number(out, header.slot_number);
+    }
+}
+
+/// The bytes of a header, with the fields of Amsterdam or with those of Osaka
+pub fn encode(header: &Header, is_amsterdam: bool) -> Vec<u8>
+    ensures { result ≡ specs.encode is_amsterdam header.now }
+{
+    let mut fields = Vec::new();
+    put_roots(&mut fields, header);
+    put_counts(&mut fields, header);
+    put_seal(&mut fields, header);
+    put_later(&mut fields, header);
+    put_newest(&mut fields, header, is_amsterdam);
+    let mut out = Vec::new();
+    put_list(&mut out, &fields);
+    out
+}
+
+/// The hash that names the block of this header
+pub fn hash(header: &Header, is_amsterdam: bool) -> [u8; 32]
+    ensures { result ≡ specs.hash is_amsterdam header.now }
+{
+    keccak256(&encode(header, is_amsterdam))
+}

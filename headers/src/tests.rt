@@ -1,0 +1,122 @@
+//! Two headers from Ethereum's official tests, release 21.0.3, with the hashes that the tests name
+
+use word::U256;
+
+use super::*;
+
+fn small(n: u64) -> U256 {
+    U256::from_u64(n)
+}
+
+/// What every header in these tests has
+fn common() -> Header {
+    Header {
+        parent_hash: small(0),
+        // The hash of an empty list
+        ommers_hash: U256::new(0xf0a142fd40d49347, 0xd312451b948a7413, 0xab85b567b6ccd41a, 0x1dcc4de8dec75d7a),
+        coinbase: small(0),
+        state_root: small(0),
+        // The root of an empty trie
+        transactions_root: U256::new(0x1622fb5e363b421, 0x5b48e01b996cadc0, 0xff8345e692c0f86e, 0x56e81f171bcc55a6),
+        receipts_root: U256::new(0x1622fb5e363b421, 0x5b48e01b996cadc0, 0xff8345e692c0f86e, 0x56e81f171bcc55a6),
+        bloom: vec![0; 256],
+        difficulty: small(0),
+        number: small(0),
+        gas_limit: small(0),
+        gas_used: small(0),
+        timestamp: small(0),
+        extra: Vec::new(),
+        prev_randao: small(0),
+        nonce: small(0),
+        base_fee: small(7),
+        withdrawals_root: U256::new(0x1622fb5e363b421, 0x5b48e01b996cadc0, 0xff8345e692c0f86e, 0x56e81f171bcc55a6),
+        blob_gas_used: small(0),
+        excess_blob_gas: small(0),
+        beacon_root: small(0),
+        // The SHA-256 hash of nothing
+        requests_hash: U256::new(0xa495991b7852b855, 0x27ae41e4649b934c, 0x9afbf4c8996fb924, 0xe3b0c44298fc1c14),
+        access_list_hash: small(0),
+        slot_number: small(0),
+    }
+}
+
+fn same(a: &Header, b: &Header) -> bool {
+    a.parent_hash.is(&b.parent_hash)
+        && a.ommers_hash.is(&b.ommers_hash)
+        && a.coinbase.is(&b.coinbase)
+        && a.state_root.is(&b.state_root)
+        && a.transactions_root.is(&b.transactions_root)
+        && a.receipts_root.is(&b.receipts_root)
+        && a.bloom == b.bloom
+        && a.difficulty.is(&b.difficulty)
+        && a.number.is(&b.number)
+        && a.gas_limit.is(&b.gas_limit)
+        && a.gas_used.is(&b.gas_used)
+        && a.timestamp.is(&b.timestamp)
+        && a.extra == b.extra
+        && a.prev_randao.is(&b.prev_randao)
+        && a.nonce.is(&b.nonce)
+        && a.base_fee.is(&b.base_fee)
+        && a.withdrawals_root.is(&b.withdrawals_root)
+        && a.blob_gas_used.is(&b.blob_gas_used)
+        && a.excess_blob_gas.is(&b.excess_blob_gas)
+        && a.beacon_root.is(&b.beacon_root)
+        && a.requests_hash.is(&b.requests_hash)
+        && a.access_list_hash.is(&b.access_list_hash)
+        && a.slot_number.is(&b.slot_number)
+}
+
+/// The first block of a test for Osaka
+#[test]
+fn osaka()
+    panics_only_if { ⊤ }
+{
+    let mut header = common();
+    header.state_root = U256::new(0x7e44122b0fab9eaf, 0xb7525fe06b56b1, 0xd9bf991bc15be428, 0x755946fd325b13b7);
+    header.gas_limit = small(0xc34f);
+    header.extra = vec![0];
+    let encoded = encode(&header, false);
+    assert!(encoded.len() == 600 && encoded[0] == 0xf9 && encoded[1] == 2 && encoded[2] == 0x55);
+    assert!(hash(&header, false) == [
+        0xe9, 0xcd, 0x33, 0x7b, 0x3c, 0x1d, 0xd9, 0x92, 0x90, 0x7d, 0xec, 0xfa, 0x9a, 0x92, 0xa8, 0xe0,
+        0x29, 0xde, 0x60, 0x3a, 0x05, 0xb4, 0x83, 0x15, 0x4e, 0x60, 0x10, 0x7e, 0xd5, 0x09, 0x0f, 0xff,
+    ]);
+    match decode(&encoded, false) {
+        Some(read) => assert!(same(&read, &header)),
+        None => assert!(false),
+    }
+    // It has no fields of Amsterdam, and nothing may follow it.
+    assert!(decode(&encoded, true).is_none());
+    assert!(decode(&encoded[..599], false).is_none());
+    let mut longer = encoded;
+    longer.push(0);
+    assert!(decode(&longer, false).is_none());
+}
+
+/// A block of a test for Amsterdam, with the hash of its access list
+#[test]
+fn amsterdam()
+    panics_only_if { ⊤ }
+{
+    let mut header = common();
+    header.parent_hash = U256::new(0xd27bce145a70bb2b, 0xaccad63f6b9d4777, 0x123cee33f88f16a3, 0x7db0a0fff902dfd1);
+    header.coinbase = U256::new(0x6dac8fc2697ff9ba, 0x5018aa1fe0e6bc66, 0x2adc2566, 0x0);
+    header.state_root = U256::new(0xdc659be0c9c78264, 0x13fb69b1b39aa21f, 0x1981f1dee750f68b, 0xcb551c33854ae507);
+    header.number = small(1);
+    header.gas_limit = small(1);
+    header.timestamp = small(12);
+    header.access_list_hash = U256::new(0x72d060511bfe4214, 0xb10d1c01106004b3, 0x1584549d31fda416, 0x6f62fd32d23add61);
+    let encoded = encode(&header, true);
+    assert!(encoded.len() == 632);
+    assert!(hash(&header, true) == [
+        0xf3, 0xdc, 0x4b, 0xb7, 0x12, 0x7b, 0xbd, 0xf8, 0xc4, 0xa1, 0x46, 0xd7, 0x07, 0x1e, 0x14, 0x85,
+        0x38, 0xc8, 0xf4, 0x10, 0x30, 0x50, 0x94, 0x0c, 0xfc, 0xbd, 0xbe, 0xe2, 0x41, 0xc7, 0x1c, 0x9d,
+    ]);
+    match decode(&encoded, true) {
+        Some(read) => assert!(same(&read, &header)),
+        None => assert!(false),
+    }
+    assert!(decode(&encoded, false).is_none());
+    // Without the two last fields, the hash is another one.
+    assert!(hash(&header, false) != hash(&header, true));
+}

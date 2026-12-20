@@ -1,0 +1,188 @@
+//! The groups of fields in a header, one after the other
+
+use rlp::{fixed, number, string};
+use word::U256;
+
+/// A string of exactly `size` bytes, and what comes after it
+fn sized(input: &[u8], size: usize) -> Option<(&[u8], &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it → (input.now ≡ specs.string it.0.now ++ it.1.now) × (length it.0.now ≡ size)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (bytes rest : List ℕ) → length bytes ≡ size →
+        input.now ≡ specs.string bytes ++ rest → (it.0.now ≡ bytes) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (bytes rest : List ℕ) → length bytes ≡ size → input.now ≢ specs.string bytes ++ rest
+    }
+{
+    let (bytes, rest) = string(input)?;
+    if bytes.len() != size {
+        return None;
+    }
+    Some((bytes, rest))
+}
+
+/// The hashes and the address that come first
+pub fn roots(input: &[u8]) -> Option<((U256, U256, U256, U256, U256, U256), &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.roots it.0.0 it.0.1 it.0.2 it.0.3 it.0.4 it.0.5 ++ it.1.now) × (it.0.0 < 256 ^ 32) ×
+        (it.0.1 < 256 ^ 32) × (it.0.2 < 256 ^ 20) × (it.0.3 < 256 ^ 32) × (it.0.4 < 256 ^ 32) × (it.0.5 < 256 ^ 32)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (parent_hash : ℕ) (ommers_hash : ℕ) (coinbase : ℕ) (state_root : ℕ)
+        (transactions_root : ℕ) (receipts_root : ℕ) (rest : List ℕ) → parent_hash < 256 ^ 32 → ommers_hash < 256 ^ 32
+        → coinbase < 256 ^ 20 → state_root < 256 ^ 32 → transactions_root < 256 ^ 32 → receipts_root < 256 ^ 32 →
+        input.now ≡ specs.roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root ++ rest →
+        (it.0.0 ≡ parent_hash) × (it.0.1 ≡ ommers_hash) × (it.0.2 ≡ coinbase) × (it.0.3 ≡ state_root) × (it.0.4 ≡
+        transactions_root) × (it.0.5 ≡ receipts_root) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (parent_hash : ℕ) (ommers_hash : ℕ) (coinbase : ℕ) (state_root : ℕ) (transactions_root : ℕ)
+        (receipts_root : ℕ) (rest : List ℕ) → parent_hash < 256 ^ 32 → ommers_hash < 256 ^ 32 → coinbase < 256 ^ 20 →
+        state_root < 256 ^ 32 → transactions_root < 256 ^ 32 → receipts_root < 256 ^ 32 →
+        input.now ≢ specs.roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root ++ rest
+    }
+{
+    let (parent_hash, others) = fixed(input, 32)?;
+    let (ommers_hash, others) = fixed(others, 32)?;
+    let (coinbase, others) = fixed(others, 20)?;
+    let (state_root, others) = fixed(others, 32)?;
+    let (transactions_root, others) = fixed(others, 32)?;
+    let (receipts_root, others) = fixed(others, 32)?;
+    Some(((parent_hash, ommers_hash, coinbase, state_root, transactions_root, receipts_root), others))
+}
+
+/// The filter of the logs, and the numbers after it
+pub fn counts(input: &[u8]) -> Option<((&[u8], U256, U256, U256, U256, U256), &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.counts it.0.0.now it.0.1 it.0.2 it.0.3 it.0.4 it.0.5 ++ it.1.now) × (length it.0.0.now ≡
+        256) × (it.0.1 < 256 ^ 32) × (it.0.2 < 256 ^ 8) × (it.0.3 < 256 ^ 8) × (it.0.4 < 256 ^ 8) × (it.0.5 < 256 ^ 8)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (bloom : List ℕ) (difficulty : ℕ) (height : ℕ) (gas_limit : ℕ) (gas_used : ℕ)
+        (timestamp : ℕ) (rest : List ℕ) → length bloom ≡ 256 → difficulty < 256 ^ 32 → height < 256 ^ 8 → gas_limit <
+        256 ^ 8 → gas_used < 256 ^ 8 → timestamp < 256 ^ 8 →
+        input.now ≡ specs.counts bloom difficulty height gas_limit gas_used timestamp ++ rest →
+        (it.0.0.now ≡ bloom) × (it.0.1 ≡ difficulty) × (it.0.2 ≡ height) × (it.0.3 ≡ gas_limit) × (it.0.4 ≡ gas_used)
+        × (it.0.5 ≡ timestamp) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (bloom : List ℕ) (difficulty : ℕ) (height : ℕ) (gas_limit : ℕ) (gas_used : ℕ) (timestamp : ℕ)
+        (rest : List ℕ) → length bloom ≡ 256 → difficulty < 256 ^ 32 → height < 256 ^ 8 → gas_limit < 256 ^ 8 →
+        gas_used < 256 ^ 8 → timestamp < 256 ^ 8 →
+        input.now ≢ specs.counts bloom difficulty height gas_limit gas_used timestamp ++ rest
+    }
+{
+    let (bloom, others) = sized(input, 256)?;
+    let (difficulty, others) = number(others, 32)?;
+    let (height, others) = number(others, 8)?;
+    let (gas_limit, others) = number(others, 8)?;
+    let (gas_used, others) = number(others, 8)?;
+    let (timestamp, others) = number(others, 8)?;
+    Some(((bloom, difficulty, height, gas_limit, gas_used, timestamp), others))
+}
+
+/// What the block's author adds, and the base fee
+pub fn seal(input: &[u8]) -> Option<((&[u8], U256, U256, U256), &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.seal it.0.0.now it.0.1 it.0.2 it.0.3 ++ it.1.now) × (it.0.1 < 256 ^ 32) × (it.0.2 < 256 ^
+        8) × (it.0.3 < 256 ^ 32)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (extra : List ℕ) (prev_randao : ℕ) (nonce : ℕ) (base_fee : ℕ) (rest : List ℕ) →
+        prev_randao < 256 ^ 32 → nonce < 256 ^ 8 → base_fee < 256 ^ 32 →
+        input.now ≡ specs.seal extra prev_randao nonce base_fee ++ rest →
+        (it.0.0.now ≡ extra) × (it.0.1 ≡ prev_randao) × (it.0.2 ≡ nonce) × (it.0.3 ≡ base_fee) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (extra : List ℕ) (prev_randao : ℕ) (nonce : ℕ) (base_fee : ℕ) (rest : List ℕ) → prev_randao <
+        256 ^ 32 → nonce < 256 ^ 8 → base_fee < 256 ^ 32 →
+        input.now ≢ specs.seal extra prev_randao nonce base_fee ++ rest
+    }
+{
+    let (extra, others) = string(input)?;
+    let (prev_randao, others) = fixed(others, 32)?;
+    let (nonce, others) = fixed(others, 8)?;
+    let (base_fee, others) = number(others, 32)?;
+    Some(((extra, prev_randao, nonce, base_fee), others))
+}
+
+/// What Shanghai, Cancun and Prague added
+pub fn later(input: &[u8]) -> Option<((U256, U256, U256, U256, U256), &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.later it.0.0 it.0.1 it.0.2 it.0.3 it.0.4 ++ it.1.now) × (it.0.0 < 256 ^ 32) × (it.0.1 < 256
+        ^ 8) × (it.0.2 < 256 ^ 8) × (it.0.3 < 256 ^ 32) × (it.0.4 < 256 ^ 32)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (withdrawals_root : ℕ) (blob_gas_used : ℕ) (excess_blob_gas : ℕ) (beacon_root :
+        ℕ) (requests_hash : ℕ) (rest : List ℕ) → withdrawals_root < 256 ^ 32 → blob_gas_used < 256 ^ 8 →
+        excess_blob_gas < 256 ^ 8 → beacon_root < 256 ^ 32 → requests_hash < 256 ^ 32 →
+        input.now ≡ specs.later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash ++ rest →
+        (it.0.0 ≡ withdrawals_root) × (it.0.1 ≡ blob_gas_used) × (it.0.2 ≡ excess_blob_gas) × (it.0.3 ≡ beacon_root) ×
+        (it.0.4 ≡ requests_hash) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (withdrawals_root : ℕ) (blob_gas_used : ℕ) (excess_blob_gas : ℕ) (beacon_root : ℕ)
+        (requests_hash : ℕ) (rest : List ℕ) → withdrawals_root < 256 ^ 32 → blob_gas_used < 256 ^ 8 → excess_blob_gas
+        < 256 ^ 8 → beacon_root < 256 ^ 32 → requests_hash < 256 ^ 32 →
+        input.now ≢ specs.later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash ++ rest
+    }
+{
+    let (withdrawals_root, others) = fixed(input, 32)?;
+    let (blob_gas_used, others) = number(others, 8)?;
+    let (excess_blob_gas, others) = number(others, 8)?;
+    let (beacon_root, others) = fixed(others, 32)?;
+    let (requests_hash, others) = fixed(others, 32)?;
+    Some(((withdrawals_root, blob_gas_used, excess_blob_gas, beacon_root, requests_hash), others))
+}
+
+/// What Amsterdam adds
+fn both(input: &[u8]) -> Option<((U256, U256), &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.both it.0.0 it.0.1 ++ it.1.now) × (it.0.0 < 256 ^ 32) × (it.0.1 < 256 ^ 8)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (access_list_hash : ℕ) (slot_number : ℕ) (rest : List ℕ) → access_list_hash <
+        256 ^ 32 → slot_number < 256 ^ 8 →
+        input.now ≡ specs.both access_list_hash slot_number ++ rest →
+        (it.0.0 ≡ access_list_hash) × (it.0.1 ≡ slot_number) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (access_list_hash : ℕ) (slot_number : ℕ) (rest : List ℕ) → access_list_hash < 256 ^ 32 →
+        slot_number < 256 ^ 8 →
+        input.now ≢ specs.both access_list_hash slot_number ++ rest
+    }
+{
+    let (access_list_hash, others) = fixed(input, 32)?;
+    let (slot_number, others) = number(others, 8)?;
+    Some(((access_list_hash, slot_number), others))
+}
+
+/// What Amsterdam adds, if this is Amsterdam. Before, both are 0.
+pub fn newest(input: &[u8], is_there: bool) -> Option<((U256, U256), &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.newest is_there it.0.0 it.0.1 ++ it.1.now) × (it.0.0 < 256 ^ 32) × (it.0.1 < 256 ^ 8)
+        × (is_there ≡ false → (it.0.0 ≡ 0) × (it.0.1 ≡ 0))
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (access_list_hash slot_number : ℕ) (rest : List ℕ) →
+        access_list_hash < 256 ^ 32 → slot_number < 256 ^ 8 →
+        (is_there ≡ false → (access_list_hash ≡ 0) × (slot_number ≡ 0)) →
+        input.now ≡ specs.newest is_there access_list_hash slot_number ++ rest →
+        (it.0.0 ≡ access_list_hash) × (it.0.1 ≡ slot_number) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (access_list_hash slot_number : ℕ) (rest : List ℕ) →
+        access_list_hash < 256 ^ 32 → slot_number < 256 ^ 8 →
+        input.now ≢ specs.newest is_there access_list_hash slot_number ++ rest
+    }
+{
+    if is_there { both(input) } else { Some(((U256::from_u64(0), U256::from_u64(0)), input)) }
+}

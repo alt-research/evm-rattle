@@ -9,8 +9,9 @@ description: Run Ethereum contracts, transactions and blocks from a Rattle progr
 
 It runs one message, a call or a creation, with all the calls and creations that this leads to, a whole transaction
 with its checks and fees, or a whole block. The precompiled contracts are here too. It reads signed transactions from
-their bytes and finds the sender. There are no headers, no state roots and no RPC. It knows two forks, Osaka and Amsterdam, and `env.fork`
-says which. It is research, and unaudited: say so to whoever wants to depend on it.
+their bytes and finds the sender, reads and hashes block headers, and computes the roots of a block's lists. Nothing
+checks a header against the one before it, and there are no state roots and no RPC. It knows two forks, Osaka and
+Amsterdam, and `env.fork` says which. It is research, and unaudited: say so to whoever wants to depend on it.
 
 ## Only to try a contract
 
@@ -236,6 +237,22 @@ let root: [u8; 32] = trie::ordered_root(&transactions);    // transactions: Vec<
 - **For other keys,** `trie::root` takes entries. Each is `Entry { path: trie::nibbles(&key), value }`, the keys have to
   differ, and no value may be empty. For the state, the key is the Keccak-256 hash of the address or of the storage key.
 - **It builds the whole trie each time.** Nothing here keeps a trie that changes.
+
+## A header
+
+Add `"@evm_rattle//headers"` to the `deps`. `decode` reads a header from its bytes, `encode` writes one, and `hash`
+gives the hash that names its block. Each takes whether the header has the two fields of Amsterdam:
+
+```rust
+let header: headers::Header = headers::decode(&bytes, false)?;    // false: a header of Osaka
+let name: [u8; 32] = headers::hash(&header, false);
+```
+
+- **`decode` gives nothing** unless the bytes are a header of that fork and nothing else: each field with its size, in
+  the shortest encoding, and no byte after the end.
+- **The fields** are `U256`, and `bloom` and `extra` are bytes. In a header of Osaka, `access_list_hash` and
+  `slot_number` are 0.
+- **It doesn't check the header:** not against the block before it, and not that `extra` has at most 32 bytes.
 
 ## Receipts
 

@@ -1,0 +1,11 @@
+//! Block headers: reading one from its bytes, writing it, and its hash
+#![targets("x86_64-linux")]
+#![total]
+
+mod parts;
+mod reading;
+mod tests;
+mod writing;
+
+pub use reading::{Header, decode};
+pub use writing::{encode, hash};

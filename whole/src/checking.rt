@@ -1,6 +1,7 @@
 //! Reads a block, runs it, and compares what comes of it with the block's header.
 
 use std::marker::Model;
+use std::thread;
 use crate::access_list_bytes;
 use blocks::{Block, Executed, Outcome, Withdrawal, execute_block};
 use bodies::{Body, Entry, decode, listed, sent, withdrawal_bytes};
@@ -105,6 +106,31 @@ fn opened(entries: &[Entry]) -> Option<Vec<Transaction>>
     for entry in entries {
         all.push(transaction(&sent(entry))?);
     }
+    Some(all)
+}
+
+/// The same as `opened`, with the work shared among up to 2^depth threads: most of it is finding who signed.
+#[partial]
+fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
+    ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
+{
+    if depth == 0 || entries.len() < 8 {
+        return opened(entries);
+    }
+    let (left, right) = entries.split_at(entries.len() / 2);
+    let (first, second) = thread::join(
+        ||
+            requires { 0 < depth.now }
+            ensures { (txs : _) → result ≡ Some txs → specs.AllOpened left.now txs }
+        { opened_by(left, depth - 1) },
+        ||
+            requires { 0 < depth.now }
+            ensures { (txs : _) → result ≡ Some txs → specs.AllOpened right.now txs }
+        { opened_by(right, depth - 1) },
+    );
+    let mut all = first?;
+    let mut rest = second?;
+    all.append(&mut rest);
     Some(all)
 }
 
@@ -296,7 +322,7 @@ pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U2
     if !valid(&rules.schedule, rules.parent_is_amsterdam, parent, &header)? {
         return None;
     }
-    let transactions = opened(&body.transactions)?;
+    let transactions = opened_by(&body.transactions, 4)?;
     let blobs = blob_gas(&transactions)?;
     let withdrawals = paid_out(&body.withdrawals)?;
     let price = blob_price(&rules.schedule, header.excess_blob_gas.to_u64()?)?;

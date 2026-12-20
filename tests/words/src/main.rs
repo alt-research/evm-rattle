@@ -6,23 +6,8 @@
 
 use std::time::Instant;
 
+use lines::number;
 use word::U256;
-
-fn parse(text: &str) -> U256 {
-    let mut digits = [0u64; 4];
-    let bytes = text.as_bytes();
-    let mut place = 0;
-    while place < bytes.len() {
-        let byte = bytes[bytes.len() - 1 - place];
-        let value = match byte {
-            b'0'..=b'9' => byte - b'0',
-            _ => byte - b'a' + 10,
-        };
-        digits[place / 16] |= (value as u64) << (4 * (place % 16) as u32);
-        place += 1;
-    }
-    U256::new(digits[0], digits[1], digits[2], digits[3])
-}
 
 fn apply(name: &str, a: U256, b: U256, c: U256) -> U256 {
     match name {
@@ -60,7 +45,7 @@ fn main() {
     let mut cases: Vec<(&str, U256, U256, U256, U256)> = Vec::new();
     for line in text.lines() {
         let parts: Vec<&str> = line.split(' ').collect();
-        cases.push((parts[0], parse(parts[1]), parse(parts[2]), parse(parts[3]), parse(parts[4])));
+        cases.push((parts[0], number(parts[1]), number(parts[2]), number(parts[3]), number(parts[4])));
     }
     let mut wrong = 0;
     for (name, a, b, c, result) in &cases {

@@ -7,6 +7,8 @@ use std::rc::Rc;
 use tables::{Grid, Journal, Table};
 use word::U256;
 
+ghost { from Rattle.tables.specs use has, is_held };
+
 /// What a storage slot holds, and what it held when the transaction began
 #[derive(Clone, Copy, Drop)]
 pub struct Slot {
@@ -71,6 +73,20 @@ impl World {
         ensures { self.new ≡ specs.start_storage address key value self.old }
     {
         self.slots.set(address, key, value);
+    }
+
+    /// The accounts of which anything is known, in any order. Some may be empty.
+    pub fn addresses(&self) -> Vec<U256>
+        ensures { (address : ℕ) → has address result ≡ is_held (self.now.accounts.now 0 address) }
+    {
+        self.accounts.keys(zero())
+    }
+
+    /// The slots of an account of which anything is known, in any order. Some may hold 0.
+    pub fn keys(&self, address: U256) -> Vec<U256>
+        ensures { (key : ℕ) → has key result ≡ is_held (self.now.slots.now address key) }
+    {
+        self.slots.keys(address)
     }
 
     #[inline]

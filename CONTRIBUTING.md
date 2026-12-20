@@ -46,8 +46,8 @@ PYTHONPATH=../execution-specs/src python3 tests/contracts/make.py contracts.txt 
 bazel-bin/tests/contracts/contracts contracts.txt
 ```
 
-They should end with `0 of them differ from the specification`, and with `0 differ` for each contract. Pick a seed of your
-own. A run prints the first contracts that differ, with both results.
+They should end with `0 of them differ from the specification`, and with `0 differ` for each contract. Pick a seed of
+your own. A run prints the first contracts that differ, with both results.
 
 Ethereum's official tests take 945 MB to fetch, and the folders used here 2 GB unpacked:
 
@@ -85,6 +85,26 @@ is for. The official tests are in `fixtures/state_tests/for_amsterdam`, `$b/for_
 Both kinds of random blocks should end with `0 failed`. COUNT is the number of blocks. The first kind has 1 to 5
 transactions, most of them at some limit, and compares the world after each. The second kind is whole blocks, with
 withdrawals and with the system contracts, some of them missing or broken. `make.py` prints how many reach each outcome.
+
+### Blocks of a live chain
+
+`node.py` takes blocks from a node of your own, with the status, gas and logs of each transaction, and with all accounts
+and slots that they touch before and after. Then the same program runs them. It needs a node that still knows the state
+at these blocks, such as an archive node, and that has `debug_traceBlockByNumber` with geth's prestate tracer. We tried
+it with Erigon:
+
+```sh
+python3 tests/official/node.py blocks http://127.0.0.1:8545 4100000-4100099    # OUT URL BLOCK..
+bazel-bin/tests/official/official blocks/*.txt
+```
+
+It works for chains with the rules of Osaka, and takes the limit of 21 blobs that mainnet has since BPO2, or another one
+with `--blobs`.
+
+### Step by step
+
+To find the opcode where a state test goes wrong, let [`tests/statetest`](tests/statetest/README.md) compare each step
+with execution-specs. It also makes the EVM here answer like geth's `evm statetest`, for fuzzers such as goevmlab.
 
 ## The specification comes first
 

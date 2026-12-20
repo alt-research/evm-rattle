@@ -14,9 +14,11 @@ mod machine;
 mod running;
 mod stack;
 mod storage;
+mod watch;
 
 pub use calls::{created_address, delegate_cost, delegate_of, see_code};
 pub use env::Env;
 pub use fork::Fork;
 pub use machine::{Ending, Machine, Turn};
 pub use memory::Gas;
+pub use watch::Watch;

@@ -35,6 +35,8 @@ or a whole block:
     before         as above
     after          as above, and nothing if the block is invalid
     name
+
+For blocks from a node, the output in each receipt and the field `requests` are `?`, which agrees with everything.
 """
 
 import os

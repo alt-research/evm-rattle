@@ -5,6 +5,7 @@ use crate::env::Env;
 use crate::fork::Fork;
 use crate::frame::Frame;
 use crate::running::Outcome;
+use crate::watch::Watch;
 use code::Code;
 use memory::Gas;
 use std::marker::Model;
@@ -12,7 +13,7 @@ use std::rc::Rc;
 use word::U256;
 use world::World;
 
-ghost { from native.List use length };
+ghost { from native.List use get_elem?, length };
 ghost { from std.List use reverse };
 
 /// How a frame ended
@@ -228,6 +229,39 @@ impl Machine {
         self.frame.meter.gas().left()
     }
 
+    /// Where the frame on top stands in its code
+    #[inline]
+    pub fn pc(&self) -> usize
+        ensures { result ≡ self.now.frame.pc }
+    {
+        self.frame.pc
+    }
+
+    /// The opcode there, or nothing at the end of the code
+    #[inline]
+    pub fn op(&self) -> Option<u8>
+        ensures { result ≡ get_elem? self.now.frame.code self.now.frame.pc }
+    {
+        let code = self.frame.code.bytes();
+        if self.frame.pc < code.len() { Some(code[self.frame.pc]) } else { None }
+    }
+
+    /// The stack of the frame on top, from the bottom up
+    #[inline]
+    pub fn stack(&self) -> &[U256]
+        ensures { result.now ≡ reverse self.now.frame.stack }
+    {
+        self.frame.stack.words()
+    }
+
+    /// How many frames wait below the one on top
+    #[inline]
+    pub fn depth(&self) -> usize
+        ensures { result ≡ length self.now.below }
+    {
+        self.below.len()
+    }
+
     /// The input of the frame on top
     #[inline]
     pub fn input(&self) -> &[u8]
@@ -307,8 +341,8 @@ impl Machine {
     }
 
     /// Runs until the first frame ends, or a precompiled contract is called. One of them always comes, since each turn
-    /// uses gas up.
-    pub fn run(&mut self, env: &Env, world: &mut World) -> Turn
+    /// uses gas up. `watch` sees each opcode first.
+    pub fn run<W: Watch>(&mut self, env: &Env, world: &mut World, watch: &mut W) -> Turn
         ensures {
             (n : ℕ)
             × (specs.machines.with_machine result self.new world.new ≡ specs.machines.turns n env.now self.old world.old)
@@ -316,6 +350,7 @@ impl Machine {
         ensures finished { result ≢ specs.machines.going }
     {
         loop {
+            watch.step(self);
             match self.turn(env, world) {
                 Turn::GoesOn => {}
                 turn => return turn,

@@ -2,9 +2,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ
+from Rattle.code.contracts use Code-read-Hidden
 from Rattle.evm.crate.given use machine-impl-Machine-run-given, stack-impl-Stack-pop_many-given
 from Rattle.evm.specs.Lemmas.Fuel use fuel
 use Rattle.evm.specs.Machines as machines
+from Rattle.memory.contracts use meter-Meter-read-Hidden
+from Rattle.tables.contracts use Table-read-Hidden
+from Rattle.world.contracts use world-World-read-Hidden
 from native.List use length
 from std.List use List, reverse, ◌++◌
 from std.Path use ◌≡◌
@@ -18,8 +22,11 @@ stack-impl-Stack-pop_many = record {
 }
 
 -- The machine and the world are those after some number of turns, after each of which it went on.
-abbrev pub machine-impl-Machine-run {𝓁} : machine-impl-Machine-run-given {𝓁, _}
-machine-impl-Machine-run = record {
+abbrev pub machine-impl-Machine-run {𝓁}
+  : ⦃the-Code-read : Code-read-Hidden {𝓁}⦄ ⦃the-meter-Meter-read : meter-Meter-read-Hidden {𝓁}⦄
+    ⦃the-Table-read : Table-read-Hidden {𝓁}⦄ ⦃the-world-World-read : world-World-read-Hidden {𝓁}⦄
+    → (watch : _) → machine-impl-Machine-run-given {𝓁, _} watch
+machine-impl-Machine-run watch = record {
   loop-self = λ now.
     (n : ℕ)
     × (machines.turns n now.args.env.now now.args.self.old now.args.world.old ≡ machines.goes_on now.self.old now.world.old);

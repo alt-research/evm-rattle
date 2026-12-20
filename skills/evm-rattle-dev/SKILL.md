@@ -53,6 +53,10 @@ execution-specs again. Fix the specification first, see the proof fail, and then
 A difference only in gas points to a cost: look at which opcodes the contract has in common
 with the others that differ.
 
+If a state test fails, `tests/statetest/compare.py` names the first step that differs from
+execution-specs, with both sides. For blocks of a live chain, `tests/official/node.py` takes them from
+a node that you can ask. For random state tests against other clients, see `tests/statetest/README.md`.
+
 ## Traps
 
 - `.dev` gives no verdict. Only `bazel build //...` with exit status 0 does.

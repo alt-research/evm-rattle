@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Running ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use max, min, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.evm.contracts use machine-Machine-read-Hidden
 from Rattle.evm.specs.Calls use Ending, created_address, failed
 from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
 from Rattle.evm.specs.Frames use Env
@@ -10,6 +11,7 @@ from Rattle.memory.specs use Gas
 from Rattle.memory.specs.Paying use undone
 from Rattle.precompiles.specs use Answers
 from Rattle.precompiles.specs.Runs use Comes, over
+from Rattle.tables.contracts use Table-read-Hidden
 use Rattle.transactions.crate.needs as needs
 from Rattle.transactions.specs use
     Executes, Ready, Receipt, Transaction, base_cost, block_spent, env_for, floor_cost, gone, granted, is_valid,
@@ -18,6 +20,7 @@ from Rattle.transactions.specs use
 from Rattle.transactions.specs.Costs use capped, grant, settled_with, spent_of
 from Rattle.transactions.specs.Lemmas.Bounds use granted-most, run-most
 from Rattle.transactions.specs.Prices use most_gas
+from Rattle.world.contracts use world-World-read-Hidden
 from Rattle.world.specs use World, checkpoint, commit, revert
 from native.Bool use leb
 from std.Bool use Bool, false, true, ◌&&◌
@@ -81,48 +84,11 @@ few env tx {w = w} {w₂ = w₂} {it = it} {ending = ending} {after = after} mar
         (subst (λ turn. Comes Answers env turn ending after) (turns ∙ ap (message env.fork tx it.gas) commits) comes) in
     omega only (most, granted-most env.fork tx)
 
-pub running-run-returns-else-ready {𝓁} : needs.running-run-returns-else-ready-goal {𝓁}
-running-run-returns-else-ready known =
-    let env = known.args.env.now in
-    let tx = known.args.tx in
-    let w = known.args.world.old in
-    let u = known.borrow-ready.new in
-    let starts : launched env tx w ≡ launch env tx (none, u) =
-      ap (launch env tx) (comes_to env tx known.checkpoint.ensures.value known.ready-ready.ensures.value known.in-None.is) in
-    let back : known.args.world.new ≡ revert u = known.revert.ensures.value in
-    let ending : Ending =
-      record { is_ok = false; gas = known.new.result; output = known.new-else-ready.result } in
-    let is : failed ≡ ending =
-      ap₂ (λ gas output. record { is_ok = false; gas = gas; output = output }) (sym known.new.ensures.value)
-        (sym known.new-else-ready.ensures.value) in
-    subst (λ it. Comes Answers env it.1 ending known.args.world.new) (sym starts)
-      (subst (λ after. Comes Answers env (done failed (revert u)) ending after) (sym back)
-        (subst (λ ending. Comes Answers env (done failed (revert u)) ending (revert u)) is (over failed (revert u))))
-
-pub running-run-prove {𝓁} : needs.running-run-prove-goal {𝓁}
-running-run-prove known =
-    let env = known.args.env.now in
-    let tx = known.args.tx in
-    let it = known.fields_of-ready in
-    let ready : Ready = record { gas = it.gas; kept = it.kept; committed = it.committed } in
-    let fork : known.fields_of-env.fork ≡ env.fork = sym (ap (λ (env : Env). env.fork) known.fields_of-env.is) in
-    let turn : with_machine known.start-start.result.1 known.start-start.result.0 known.borrow-start.new
-        ≡ message env.fork tx it.gas known.borrow-commit.new =
-      known.start-start.ensures.value ∙ ap (λ fork. message fork tx it.gas known.borrow-commit.new) fork in
-    few env tx {it = ready} known.checkpoint.ensures.value known.ready-ready.ensures.value
-      (known.in-Some.is ∙ ap some it.is) known.commit.ensures.value turn known.complete-ending.ensures.value
-
 -- A valid transaction's lowest costs are at most 2 ^ 24.
 small : (gas most base floor : ℕ) (a b : Bool)
       → (leb gas most && (leb (max base floor) (min gas (2 ^ 24)) && a)) && b ≡ true
       → (base ≤ 2 ^ 24) × (floor ≤ 2 ^ 24)
 small gas most base floor a b is = grind_qf
-
-pub running-execute-returns-then-not-is_valid {𝓁} : needs.running-execute-returns-then-not-is_valid-goal {𝓁}
-running-execute-returns-then-not-is_valid known =
-    let w = known.args.world.old in
-    subst (λ w'. Executes known.args.env.old known.args.used.now known.args.tx w none w') (sym known.end-world)
-      (refused (sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is))
 
 -- What counts in the block, in each fork
 osaka-counts : (fork : Fork) (tx : Transaction) (gas : Gas) (refund : ℕ) → fork ≡ osaka
@@ -144,86 +110,128 @@ given ending used block state = some (record {
     is_ok = ending.is_ok; gas_used = used; block_gas = block; state_gas = state; output = ending.output
   })
 
-pub running-execute-returns {𝓁} : needs.running-execute-returns-goal {𝓁}
-running-execute-returns known =
-    let env = known.args.env.old in
-    let block = known.args.used.now in
-    let tx = known.args.tx in
-    let w = known.args.world.old in
-    let ending = known.run-ending.result.0 in
-    let after = known.borrow-run.new in
-    let left = left_after env tx w ending in
-    let back = after.tallies.now.refund in
-    let valid : is_valid env block tx w ≡ true = sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is in
-    let shown = known.show.ensures.value in
-    let prepares = known.prepare.ensures.value in
-    let comes : Comes Answers (env_for env tx) (launched env tx (prepared env tx w)).1 ending after =
-      subst (λ seen. Comes Answers seen (launched seen tx (prepared env tx w)).1 ending after) shown
-        (subst (λ w. Comes Answers known.borrow-show.new (launched known.borrow-show.new tx w).1 ending after) prepares
-          known.run-ending.ensures.value) in
-    let leaves : known.run-ending.result.1 ≡ left =
-      known.run-ending.ensures.left
-      ∙ ap₂ (λ env w. remaining (launched env tx w).0 ending) shown prepares in
-    let fork : known.fields_of-env.fork ≡ env.fork = sym (ap (λ (env : Env). env.fork) known.fields_of-env.is) in
-    let gas : known.fields_of-tx.gas ≡ tx.gas =
-      sym (ap (λ (tx : Transaction). tx.gas) known.fields_of-tx.is) in
-    let sender : known.fields_of-tx.sender ≡ tx.sender =
-      sym (ap (λ (tx : Transaction). tx.sender) known.fields_of-tx.is) in
-    let costs : (base_cost env.fork tx ≤ 2 ^ 24) × (floor_cost env.fork tx ≤ 2 ^ 24) =
-      small tx.gas (most_gas env.fork) (base_cost env.fork tx) (floor_cost env.fork tx) _ _ valid in
-    let base_is : known.costs-base.result.0 ≡ capped (base_cost env.fork tx) =
-      known.costs-base.ensures.base ∙ ap (λ fork. capped (base_cost fork tx)) fork in
-    let floor_is : known.costs-base.result.1 ≡ capped (floor_cost env.fork tx) =
-      known.costs-base.ensures.floor ∙ ap (λ fork. capped (floor_cost fork tx)) fork in
-    let base : known.costs-base.result.0 ≡ base_cost env.fork tx = omega only (base_is, costs.0) in
-    let floor : known.costs-base.result.1 ≡ floor_cost env.fork tx = omega only (floor_is, costs.1) in
-    let grants : known.grant-granted.result ≡ granted env.fork tx =
-      known.grant-granted.ensures.value ∙ ap₂ grant gas base in
-    let refund : known.refund.result ≡ back =
-      known.refund.ensures.value ∙ ap (λ tallies. tallies.now.refund) known.tallies.ensures.value in
-    let left_is : known.left.result ≡ left.left = known.left.ensures.value ∙ ap (λ (gas : Gas). gas.left) leaves in
-    let state_is : known.state.result ≡ left.state =
-      known.state.ensures.value ∙ ap (λ (gas : Gas). gas.state) leaves in
-    let before : known.saturating_sub-before.result ≡ gone tx left =
-      omega only (known.saturating_sub-before.ensures.value, known.saturating_sub.ensures.value, left_is, state_is,
-        gas) in
-    let used : known.spent-gas_used.result ≡ spent env.fork tx left back =
-      known.spent-gas_used.ensures.value
-      ∙ ap₂ (λ before refund. spent_of before refund known.costs-base.result.1) before refund
-      ∙ ap (spent_of (gone tx left) back) floor in
-    let had : known.state-2.result ≡ (granted env.fork tx).state =
-      known.state-2.ensures.value ∙ ap (λ (gas : Gas). gas.state) grants in
-    let spilled : known.spilled.result ≡ left.spilled =
-      known.spilled.ensures.value ∙ ap (λ (gas : Gas). gas.spilled) leaves in
-    let state_left : known.state-3.result ≡ left.state =
-      known.state-3.ensures.value ∙ ap (λ (gas : Gas). gas.state) leaves in
-    let state : known.saturating_sub-state_gas.result ≡ state_spent env.fork tx left =
-      known.saturating_sub-state_gas.ensures.value
-      ∙ ap₂ ◌-◌ (ap₂ ◌+◌ had spilled) state_left in
-    let counts : known.match-fork.block_gas ≡ block_spent env.fork tx left back =
-      elim known.match-fork.branch [
-      | inl way ↦ way.block_gas-is ∙ used ∙ osaka-counts env.fork tx left back (sym fork ∙ way.in-Osaka.is)
-      | inr way ↦
-          way.block_gas-is ∙ way.spent-block_gas.ensures.value
-          ∙ ap₂ (λ before floor. spent_of before 0 floor)
-              (way.saturating_sub-in-Amsterdam.ensures.value ∙ ap₂ ◌-◌ before state) floor
-          ∙ amsterdam-counts env.fork tx left back (sym fork ∙ way.in-Amsterdam.is)
-      ] in
-    let rest : known.saturating_sub-2.result ≡ tx.gas - spent env.fork tx left back =
-      known.saturating_sub-2.ensures.value ∙ ap₂ ◌-◌ gas used in
-    let parts = known.fields_of-ending in
-    let answer : Option Receipt =
-      given (record { is_ok = parts.is_ok; gas = parts.gas; output = parts.output }) known.spent-gas_used.result
-        known.match-fork.block_gas known.saturating_sub-state_gas.result in
-    let says : answer ≡ some (receipt env.fork tx left ending after) =
-      ap₂ (λ ending used. given ending used known.match-fork.block_gas known.saturating_sub-state_gas.result)
-        (sym parts.is) used
-      ∙ ap₂ (given ending (spent env.fork tx left back)) counts state in
-    let end : known.args.world.new ≡ settled env tx left after =
-      known.settle.ensures.value
-      ∙ ap₂ (λ seen sender.
-            settled_with seen sender known.saturating_sub-2.result known.spent-gas_used.result after)
-          shown sender
-      ∙ ap₂ (λ rest used. settled_with (env_for env tx) tx.sender rest used after) rest used in
-    subst (λ w'. Executes env block tx w answer w') (sym end)
-      (subst (λ it. Executes env block tx w it (settled env tx left after)) (sym says) (ran ending after valid comes))
+-- Whoever watches it, a transaction comes to the same.
+mod _ {𝓁}
+    ⦃the-Table-read : Table-read-Hidden {𝓁}⦄ ⦃the-world-World-read : world-World-read-Hidden {𝓁}⦄
+    ⦃the-machine-Machine-read : machine-Machine-read-Hidden {𝓁}⦄ where
+
+  pub running-run-returns-else-ready : needs.running-run-returns-else-ready-goal {𝓁}
+  running-run-returns-else-ready _ known =
+      let env = known.args.env.now in
+      let tx = known.args.tx in
+      let w = known.args.world.old in
+      let u = known.borrow-ready.new in
+      let starts : launched env tx w ≡ launch env tx (none, u) =
+        ap (launch env tx) (comes_to env tx known.checkpoint.ensures.value known.ready-ready.ensures.value known.in-None.is) in
+      let back : known.args.world.new ≡ revert u = known.revert.ensures.value in
+      let ending : Ending =
+        record { is_ok = false; gas = known.new.result; output = known.new-else-ready.result } in
+      let is : failed ≡ ending =
+        ap₂ (λ gas output. record { is_ok = false; gas = gas; output = output }) (sym known.new.ensures.value)
+          (sym known.new-else-ready.ensures.value) in
+      subst (λ it. Comes Answers env it.1 ending known.args.world.new) (sym starts)
+        (subst (λ after. Comes Answers env (done failed (revert u)) ending after) (sym back)
+          (subst (λ ending. Comes Answers env (done failed (revert u)) ending (revert u)) is (over failed (revert u))))
+
+  pub running-run-prove : needs.running-run-prove-goal {𝓁}
+  running-run-prove _ known =
+      let env = known.args.env.now in
+      let tx = known.args.tx in
+      let it = known.fields_of-ready in
+      let ready : Ready = record { gas = it.gas; kept = it.kept; committed = it.committed } in
+      let fork : known.fields_of-env.fork ≡ env.fork = sym (ap (λ (env : Env). env.fork) known.fields_of-env.is) in
+      let turn : with_machine known.start-start.result.1 known.start-start.result.0 known.borrow-start-2.new
+          ≡ message env.fork tx it.gas known.borrow-commit.new =
+        known.start-start.ensures.value ∙ ap (λ fork. message fork tx it.gas known.borrow-commit.new) fork in
+      few env tx {it = ready} known.checkpoint.ensures.value known.ready-ready.ensures.value
+        (known.in-Some.is ∙ ap some it.is) known.commit.ensures.value turn known.complete_watched-ending.ensures.value
+
+  pub running-execute_watched-returns-then-not-is_valid : needs.running-execute_watched-returns-then-not-is_valid-goal {𝓁}
+  running-execute_watched-returns-then-not-is_valid _ known =
+      let w = known.args.world.old in
+      subst (λ w'. Executes known.args.env.old known.args.used.now known.args.tx w none w') (sym known.end-world)
+        (refused (sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is))
+
+  pub running-execute_watched-returns : needs.running-execute_watched-returns-goal {𝓁}
+  running-execute_watched-returns _ known =
+      let env = known.args.env.old in
+      let block = known.args.used.now in
+      let tx = known.args.tx in
+      let w = known.args.world.old in
+      let ending = known.run-ending.result.0 in
+      let after = known.borrow-run-2.new in
+      let left = left_after env tx w ending in
+      let back = after.tallies.now.refund in
+      let valid : is_valid env block tx w ≡ true = sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is in
+      let shown = known.show.ensures.value in
+      let prepares = known.prepare.ensures.value in
+      let comes : Comes Answers (env_for env tx) (launched env tx (prepared env tx w)).1 ending after =
+        subst (λ seen. Comes Answers seen (launched seen tx (prepared env tx w)).1 ending after) shown
+          (subst (λ w. Comes Answers known.borrow-show.new (launched known.borrow-show.new tx w).1 ending after) prepares
+            known.run-ending.ensures.value) in
+      let leaves : known.run-ending.result.1 ≡ left =
+        known.run-ending.ensures.left
+        ∙ ap₂ (λ env w. remaining (launched env tx w).0 ending) shown prepares in
+      let fork : known.fields_of-env.fork ≡ env.fork = sym (ap (λ (env : Env). env.fork) known.fields_of-env.is) in
+      let gas : known.fields_of-tx.gas ≡ tx.gas =
+        sym (ap (λ (tx : Transaction). tx.gas) known.fields_of-tx.is) in
+      let sender : known.fields_of-tx.sender ≡ tx.sender =
+        sym (ap (λ (tx : Transaction). tx.sender) known.fields_of-tx.is) in
+      let costs : (base_cost env.fork tx ≤ 2 ^ 24) × (floor_cost env.fork tx ≤ 2 ^ 24) =
+        small tx.gas (most_gas env.fork) (base_cost env.fork tx) (floor_cost env.fork tx) _ _ valid in
+      let base_is : known.costs-base.result.0 ≡ capped (base_cost env.fork tx) =
+        known.costs-base.ensures.base ∙ ap (λ fork. capped (base_cost fork tx)) fork in
+      let floor_is : known.costs-base.result.1 ≡ capped (floor_cost env.fork tx) =
+        known.costs-base.ensures.floor ∙ ap (λ fork. capped (floor_cost fork tx)) fork in
+      let base : known.costs-base.result.0 ≡ base_cost env.fork tx = omega only (base_is, costs.0) in
+      let floor : known.costs-base.result.1 ≡ floor_cost env.fork tx = omega only (floor_is, costs.1) in
+      let grants : known.grant-granted.result ≡ granted env.fork tx =
+        known.grant-granted.ensures.value ∙ ap₂ grant gas base in
+      let refund : known.refund.result ≡ back =
+        known.refund.ensures.value ∙ ap (λ tallies. tallies.now.refund) known.tallies.ensures.value in
+      let left_is : known.left.result ≡ left.left = known.left.ensures.value ∙ ap (λ (gas : Gas). gas.left) leaves in
+      let state_is : known.state.result ≡ left.state =
+        known.state.ensures.value ∙ ap (λ (gas : Gas). gas.state) leaves in
+      let before : known.saturating_sub-before.result ≡ gone tx left =
+        omega only (known.saturating_sub-before.ensures.value, known.saturating_sub.ensures.value, left_is, state_is,
+          gas) in
+      let used : known.spent-gas_used.result ≡ spent env.fork tx left back =
+        known.spent-gas_used.ensures.value
+        ∙ ap₂ (λ before refund. spent_of before refund known.costs-base.result.1) before refund
+        ∙ ap (spent_of (gone tx left) back) floor in
+      let had : known.state-2.result ≡ (granted env.fork tx).state =
+        known.state-2.ensures.value ∙ ap (λ (gas : Gas). gas.state) grants in
+      let spilled : known.spilled.result ≡ left.spilled =
+        known.spilled.ensures.value ∙ ap (λ (gas : Gas). gas.spilled) leaves in
+      let state_left : known.state-3.result ≡ left.state =
+        known.state-3.ensures.value ∙ ap (λ (gas : Gas). gas.state) leaves in
+      let state : known.saturating_sub-state_gas.result ≡ state_spent env.fork tx left =
+        known.saturating_sub-state_gas.ensures.value
+        ∙ ap₂ ◌-◌ (ap₂ ◌+◌ had spilled) state_left in
+      let counts : known.match-fork.block_gas ≡ block_spent env.fork tx left back =
+        elim known.match-fork.branch [
+        | inl way ↦ way.block_gas-is ∙ used ∙ osaka-counts env.fork tx left back (sym fork ∙ way.in-Osaka.is)
+        | inr way ↦
+            way.block_gas-is ∙ way.spent-block_gas.ensures.value
+            ∙ ap₂ (λ before floor. spent_of before 0 floor)
+                (way.saturating_sub-in-Amsterdam.ensures.value ∙ ap₂ ◌-◌ before state) floor
+            ∙ amsterdam-counts env.fork tx left back (sym fork ∙ way.in-Amsterdam.is)
+        ] in
+      let rest : known.saturating_sub-2.result ≡ tx.gas - spent env.fork tx left back =
+        known.saturating_sub-2.ensures.value ∙ ap₂ ◌-◌ gas used in
+      let parts = known.fields_of-ending in
+      let answer : Option Receipt =
+        given (record { is_ok = parts.is_ok; gas = parts.gas; output = parts.output }) known.spent-gas_used.result
+          known.match-fork.block_gas known.saturating_sub-state_gas.result in
+      let says : answer ≡ some (receipt env.fork tx left ending after) =
+        ap₂ (λ ending used. given ending used known.match-fork.block_gas known.saturating_sub-state_gas.result)
+          (sym parts.is) used
+        ∙ ap₂ (given ending (spent env.fork tx left back)) counts state in
+      let end : known.args.world.new ≡ settled env tx left after =
+        known.settle.ensures.value
+        ∙ ap₂ (λ seen sender.
+              settled_with seen sender known.saturating_sub-2.result known.spent-gas_used.result after)
+            shown sender
+        ∙ ap₂ (λ rest used. settled_with (env_for env tx) tx.sender rest used after) rest used in
+      subst (λ w'. Executes env block tx w answer w') (sym end)
+        (subst (λ it. Executes env block tx w it (settled env tx left after)) (sym says) (ran ending after valid comes))

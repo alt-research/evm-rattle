@@ -23,6 +23,14 @@ impl Stack {
         Stack { items: Vec::with_capacity(1024) }
     }
 
+    /// From the bottom up
+    #[inline]
+    pub fn words(&self) -> &[U256]
+        ensures { result.now ≡ reverse self.now }
+    {
+        &self.items
+    }
+
     #[inline]
     pub fn pop(&mut self) -> Option<U256>
         ensures { specs.stack.Pops self.old result self.new }

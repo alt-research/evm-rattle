@@ -73,6 +73,8 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
   execution-specs that they follow, and the EIPs.
 - ⚖️ **Compared with Ethereum's own.** 360,000 random transactions, 120,000 random blocks
   and 100,000 random messages give the same result here and in execution-specs.
+- 🔍 **See every opcode.** A tracer or a debugger can watch the proved loop itself, and
+  [one is here](tests/statetest). It speaks the format of EIP-3155, so fuzzers can drive it.
 - 🔐 **Keccak-256 included,** proved from the permutation up.
 - ⏪ **Undo without copies.** execution-specs copies the state before each call.
   Here a list of changes does the same job, and a proof says that nobody can
@@ -279,7 +281,9 @@ word for what they do.
 | [`tests/official`](tests/official) | whole blocks, with Ethereum's official blockchain tests | Osaka, BPO1 and BPO2: 20,657 of 20,657 pass<br>Amsterdam: 28,549 of 28,549 pass |
 | [`tests/official`](tests/official) `--random` | whole transactions in random blocks, with execution-specs | Osaka: 60,000 blocks with 180,137 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 179,878 transactions, 0 failed |
 | [`tests/official`](tests/official) `--random-blocks` | random whole blocks, with execution-specs | Osaka: 60,000 blocks with 147,604 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 148,103 transactions, 0 failed |
+| [`tests/official/node.py`](tests/official/node.py) | whole blocks of the public testnet Hoodi, with what an Erigon node says of them | 2,997 blocks with 106,102 transactions, 0 failed |
 | [`tests/frames`](tests/frames) | whole messages, with execution-specs | Osaka: 50,000 messages, 0 differ<br>Amsterdam: 50,000 messages, 0 differ |
+| [`tests/statetest`](tests/statetest) | each step of Ethereum's official state tests, with execution-specs | Osaka: 14,664 tests with 12,670,982 steps, 0 differ<br>Amsterdam: 16,907 tests with 13,712,829 steps, 0 differ |
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 965 official inputs and 15,901 random ones, each with several amounts of gas | 30,762 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
 | [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp) | known answers | all pass |
@@ -358,6 +362,7 @@ flowchart BT
   evm --> precompiles
   precompiles --> transactions
   transactions --> blocks --> official["tests/official"]
+  transactions --> steps["tests/statetest"]
   precompiles --> run["examples/run"]
   precompiles --> tests["tests/frames,<br/>tests/contracts"]
 ```

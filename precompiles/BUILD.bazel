@@ -15,6 +15,7 @@ rattle_library(
         "//ripemd160",
         "//secp256k1",
         "//sha256",
+        "//tables",
         "//word",
         "//world",
         "@rattle//library/std",

@@ -244,13 +244,38 @@ Amsterdam pays for new state with gas of its own. `Gas::new(left, state)` has `l
 which takes from `left` once `state` is used up. In Osaka, `state` is 0. `slot_number` is what `SLOTNUM` gives, and only
 Amsterdam has that opcode.
 
+## See each opcode
+
+To trace or debug a run, write a type that implements `evm::Watch`. The proved loop calls its `step` before each opcode.
+`machine` shows `pc()`, `op()`, `gas()`, `stack()` from the bottom up, `depth()` and `input()`:
+
+```rust
+use evm::{Machine, Watch};
+
+struct Printer;
+
+impl Watch for Printer {
+    fn step(&mut self, machine: &Machine) {
+        println!("{} {:02x?} {}", machine.pc(), machine.op(), machine.gas());
+    }
+}
+```
+
+Then call `complete_watched(start, &env, &mut world, &mut Printer)` or, for a transaction,
+`execute_watched(&mut world, &mut env, &used, transaction, &mut Printer)`. They are proved to come to the same as
+`complete` and `execute`. For transactions, `Watch` also has `start` with the message's gas, and `end` with its ending.
+
+[`tests/statetest`](../../tests/statetest) writes traces in the format of EIP-3155, and compares them with
+execution-specs.
+
 ## What you have to take care of
 
 This is for messages that you send without a transaction around them.
 
 - **Your own precompiled contracts.** `complete` answers those of Ethereum. To add some, write the
-  loop yourself: `machine.run` stops with `Turn::Asks(address)`, and then `machine.reply` takes
-  what the contract answered. `precompiles/src/run.rt` shows it, with `answer` for the others.
+  loop yourself: `machine.run(env, world, &mut ())` stops with `Turn::Asks(address)`, and then
+  `machine.reply` takes what the contract answered. `precompiles/src/run.rt` shows it, with
+  `answer` for the others.
 - **Undoing.** `Machine` undoes what a failed call or creation did, also for the first message.
   Don't take a `checkpoint` of your own for that.
 - **What a transaction does is yours:** its cost (21,000 and more), the refund, the nonce of the

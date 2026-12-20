@@ -4,6 +4,8 @@
 --
 -- EELS has five types of transactions. Here there is one, and what a type doesn't have is left out. The gas price of a
 -- legacy transaction is both its highest fee and its highest tip.
+--
+-- A reviewer can skip `Lemmas`.
 
 from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Rattle.evm.specs.Calls use Ending, address_bytes, created_address, is_designation
@@ -26,6 +28,7 @@ from std.Path use ◌≡◌
 
 pub use Rattle.transactions.specs.Costs as costs
 pub mod Costs
+pub mod Lemmas
 
 -- ---- What a transaction says. Its signature and those of its authorizations are checked before.
 

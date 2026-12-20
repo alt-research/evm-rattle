@@ -2,6 +2,8 @@
 --
 -- Five are defined here completely: SHA-256, RIPEMD-160, identity, modular exponentiation and BLAKE2. For the others,
 -- which compute on elliptic curves, this file has only the price and the sizes of input that they accept.
+--
+-- A reviewer can skip `Lemmas`.
 
 from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use of_big_endian
@@ -22,6 +24,7 @@ use Rattle.modexp.specs as modexp
 pub use Rattle.ripemd160.specs as ripemd160
 use Rattle.sha256.specs as sha256
 
+pub mod Lemmas
 pub mod Curves
 pub use Rattle.precompiles.specs.Curves as curves
 pub mod Runs

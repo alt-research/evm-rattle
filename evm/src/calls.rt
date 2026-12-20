@@ -86,7 +86,8 @@ pub fn target(world: &World, to: U256) -> Target
         None => Target { code, cost: 0, delegate: None },
         Some(delegate) => {
             let cost = if delegate == to { 100 } else { access_cost(world, delegate) };
-            Target { code: world.code(delegate), cost, delegate: Some(delegate) }
+            let code = if is_builtin(delegate) { Rc::new(Code::new(Vec::new())) } else { world.code(delegate) };
+            Target { code, cost, delegate: Some(delegate) }
         }
     }
 }

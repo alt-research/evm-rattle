@@ -243,8 +243,8 @@ impl Machine {
         }
     }
 
-    /// Runs until the first frame ends, or a precompiled contract is called.
-    #[partial]
+    /// Runs until the first frame ends, or a precompiled contract is called. One of them always comes, since each turn
+    /// uses gas up.
     pub fn run(&mut self, env: &Env, world: &mut World) -> Turn
         ensures {
             (n : ℕ)

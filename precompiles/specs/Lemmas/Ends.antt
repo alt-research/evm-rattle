@@ -1,0 +1,75 @@
+-- Every message ends: from each turn, the specification comes to an ending.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.evm.specs.Calls use Ending, failed
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Lemmas.Fuel use Uses, finish-uses, fuel, turn-uses
+from Rattle.evm.specs.Machines use Machine, Turn, asks, done, finish, goes_on, turn
+from Rattle.precompiles.specs use Answers, Priced, answer, output, paid, price
+from Rattle.precompiles.specs.Runs use Comes, answered, later, over
+from Rattle.world.specs use World
+from native.Bool use ltb
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- ---- What a precompiled contract answers
+
+abbrev answer_of : (gas : ℕ) → Option ℕ → Option (List ℕ) → Ending
+answer_of gas cost output = elim cost [ none ↦ failed | some cost ↦ paid gas cost output ]
+
+answer_of-priced : (gas : ℕ) (price : Option ℕ) (output : Option (List ℕ))
+    → let ending = answer_of gas price output in
+      (ending ≡ failed) ⊎ ((cost : ℕ) × (price ≡ some cost) × (ending ≡ paid gas cost (some ending.output)))
+answer_of-priced gas none output = inl refl
+answer_of-priced gas (some cost) none = inl refl
+answer_of-priced gas (some cost) (some bytes) = chosen (ltb gas cost) refl
+  where
+    chosen : (b : Bool) → ltb gas cost ≡ b
+        → let ending = paid gas cost (some bytes) in
+          (ending ≡ failed) ⊎ ((own : ℕ) × (some cost ≡ some own) × (ending ≡ paid gas own (some ending.output)))
+    chosen true is = inl (grind only (is))
+    chosen false is = inr (cost, refl, grind only (is))
+
+answer_of-most : (gas : ℕ) (price : Option ℕ) (output : Option (List ℕ)) → (answer_of gas price output).gas ≤ gas
+answer_of-most gas none output = omega
+answer_of-most gas (some cost) none = omega
+answer_of-most gas (some cost) (some bytes) = grind_qf
+
+-- Each contract can answer, and has no more gas left than it got.
+pub answers : (address : ℕ) (input : List ℕ) (gas : ℕ)
+    → (ending : Ending) × Answers address input gas ending × (ending.gas ≤ gas)
+answers address input gas =
+    let cost = price address input in
+    let bytes = output address input in
+    (answer address input gas, (λ _. refl, answer_of-priced gas cost bytes), answer_of-most gas cost bytes)
+
+-- ---- Messages
+
+weaker : (a b : ℕ) (it : Turn) → a ≤ b → Uses a it → Uses b it
+weaker a b (goes_on _ _) less is = omega only (less, is)
+weaker a b (asks _ _ _) less is = omega only (less, is)
+weaker a b (done _ _) _ _ = tt
+
+ends : (env : Env) (n : ℕ) (it : Turn) → Uses n it
+    → (ending : Ending) × (after : World) × Comes Answers env it ending after
+ends env _ (done ending w) _ = (ending, w, over ending w)
+ends env zero (goes_on m w) less = absurd (omega only (less))
+ends env zero (asks address m w) less = absurd (omega only (less))
+ends env (suc n) (goes_on m w) less =
+    let next = turn env m w in
+    let rest = ends env n next (weaker (fuel m) n next (omega only (less)) (turn-uses env m w)) in
+    (rest.0, rest.1, later (suc zero) m w rest.2)
+ends env (suc n) (asks address m w) less =
+    let it = answers address m.frame.input m.frame.meter.gas in
+    let next = finish it.0 m w in
+    let rest = ends env n next (weaker (fuel m) n next (omega only (less)) (finish-uses it.0 m w it.2)) in
+    (rest.0, rest.1, answered address m w it.0 it.1 rest.2)
+
+-- Whatever a message is doing, it comes to an ending.
+pub message-ends : (env : Env) (it : Turn) → (ending : Ending) × (after : World) × Comes Answers env it ending after
+message-ends env (goes_on m w) = ends env (suc (fuel m)) (goes_on m w) omega
+message-ends env (asks address m w) = ends env (suc (fuel m)) (asks address m w) omega
+message-ends env (done ending w) = (ending, w, over ending w)

@@ -1,3 +1,5 @@
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
 pub mod Options
 pub from Options use *
 pub mod Stack

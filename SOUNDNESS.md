@@ -96,11 +96,11 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 
 | Question | What we have instead |
 |---|---|
-| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 700,000 random transactions and 100,000 random messages gave the same result in both. Ethereum's 19,517 official state tests for Osaka pass, 14 of them with the result of today's execution-specs instead of the published one |
+| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 700,000 random transactions, 160,000 random blocks and 100,000 random messages gave the same result in both. So did Ethereum's official tests for Osaka, BPO1 and BPO2: 14,639 transactions and 20,657 blocks, without [884 blocks](README.md#testing) that depend on what isn't here yet |
 | Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
 | Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
 | Do pairings and the contracts on BLS12-381 compute the right thing? | These nine contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
-| Do several transactions in a row work? | `next_transaction` is proved. The official state tests have one transaction each, but the random blocks have up to five. Without the call of `next_transaction`, a fifth of their transactions fail |
+| Do several transactions in a row work? | `next_transaction` is proved. The official blocks and the random ones have several. Without the call of `next_transaction`, a fifth of the transactions in random blocks fail |
 | Are the signatures right, and does the block fit its header, with its roots, hashes and limits? | Not here yet. Nor are the deposits that a block reads from its logs (EIP-6110) |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |

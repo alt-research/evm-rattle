@@ -1,19 +1,21 @@
-// Runs transactions whose results Ethereum's own specification has worked out, and compares all that can be seen of the
-// world after each: Ethereum's official state tests, and random blocks.
+// Runs transactions and whole blocks whose results Ethereum's own specification has worked out, and compares all that
+// can be seen of the world after each: Ethereum's official state tests and blockchain tests, and random ones.
 //
 //     official [--only TEXT] [--all] FILE..
 //
 // `make.py` writes such files, and `lines.py` describes them. Each file has a thread of its own. `--only` takes just
-// the blocks whose first transaction has TEXT in its name, and `--all` shows all failures instead of the first few.
+// the blocks with TEXT in their names, or in that of their first transaction. `--all` shows all failures instead of the
+// first few.
 
 use std::thread;
 use std::time::Instant;
 
+use blocks::{Block, Withdrawal, execute_block};
 use evm::Env;
 use tables::Table;
-use transactions::{Access, Authorization, Blobs, Transaction, Used, execute};
+use transactions::{Access, Authorization, Blobs, Receipt, Transaction, Used, execute};
 use word::U256;
-use world::{Account, World};
+use world::{Account, Log, World};
 
 /// How many failures are shown without `--all`
 const FEW: usize = 10;
@@ -97,7 +99,7 @@ fn read_block(text: &str, hashes: &str) -> Env {
         base_fee: n[4],
         prev_randao: n[5],
         blob_base_fee: n[6],
-        blob_limit: 9,
+        blob_limit: n[8].to_u64().expect("a small number") as u32,
         chain_id: n[7],
         hashes: table,
     }
@@ -162,13 +164,22 @@ fn read_world(text: &str) -> World {
     world
 }
 
-fn logs(world: &World) -> String {
-    let mut logs: Vec<String> = Vec::new();
-    for log in world.tallies().logs() {
+fn join(texts: Vec<String>, by: &str) -> String {
+    if texts.is_empty() { "-".to_string() } else { texts.join(by) }
+}
+
+fn show_logs(logs: &[Log]) -> String {
+    let mut shown: Vec<String> = Vec::new();
+    for log in logs {
         let topics: Vec<String> = log.topics.iter().map(|topic| short(*topic)).collect();
-        logs.push(format!("{}:{}:{}", short(log.address), topics.join(","), hex(&log.bytes)));
+        shown.push(format!("{}:{}:{}", short(log.address), topics.join(","), hex(&log.bytes)));
     }
-    if logs.is_empty() { "-".to_string() } else { logs.join(";") }
+    join(shown, ";")
+}
+
+fn show_receipt(receipt: &Receipt) -> String {
+    let how = if receipt.is_ok { "ok" } else { "fails" };
+    format!("{how}:{:x}:{}", receipt.gas_used, hex(&receipt.output))
 }
 
 /// Long values, such as code, are cut.
@@ -195,18 +206,52 @@ fn compare_world(world: &World, wanted: &str, wrong: &mut Vec<String>) {
     }
 }
 
-/// A block at work
+/// Runs the whole block of a line. Says what is wrong, and how long it took.
+fn run_whole(fields: &[&str]) -> (Vec<String>, u128) {
+    let mut env = read_block(fields[1], fields[2]);
+    let mut world = read_world(fields[9]);
+    let roots = numbers(fields[3]);
+    let mut transactions = Vec::new();
+    for transaction in parts(fields[4], '|') {
+        let its: Vec<&str> = transaction.split('/').collect();
+        transactions.push(read_transaction(&its));
+    }
+    let mut withdrawals = Vec::new();
+    for withdrawal in parts(fields[5], ';') {
+        let (address, amount) = withdrawal.split_once(':').expect("a withdrawal is ADDRESS:AMOUNT");
+        withdrawals.push(Withdrawal { address: number(address), amount: small(amount) });
+    }
+    let block = Block { parent_hash: roots[0], beacon_root: roots[1], transactions, withdrawals };
+    let start = Instant::now();
+    let outcome = execute_block(&mut world, &mut env, block);
+    let nanos = start.elapsed().as_nanos();
+    let mut wrong = Vec::new();
+    let Some(outcome) = outcome else {
+        compare("receipts", fields[6], "invalid", &mut wrong);
+        return (wrong, nanos);
+    };
+    let receipts = outcome.results.iter().map(|it| show_receipt(&it.receipt)).collect();
+    let logs = outcome.results.iter().map(|it| show_logs(&it.logs)).collect();
+    let requests = format!("{}:{}", hex(&outcome.withdrawal_requests), hex(&outcome.consolidation_requests));
+    compare("receipts", fields[6], &join(receipts, ";"), &mut wrong);
+    compare("logs", fields[7], &join(logs, "|"), &mut wrong);
+    compare("requests", fields[8], &requests, &mut wrong);
+    compare_world(&world, fields[10], &mut wrong);
+    (wrong, nanos)
+}
+
+/// A block whose transactions have a line each
 #[derive(Drop)]
-struct Block {
+struct Open {
     env: Env,
     world: World,
     used: Used,
 }
 
-impl Block {
-    fn new(fields: &[&str]) -> Block {
+impl Open {
+    fn new(fields: &[&str]) -> Open {
         let used = Used { gas: 0, blob_gas: 0 };
-        Block { env: read_block(fields[0], fields[1]), world: read_world(fields[9]), used }
+        Open { env: read_block(fields[0], fields[1]), world: read_world(fields[9]), used }
     }
 
     /// Runs the transaction of a line. Says what is wrong, and how long it took.
@@ -221,13 +266,12 @@ impl Block {
             Some(receipt) => {
                 self.used.gas += receipt.gas_used;
                 self.used.blob_gas += (blobs as u64) << 17;
-                let how = if receipt.is_ok { "ok" } else { "fails" };
-                format!("{how}:{:x}:{}", receipt.gas_used, hex(&receipt.output))
+                show_receipt(&receipt)
             }
         };
         let mut wrong = Vec::new();
         compare("result", fields[7], &result, &mut wrong);
-        compare("logs", fields[8], &logs(&self.world), &mut wrong);
+        compare("logs", fields[8], &show_logs(self.world.tallies().logs()), &mut wrong);
         compare_world(&self.world, fields[10], &mut wrong);
         (wrong, nanos)
     }
@@ -244,19 +288,24 @@ struct Report {
 fn run_file(path: &str, only: &str) -> Report {
     let text = std::fs::read_to_string(path).expect("the file can't be read");
     let mut report = Report { cases: 0, nanos: 0, failures: Vec::new() };
-    let mut block: Option<Block> = None;
+    let mut block: Option<Open> = None;
     for line in text.lines() {
         let fields: Vec<&str> = line.split(' ').collect();
         let name = fields[11];
-        if fields[0] != "+" {
-            block = if name.contains(only) { Some(Block::new(&fields)) } else { None };
-        } else if let Some(block) = &mut block {
-            block.world.next_transaction();
+        if fields[0] == "+" {
+            if let Some(block) = &mut block {
+                block.world.next_transaction();
+            }
+        } else {
+            block = if fields[0] != "=" && name.contains(only) { Some(Open::new(&fields)) } else { None };
         }
-        let Some(block) = &mut block else {
+        let (wrong, nanos) = if let Some(block) = &mut block {
+            block.run(&fields)
+        } else if fields[0] == "=" && name.contains(only) {
+            run_whole(&fields)
+        } else {
             continue;
         };
-        let (wrong, nanos) = block.run(&fields);
         report.cases += 1;
         report.nanos += nanos;
         if !wrong.is_empty() {

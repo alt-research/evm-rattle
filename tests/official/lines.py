@@ -1,8 +1,8 @@
 """The lines that `official` reads, and Ethereum's own specification, run on them.
 
-The fields of a line are separated by spaces, numbers are hexadecimal, and `-` is nothing:
+The fields of a line are separated by spaces, numbers are hexadecimal, and `-` is nothing. A line has one transaction:
 
-    block          NUMBER,TIMESTAMP,COINBASE,GAS_LIMIT,BASE_FEE,PREV_RANDAO,BLOB_BASE_FEE,CHAIN_ID
+    block          NUMBER,TIMESTAMP,COINBASE,GAS_LIMIT,BASE_FEE,PREV_RANDAO,BLOB_BASE_FEE,CHAIN_ID,MOST_BLOBS
                    or `+` if this is the next transaction of the same block, in the world that the line above leaves
     hashes         the last 256 blocks' hashes, if a contract asks for one: NUMBER=HASH,..
     transaction    SENDER,NONCE,GAS,TO,VALUE,MAX_FEE,MAX_TIP,CHAIN_ID
@@ -15,22 +15,52 @@ The fields of a line are separated by spaces, numbers are hexadecimal, and `-` i
     before         ADDRESS:NONCE:BALANCE:CODE:KEY=VALUE,..;..
     after          the same for all accounts and slots that are there before or after, or were touched
     name
+
+or a whole block:
+
+    =
+    block          as above
+    hashes         as above
+    roots          the parent block's hash, and the root of the parent's beacon block: PARENT_HASH,BEACON_ROOT
+    transactions   for each the five fields from `transaction` to `authorizations`: A/B/C/D/E|..
+    withdrawals    ADDRESS:AMOUNT;.. with amounts in units of 10^9 wei
+    receipts       invalid, or the result of each transaction as above: RESULT;..
+    logs           as above for each transaction: LOGS|..
+    requests       what the contracts of EIP-7002 and EIP-7251 give at the end: BYTES:BYTES
+    before         as above
+    after          as above, and nothing if the block is invalid
+    name
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from ethereum.crypto.hash import Hash32, keccak256
-from ethereum.exceptions import InvalidSignatureError, InvalidTransaction
+from ethereum.exceptions import InvalidBlock, InvalidSignatureError, InvalidTransaction
+from ethereum.forks.bpo1.vm.gas import GasCosts as Bpo1Costs
+from ethereum.forks.bpo2.vm.gas import GasCosts as Bpo2Costs
 from ethereum.forks.osaka import fork
+from ethereum.forks.osaka.blocks import Withdrawal
 from ethereum.forks.osaka.fork_types import Authorization
 from ethereum.forks.osaka.state_tracker import BlockState
 from ethereum.forks.osaka.transactions import Access, BlobTransaction, FeeMarketTransaction, SetCodeTransaction
 from ethereum.forks.osaka.vm import BlockEnvironment, BlockOutput, eoa_delegation
-from ethereum.forks.osaka.vm.gas import calculate_blob_gas_price
+from ethereum.forks.osaka.vm.gas import GasCosts, calculate_blob_gas_price
 from ethereum.forks.osaka.vm.instructions import Ops, op_implementation
 from ethereum.state import Account
 from ethereum_types.bytes import Bytes, Bytes0, Bytes20, Bytes32
 from ethereum_types.numeric import U8, U64, U256, Uint
+
+
+# The forks BPO1 and BPO2 are Osaka with other numbers for blobs. For how many fit in a block: the number by which the
+# blob base fee grows
+FRACTIONS = {int(it.BLOB_SCHEDULE_MAX): it.BLOB_BASE_FEE_UPDATE_FRACTION for it in (GasCosts, Bpo1Costs, Bpo2Costs)}
+
+
+def use_blobs(most):
+    """Makes the specification follow the fork in which so many blobs fit in a block."""
+    GasCosts.BLOB_BASE_FEE_UPDATE_FRACTION = FRACTIONS[most]
+    fork.MAX_BLOB_GAS_PER_BLOCK = U64(most) * GasCosts.PER_BLOB
 
 
 def number(text):
@@ -109,9 +139,14 @@ def show_accounts(state):
     return ";".join(shown) or "-"
 
 
-def show_block(n, time, coinbase, gas_limit, base_fee, randao, excess_blob_gas, chain):
-    fee = int(calculate_blob_gas_price(U64(excess_blob_gas)))
-    return ",".join(f"{it:x}" for it in [n, time, coinbase, gas_limit, base_fee, randao, fee, chain])
+def blob_base_fee(excess_blob_gas, most_blobs):
+    use_blobs(most_blobs)
+    return int(calculate_blob_gas_price(U64(excess_blob_gas)))
+
+
+def show_block(n, time, coinbase, gas_limit, base_fee, randao, excess_blob_gas, chain, most_blobs):
+    fee = blob_base_fee(excess_blob_gas, most_blobs)
+    return ",".join(f"{it:x}" for it in [n, time, coinbase, gas_limit, base_fee, randao, fee, chain, most_blobs])
 
 
 def show_hashes(block):
@@ -175,10 +210,21 @@ class Before:
 
 
 class Run:
-    """What the changed parts of the specification see of the transaction at hand"""
+    """What the changed parts of the specification see and note"""
 
-    sender = state = output = None
+    # The state before, and the output of the last message
+    state = output = None
     asks_for_hash = False
+    # The result and the logs of each transaction
+    receipts = []
+
+
+def keep_receipt(env, output, tx, index):
+    gas, logs = output.block_gas_used, len(output.block_logs)
+    run_transaction(env, output, tx, index)
+    how = "ok" if Run.output.error is None else "fails"
+    result = f"{how}:{int(output.block_gas_used - gas):x}:{hexes(Run.output.return_data)}"
+    Run.receipts.append((result, output.block_logs[logs:]))
 
 
 def sign(authorization):
@@ -205,17 +251,38 @@ def noting_hash(evm):
     block_hash(evm)
 
 
-run_message = fork.process_message_call
+run_message, run_transaction = fork.process_message_call, fork.process_transaction
+recover_sender, recover_authority = fork.recover_sender, eoa_delegation.recover_authority
 store, block_hash = op_implementation[Ops.SSTORE], op_implementation[Ops.BLOCKHASH]
-fork.recover_sender = lambda tx: Run.sender
-fork.process_message_call = keep_output
-eoa_delegation.recover_authority = sign
-op_implementation[Ops.SSTORE], op_implementation[Ops.BLOCKHASH] = noting_slot, noting_hash
+
+
+def change():
+    """Makes the specification take signers from where `read_transaction` puts them, and note what it does."""
+    fork.recover_sender = lambda tx: address(int(tx.r))
+    fork.process_message_call, fork.process_transaction = keep_output, keep_receipt
+    eoa_delegation.recover_authority = sign
+    op_implementation[Ops.SSTORE], op_implementation[Ops.BLOCKHASH] = noting_slot, noting_hash
+
+
+@contextmanager
+def unchanged():
+    """Within this, the specification is as it was written."""
+    use_blobs(9)
+    fork.recover_sender, eoa_delegation.recover_authority = recover_sender, recover_authority
+    fork.process_message_call, fork.process_transaction = run_message, run_transaction
+    op_implementation[Ops.SSTORE], op_implementation[Ops.BLOCKHASH] = store, block_hash
+    try:
+        yield
+    finally:
+        change()
+
+
+change()
 
 
 def read_transaction(fields, chain):
     """The transaction of a line. One with a single gas price works like one whose two fees are that price."""
-    _, nonce, gas, to, value, max_fee, max_tip, own_chain = fields[0].split(",")
+    sender, nonce, gas, to, value, max_fee, max_tip, own_chain = fields[0].split(",")
     access = []
     for item in split(fields[2], ";"):
         place, keys = item.split(":")
@@ -232,7 +299,7 @@ def read_transaction(fields, chain):
         data=Bytes(b"" if fields[1] == "-" else bytes.fromhex(fields[1])),
         access_list=tuple(access),
         y_parity=U256(0),
-        r=U256(0),
+        r=U256(number(sender)),
         s=U256(0),
     )
     if fields[3] != "-":
@@ -258,37 +325,46 @@ def read_transaction(fields, chain):
 
 
 class Replay:
-    """A block in which the specification runs one transaction after the other, with nothing but what the lines say.
-    `excess_blob_gas` is what the blob base fee comes from."""
+    """A block that the specification runs with nothing but what the lines say: one transaction after the other, or as
+    a whole. `excess_blob_gas` is what the blob base fee comes from."""
 
-    def __init__(self, block, hashes, before, excess_blob_gas):
-        n, time, coinbase, gas_limit, base_fee, randao, blob_fee, self.chain = [number(it) for it in block.split(",")]
-        assert int(calculate_blob_gas_price(U64(excess_blob_gas))) == blob_fee
+    def __init__(self, block, hashes, before, excess_blob_gas, roots="0,0"):
+        parent, beacon = [Hash32(word(number(it))) for it in roots.split(",")]
+        n, time, coinbase, gas_limit, base_fee, randao, blob_fee, self.chain, blobs = map(number, block.split(","))
+        assert blob_base_fee(excess_blob_gas, blobs) == blob_fee
         self.before = Before(before)
         self.state = BlockState(pre_state=self.before)
         self.env = BlockEnvironment(
             chain_id=U64(self.chain),
             state=self.state,
             block_gas_limit=Uint(gas_limit),
-            block_hashes=[Hash32(word(number(it.split("=")[1]))) for it in split(hashes, ",")],
+            block_hashes=[Hash32(word(number(it.split("=")[1]))) for it in split(hashes, ",")] or [parent],
             coinbase=address(coinbase),
             number=Uint(n),
             base_fee_per_gas=Uint(base_fee),
             time=U256(time),
             prev_randao=word(randao),
             excess_blob_gas=U64(excess_blob_gas),
-            parent_beacon_block_root=Hash32(word(0)),
+            parent_beacon_block_root=beacon,
         )
         self.output = BlockOutput()
         self.asks_for_hash = False
         self.count = 0
-        # Why the last transaction is invalid, if it is
+        # Why the last transaction or the block is invalid, if it is
         self.error = None
+
+    def start(self):
+        """The system calls that come before the first transaction"""
+        Run.state = self.before
+        for place, data in [
+            (fork.BEACON_ROOTS_ADDRESS, self.env.parent_beacon_block_root),
+            (fork.HISTORY_STORAGE_ADDRESS, self.env.block_hashes[-1]),
+        ]:
+            fork.process_unchecked_system_transaction(self.env, place, data)
 
     def run(self, fields):
         """The result and the logs of the next transaction, from its five fields"""
-        Run.sender, Run.state, Run.asks_for_hash = address(number(fields[0].split(",")[0])), self.before, False
-        gas, logs, self.error = self.output.block_gas_used, len(self.output.block_logs), None
+        Run.state, Run.asks_for_hash, self.error = self.before, False, None
         try:
             fork.process_transaction(self.env, self.output, read_transaction(fields, self.chain), Uint(self.count))
         except InvalidTransaction as error:
@@ -296,9 +372,30 @@ class Replay:
             return "invalid", ()
         self.count += 1
         self.asks_for_hash |= Run.asks_for_hash
-        how = "ok" if Run.output.error is None else "fails"
-        result = f"{how}:{int(self.output.block_gas_used - gas):x}:{hexes(Run.output.return_data)}"
-        return result, self.output.block_logs[logs:]
+        return Run.receipts.pop()
+
+    def run_whole(self, transactions, withdrawals):
+        """The fields from `receipts` to `requests` of a block, from its transactions and withdrawals"""
+        Run.state, Run.asks_for_hash, Run.receipts = self.before, False, []
+        given = []
+        for item in split(withdrawals, ";"):
+            place, amount = item.split(":")
+            given.append(Withdrawal(U64(0), U64(0), address(number(place)), U64(number(amount))))
+        decoded = tuple(read_transaction(it.split("/"), self.chain) for it in split(transactions, "|"))
+        try:
+            self.output = fork.apply_body(self.env, decoded, tuple(given))
+        except (InvalidBlock, InvalidTransaction) as error:
+            self.error = error
+            return ["invalid", "-", "-"]
+        finally:
+            self.asks_for_hash = Run.asks_for_hash
+        # Each request starts with its type.
+        requests = {request[0]: hexes(request[1:]) for request in self.output.requests}
+        return [
+            ";".join(result for result, _ in Run.receipts) or "-",
+            "|".join(show_logs(logs) for _, logs in Run.receipts) or "-",
+            f"{requests.get(1, '-')}:{requests.get(2, '-')}",
+        ]
 
     def after(self):
         """The state now: the nonce, balance, code and storage of each account that was there or was touched"""

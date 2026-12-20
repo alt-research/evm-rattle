@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "lines",
+    visibility = ["//tests:__subpackages__"],
+    deps = [
+        "//evm",
+        "//tables",
+        "//transactions",
+        "//word",
+        "//world",
+        "@rattle//library/std",
+    ],
+)

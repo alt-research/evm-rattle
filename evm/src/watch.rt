@@ -1,0 +1,22 @@
+//! Looking on while a machine runs, as a tracer or a debugger does
+
+use crate::machine::{Ending, Machine};
+use memory::Gas;
+
+/// Is told what a run does. It can't change that: it only borrows the machine, and what a run comes to is proved
+/// whoever watches. `()` watches nothing.
+pub trait Watch {
+    /// The message of a valid transaction begins, with what is left of the gas.
+    fn start(&mut self, gas: Gas) {}
+
+    /// The machine is about to run the opcode at `machine.pc()`. Precompiled contracts have no such steps.
+    fn step(&mut self, machine: &Machine);
+
+    /// The transaction's message has ended.
+    fn end(&mut self, ending: &Ending) {}
+}
+
+impl Watch for () {
+    #[inline]
+    fn step(&mut self, machine: &Machine) {}
+}

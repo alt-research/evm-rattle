@@ -13,6 +13,12 @@ from std.Option use Option, none, some
 from std.Logic use inl, inr
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
+pub stack-impl-Stack-words-returns {𝓁} : needs.stack-impl-Stack-words-returns-goal {𝓁}
+stack-impl-Stack-words-returns known =
+    let items = known.fields_of-self.items in
+    let below : known.args.self.now ≡ reverse items = known.fields_of-self.is in
+    known.deref.ensures.value ∙ sym (ap reverse below ∙ reverse-reverse items)
+
 -- ---- Lists from the other end
 
 at_end : (xs : List ℕ) (x : ℕ) → get_elem? (xs ++ [ x ]) (length xs) ≡ some x

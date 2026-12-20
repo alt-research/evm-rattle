@@ -6,33 +6,9 @@
 
 use std::time::Instant;
 
+use lines::{bytes, hex};
 use precompiles::answer;
 use word::U256;
-
-fn digit(byte: u8) -> u8 {
-    match byte {
-        b'0'..=b'9' => byte - b'0',
-        _ => byte - b'a' + 10,
-    }
-}
-
-fn bytes(text: &str) -> Vec<u8> {
-    let mut found = Vec::new();
-    if text != "-" {
-        for pair in text.as_bytes().chunks(2) {
-            found.push(digit(pair[0]) * 16 + digit(pair[1]));
-        }
-    }
-    found
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::new();
-    for byte in bytes {
-        text.push_str(&format!("{byte:02x}"));
-    }
-    if text.is_empty() { "-".to_string() } else { text }
-}
 
 fn main() {
     let path = std::env::args().nth(1).expect("usage: contracts FILE");

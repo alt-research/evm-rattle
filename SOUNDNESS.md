@@ -93,12 +93,16 @@ running frame and the waiting ones together (`evm/specs/Lemmas/Fuel.antt`). The 
 the crate `curves`, which may panic or run forever as far as its proofs go, and what calls it:
 `complete`, `execute` and `execute_block`.
 
+**Watching changes nothing.** `complete_watched` and `execute_watched` tell a program of each
+opcode before it runs, for a trace or a debugger. What they come to is proved for every such
+program, and `complete` and `execute` are the same functions with one that does nothing.
+
 **Everything has an outcome.** From any start, the specification takes a message to an ending
 (`message-ends` in `precompiles/specs/Lemmas/Ends.antt`), and a transaction to a refusal or a
 receipt (`transaction-ends` in `transactions/specs/Lemmas/Ends.antt`).
 
 **No undefined behaviour in the programs.** For `examples/run`, `tests/frames`,
-`tests/contracts`, `tests/official` and `tests/words`, Rattle has checked a proof about the executable itself.
+`tests/contracts`, `tests/official`, `tests/statetest` and `tests/words`, Rattle has checked a proof about the executable itself.
 
 Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, uses
 `unsafe` or calls foreign code.

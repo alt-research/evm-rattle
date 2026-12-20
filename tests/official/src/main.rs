@@ -12,160 +12,12 @@ use std::time::Instant;
 
 use blocks::{Block, Withdrawal, execute_block};
 use evm::{Env, Fork};
-use tables::Table;
-use transactions::{Access, Authorization, Blobs, Receipt, Transaction, Used, execute};
-use word::U256;
-use world::{Account, AccountAccess, Log, World};
+use lines::{hex, number, numbers, parts, read_block, read_transaction, read_world, short, small};
+use transactions::{Receipt, Used, execute};
+use world::{AccountAccess, Log, World};
 
 /// How many failures are shown without `--all`
 const FEW: usize = 10;
-
-fn digit(byte: u8) -> u8 {
-    match byte {
-        b'0'..=b'9' => byte - b'0',
-        _ => byte - b'a' + 10,
-    }
-}
-
-fn number(text: &str) -> U256 {
-    let mut digits = [0u64; 4];
-    let bytes = text.as_bytes();
-    let mut place = 0;
-    while place < bytes.len() {
-        let value = digit(bytes[bytes.len() - 1 - place]);
-        digits[place / 16] |= (value as u64) << (4 * (place % 16) as u32);
-        place += 1;
-    }
-    U256::new(digits[0], digits[1], digits[2], digits[3])
-}
-
-fn small(text: &str) -> u64 {
-    number(text).to_u64().expect("a number with at most 64 bits")
-}
-
-fn maybe(text: &str) -> Option<U256> {
-    if text == "-" { None } else { Some(number(text)) }
-}
-
-fn bytes(text: &str) -> Vec<u8> {
-    let mut found = Vec::new();
-    if text != "-" {
-        for pair in text.as_bytes().chunks(2) {
-            found.push(digit(pair[0]) * 16 + digit(pair[1]));
-        }
-    }
-    found
-}
-
-/// The parts of a list, where `-` is one without any
-fn parts(text: &str, by: char) -> Vec<&str> {
-    if text == "-" { Vec::new() } else { text.split(by).filter(|it| !it.is_empty()).collect() }
-}
-
-fn numbers(text: &str) -> Vec<U256> {
-    parts(text, ',').into_iter().map(number).collect()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::new();
-    for byte in bytes {
-        text.push_str(&format!("{byte:02x}"));
-    }
-    if text.is_empty() { "-".to_string() } else { text }
-}
-
-fn short(word: U256) -> String {
-    let text = hex(&word.to_be_bytes());
-    let rest = text.trim_start_matches('0');
-    if rest.is_empty() { "0".to_string() } else { rest.to_string() }
-}
-
-fn read_block(text: &str, hashes: &str) -> Env {
-    let n = numbers(text);
-    let is_amsterdam = n.len() > 9;
-    let mut table = Table::new();
-    for pair in parts(hashes, ',') {
-        let (block, hash) = pair.split_once('=').expect("a hash is NUMBER=HASH");
-        table.insert(number(block), number(hash));
-    }
-    Env {
-        fork: if is_amsterdam { Fork::Amsterdam } else { Fork::Osaka },
-        // These three are the transaction's.
-        origin: U256::from_u64(0),
-        gas_price: U256::from_u64(0),
-        blobs: Vec::new(),
-        number: n[0],
-        timestamp: n[1],
-        coinbase: n[2],
-        gas_limit: n[3],
-        base_fee: n[4],
-        prev_randao: n[5],
-        blob_base_fee: n[6],
-        blob_limit: n[8].to_u64().expect("a small number") as u32,
-        slot_number: if is_amsterdam { n[9] } else { U256::from_u64(0) },
-        chain_id: n[7],
-        hashes: table,
-    }
-}
-
-/// The transaction from its five fields
-fn read_transaction(fields: &[&str]) -> Transaction {
-    let head: Vec<&str> = fields[0].split(',').collect();
-    let mut access_list = Vec::new();
-    for item in parts(fields[2], ';') {
-        let (address, keys) = item.split_once(':').expect("an access is ADDRESS:KEYS");
-        access_list.push(Access { address: number(address), keys: numbers(keys) });
-    }
-    let blobs = if fields[3] == "-" {
-        None
-    } else {
-        let (max_fee, hashes) = fields[3].split_once(':').expect("blobs are MAX_FEE:HASHES");
-        Some(Blobs { hashes: numbers(hashes), max_fee: number(max_fee) })
-    };
-    let authorizations = if fields[4] == "-" {
-        None
-    } else {
-        let mut list = Vec::new();
-        for item in parts(fields[4], ';') {
-            let its: Vec<&str> = item.split(':').collect();
-            list.push(Authorization {
-                chain_id: number(its[0]),
-                address: number(its[1]),
-                nonce: small(its[2]),
-                authority: maybe(its[3]),
-            });
-        }
-        Some(list)
-    };
-    Transaction {
-        sender: number(head[0]),
-        nonce: small(head[1]),
-        gas: small(head[2]),
-        to: maybe(head[3]),
-        value: number(head[4]),
-        input: bytes(fields[1]),
-        max_fee: number(head[5]),
-        max_tip: number(head[6]),
-        chain_id: maybe(head[7]),
-        access_list,
-        blobs,
-        authorizations,
-    }
-}
-
-fn read_world(text: &str) -> World {
-    let mut world = World::new();
-    for account in parts(text, ';') {
-        let its: Vec<&str> = account.split(':').collect();
-        let address = number(its[0]);
-        world.set_account(address, Account::new(small(its[1]), number(its[2]), bytes(its[3])));
-        for slot in parts(its[4], ',') {
-            let (key, value) = slot.split_once('=').expect("a slot is KEY=VALUE");
-            world.start_storage(address, number(key), number(value));
-        }
-    }
-    world
-}
 
 fn join(texts: Vec<String>, by: &str) -> String {
     if texts.is_empty() { "-".to_string() } else { texts.join(by) }
@@ -180,13 +32,14 @@ fn show_logs(logs: &[Log]) -> String {
     join(shown, ";")
 }
 
-fn show_receipt(receipt: &Receipt, fork: Fork) -> String {
+/// If the output isn't known, it is `?`.
+fn show_receipt(receipt: &Receipt, fork: Fork, is_known: bool) -> String {
     let how = if receipt.is_ok { "ok" } else { "fails" };
     let mut gas = format!("{:x}", receipt.gas_used);
     if fork.is_amsterdam() {
         gas.push_str(&format!(",{:x},{:x}", receipt.block_gas, receipt.state_gas));
     }
-    format!("{how}:{gas}:{}", hex(&receipt.output))
+    format!("{how}:{gas}:{}", if is_known { hex(&receipt.output) } else { "?".to_string() })
 }
 
 /// A block's access list
@@ -211,9 +64,9 @@ fn show_accesses(list: &[AccountAccess]) -> String {
     join(shown, ";")
 }
 
-/// Long values, such as code, are cut.
+/// Long values, such as code, are cut. A `?` is something that nobody knows.
 fn compare(what: &str, wanted: &str, found: &str, wrong: &mut Vec<String>) {
-    if wanted != found {
+    if wanted != found && wanted != "?" {
         wrong.push(format!("{what}: wanted {wanted:.200}, found {found:.200}"));
     }
 }
@@ -260,7 +113,8 @@ fn run_whole(fields: &[&str]) -> (Vec<String>, u128) {
         compare("receipts", fields[6], "invalid", &mut wrong);
         return (wrong, nanos);
     };
-    let receipts = outcome.results.iter().map(|it| show_receipt(&it.receipt, fork)).collect();
+    let is_known = !fields[6].ends_with('?');
+    let receipts = outcome.results.iter().map(|it| show_receipt(&it.receipt, fork, is_known)).collect();
     let logs = outcome.results.iter().map(|it| show_logs(&it.logs)).collect();
     let requests: Vec<String> = outcome.requests.iter().map(|it| hex(it)).collect();
     compare("receipts", fields[6], &join(receipts, ";"), &mut wrong);
@@ -298,7 +152,7 @@ impl Open {
                 self.used.gas += receipt.block_gas;
                 self.used.state_gas += receipt.state_gas;
                 self.used.blob_gas += (blobs as u64) << 17;
-                show_receipt(&receipt, self.env.fork)
+                show_receipt(&receipt, self.env.fork, true)
             }
         };
         let mut wrong = Vec::new();

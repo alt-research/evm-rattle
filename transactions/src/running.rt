@@ -6,8 +6,8 @@ use crate::fees::{gas_price, grant, paid, spent};
 use crate::opening::{Ready, ready};
 use crate::warming::warm;
 use crate::{Receipt, Transaction, Used};
-use evm::{Ending, Env, Fork, Gas, Machine, Turn, created_address};
-use precompiles::complete;
+use evm::{Ending, Env, Fork, Gas, Machine, Turn, Watch, created_address};
+use precompiles::complete_watched;
 use word::U256;
 use world::World;
 
@@ -76,7 +76,9 @@ fn start(world: &mut World, fork: Fork, tx: Transaction, gas: Gas) -> (Machine, 
 
 /// Runs the message to its end, and gives the gas that is left then. Its `spilled` is all that went into new state.
 #[partial]
-fn run(world: &mut World, env: &Env, tx: Transaction, granted: Gas) -> (Ending, Gas)
+fn run<W: Watch>(
+    world: &mut World, env: &Env, tx: Transaction, granted: Gas, watch: &mut W,
+) -> (Ending, Gas)
     requires { granted ≡ specs.granted env.now.fork tx }
     ensures {
         specs.Comes specs.Answers env.now (specs.launched env.now tx world.old).1 result.0 world.new
@@ -84,16 +86,19 @@ fn run(world: &mut World, env: &Env, tx: Transaction, granted: Gas) -> (Ending, 
     ensures left { result.1 ≡ specs.remaining (specs.launched env.now tx world.old).0 result.0 }
     ensures small { result.1.spilled ≤ 2 ^ 24 }
 {
+    watch.start(granted);
     world.checkpoint();
     let Some(ready) = ready(world, env, &tx, granted) else {
         world.revert();
         let ending = Ending { is_ok: false, gas: Gas::new(0, 0), output: Vec::new() };
+        watch.end(&ending);
         return (ending, Gas::new(0, granted.state()));
     };
     world.commit();
     let Ready { gas, kept, committed } = ready;
     let start = start(world, env.fork, tx, gas);
-    let ending = complete(start, env, world);
+    let ending = complete_watched(start, env, world, watch);
+    watch.end(&ending);
     prove! { specs.paying.undone ending.gas + committed ≤ 2 ^ 24 };
     let left = if ending.is_ok {
         Gas { left: ending.gas.left(), state: ending.gas.state(), spilled: committed + ending.gas.spilled() }
@@ -125,6 +130,17 @@ pub fn execute(world: &mut World, env: &mut Env, used: &Used, tx: Transaction) -
     ensures { specs.Executes env.old used.now tx world.old result world.new }
     ensures block { specs.block_part env.new ≡ specs.block_part env.old }
 {
+    execute_watched(world, env, used, tx, &mut ())
+}
+
+/// The same, while `watch` sees each opcode before it runs. It sees nothing of an invalid transaction.
+#[partial]
+pub fn execute_watched<W: Watch>(
+    world: &mut World, env: &mut Env, used: &Used, tx: Transaction, watch: &mut W,
+) -> Option<Receipt>
+    ensures { specs.Executes env.old used.now tx world.old result world.new }
+    ensures block { specs.block_part env.new ≡ specs.block_part env.old }
+{
     let fork = env.fork;
     let (base, floor) = costs(&tx, fork);
     if !is_valid(&tx, base, floor, env, used, world) {
@@ -135,7 +151,7 @@ pub fn execute(world: &mut World, env: &mut Env, used: &Used, tx: Transaction) -
     show(env, &tx, price);
     let (sender, gas) = (tx.sender, tx.gas);
     let granted = grant(gas, base);
-    let (ending, left) = run(world, env, tx, granted);
+    let (ending, left) = run(world, env, tx, granted, watch);
     let before = gas.saturating_sub(left.left()).saturating_sub(left.state());
     let gas_used = spent(before, world.tallies().refund(), floor);
     let state_gas = (granted.state() + left.spilled()).saturating_sub(left.state());

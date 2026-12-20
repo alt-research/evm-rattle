@@ -4,7 +4,7 @@ use crate::{points, powers};
 use crate::prices::price;
 use crate::signatures;
 use blake2::blake2f;
-use evm::{Ending, Env, Machine, Turn};
+use evm::{Ending, Env, Machine, Turn, Watch};
 use ripemd160::ripemd160;
 use sha256::sha256;
 use std::marker::Model;
@@ -93,10 +93,20 @@ pub fn answer(address: U256, input: &[u8], gas: u64) -> Reply
 pub fn complete(start: (Machine, Turn), env: &Env, world: &mut World) -> Ending
     ensures { specs.runs.Comes specs.Answers env.now (with_machine start.1 start.0 world.old) result world.new }
 {
+    complete_watched(start, env, world, &mut ())
+}
+
+/// The same, while `watch` sees each opcode before it runs
+#[partial]
+pub fn complete_watched<W: Watch>(
+    start: (Machine, Turn), env: &Env, world: &mut World, watch: &mut W,
+) -> Ending
+    ensures { specs.runs.Comes specs.Answers env.now (with_machine start.1 start.0 world.old) result world.new }
+{
     let (mut machine, mut turn) = start;
     loop {
         turn = match turn {
-            Turn::GoesOn => machine.run(env, world),
+            Turn::GoesOn => machine.run(env, world, watch),
             Turn::Asks(address) => {
                 let reply = answer(address, machine.input(), machine.gas());
                 machine.reply(reply.is_ok, reply.gas, reply.output, world)

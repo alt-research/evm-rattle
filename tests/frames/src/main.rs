@@ -7,53 +7,11 @@
 use std::time::Instant;
 
 use evm::{Env, Fork, Gas, Machine};
+use lines::{bytes, hex, number, numbers, read_world, short, small};
 use precompiles::complete;
 use tables::Table;
 use word::U256;
-use world::{Account, World};
-
-fn digit(byte: u8) -> u8 {
-    match byte {
-        b'0'..=b'9' => byte - b'0',
-        _ => byte - b'a' + 10,
-    }
-}
-
-fn number(text: &str) -> U256 {
-    let mut digits = [0u64; 4];
-    let bytes = text.as_bytes();
-    let mut place = 0;
-    while place < bytes.len() {
-        let value = digit(bytes[bytes.len() - 1 - place]);
-        digits[place / 16] |= (value as u64) << (4 * (place % 16) as u32);
-        place += 1;
-    }
-    U256::new(digits[0], digits[1], digits[2], digits[3])
-}
-
-fn bytes(text: &str) -> Vec<u8> {
-    let mut found = Vec::new();
-    if text != "-" {
-        for pair in text.as_bytes().chunks(2) {
-            found.push(digit(pair[0]) * 16 + digit(pair[1]));
-        }
-    }
-    found
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::new();
-    for byte in bytes {
-        text.push_str(&format!("{byte:02x}"));
-    }
-    if text.is_empty() { "-".to_string() } else { text }
-}
-
-fn short(word: U256) -> String {
-    let text = hex(&word.to_be_bytes());
-    let rest = text.trim_start_matches('0');
-    if rest.is_empty() { "0".to_string() } else { rest.to_string() }
-}
+use world::World;
 
 fn read_env(line: &str) -> Env {
     let (fork, rest) = line.split_once(' ').expect("the first line starts with the fork");
@@ -85,30 +43,9 @@ fn flag(is: bool) -> char {
     if is { '1' } else { '0' }
 }
 
-fn words(text: &str) -> Vec<U256> {
-    text.split(',').filter(|it| !it.is_empty()).map(number).collect()
-}
-
-/// The world before a case, from `ADDRESS:NONCE:BALANCE:CODE:KEY=VALUE,..` for each account
-fn read_world(text: &str) -> World {
-    let mut world = World::new();
-    for account in text.split(';') {
-        let parts: Vec<&str> = account.split(':').collect();
-        let address = number(parts[0]);
-        let nonce = number(parts[1]).to_u64().expect("a nonce fits 64 bits");
-        world.set_account(address, Account::new(nonce, number(parts[2]), bytes(parts[3])));
-        for slot in parts[4].split(',').filter(|it| !it.is_empty()) {
-            let (key, value) = slot.split_once('=').expect("a slot is KEY=VALUE");
-            world.start_storage(address, number(key), number(value));
-        }
-    }
-    world
-}
-
 /// The gas of a case: what it is worth, and since Amsterdam what only new state can use
 fn read_gas(text: &str) -> Gas {
     let (left, state) = text.split_once(',').expect("gas is LEFT,STATE");
-    let small = |text| number(text).to_u64().expect("gas fits 64 bits");
     Gas::new(small(left), small(state))
 }
 

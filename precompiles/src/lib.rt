@@ -8,4 +8,4 @@ mod prices;
 mod run;
 mod signatures;
 
-pub use run::{Reply, answer, complete};
+pub use run::{Reply, answer, complete, complete_watched};

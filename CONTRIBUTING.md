@@ -62,6 +62,16 @@ bazel-bin/tests/official/official official/*.txt
 
 They should end with `19517 passed, 0 failed`.
 
+The same program runs random blocks, whose transactions are mostly at some limit:
+
+```sh
+PYTHONPATH=../execution-specs/src python3 tests/official/make.py --random random 20000 7    # OUT COUNT SEED
+bazel-bin/tests/official/official random/*.txt
+```
+
+It should end with `0 failed`. COUNT is the number of blocks, with 1 to 5 transactions each. `make.py` prints how many
+transactions reach each outcome.
+
 ## The specification comes first
 
 A proof is worth as much as the specification that it is about, and that is where

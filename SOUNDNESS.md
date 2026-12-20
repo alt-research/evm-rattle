@@ -80,11 +80,11 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 
 | Question | What we have instead |
 |---|---|
-| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 100,000 random messages gave the same result in both. Ethereum's 19,517 official state tests for Osaka pass, 14 of them with the result of today's execution-specs instead of the published one |
+| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 700,000 random transactions and 100,000 random messages gave the same result in both. Ethereum's 19,517 official state tests for Osaka pass, 14 of them with the result of today's execution-specs instead of the published one |
 | Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
 | Do `complete` and `execute` always end? | The specification does, and so does all code but the arithmetic on elliptic curves, which isn't proved |
 | Do the contracts on elliptic curves compute the right thing? | 13 contracts gave the same as execution-specs in 6,000 cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
-| Do several transactions in a row work? | The official state tests have one each, in a fresh world. Nothing but the proof of `next_transaction` covers what comes between two |
+| Do several transactions in a row work? | `next_transaction` is proved. The official state tests have one transaction each, but the random blocks have up to five. Without the call of `next_transaction`, a fifth of their transactions fail |
 | Are the signatures right, and what does a block do around its transactions? | Neither is here yet |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |

@@ -1,9 +1,10 @@
-// Runs Ethereum's official state tests: one transaction each, and then all that can be seen of the world.
+// Runs transactions whose results Ethereum's own specification has worked out, and compares all that can be seen of the
+// world after each: Ethereum's official state tests, and random blocks.
 //
 //     official [--only TEXT] [--all] FILE..
 //
-// `make.py` writes such files and describes them. Each file has a thread of its own. `--only` takes just the cases with
-// TEXT in their names, and `--all` shows all failures instead of the first few.
+// `make.py` writes such files, and `lines.py` describes them. Each file has a thread of its own. `--only` takes just
+// the blocks whose first transaction has TEXT in its name, and `--all` shows all failures instead of the first few.
 
 use std::thread;
 use std::time::Instant;
@@ -193,23 +194,42 @@ fn compare_world(world: &World, wanted: &str, wrong: &mut Vec<String>) {
     }
 }
 
-/// Runs the case of a line. Says what is wrong, and how long the transaction took.
-fn run(fields: &[&str]) -> (Vec<String>, u128) {
-    let mut block = read_block(fields[0], fields[1]);
-    let transaction = read_transaction(&fields[2..7]);
-    let mut world = read_world(fields[9]);
-    let start = Instant::now();
-    let receipt = execute(&mut world, &mut block, &Used { gas: 0, blob_gas: 0 }, transaction);
-    let nanos = start.elapsed().as_nanos();
-    let result = match receipt {
-        None => "invalid".to_string(),
-        Some(receipt) => format!("{}:{:x}", if receipt.is_ok { "ok" } else { "fails" }, receipt.gas_used),
-    };
-    let mut wrong = Vec::new();
-    compare("result", fields[7], &result, &mut wrong);
-    compare("logs", fields[8], &logs(&world), &mut wrong);
-    compare_world(&world, fields[10], &mut wrong);
-    (wrong, nanos)
+/// A block at work
+#[derive(Drop)]
+struct Block {
+    env: Env,
+    world: World,
+    used: Used,
+}
+
+impl Block {
+    fn new(fields: &[&str]) -> Block {
+        let used = Used { gas: 0, blob_gas: 0 };
+        Block { env: read_block(fields[0], fields[1]), world: read_world(fields[9]), used }
+    }
+
+    /// Runs the transaction of a line. Says what is wrong, and how long it took.
+    fn run(&mut self, fields: &[&str]) -> (Vec<String>, u128) {
+        let transaction = read_transaction(&fields[2..7]);
+        let blobs = transaction.blobs.as_ref().map_or(0, |it| it.hashes.len());
+        let start = Instant::now();
+        let receipt = execute(&mut self.world, &mut self.env, &self.used, transaction);
+        let nanos = start.elapsed().as_nanos();
+        let result = match receipt {
+            None => "invalid".to_string(),
+            Some(receipt) => {
+                self.used.gas += receipt.gas_used;
+                self.used.blob_gas += (blobs as u64) << 17;
+                let how = if receipt.is_ok { "ok" } else { "fails" };
+                format!("{how}:{:x}:{}", receipt.gas_used, hex(&receipt.output))
+            }
+        };
+        let mut wrong = Vec::new();
+        compare("result", fields[7], &result, &mut wrong);
+        compare("logs", fields[8], &logs(&self.world), &mut wrong);
+        compare_world(&self.world, fields[10], &mut wrong);
+        (wrong, nanos)
+    }
 }
 
 #[derive(Drop)]
@@ -223,13 +243,19 @@ struct Report {
 fn run_file(path: &str, only: &str) -> Report {
     let text = std::fs::read_to_string(path).expect("the file can't be read");
     let mut report = Report { cases: 0, nanos: 0, failures: Vec::new() };
+    let mut block: Option<Block> = None;
     for line in text.lines() {
         let fields: Vec<&str> = line.split(' ').collect();
         let name = fields[11];
-        if !name.contains(only) {
-            continue;
+        if fields[0] != "+" {
+            block = if name.contains(only) { Some(Block::new(&fields)) } else { None };
+        } else if let Some(block) = &mut block {
+            block.world.next_transaction();
         }
-        let (wrong, nanos) = run(&fields);
+        let Some(block) = &mut block else {
+            continue;
+        };
+        let (wrong, nanos) = block.run(&fields);
         report.cases += 1;
         report.nanos += nanos;
         if !wrong.is_empty() {

@@ -1,0 +1,161 @@
+-- No encoding is the beginning of another one, so bytes can be read in only one way.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.rlp.specs use fixed, header, is_plain, number, sequence, shortest, string
+from Rattle.rlp.specs.Lemmas.Headers use Long, Short, header_is
+from Rattle.rlp.specs.Lemmas.Numbers use read_back, shortest_read
+from native.List use length, length-append
+from std.List use List, [], append_assoc, head-eq_of_cons-eq, tail-eq_of_cons-eq, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+heads : (x y : ℕ) (xs ys : List ℕ) → x ∷ xs ≡ y ∷ ys → x ≡ y
+heads _ _ _ _ same = head-eq_of_cons-eq same
+
+tails : (x y : ℕ) (xs ys : List ℕ) → x ∷ xs ≡ y ∷ ys → xs ≡ ys
+tails _ _ _ _ same = tail-eq_of_cons-eq same
+
+-- Of two equal lists, the fronts of one length are equal, and so are the rests.
+apart : (a b xs ys : List ℕ) → length a ≡ length b → a ++ xs ≡ b ++ ys → (a ≡ b) × (xs ≡ ys)
+apart [] [] _ _ _ same = (refl , same)
+apart [] (_ ∷ _) _ _ count _ = absurd (omega only (count))
+apart (_ ∷ _) [] _ _ count _ = absurd (omega only (count))
+apart (x ∷ a) (y ∷ b) xs ys count same =
+    let rest = apart a b xs ys (omega only (count)) (tails x y (a ++ xs) (b ++ ys) same) in
+    (ap₂ (λ first others. first ∷ others) (heads x y (a ++ xs) (b ++ ys) same) rest.0 , rest.1)
+
+pub header_unique : (base m n : ℕ) (xs ys : List ℕ) → m < 2 ^ 64 → n < 2 ^ 64 →
+    header base m ++ xs ≡ header base n ++ ys → (m ≡ n) × (xs ≡ ys)
+header_unique base m n xs ys small_m small_n same =
+    elim (header_is base m small_m) [
+        inl a ↦
+          elim (header_is base n small_n) [
+              inl b ↦
+                let both : (base + m) ∷ xs ≡ (base + n) ∷ ys =
+                  sym (ap (λ it. it ++ xs) a.1) ∙ same ∙ ap (λ it. it ++ ys) b.1 in
+                (omega only (heads (base + m) (base + n) xs ys both) , tails (base + m) (base + n) xs ys both)
+            | inr b ↦
+                let both : (base + m) ∷ xs ≡ (base + 0x38 + length b.1) ∷ b.0 ∷ b.1 ++ ys =
+                  sym (ap (λ it. it ++ xs) a.1) ∙ same ∙ ap (λ it. it ++ ys) b.6 in
+                absurd (omega only (a.0, heads (base + m) (base + 0x38 + length b.1) xs (b.0 ∷ b.1 ++ ys) both))
+          ]
+      | inr a ↦
+          elim (header_is base n small_n) [
+              inl b ↦
+                let both : (base + 0x38 + length a.1) ∷ a.0 ∷ a.1 ++ xs ≡ (base + n) ∷ ys =
+                  sym (ap (λ it. it ++ xs) a.6) ∙ same ∙ ap (λ it. it ++ ys) b.1 in
+                absurd (omega only (b.0, heads (base + 0x38 + length a.1) (base + n) (a.0 ∷ a.1 ++ xs) ys both))
+            | inr b ↦
+                let both : (base + 0x38 + length a.1) ∷ a.0 ∷ a.1 ++ xs ≡ (base + 0x38 + length b.1) ∷ b.0 ∷ b.1 ++ ys =
+                  sym (ap (λ it. it ++ xs) a.6) ∙ same ∙ ap (λ it. it ++ ys) b.6 in
+                let count : length (a.0 ∷ a.1) ≡ length (b.0 ∷ b.1) =
+                  ap suc (omega only
+                    (heads (base + 0x38 + length a.1) (base + 0x38 + length b.1) (a.0 ∷ a.1 ++ xs) (b.0 ∷ b.1 ++ ys) both)) in
+                let parts : (a.0 ∷ a.1 ≡ b.0 ∷ b.1) × (xs ≡ ys) =
+                  apart (a.0 ∷ a.1) (b.0 ∷ b.1) xs ys count
+                    (tails (base + 0x38 + length a.1) (base + 0x38 + length b.1) (a.0 ∷ a.1 ++ xs) (b.0 ∷ b.1 ++ ys) both) in
+                (sym a.5 ∙ ap of_big_endian parts.0 ∙ b.5 , parts.1)
+          ]
+    ]
+
+-- What follows a header, up to its size
+pub counted_unique : (base : ℕ) (a b xs ys : List ℕ) → length a < 2 ^ 64 → length b < 2 ^ 64 →
+    header base (length a) ++ a ++ xs ≡ header base (length b) ++ b ++ ys → (a ≡ b) × (xs ≡ ys)
+counted_unique base a b xs ys small_a small_b same =
+    let whole = header_unique base (length a) (length b) (a ++ xs) (b ++ ys) small_a small_b
+      ( sym (append_assoc (header base (length a)) a xs) ∙ same ∙ append_assoc (header base (length b)) b ys ) in
+    apart a b xs ys whole.0 whole.1
+
+pub sequence_unique : (a b xs ys : List ℕ) → length a < 2 ^ 64 → length b < 2 ^ 64 →
+    sequence a ++ xs ≡ sequence b ++ ys → (a ≡ b) × (xs ≡ ys)
+sequence_unique = counted_unique 0xc0
+
+-- A string is one byte below 0x80, or has a header.
+abbrev pub Form : (bytes : List ℕ) → Type 0
+Form bytes = ((byte : ℕ) × (byte < 0x80) × (bytes ≡ [ byte ]) × (string bytes ≡ [ byte ]))
+    ⊎ (string bytes ≡ header 0x80 (length bytes) ++ bytes)
+
+pub form : (bytes : List ℕ) → Form bytes
+form [] = inr refl
+form (x ∷ []) =
+    let cases : (x < 0x80) ⊎ (0x80 ≤ x) = omega in
+    elim cases [ inl small ↦ inl (x , small , refl , grind only (small)) | inr large ↦ inr (grind only (large)) ]
+form (_ ∷ _ ∷ _) = inr refl
+
+-- The first byte of a header is no smaller than `base`.
+header_first : (base size : ℕ) (xs : List ℕ) → size < 2 ^ 64 →
+    (first : ℕ) × (more : List ℕ) × (base ≤ first) × (header base size ++ xs ≡ first ∷ more)
+header_first base size xs small =
+    elim (header_is base size small) [
+        inl a ↦ (base + size , xs , omega only , ap (λ it. it ++ xs) a.1)
+      | inr a ↦ (base + 0x38 + length a.1 , a.0 ∷ a.1 ++ xs , omega only , ap (λ it. it ++ xs) a.6)
+    ]
+
+pub string_unique : (a b xs ys : List ℕ) → length a < 2 ^ 64 → length b < 2 ^ 64 →
+    string a ++ xs ≡ string b ++ ys → (a ≡ b) × (xs ≡ ys)
+string_unique a b xs ys small_a small_b same =
+    elim (form a) [
+        inl one ↦
+          elim (form b) [
+              inl two ↦
+                let both : one.0 ∷ xs ≡ two.0 ∷ ys =
+                  sym (ap (λ it. it ++ xs) one.3) ∙ same ∙ ap (λ it. it ++ ys) two.3 in
+                ( one.2 ∙ ap (λ it. [ it ]) (heads one.0 two.0 xs ys both) ∙ sym two.2 , tails one.0 two.0 xs ys both )
+            | inr two ↦
+                let first = header_first 0x80 (length b) (b ++ ys) small_b in
+                let both : one.0 ∷ xs ≡ first.0 ∷ first.1 =
+                  sym (ap (λ it. it ++ xs) one.3) ∙ same ∙ ap (λ it. it ++ ys) two
+                  ∙ append_assoc (header 0x80 (length b)) b ys ∙ first.3 in
+                absurd (omega only (one.1, first.2, heads one.0 first.0 xs first.1 both))
+          ]
+      | inr one ↦
+          elim (form b) [
+              inl two ↦
+                let first = header_first 0x80 (length a) (a ++ xs) small_a in
+                let both : first.0 ∷ first.1 ≡ two.0 ∷ ys =
+                  sym first.3 ∙ sym (append_assoc (header 0x80 (length a)) a xs)
+                  ∙ sym (ap (λ it. it ++ xs) one) ∙ same ∙ ap (λ it. it ++ ys) two.3 in
+                absurd (omega only (two.1, first.2, heads first.0 two.0 first.1 ys both))
+            | inr two ↦
+                counted_unique 0x80 a b xs ys small_a small_b
+                  (sym (ap (λ it. it ++ xs) one) ∙ same ∙ ap (λ it. it ++ ys) two)
+          ]
+    ]
+
+-- ---- Without limits on what is inside, since it is part of the input
+
+pub string_only : (a b xs ys input : List ℕ) → length input < 2 ^ 64 →
+    input ≡ string a ++ xs → input ≡ string b ++ ys → (a ≡ b) × (xs ≡ ys)
+string_only a b xs ys input limit first second =
+    string_unique a b xs ys
+      (omega only (limit, ap length first, length-append (string a) xs, inside a))
+      (omega only (limit, ap length second, length-append (string b) ys, inside b))
+      (sym first ∙ second)
+  where
+    inside : (bytes : List ℕ) → length bytes ≤ length (string bytes)
+    inside bytes =
+        elim (form bytes) [
+            inl one ↦ omega only (ap length one.2, ap length one.3)
+          | inr long ↦ omega only (ap length long, length-append (header 0x80 (length bytes)) bytes)
+        ]
+
+pub sequence_only : (a b xs ys input : List ℕ) → length input < 2 ^ 64 →
+    input ≡ sequence a ++ xs → input ≡ sequence b ++ ys → (a ≡ b) × (xs ≡ ys)
+sequence_only a b xs ys input limit first second =
+    sequence_unique a b xs ys
+      (omega only (limit, ap length first, length-append (sequence a) xs, length-append (header 0xc0 (length a)) a))
+      (omega only (limit, ap length second, length-append (sequence b) ys, length-append (header 0xc0 (length b)) b))
+      (sym first ∙ second)
+
+pub number_only : (m n : ℕ) (xs ys input : List ℕ) → length input < 2 ^ 64 → m < 2 ^ 256 → n < 2 ^ 256 →
+    input ≡ number m ++ xs → input ≡ number n ++ ys → (m ≡ n) × (xs ≡ ys)
+number_only m n xs ys input limit small_m small_n first second =
+    let both = string_only (shortest m) (shortest n) xs ys input limit first second in
+    (sym (shortest_read m small_m) ∙ ap of_big_endian both.0 ∙ shortest_read n small_n , both.1)
+
+pub fixed_only : (size m n : ℕ) (xs ys input : List ℕ) → length input < 2 ^ 64 → m < 256 ^ size → n < 256 ^ size →
+    input ≡ fixed size m ++ xs → input ≡ fixed size n ++ ys → (m ≡ n) × (xs ≡ ys)
+fixed_only size m n xs ys input limit small_m small_n first second =
+    let both = string_only (big_endian size m) (big_endian size n) xs ys input limit first second in
+    (sym (read_back size m small_m) ∙ ap of_big_endian both.0 ∙ read_back size n small_n , both.1)

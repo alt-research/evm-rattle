@@ -1,0 +1,270 @@
+-- Each part of a transaction can be read in only one way.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.rlp.specs use fixed, header, number, sequence, string
+from Rattle.rlp.specs.Lemmas.Numbers use length-big_endian
+from Rattle.rlp.specs.Lemmas.Unique use fixed_only, form, number_only, sequence_only
+from Rattle.signed.specs use
+    Access, Approval, Each, FitsAccess, FitsApproval, IsWord, Signed, access, approval, approved, call, each, extras,
+    fees, payload, receiver, when
+from RattleGenerated.Prelude use ⊤
+from native.List use elements, length, length-append, lengths, take
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from native.Bool use eqb, leb
+from std.Option use Option
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The input can begin with only one thing of a kind, and that has some bytes.
+abbrev pub Single : {A : Type 0} → (A → List ℕ) → (A → Type 0) → Type 0
+Single {A} encode Fits =
+    ((it : A) → Fits it → 0 < length (encode it))
+    × ((a b : A) (xs ys input : List ℕ) → length input < 2 ^ 64 → Fits a → Fits b →
+        input ≡ encode a ++ xs → input ≡ encode b ++ ys → (a ≡ b) × (xs ≡ ys))
+
+pub each-append : {A : Type 0} (encode : A → List ℕ) (xs ys : List A) →
+    each encode (xs ++ ys) ≡ each encode xs ++ each encode ys
+each-append _ [] _ = refl
+each-append encode (x ∷ xs) ys =
+    ap (λ it. encode x ++ it) (each-append encode xs ys)
+    ∙ sym (append_assoc (encode x) (each encode xs) (each encode ys))
+
+pub fits-append : {A : Type 0} (Fits : A → Type 0) (xs : List A) (y : A) → Each Fits xs → Fits y →
+    Each Fits (xs ++ [ y ])
+fits-append _ [] _ _ last = (last , tt)
+fits-append Fits (x ∷ xs) y all last = (all.0 , fits-append Fits xs y all.1 last)
+
+-- What was read from the front of a list is the front of every list with the same bytes.
+pub front_of : {A : Type 0} (encode : A → List ℕ) (Fits : A → Type 0) → Single encode Fits →
+    (read all : List A) (rest : List ℕ) → length (each encode all) < 2 ^ 64 → Each Fits read → Each Fits all →
+    each encode read ++ rest ≡ each encode all →
+    (more : List A) × Each Fits more × (all ≡ read ++ more) × (rest ≡ each encode more)
+front_of _ _ _ [] all rest _ _ fits same = (all , fits , refl , same)
+front_of encode Fits single (x ∷ xs) [] rest _ fits _ same =
+    absurd (omega only (single.0 x fits.0, length-append (encode x) (each encode xs),
+      length-append (encode x ++ each encode xs) rest, ap length same))
+front_of encode Fits single (x ∷ xs) (y ∷ ys) rest limit fits_read fits_all same =
+    let first = single.1 x y (each encode xs ++ rest) (each encode ys) (encode y ++ each encode ys) limit
+      fits_read.0 fits_all.0
+      (sym same ∙ append_assoc (encode x) (each encode xs) rest) refl in
+    let others = front_of encode Fits single xs ys rest
+      (omega only (limit, length-append (encode y) (each encode ys))) fits_read.1 fits_all.1 first.1 in
+    (others.0 , others.1 , ap₂ (λ a b. a ∷ b) (sym first.0) others.2 , others.3)
+
+-- ---- A loop that reads all the items of a list: one more item, no further item, and the end
+
+pub one_more : {A : Type 0} (encode : A → List ℕ) (read : List A) (item : A) (items rest others : List ℕ) →
+    items ≡ each encode read ++ rest → rest ≡ encode item ++ others → items ≡ each encode (read ++ [ item ]) ++ others
+one_more encode read item items rest others before next =
+    before ∙ ap (λ it. each encode read ++ it) next ∙ sym (append_assoc (each encode read) (encode item) others)
+    ∙ ap (λ it. it ++ others)
+        (ap (λ it. each encode read ++ it) (sym (append-nil (encode item))) ∙ sym (each-append encode read [ item ]))
+
+pub stuck : {A : Type 0} (encode : A → List ℕ) (Fits : A → Type 0) → Single encode Fits →
+    (read all : List A) (items rest : List ℕ) → length items < 2 ^ 64 → Each Fits read → Each Fits all →
+    items ≡ each encode read ++ rest → 0 < length rest →
+    ((item : A) (others : List ℕ) → Fits item → ¬ (rest ≡ encode item ++ others)) → ¬ (items ≡ each encode all)
+stuck encode Fits single read all items rest limit fits_read fits_all before positive none_there same =
+    let front = front_of encode Fits single read all rest (omega only (limit, ap length same)) fits_read fits_all
+      (sym before ∙ same) in
+    nothing front.0 front.1 front.3
+  where
+    nothing : (more : List _) → Each Fits more → ¬ (rest ≡ each encode more)
+    nothing [] _ left = absurd (omega only (positive, ap length left))
+    nothing (x ∷ xs) fits left = none_there x (each encode xs) fits.0 left
+
+pub all_read : {A : Type 0} (encode : A → List ℕ) (Fits : A → Type 0) → Single encode Fits →
+    (read all : List A) (items rest : List ℕ) → length items < 2 ^ 64 → Each Fits read → Each Fits all →
+    items ≡ each encode read ++ rest → length rest ≤ 0 → items ≡ each encode all → read ≡ all
+all_read encode Fits single read all items rest limit fits_read fits_all before end same =
+    let front = front_of encode Fits single read all rest (omega only (limit, ap length same)) fits_read fits_all
+      (sym before ∙ same) in
+    sym (front.2 ∙ ap (λ it. read ++ it) (nothing front.0 front.1 front.3) ∙ append-nil read)
+  where
+    nothing : (more : List _) → Each Fits more → rest ≡ each encode more → more ≡ []
+    nothing [] _ _ = refl
+    nothing (x ∷ xs) fits left =
+        absurd (omega only (end, ap length left, single.0 x fits.0, length-append (encode x) (each encode xs)))
+
+-- ---- The items
+
+pub word_size : 2 ^ 256 ≡ 256 ^ 32
+word_size = omega only
+
+pub address_size : 2 ^ 160 ≡ 256 ^ 20
+address_size = omega only
+
+pub sequence_some : (items : List ℕ) → 0 < length (sequence items)
+sequence_some items =
+    let cases : (length items < 0x38) ⊎ (0x38 ≤ length items) = omega in
+    elim cases [ inl short ↦ grind only (short) | inr long ↦ grind only (long) ]
+
+pub each_unique : {A : Type 0} (encode : A → List ℕ) (Fits : A → Type 0) → Single encode Fits →
+    (a b : List A) → length (each encode a) < 2 ^ 64 → Each Fits a → Each Fits b → each encode a ≡ each encode b → a ≡ b
+each_unique encode Fits single a b limit fits_a fits_b same =
+    all_read encode Fits single a b (each encode a) [] limit fits_a fits_b (sym (append-nil (each encode a)))
+      (omega only) same
+
+pub single_word : Single (fixed 32) IsWord
+single_word =
+    ( λ n _. string_some (big_endian 32 n) (omega only (length-big_endian 32 n))
+    , λ a b xs ys input limit small_a small_b. fixed_only 32 a b xs ys input limit
+        (omega only (small_a, word_size)) (omega only (small_b, word_size)) )
+  where
+    string_some : (bytes : List ℕ) → 0 < length bytes → 0 < length (string bytes)
+    string_some bytes some_bytes =
+        elim (form bytes) [
+            inl one ↦ omega only (ap length one.3)
+          | inr long ↦ omega only (ap length long, length-append (header 0x80 (length bytes)) bytes, some_bytes)
+        ]
+
+pub single_access : Single access FitsAccess
+single_access =
+    ( λ it _. sequence_some (fixed 20 it.address ++ sequence (each (fixed 32) it.keys))
+    , λ a b xs ys input limit fits_a fits_b first second.
+        let whole = sequence_only (inside a) (inside b) xs ys input limit first second in
+        let small : length (inside a) < 2 ^ 64 =
+          omega only (limit, ap length first, length-append (sequence (inside a)) xs,
+            length-append (header 0xc0 (length (inside a))) (inside a)) in
+        let fields = fixed_only 20 a.address b.address (sequence (keys a)) (sequence (keys b)) (inside a) small
+          (omega only (fits_a.0, address_size)) (omega only (fits_b.0, address_size)) refl whole.0 in
+        let small_keys : length (sequence (keys a)) < 2 ^ 64 =
+          omega only (small, length-append (fixed 20 a.address) (sequence (keys a))) in
+        let lists = sequence_only (keys a) (keys b) [] [] (sequence (keys a)) small_keys
+          (sym (append-nil (sequence (keys a)))) (fields.1 ∙ sym (append-nil (sequence (keys b)))) in
+        let same_keys = each_unique (fixed 32) IsWord single_word a.keys b.keys
+          (omega only (small_keys, length-append (header 0xc0 (length (keys a))) (keys a))) fits_a.1 fits_b.1 lists.0 in
+        (ap₂ (λ address keys. record { address = address; keys = keys }) fields.0 same_keys , whole.1) )
+  where
+    keys : Access → List ℕ
+    keys it = each (fixed 32) it.keys
+    inside : Access → List ℕ
+    inside it = fixed 20 it.address ++ sequence (keys it)
+
+pub nonce_size : 2 ^ 64 ≡ 256 ^ 8
+nonce_size = omega only
+
+pub parity_size : 2 ^ 8 ≡ 256 ^ 1
+parity_size = omega only
+
+-- What is left of an input is no longer than the input.
+pub left : (first rest input : List ℕ) → length input < 2 ^ 64 → input ≡ first ++ rest → length rest < 2 ^ 64
+left first rest _ limit same = omega only (limit, ap length same, length-append first rest)
+
+-- The fields of an authorization, one after the other
+pub spread : (it : Approval) → approved it ++ (number it.y_parity ++ (number it.r ++ number it.s))
+    ≡ number it.chain_id
+      ++ (fixed 20 it.address ++ (number it.nonce ++ (number it.y_parity ++ (number it.r ++ number it.s))))
+spread it =
+    let signature = number it.y_parity ++ (number it.r ++ number it.s) in
+    append_assoc (number it.chain_id) (fixed 20 it.address ++ number it.nonce) signature
+    ∙ ap (λ more. number it.chain_id ++ more) (append_assoc (fixed 20 it.address) (number it.nonce) signature)
+
+pub signature_unique : (v r s v' r' s' : ℕ) (input : List ℕ) → length input < 2 ^ 64 →
+    IsWord v → IsWord r → IsWord s → IsWord v' → IsWord r' → IsWord s' →
+    input ≡ number v ++ (number r ++ number s) → input ≡ number v' ++ (number r' ++ number s') →
+    (v ≡ v') × (r ≡ r') × (s ≡ s')
+signature_unique v r s v' r' s' input limit small_v small_r small_s small_v' small_r' small_s' first second =
+    let one = number_only v v' (number r ++ number s) (number r' ++ number s') input limit small_v small_v' first
+      second in
+    let limit_r = left (number v) (number r ++ number s) input limit first in
+    let two = number_only r r' (number s) (number s') (number r ++ number s) limit_r small_r small_r' refl one.1 in
+    let limit_s = left (number r) (number s) (number r ++ number s) limit_r refl in
+    let three = number_only s s' [] [] (number s) limit_s small_s small_s'
+      (sym (append-nil (number s))) (two.1 ∙ sym (append-nil (number s'))) in
+    (one.0 , two.0 , three.0)
+
+pub single_approval : Single approval FitsApproval
+single_approval =
+    ( λ it _. sequence_some (approved it ++ (number it.y_parity ++ (number it.r ++ number it.s)))
+    , λ a b xs ys input limit fits_a fits_b first second.
+        let whole = sequence_only (fields a) (fields b) xs ys input limit first second in
+        let limit_a : length (fields a) < 2 ^ 64 =
+          omega only (limit, ap length first, length-append (sequence (fields a)) xs,
+            length-append (header 0xc0 (length (fields a))) (fields a)) in
+        let one = number_only a.chain_id b.chain_id (from_address a) (from_address b) (fields a) limit_a
+          fits_a.0 fits_b.0
+          (spread a) (whole.0 ∙ spread b) in
+        let limit_address = left (number a.chain_id) (from_address a) (fields a) limit_a (spread a) in
+        let two = fixed_only 20 a.address b.address (from_nonce a) (from_nonce b) (from_address a) limit_address
+          (omega only (fits_a.1, address_size)) (omega only (fits_b.1, address_size)) refl one.1 in
+        let limit_nonce = left (fixed 20 a.address) (from_nonce a) (from_address a) limit_address refl in
+        let three = number_only a.nonce b.nonce (signature a) (signature b) (from_nonce a) limit_nonce
+          (omega only (fits_a.2)) (omega only (fits_b.2)) refl two.1 in
+        let last = signature_unique a.y_parity a.r a.s b.y_parity b.r b.s (signature a)
+          (left (number a.nonce) (signature a) (from_nonce a) limit_nonce refl)
+          (omega only (fits_a.3)) fits_a.4 fits_a.5 (omega only (fits_b.3)) fits_b.4 fits_b.5 refl three.1 in
+        (same_approval a b one.0 two.0 three.0 last.0 last.1 last.2 , whole.1) )
+  where
+    signature : Approval → List ℕ
+    signature it = number it.y_parity ++ (number it.r ++ number it.s)
+    fields : Approval → List ℕ
+    fields it = approved it ++ signature it
+    from_nonce : Approval → List ℕ
+    from_nonce it = number it.nonce ++ signature it
+    from_address : Approval → List ℕ
+    from_address it = fixed 20 it.address ++ from_nonce it
+    same_approval : (a b : Approval) → a.chain_id ≡ b.chain_id → a.address ≡ b.address → a.nonce ≡ b.nonce →
+        a.y_parity ≡ b.y_parity → a.r ≡ b.r → a.s ≡ b.s → a ≡ b
+    same_approval a b one two three four five six = grind only (one, two, three, four, five, six)
+
+-- ---- The fields of a transaction, one after the other, with what follows them
+
+pub spread_fees : (kind chain_id nonce max_tip max_fee gas : ℕ) (rest : List ℕ) →
+    fees kind chain_id nonce max_tip max_fee gas ++ rest
+    ≡ when (leb 1 kind) (number chain_id) ++ (number nonce ++ (when (leb 2 kind) (number max_tip)
+      ++ (number max_fee ++ (number gas ++ rest))))
+spread_fees kind chain_id nonce max_tip max_fee gas rest =
+    let chain = when (leb 1 kind) (number chain_id) in
+    let tip = when (leb 2 kind) (number max_tip) in
+    append_assoc chain (number nonce ++ (tip ++ (number max_fee ++ number gas))) rest
+    ∙ ap (λ it. chain ++ it)
+        (append_assoc (number nonce) (tip ++ (number max_fee ++ number gas)) rest
+        ∙ ap (λ it. number nonce ++ it)
+            (append_assoc tip (number max_fee ++ number gas) rest
+            ∙ ap (λ it. tip ++ it) (append_assoc (number max_fee) (number gas) rest)))
+
+pub spread_call : (to : Option ℕ) (value : ℕ) (input rest : List ℕ) →
+    call to value input ++ rest ≡ receiver to ++ (number value ++ (string input ++ rest))
+spread_call to value input rest =
+    append_assoc (receiver to) (number value ++ string input) rest
+    ∙ ap (λ it. receiver to ++ it) (append_assoc (number value) (string input) rest)
+
+pub spread_extras : (kind : ℕ) (access_list : List Access) (max_blob_fee : ℕ) (hashes : List ℕ)
+    (approvals : List Approval) (rest : List ℕ) →
+    extras kind access_list max_blob_fee hashes approvals ++ rest
+    ≡ when (leb 1 kind) (sequence (each access access_list))
+      ++ (when (eqb kind 3) (number max_blob_fee ++ sequence (each (fixed 32) hashes))
+      ++ (when (eqb kind 4) (sequence (each approval approvals)) ++ rest))
+spread_extras kind access_list max_blob_fee hashes approvals rest =
+    let one = when (leb 1 kind) (sequence (each access access_list)) in
+    let two = when (eqb kind 3) (number max_blob_fee ++ sequence (each (fixed 32) hashes)) in
+    let three = when (eqb kind 4) (sequence (each approval approvals)) in
+    append_assoc one (two ++ three) rest ∙ ap (λ it. one ++ it) (append_assoc two three rest)
+
+-- The whole payload, with what follows it
+pub spread_payload : (kind : ℕ) (tx : Signed) (rest : List ℕ) → kind ≡ tx.kind →
+    payload tx ++ rest
+    ≡ fees kind tx.chain_id tx.nonce tx.max_tip tx.max_fee tx.gas
+      ++ (call tx.to tx.value tx.input
+      ++ (extras kind tx.access_list tx.max_blob_fee tx.hashes tx.approvals ++ rest))
+spread_payload kind tx rest same =
+    let one = λ (k : ℕ). fees k tx.chain_id tx.nonce tx.max_tip tx.max_fee tx.gas in
+    let two = call tx.to tx.value tx.input in
+    let three = λ (k : ℕ). extras k tx.access_list tx.max_blob_fee tx.hashes tx.approvals in
+    append_assoc (one tx.kind) (two ++ three tx.kind) rest
+    ∙ ap (λ it. one tx.kind ++ it) (append_assoc two (three tx.kind) rest)
+    ∙ ap (λ k. one k ++ (two ++ (three k ++ rest))) (sym same)
+
+take_front : (front back : List ℕ) → take (length front) (front ++ back) ≡ front
+take_front [] back = refl
+take_front (x ∷ xs) back = ap (λ it. x ∷ it) (take_front xs back)
+
+-- What is in front of the last bytes
+pub in_front : (front back all last : List ℕ) (n : ℕ) → all ≡ front ++ back → last ≡ back →
+    n ≡ length all - length last → take n all ≡ front
+in_front front back all last n whole end count =
+    let counted : n ≡ length front =
+      omega only (count, ap length whole, ap length end, length-append front back) in
+    ap₂ take counted whole ∙ take_front front back

@@ -1,0 +1,232 @@
+-- Numbers without leading zeros: each has one such list of bytes, and each such list is of one number.
+
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.rlp.specs use shortest
+from Rattle.word.specs use byte_length
+from Rattle.word.specs.Lemmas.Bytes use AreBytes, bits_of_bytes, bytes-head, bytes-tail, number_below, number_front
+from native.Bits use log2_self-le, lt-log2_self, two-pow-le-two-pow
+from native.List use drop, get_elem?, length, replicate
+from native.Nat use
+    div-add-mod, div-eq_of_lt, div-lt_iff_lt-mul, le-div_iff_mul-le, mod-eq_of_lt, mod-lt, mul-add-div_right,
+    mul-le-mul_right, pow-add, pow-le-pow_right, pow-suc, pow-zero
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The last bytes of a number are those of a shorter list.
+pub last_digits : (more count n : ℕ) → drop more (big_endian (more + count) n) ≡ big_endian count n
+last_digits zero count n = ap (λ it. big_endian it n) {x = 0 + count} {y = count} (omega only)
+last_digits (suc more) count n =
+    ap (λ it. drop (suc more) (big_endian it n)) {x = suc more + count} {y = suc (more + count)} (omega only)
+    ∙ last_digits more count n
+
+pub length-big_endian : (count n : ℕ) → length (big_endian count n) ≡ count
+length-big_endian zero _ = refl
+length-big_endian (suc count) n = ap suc (length-big_endian count n)
+
+power_above : (n : ℕ) → 0 < 256 ^ n
+power_above n = omega only (pow-zero 256, pow-le-pow_right {n = 256} (omega only) {i = 0} {j = n} (omega only))
+
+-- What stands above the first `count` digits doesn't change them.
+pub digits_above : (count more x low : ℕ) →
+    big_endian count (x * 256 ^ (count + more) + low) ≡ big_endian count low
+digits_above zero _ _ _ = refl
+digits_above (suc count) more x low =
+    let positive : 0 < 256 ^ count = power_above count in
+    let split : x * 256 ^ (suc count + more) ≡ (x * 256 ^ more * 256) * 256 ^ count =
+      ap (λ it. x * it) (ap (λ it. 256 ^ it) {x = suc count + more} {y = more + suc count} (omega only)
+        ∙ pow-add 256 more (suc count) ∙ ap (λ it. 256 ^ more * it) (pow-suc 256 count))
+      ∙ omega only in
+    let quotient : (x * 256 ^ (suc count + more) + low) / 256 ^ count ≡ x * 256 ^ more * 256 + low / 256 ^ count =
+      ap (λ it. (it + low) / 256 ^ count) split ∙ mul-add-div_right positive (x * 256 ^ more * 256) low in
+    let digit : (x * 256 ^ (suc count + more) + low) / 2 ^ (8 * count) % 256 ≡ low / 2 ^ (8 * count) % 256 =
+      ap (λ it. (x * 256 ^ (suc count + more) + low) / it % 256) (bits_of_bytes count)
+      ∙ ap (λ it. it % 256) quotient ∙ omega only
+      ∙ sym (ap (λ it. low / it % 256) (bits_of_bytes count)) in
+    let rest : big_endian count (x * 256 ^ (suc count + more) + low) ≡ big_endian count low =
+      ap (λ it. big_endian count (x * 256 ^ it + low)) {x = suc count + more} {y = count + suc more} (omega only)
+      ∙ digits_above count (suc more) x low in
+    ap₂ (λ first others. first ∷ others) digit rest
+
+-- Writing the number that positive bytes spell gives them back.
+pub written_back : (bytes : List ℕ) → AreBytes bytes → big_endian (length bytes) (of_big_endian bytes) ≡ bytes
+written_back [] _ = refl
+written_back (x ∷ xs) each =
+    let count = length xs in
+    let small : of_big_endian xs < 256 ^ count = number_below xs (bytes-tail x xs each) in
+    let front : of_big_endian (x ∷ xs) / 256 ^ count ≡ x =
+      mul-add-div_right (power_above count) x (of_big_endian xs)
+      ∙ ap (λ it. x + it) (div-eq_of_lt small) ∙ omega only in
+    let digit : of_big_endian (x ∷ xs) / 2 ^ (8 * count) % 256 ≡ x =
+      ap (λ it. of_big_endian (x ∷ xs) / it % 256) (bits_of_bytes count) ∙ ap (λ it. it % 256) front
+      ∙ mod-eq_of_lt (bytes-head x xs each) in
+    let rest : big_endian count (of_big_endian (x ∷ xs)) ≡ xs =
+      ap (λ it. big_endian count (x * 256 ^ it + of_big_endian xs)) {x = count} {y = count + 0} (omega only)
+      ∙ digits_above count 0 x (of_big_endian xs) ∙ written_back xs (bytes-tail x xs each) in
+    ap₂ (λ first others. first ∷ others) digit rest
+
+-- Reading the bytes of a number gives it back, if they are enough for it.
+pub read_back : (count n : ℕ) → n < 256 ^ count → of_big_endian (big_endian count n) ≡ n
+read_back zero n small = omega only (small, pow-zero 256)
+read_back (suc count) n small =
+    let positive : 0 < 256 ^ count = power_above count in
+    let product : n < 256 * 256 ^ count = omega only (small, pow-suc 256 count) in
+    let high : n / 256 ^ count < 256 = grind only (div-lt_iff_lt-mul {x = n} {y = 256} positive, product) in
+    let digit : n / 2 ^ (8 * count) % 256 ≡ n / 256 ^ count =
+      ap (λ it. n / it % 256) (bits_of_bytes count) ∙ mod-eq_of_lt high in
+    let low : n % 256 ^ count < 256 ^ count = mod-lt n positive in
+    let split : n ≡ n / 256 ^ count * 256 ^ count + n % 256 ^ count = omega only (div-add-mod n (256 ^ count)) in
+    let others : big_endian count n ≡ big_endian count (n % 256 ^ count) =
+      ap (big_endian count) split
+      ∙ ap (λ it. big_endian count (n / 256 ^ count * 256 ^ it + n % 256 ^ count)) {x = count} {y = count + 0} (omega only)
+      ∙ digits_above count 0 (n / 256 ^ count) (n % 256 ^ count) in
+    ap₂ (λ first rest. first * 256 ^ rest + of_big_endian (big_endian count n)) digit (length-big_endian count n)
+    ∙ ap (λ it. n / 256 ^ count * 256 ^ count + it)
+        (ap of_big_endian others ∙ read_back count (n % 256 ^ count) low)
+    ∙ sym split
+
+-- How many digits a number has: `count` or more, and no more than that.
+bits_between : (n : ℕ) → 0 < n → (2 ^ log2 n ≤ n) × (n < 2 ^ suc (log2 n))
+bits_between n positive = (log2_self-le n (omega only (positive)) , lt-log2_self n)
+
+digits_of : (n : ℕ) → 0 < n → byte_length n ≡ suc (log2 n / 8)
+digits_of n positive = grind only (positive)
+
+pub digits_fit : (n : ℕ) → 0 < n → (256 ^ (log2 n / 8) ≤ n) × (n < 256 ^ suc (log2 n / 8))
+digits_fit n positive =
+    let q = log2 n / 8 in
+    let low : 2 ^ (8 * q) ≤ 2 ^ log2 n = two-pow-le-two-pow (8 * q) (log2 n) (omega only) in
+    let high : 2 ^ suc (log2 n) ≤ 2 ^ (8 * suc q) = two-pow-le-two-pow (suc (log2 n)) (8 * suc q) (omega only) in
+    ( omega only (low, (bits_between n positive).0, bits_of_bytes q)
+    , omega only (high, (bits_between n positive).1, bits_of_bytes (suc q)) )
+
+below_power : (i j : ℕ) → 256 ^ i < 256 ^ suc j → i ≤ j
+below_power i j less =
+    let cases : (i ≤ j) ⊎ (suc j ≤ i) = omega in
+    elim cases [
+        inl fine ↦ fine
+      | inr more ↦ absurd (omega only (less, pow-le-pow_right {n = 256} (omega only) more))
+    ]
+
+pub digits_are : (count n : ℕ) → 256 ^ count ≤ n → n < 256 ^ suc count → log2 n / 8 ≡ count
+digits_are count n low high =
+    let positive : 0 < n = omega only (low, power_above count) in
+    let fits = digits_fit n positive in
+    let least : log2 n / 8 ≤ count = below_power (log2 n / 8) count (omega only (fits.0, high)) in
+    let most : count ≤ log2 n / 8 = below_power count (log2 n / 8) (omega only (fits.1, low)) in
+    omega only (least, most)
+
+-- ---- The shortest list of digits
+
+word_size : 256 ^ 32 ≡ 2 ^ 256
+word_size = sym (bits_of_bytes 32)
+
+pub shortest_is : (n : ℕ) → 0 < n → n < 2 ^ 256 →
+    (log2 n / 8 < 32) × (shortest n ≡ big_endian (suc (log2 n / 8)) n)
+shortest_is n positive small =
+    let q = log2 n / 8 in
+    let few : q ≤ 31 = below_power q 31 (omega only ((digits_fit n positive).0, small, word_size)) in
+    ( omega only (few)
+    , ap (λ it. drop (32 - it) (big_endian 32 n)) (digits_of n positive)
+      ∙ ap (λ it. drop (32 - suc q) (big_endian it n)) {x = 32} {y = 32 - suc q + suc q} (omega only (few))
+      ∙ last_digits (32 - suc q) (suc q) n )
+
+-- A list of bytes that doesn't begin with 0 is the shortest one of its number.
+pub shortest_of : (x : ℕ) (xs : List ℕ) → AreBytes (x ∷ xs) → 0 < x → length xs < 32 →
+    shortest (of_big_endian (x ∷ xs)) ≡ x ∷ xs
+shortest_of x xs each positive few =
+    let n = of_big_endian (x ∷ xs) in
+    let high : n < 256 ^ suc (length xs) = number_below (x ∷ xs) each in
+    let least : 1 * 256 ^ length xs ≤ x * 256 ^ length xs = mul-le-mul_right (256 ^ length xs) (omega only (positive)) in
+    let low : 256 ^ length xs ≤ n = omega only (least) in
+    let positive : 0 < n = omega only (low, power_above (length xs)) in
+    let small : n < 2 ^ 256 =
+      omega only (high, word_size, pow-le-pow_right {n = 256} (omega only) {i = suc (length xs)} {j = 32} (omega only (few))) in
+    (shortest_is n positive small).1
+    ∙ ap (λ it. big_endian (suc it) n) (digits_are (length xs) n low high)
+    ∙ written_back (x ∷ xs) each
+
+pub shortest_read : (n : ℕ) → n < 2 ^ 256 → of_big_endian (shortest n) ≡ n
+shortest_read n small =
+    let cases : (n ≡ 0) ⊎ (0 < n) = omega in
+    elim cases [
+        inl none ↦ ap (λ it. of_big_endian (shortest it)) none ∙ sym none
+      | inr positive ↦
+          ap of_big_endian (shortest_is n positive small).1
+          ∙ read_back (suc (log2 n / 8)) n (digits_fit n positive).1
+    ]
+
+pub length-shortest : (n : ℕ) → n < 2 ^ 256 → length (shortest n) ≡ byte_length n
+length-shortest n small =
+    let cases : (n ≡ 0) ⊎ (0 < n) = omega in
+    elim cases [
+        inl none ↦ ap (λ it. length (shortest it)) none ∙ sym (ap byte_length none)
+      | inr positive ↦
+          ap length (shortest_is n positive small).1 ∙ length-big_endian (suc (log2 n / 8)) n ∙ sym (digits_of n positive)
+    ]
+
+-- The first digit isn't 0.
+pub shortest_first : (n : ℕ) → 0 < n → n < 2 ^ 256 →
+    (first : ℕ) × (others : List ℕ) × (0 < first) × (shortest n ≡ first ∷ others)
+shortest_first n positive small =
+    let q = log2 n / 8 in
+    let fits = digits_fit n positive in
+    let high : n / 256 ^ q < 256 =
+      (div-lt_iff_lt-mul (power_above q)).1 (omega only (fits.1, pow-suc 256 q)) in
+    let low : 1 ≤ n / 256 ^ q = (le-div_iff_mul-le (power_above q)).1 (omega only (fits.0)) in
+    let digit : n / 2 ^ (8 * q) % 256 ≡ n / 256 ^ q =
+      ap (λ it. n / it % 256) (bits_of_bytes q) ∙ mod-eq_of_lt high in
+    ( n / 2 ^ (8 * q) % 256 , big_endian q n , omega only (digit, low) , (shortest_is n positive small).1 )
+
+pub digits_most : (count n : ℕ) → 0 < n → n < 256 ^ suc count → byte_length n ≤ suc count
+digits_most count n positive small =
+    let least : log2 n / 8 ≤ count = below_power (log2 n / 8) count (omega only ((digits_fit n positive).0, small)) in
+    omega only (digits_of n positive, least)
+
+split : (most n : ℕ) → n < 256 ^ most → (n ≡ 0) ⊎ ((count : ℕ) × (most ≡ suc count) × (0 < n))
+split zero n small = inl (omega only (small, pow-zero 256))
+split (suc count) n _ =
+    let cases : (n ≡ 0) ⊎ (0 < n) = omega in
+    elim cases [ inl none ↦ inl none | inr positive ↦ inr (count , refl , positive) ]
+
+pub shortest_fits : (most n : ℕ) → most ≤ 32 → n < 256 ^ most → length (shortest n) ≤ most
+shortest_fits most n limit small =
+    let cases : (n ≡ 0) ⊎ ((count : ℕ) × (most ≡ suc count) × (0 < n)) = split most n small in
+    elim cases [
+        inl none ↦ omega only (ap (λ it. length (shortest it)) none)
+      | inr positive ↦
+          let below : n < 256 ^ suc positive.0 = subst (λ it. n < 256 ^ it) positive.1 small in
+          let least = digits_most positive.0 n positive.2 below in
+          let bits : n < 2 ^ 256 =
+            omega only (below, positive.1, limit,
+              pow-le-pow_right {n = 256} (omega only) {i = suc positive.0} {j = 32} (omega only (positive.1, limit))) in
+          omega only (length-shortest n bits, least, positive.1)
+    ]
+
+-- Zeros in front change nothing.
+pub zeros_front : (count : ℕ) (bytes : List ℕ) → of_big_endian (replicate count 0 ++ bytes) ≡ of_big_endian bytes
+unfolding replicate
+zeros_front zero _ = refl
+zeros_front (suc count) bytes = grind only (zeros_front count bytes)
+
+pub shortest_of_digits : (bytes : List ℕ) → AreBytes bytes → length bytes ≤ 32 → ¬ (get_elem? bytes 0 ≡ some 0) →
+    shortest (of_big_endian bytes) ≡ bytes
+shortest_of_digits [] _ _ _ = refl
+shortest_of_digits (x ∷ xs) each few nonzero =
+    let cases : (x ≡ 0) ⊎ (0 < x) = omega in
+    elim cases [
+        inl none ↦ absurd (nonzero (ap some none))
+      | inr positive ↦ shortest_of x xs each positive (omega only (few))
+    ]
+
+pub no_zero_first : (n : ℕ) → n < 2 ^ 256 → ¬ (get_elem? (shortest n) 0 ≡ some 0)
+no_zero_first n small is =
+    let cases : (n ≡ 0) ⊎ (0 < n) = omega in
+    elim cases [
+        inl none ↦ none-ne-some 0 (sym (ap (λ it. get_elem? (shortest it) 0) none) ∙ is)
+      | inr positive ↦
+          let begins = shortest_first n positive small in
+          omega only (begins.2, some-injective begins.0 0 (sym (ap (λ it. get_elem? it 0) begins.3) ∙ is))
+    ]

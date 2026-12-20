@@ -1,0 +1,216 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lists ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.rlp.specs use fixed, number, sequence
+use Rattle.signed.crate.needs as needs
+from Rattle.signed.specs use
+    Approval, Each, FitsAccess, FitsApproval, IsWord, access, approval, approved, each
+from Rattle.signed.specs.Lemmas.Parts use
+    address_size, all_read, fits-append, nonce_size, one_more, parity_size, signature_unique,
+    single_access, single_approval, single_word, spread, stuck, word_size
+from native.List use length
+from native.Nat use pow-le-pow_right
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub lists-words-returns-in_err-word-clause-missing {𝓁} :
+    needs.lists-words-returns-in_err-word-clause-missing-goal {𝓁}
+lists-words-returns-in_err-word-clause-missing known _ all fits =
+    stuck (fixed 32) IsWord single_word known.items.read all known.args.items.now known.items.rest.now
+      (omega (known.ranges.items-length, known.wide_words)) known.items.invariant.1 fits known.items.invariant.0
+      (omega only (known.items-test.is, known.len.ensures.value))
+      (λ n others _. known.fixed-word.ensures.missing known.in_err-word.is n others)
+
+pub lists-words-items-preserved {𝓁} : needs.lists-words-items-preserved-goal {𝓁}
+lists-words-items-preserved known =
+    let word = known.in_ok-word.field-0 in
+    let found = known.fixed-word.ensures.found word known.in_ok-word.is in
+    subst (λ it. (known.args.items.now ≡ each (fixed 32) it ++ word.1.now) × Each IsWord it)
+      (sym known.push.ensures.value)
+      ( one_more (fixed 32) known.items.read word.0 known.args.items.now known.items.rest.now word.1.now
+          known.items.invariant.0 found.0
+      , fits-append IsWord known.items.read word.0 known.items.invariant.1 (omega only (found.1)) )
+
+pub lists-words-returns-clause-only {𝓁} : needs.lists-words-returns-clause-only-goal {𝓁}
+lists-words-returns-clause-only known it is all fits same =
+    sym (some-injective known.items.read it is)
+    ∙ all_read (fixed 32) IsWord single_word known.items.read all known.args.items.now known.items.rest.now
+        (omega (known.ranges.items-length, known.wide_words)) known.items.invariant.1 fits known.items.invariant.0
+        (omega only (known.items-test.is, known.len.ensures.value)) same
+
+pub lists-access-returns-in_err-items-clause-missing {𝓁} :
+    needs.lists-access-returns-in_err-items-clause-missing-goal {𝓁}
+lists-access-returns-in_err-items-clause-missing known _ entry rest fits same =
+    let keys = sequence (each (fixed 32) entry.keys) in
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (fixed 20 entry.address ++ keys) rest same in
+    let others = known.fixed-address.ensures.only known.in_ok-address.field-0 known.in_ok-address.is entry.address
+      keys (omega only (fits.0, address_size)) inside.0 in
+    known.list-items.ensures.missing known.in_err-items.is (each (fixed 32) entry.keys) []
+      (others.1 ∙ sym (append-nil keys))
+
+pub lists-access-returns-in_err-keys-clause-missing {𝓁} :
+    needs.lists-access-returns-in_err-keys-clause-missing-goal {𝓁}
+lists-access-returns-in_err-keys-clause-missing known _ entry rest fits same =
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (fixed 20 entry.address ++ sequence (each (fixed 32) entry.keys)) rest same in
+    let others = known.fixed-address.ensures.only known.in_ok-address.field-0 known.in_ok-address.is entry.address
+      (sequence (each (fixed 32) entry.keys)) (omega only (fits.0, address_size)) inside.0 in
+    let keys = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is
+      (each (fixed 32) entry.keys) []
+      (others.1 ∙ sym (append-nil (sequence (each (fixed 32) entry.keys)))) in
+    known.words-keys.ensures.missing known.in_err-keys.is entry.keys fits.1 keys.0
+
+pub lists-access-returns-then-len-gt0-clause-missing {𝓁} :
+    needs.lists-access-returns-then-len-gt0-clause-missing-goal {𝓁}
+lists-access-returns-then-len-gt0-clause-missing known _ entry rest fits same =
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (fixed 20 entry.address ++ sequence (each (fixed 32) entry.keys)) rest same in
+    let others = known.fixed-address.ensures.only known.in_ok-address.field-0 known.in_ok-address.is entry.address
+      (sequence (each (fixed 32) entry.keys)) (omega only (fits.0, address_size)) inside.0 in
+    let keys = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is
+      (each (fixed 32) entry.keys) []
+      (others.1 ∙ sym (append-nil (sequence (each (fixed 32) entry.keys)))) in
+    absurd (omega only (known.if-len-gt0.is, known.len.ensures.value, ap length keys.1))
+
+pub lists-accesses-returns-in_err-entry-clause-missing {𝓁} :
+    needs.lists-accesses-returns-in_err-entry-clause-missing-goal {𝓁}
+lists-accesses-returns-in_err-entry-clause-missing known _ all fits =
+    stuck access FitsAccess single_access known.items.read all known.args.items.now known.items.rest.now
+      (omega (known.ranges.items-length, known.wide_words)) known.items.invariant.1 fits known.items.invariant.0
+      (omega only (known.items-test.is, known.len.ensures.value))
+      (λ entry others fits. known.access-entry.ensures.missing known.in_err-entry.is entry others fits)
+
+pub lists-accesses-items-preserved {𝓁} : needs.lists-accesses-items-preserved-goal {𝓁}
+lists-accesses-items-preserved known =
+    let entry = known.in_ok-entry.field-0 in
+    let found = known.access-entry.ensures.found entry known.in_ok-entry.is in
+    subst (λ it. (known.args.items.now ≡ each access it ++ entry.1.now) × Each FitsAccess it)
+      (sym known.push.ensures.value)
+      ( one_more access known.items.read entry.0 known.args.items.now known.items.rest.now entry.1.now
+          known.items.invariant.0 found.0
+      , fits-append FitsAccess known.items.read entry.0 known.items.invariant.1 found.1 )
+
+pub lists-accesses-returns-clause-only {𝓁} : needs.lists-accesses-returns-clause-only-goal {𝓁}
+lists-accesses-returns-clause-only known it is all fits same =
+    sym (some-injective known.items.read it is)
+    ∙ all_read access FitsAccess single_access known.items.read all known.args.items.now known.items.rest.now
+        (omega (known.ranges.items-length, known.wide_words)) known.items.invariant.1 fits known.items.invariant.0
+        (omega only (known.items-test.is, known.len.ensures.value)) same
+
+-- ---- The numbers of a signature
+
+pub lists-signature-returns-in_err-s-clause-missing {𝓁} :
+    needs.lists-signature-returns-in_err-s-clause-missing-goal {𝓁}
+lists-signature-returns-in_err-s-clause-missing known _ v r s small_v small_r small_s same =
+    let one = known.number-v.ensures.only known.in_ok-v.field-0 known.in_ok-v.is v (number r ++ number s) small_v
+      same in
+    let two = known.number-r.ensures.only known.in_ok-r.field-0 known.in_ok-r.is r (number s)
+      (omega only (small_r, word_size)) one.1 in
+    known.number-s.ensures.missing known.in_err-s.is s [] (omega only (small_s, word_size))
+      (two.1 ∙ sym (append-nil (number s)))
+
+pub lists-signature-returns-then-len-gt0-clause-missing {𝓁} :
+    needs.lists-signature-returns-then-len-gt0-clause-missing-goal {𝓁}
+lists-signature-returns-then-len-gt0-clause-missing known _ v r s small_v small_r small_s same =
+    let one = known.number-v.ensures.only known.in_ok-v.field-0 known.in_ok-v.is v (number r ++ number s) small_v
+      same in
+    let two = known.number-r.ensures.only known.in_ok-r.field-0 known.in_ok-r.is r (number s)
+      (omega only (small_r, word_size)) one.1 in
+    let three = known.number-s.ensures.only known.in_ok-s.field-0 known.in_ok-s.is s []
+      (omega only (small_s, word_size))
+      (two.1 ∙ sym (append-nil (number s))) in
+    absurd (omega only (known.if-len-gt0.is, known.len.ensures.value, ap length three.1))
+
+pub lists-signature-returns-clause-found {𝓁} : needs.lists-signature-returns-clause-found-goal {𝓁}
+lists-signature-returns-clause-found known it is =
+    let one = known.number-v.ensures.found known.in_ok-v.field-0 known.in_ok-v.is in
+    let two = known.number-r.ensures.found known.in_ok-r.field-0 known.in_ok-r.is in
+    let three = known.number-s.ensures.found known.in_ok-s.field-0 known.in_ok-s.is in
+    let end : known.in_ok-s.field-0.1.now ≡ [] = grind only (known.if-len-gt0.is, known.len.ensures.value) in
+    let v = known.in_ok-v.field-0.0 in
+    let r = known.in_ok-r.field-0.0 in
+    let s = known.in_ok-s.field-0.0 in
+    let same : known.args.input.now ≡ number v ++ (number r ++ number s) =
+      one.0
+      ∙ ap (λ it. number v ++ it) (two.0 ∙ ap (λ it. number r ++ it)
+          (three.0 ∙ ap (λ it. number s ++ it) end ∙ append-nil (number s))) in
+    subst (λ it. (known.args.input.now ≡ number it.0 ++ (number it.1 ++ number it.2)) × (it.0 < 256 ^ known.args.most)
+        × IsWord it.1 × IsWord it.2)
+      (some-injective (v , r , s) it is)
+      (same , one.1 , omega only (two.1, word_size) , omega only (three.1, word_size))
+
+pub lists-signature-returns-clause-only {𝓁} : needs.lists-signature-returns-clause-only-goal {𝓁}
+lists-signature-returns-clause-only known it is v r s small_v small_r small_s same =
+    let found = lists-signature-returns-clause-found known it is in
+    let most : 256 ^ known.args.most ≤ 2 ^ 256 =
+      omega only (pow-le-pow_right {n = 256} (omega only) {i = known.args.most} {j = 32} known.requires) in
+    signature_unique it.0 it.1 it.2 v r s known.args.input.now (omega (known.ranges.input-length, known.wide_words))
+      (omega only (found.1, most)) found.2 found.3 (omega only (small_v, most)) small_r small_s found.0 same
+
+-- ---- Authorizations
+
+pub lists-approvals-returns-in_err-one-clause-missing {𝓁} :
+    needs.lists-approvals-returns-in_err-one-clause-missing-goal {𝓁}
+lists-approvals-returns-in_err-one-clause-missing known _ all fits =
+    stuck approval FitsApproval single_approval known.items.read all known.args.items.now known.items.rest.now
+      (omega (known.ranges.items-length, known.wide_words)) known.items.invariant.1 fits known.items.invariant.0
+      (omega only (known.items-test.is, known.len.ensures.value))
+      (λ one others fits. known.approval-one.ensures.missing known.in_err-one.is one others fits)
+
+pub lists-approvals-items-preserved {𝓁} : needs.lists-approvals-items-preserved-goal {𝓁}
+lists-approvals-items-preserved known =
+    let one = known.in_ok-one.field-0 in
+    let found = known.approval-one.ensures.found one known.in_ok-one.is in
+    subst (λ it. (known.args.items.now ≡ each approval it ++ one.1.now) × Each FitsApproval it)
+      (sym known.push.ensures.value)
+      ( one_more approval known.items.read one.0 known.args.items.now known.items.rest.now one.1.now
+          known.items.invariant.0 found.0
+      , fits-append FitsApproval known.items.read one.0 known.items.invariant.1 found.1 )
+
+pub lists-approvals-returns-clause-only {𝓁} : needs.lists-approvals-returns-clause-only-goal {𝓁}
+lists-approvals-returns-clause-only known it is all fits same =
+    sym (some-injective known.items.read it is)
+    ∙ all_read approval FitsApproval single_approval known.items.read all known.args.items.now known.items.rest.now
+        (omega (known.ranges.items-length, known.wide_words)) known.items.invariant.1 fits known.items.invariant.0
+        (omega only (known.items-test.is, known.len.ensures.value)) same
+
+pub lists-approval-returns-in_err-y_parity-clause-missing {𝓁} :
+    needs.lists-approval-returns-in_err-y_parity-clause-missing-goal {𝓁}
+lists-approval-returns-in_err-y_parity-clause-missing known _ one rest fits same =
+    let signed = number one.y_parity ++ (number one.r ++ number one.s) in
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (approved one ++ signed) rest same in
+    let first = known.number-chain_id.ensures.only known.in_ok-chain_id.field-0 known.in_ok-chain_id.is one.chain_id
+      (fixed 20 one.address ++ (number one.nonce ++ signed)) (omega only (fits.0, word_size)) (inside.0 ∙ spread one) in
+    let second = known.fixed-address.ensures.only known.in_ok-address.field-0 known.in_ok-address.is one.address
+      (number one.nonce ++ signed) (omega only (fits.1, address_size)) first.1 in
+    let third = known.number-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is one.nonce signed
+      (omega only (fits.2, nonce_size)) second.1 in
+    known.signature-y_parity.ensures.missing known.in_err-y_parity.is one.y_parity one.r one.s
+      (omega only (fits.3, parity_size)) fits.4 fits.5 third.1
+
+pub lists-approval-returns-clause-found {𝓁} : needs.lists-approval-returns-clause-found-goal {𝓁}
+lists-approval-returns-clause-found known it is =
+    let whole = known.list-fields.ensures.found known.in_ok-fields.field-0 known.in_ok-fields.is in
+    let first = known.number-chain_id.ensures.found known.in_ok-chain_id.field-0 known.in_ok-chain_id.is in
+    let second = known.fixed-address.ensures.found known.in_ok-address.field-0 known.in_ok-address.is in
+    let third = known.number-nonce.ensures.found known.in_ok-nonce.field-0 known.in_ok-nonce.is in
+    let last = known.signature-y_parity.ensures.found known.in_ok-y_parity.field-0 known.in_ok-y_parity.is in
+    let one : Approval = record {
+      chain_id = known.in_ok-chain_id.field-0.0; address = known.in_ok-address.field-0.0;
+      nonce = known.in_ok-nonce.field-0.0; y_parity = known.in_ok-y_parity.field-0.0;
+      r = known.in_ok-y_parity.field-0.1; s = known.in_ok-y_parity.field-0.2 } in
+    let rest = known.in_ok-fields.field-0.1 in
+    let fields : known.in_ok-fields.field-0.0.now
+        ≡ approved one ++ (number one.y_parity ++ (number one.r ++ number one.s)) =
+      first.0 ∙ ap (λ it. number one.chain_id ++ it)
+        (second.0 ∙ ap (λ it. fixed 20 one.address ++ it) (third.0 ∙ ap (λ it. number one.nonce ++ it) last.0))
+      ∙ sym (spread one) in
+    subst (λ it. (known.args.input.now ≡ approval it.0 ++ it.1.now) × FitsApproval it.0)
+      (some-injective (one , rest) it is)
+      ( whole ∙ ap (λ it. sequence it ++ rest.now) fields
+      , ( omega only (first.1, word_size) , omega only (second.1, address_size) , omega only (third.1, nonce_size)
+        , omega only (last.1, parity_size) , last.2 , last.3 ) )

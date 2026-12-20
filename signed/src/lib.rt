@@ -1,0 +1,19 @@
+//! Transactions as they are sent: signed, and in RLP
+//!
+//! `specs/Lib.antt` says which bytes are a transaction, who signed it, and what it says. Nothing here panics, and
+//! everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod decoding;
+mod lists;
+mod opening;
+mod parts;
+mod signing;
+mod tests;
+
+pub use decoding::{Signed, decode};
+pub use lists::{Approval, authorizations};
+pub use opening::transaction;
+pub use signing::signer;

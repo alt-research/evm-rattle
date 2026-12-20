@@ -1,0 +1,211 @@
+//! The parts of a transaction, one after the other
+
+use rlp::{fixed, list, number, string};
+use transactions::Access;
+use word::U256;
+
+use crate::lists::{Approval, accesses, approvals, words};
+
+/// A number that only some types have. Without one this is 0.
+fn optional(input: &[u8], is_there: bool, most: usize) -> Option<(U256, &[u8])>
+    requires { most ≤ 32 }
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.when is_there (specs.number it.0) ++ it.1.now) × (it.0 < 256 ^ most)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (n : ℕ) (rest : List ℕ) → n < 256 ^ most →
+        input.now ≡ specs.when is_there (specs.number n) ++ rest → (it.0 ≡ cond is_there n 0) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (n : ℕ) (rest : List ℕ) → n < 256 ^ most →
+        input.now ≢ specs.when is_there (specs.number n) ++ rest
+    }
+{
+    if is_there { number(input, most) } else { Some((U256::from_u64(0), input)) }
+}
+
+/// The chain, the nonce, the highest tip, the highest fee and the gas
+pub fn fees(input: &[u8], kind: u8) -> Option<((U256, U256, U256, U256, U256), &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.fees kind it.0.0 it.0.1 it.0.2 it.0.3 it.0.4 ++ it.1.now)
+        × (it.0.0 < 2 ^ 64) × (it.0.1 < 2 ^ 64) × specs.IsWord it.0.2 × specs.IsWord it.0.3 × (it.0.4 < 2 ^ 64)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (chain_id nonce max_tip max_fee gas : ℕ) (rest : List ℕ) →
+        chain_id < 2 ^ 64 → nonce < 2 ^ 64 → specs.IsWord max_tip → specs.IsWord max_fee → gas < 2 ^ 64 →
+        input.now ≡ specs.fees kind chain_id nonce max_tip max_fee gas ++ rest →
+        (it.0.0 ≡ cond (leb 1 kind) chain_id 0) × (it.0.1 ≡ nonce) × (it.0.2 ≡ cond (leb 2 kind) max_tip 0)
+        × (it.0.3 ≡ max_fee) × (it.0.4 ≡ gas) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (chain_id nonce max_tip max_fee gas : ℕ) (rest : List ℕ) →
+        chain_id < 2 ^ 64 → nonce < 2 ^ 64 → specs.IsWord max_tip → specs.IsWord max_fee → gas < 2 ^ 64 →
+        input.now ≢ specs.fees kind chain_id nonce max_tip max_fee gas ++ rest
+    }
+{
+    let (chain_id, others) = optional(input, kind >= 1, 8)?;
+    let (nonce, others) = number(others, 8)?;
+    let (max_tip, others) = optional(others, kind >= 2, 32)?;
+    let (max_fee, others) = number(others, 32)?;
+    let (gas, others) = number(others, 8)?;
+    Some(((chain_id, nonce, max_tip, max_fee, gas), others))
+}
+
+/// Who is called, if it is no new contract
+fn receiver(input: &[u8], kind: u8) -> Option<(Option<U256>, &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it → (input.now ≡ specs.receiver it.0 ++ it.1.now) × specs.FitsReceiver kind it.0
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (to : Option ℕ) (rest : List ℕ) → specs.FitsReceiver kind to →
+        input.now ≡ specs.receiver to ++ rest → (it.0 ≡ to) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (to : Option ℕ) (rest : List ℕ) → specs.FitsReceiver kind to →
+        input.now ≢ specs.receiver to ++ rest
+    }
+{
+    let (bytes, others) = string(input)?;
+    if bytes.len() == 0 {
+        return if kind < 3 { Some((None, others)) } else { None };
+    }
+    let (address, others) = fixed(input, 20)?;
+    Some((Some(address), others))
+}
+
+/// Who is called, the value, and what the contract reads
+pub fn call(input: &[u8], kind: u8) -> Option<((Option<U256>, U256, &[u8]), &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.call it.0.0 it.0.1 it.0.2.now ++ it.1.now)
+        × specs.FitsReceiver kind it.0.0 × specs.IsWord it.0.1
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (to : Option ℕ) (value : ℕ) (read rest : List ℕ) →
+        specs.FitsReceiver kind to → specs.IsWord value → input.now ≡ specs.call to value read ++ rest →
+        (it.0.0 ≡ to) × (it.0.1 ≡ value) × (it.0.2.now ≡ read) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (to : Option ℕ) (value : ℕ) (read rest : List ℕ) →
+        specs.FitsReceiver kind to → specs.IsWord value → input.now ≢ specs.call to value read ++ rest
+    }
+{
+    let (to, others) = receiver(input, kind)?;
+    let (value, others) = number(others, 32)?;
+    let (data, others) = string(others)?;
+    Some(((to, value, data), others))
+}
+
+/// The access list, if the type has one. Without one this is empty.
+fn access_list(input: &[u8], is_there: bool) -> Option<(Vec<Access>, &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.when is_there (specs.sequence (specs.each specs.access it.0)) ++ it.1.now)
+        × specs.Each specs.FitsAccess it.0
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (all : List specs.Access) (rest : List ℕ) → specs.Each specs.FitsAccess all →
+        input.now ≡ specs.when is_there (specs.sequence (specs.each specs.access all)) ++ rest →
+        (it.0 ≡ cond is_there all []) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (all : List specs.Access) (rest : List ℕ) → specs.Each specs.FitsAccess all →
+        input.now ≢ specs.when is_there (specs.sequence (specs.each specs.access all)) ++ rest
+    }
+{
+    if !is_there {
+        return Some((Vec::new(), input));
+    }
+    let (items, rest) = list(input)?;
+    let all = accesses(items)?;
+    Some((all, rest))
+}
+
+/// The highest fee for blob gas and the blobs' hashes, if the type has them
+fn blobs(input: &[u8], is_there: bool) -> Option<((U256, Vec<U256>), &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.when is_there (specs.number it.0.0 ++ specs.sequence (specs.each (specs.fixed 32) it.0.1))
+            ++ it.1.now)
+        × specs.IsWord it.0.0 × specs.Each specs.IsWord it.0.1
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (max_fee : ℕ) (hashes rest : List ℕ) →
+        specs.IsWord max_fee → specs.Each specs.IsWord hashes →
+        input.now ≡ specs.when is_there (specs.number max_fee ++ specs.sequence (specs.each (specs.fixed 32) hashes))
+            ++ rest →
+        (it.0.0 ≡ cond is_there max_fee 0) × (it.0.1 ≡ cond is_there hashes []) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (max_fee : ℕ) (hashes rest : List ℕ) →
+        specs.IsWord max_fee → specs.Each specs.IsWord hashes →
+        input.now ≢ specs.when is_there (specs.number max_fee ++ specs.sequence (specs.each (specs.fixed 32) hashes))
+            ++ rest
+    }
+{
+    if !is_there {
+        return Some(((U256::from_u64(0), Vec::new()), input));
+    }
+    let (max_fee, others) = number(input, 32)?;
+    let (items, rest) = list(others)?;
+    let hashes = words(items)?;
+    Some(((max_fee, hashes), rest))
+}
+
+/// The authorizations, if the type has them
+fn approved(input: &[u8], is_there: bool) -> Option<(Vec<Approval>, &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.when is_there (specs.sequence (specs.each specs.approval it.0)) ++ it.1.now)
+        × specs.Each specs.FitsApproval it.0
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (all : List specs.Approval) (rest : List ℕ) → specs.Each specs.FitsApproval all →
+        input.now ≡ specs.when is_there (specs.sequence (specs.each specs.approval all)) ++ rest →
+        (it.0 ≡ cond is_there all []) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (all : List specs.Approval) (rest : List ℕ) → specs.Each specs.FitsApproval all →
+        input.now ≢ specs.when is_there (specs.sequence (specs.each specs.approval all)) ++ rest
+    }
+{
+    if !is_there {
+        return Some((Vec::new(), input));
+    }
+    let (items, rest) = list(input)?;
+    let all = approvals(items)?;
+    Some((all, rest))
+}
+
+/// What only some types have: the access list, the highest fee for blob gas, the blobs' hashes, and the authorizations
+pub fn extras(input: &[u8], kind: u8) -> Option<((Vec<Access>, U256, Vec<U256>, Vec<Approval>), &[u8])>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (input.now ≡ specs.extras kind it.0.0 it.0.1 it.0.2 it.0.3 ++ it.1.now)
+        × specs.Each specs.FitsAccess it.0.0 × specs.IsWord it.0.1 × specs.Each specs.IsWord it.0.2
+        × specs.Each specs.FitsApproval it.0.3
+    }
+    ensures only {
+        (it : _) → result ≡ Some it →
+        (access_list : List specs.Access) (max_blob_fee : ℕ) (hashes : List ℕ) (approvals : List specs.Approval)
+        (rest : List ℕ) → specs.Each specs.FitsAccess access_list → specs.IsWord max_blob_fee →
+        specs.Each specs.IsWord hashes → specs.Each specs.FitsApproval approvals →
+        input.now ≡ specs.extras kind access_list max_blob_fee hashes approvals ++ rest →
+        (it.0.0 ≡ cond (leb 1 kind) access_list []) × (it.0.1 ≡ cond (eqb kind 3) max_blob_fee 0)
+        × (it.0.2 ≡ cond (eqb kind 3) hashes []) × (it.0.3 ≡ cond (eqb kind 4) approvals []) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None →
+        (access_list : List specs.Access) (max_blob_fee : ℕ) (hashes : List ℕ) (approvals : List specs.Approval)
+        (rest : List ℕ) → specs.Each specs.FitsAccess access_list → specs.IsWord max_blob_fee →
+        specs.Each specs.IsWord hashes → specs.Each specs.FitsApproval approvals →
+        input.now ≢ specs.extras kind access_list max_blob_fee hashes approvals ++ rest
+    }
+{
+    let (accesses, others) = access_list(input, kind >= 1)?;
+    let ((max_blob_fee, hashes), others) = blobs(others, kind == 3)?;
+    let (approvals, others) = approved(others, kind == 4)?;
+    Some(((accesses, max_blob_fee, hashes, approvals), others))
+}

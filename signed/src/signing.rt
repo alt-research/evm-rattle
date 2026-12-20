@@ -1,0 +1,23 @@
+//! Who signed a message
+
+use keccak::keccak256;
+use secp256k1::recover;
+use word::U256;
+
+/// Half of the number of points. EIP-2 refuses a higher s.
+const HALF: U256 = U256::new(0xdfe92f46681b20a0, 0x5d576e7357a4501d, 0xffffffffffffffff, 0x7fffffffffffffff);
+
+ghost { from Rattle.word.specs use of_bool };
+
+/// The address of the key whose signature this is
+pub fn signer(message: &[u8], is_odd: bool, r: U256, s: U256) -> Option<U256>
+    ensures { result ≡ specs.signer message.now (of_bool is_odd) r s }
+{
+    if HALF.is_below(s) {
+        return None;
+    }
+    let key = recover(U256::read(&keccak256(message), 0), r, s, is_odd)?;
+    let mut word = [0; 32];
+    word[12..].copy_from_slice(&keccak256(&key)[12..]);
+    Some(U256::read(&word, 0))
+}

@@ -1,0 +1,101 @@
+//! The examples of Ethereum's own page on RLP, https://ethereum.org/developers/docs/data-structures-and-encoding/rlp,
+//! and encodings that are not the shortest, which have to be refused
+
+use super::*;
+use word::U256;
+
+fn string_is(bytes: &[u8], wanted: &[u8]) -> bool {
+    let mut out = Vec::new();
+    put_string(&mut out, bytes);
+    out == wanted
+}
+
+fn number_is(n: u64, wanted: &[u8]) -> bool {
+    let mut out = Vec::new();
+    put_number(&mut out, U256::from_u64(n));
+    out == wanted
+}
+
+/// These bytes are this number and nothing else.
+fn reads(input: &[u8], wanted: u64) -> bool {
+    match number(input, 8) {
+        Some((n, rest)) => n.is(&U256::from_u64(wanted)) && rest.len() == 0,
+        None => false,
+    }
+}
+
+#[test]
+fn strings()
+    panics_only_if { ⊤ }
+{
+    assert!(string_is(b"dog", &[0x83, 0x64, 0x6f, 0x67]));
+    assert!(string_is(b"", &[0x80]));
+    assert!(string_is(&[0x00], &[0x00]));
+    assert!(string_is(&[0x0f], &[0x0f]));
+    assert!(string_is(&[0x04, 0x00], &[0x82, 0x04, 0x00]));
+    assert!(string_is(&[0x80], &[0x81, 0x80]));
+}
+
+/// 56 bytes are the first to need a length of their own.
+#[test]
+fn long_string()
+    panics_only_if { ⊤ }
+{
+    let text = b"Lorem ipsum dolor sit amet, consectetur adipisicing elit";
+    let mut out = Vec::new();
+    put_string(&mut out, text);
+    assert!(out.len() == 58 && out[0] == 0xb8 && out[1] == 0x38 && out[2] == 0x4c && out[57] == 0x74);
+    assert!(match string(&out) {
+        Some((bytes, rest)) => bytes == text && rest.len() == 0,
+        None => false,
+    });
+}
+
+#[test]
+fn numbers()
+    panics_only_if { ⊤ }
+{
+    assert!(number_is(0, &[0x80]));
+    assert!(number_is(15, &[0x0f]));
+    assert!(number_is(1024, &[0x82, 0x04, 0x00]));
+    assert!(reads(&[0x80], 0));
+    assert!(reads(&[0x0f], 15));
+    assert!(reads(&[0x82, 0x04, 0x00], 1024));
+}
+
+/// [ "cat", "dog" ], and the empty list
+#[test]
+fn lists()
+    panics_only_if { ⊤ }
+{
+    let items = [0x83, 0x63, 0x61, 0x74, 0x83, 0x64, 0x6f, 0x67];
+    let mut out = Vec::new();
+    put_list(&mut out, &items);
+    assert!(out == [0xc8, 0x83, 0x63, 0x61, 0x74, 0x83, 0x64, 0x6f, 0x67]);
+    assert!(match list(&out) {
+        Some((inside, rest)) => inside == items && rest.len() == 0,
+        None => false,
+    });
+    let mut empty = Vec::new();
+    put_list(&mut empty, &[]);
+    assert!(empty == [0xc0]);
+}
+
+#[test]
+fn refused()
+    panics_only_if { ⊤ }
+{
+    // A zero in front, a small byte with a length, a length of its own below 56, a zero in front of a length
+    assert!(number(&[0x82, 0x00, 0x04], 8).is_none());
+    assert!(number(&[0x00], 8).is_none());
+    assert!(string(&[0x81, 0x05]).is_none());
+    assert!(string(&[0xb8, 0x02, 0x04, 0x00]).is_none());
+    assert!(string(&[0xb9, 0x00, 0x02, 0x04, 0x00]).is_none());
+    // Too few bytes, a list where a string has to be, and more bytes than the number may have
+    assert!(string(&[0x83, 0x64, 0x6f]).is_none());
+    assert!(string(&[0xc0]).is_none());
+    assert!(list(&[0x80]).is_none());
+    assert!(number(&[0x83, 0x01, 0x00, 0x00], 2).is_none());
+    assert!(fixed(&[0x82, 0x04, 0x00], 3).is_none());
+    assert!(string(&[]).is_none());
+}

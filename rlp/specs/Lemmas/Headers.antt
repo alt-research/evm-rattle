@@ -1,0 +1,74 @@
+-- What a header looks like, and that no two are alike
+
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.rlp.specs use header, shortest
+from Rattle.rlp.specs.Lemmas.Numbers use digits_most, length-shortest, shortest_first, shortest_of, shortest_read
+from Rattle.word.specs use byte_length
+from Rattle.word.specs.Lemmas.Bytes use AreBytes, number_below
+from native.List use length, length-append
+from native.Nat use pow-le-pow_right
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The size in the first byte, or its digits after that
+abbrev pub Short : (base size : ℕ) → Type 0
+Short base size = (size < 0x38) × (header base size ≡ [ base + size ])
+
+abbrev pub Long : (base size : ℕ) → Type 0
+Long base size =
+    (first : ℕ) × (others : List ℕ) × (0x38 ≤ size) × (0 < first) × (length others < 8)
+    × (of_big_endian (first ∷ others) ≡ size)
+    × (header base size ≡ (base + 0x38 + length others) ∷ first ∷ others)
+
+pub header_is : (base size : ℕ) → size < 2 ^ 64 → Short base size ⊎ Long base size
+header_is base size small =
+    let cases : (size < 0x38) ⊎ (0x38 ≤ size) = omega in
+    elim cases [
+        inl short ↦ inl (short , grind only (short))
+      | inr long ↦
+          let fits : size < 2 ^ 256 = omega only (small) in
+          let begins = shortest_first size (omega only (long)) fits in
+          let count : byte_length size ≡ suc (length begins.1) =
+            sym (length-shortest size fits) ∙ ap length begins.3 in
+          let few : byte_length size ≤ 8 = digits_most 7 size (omega only (long)) (omega only (small)) in
+          inr ( begins.0 , begins.1 , long , begins.2 , omega only (count, few)
+              , sym (ap of_big_endian begins.3) ∙ shortest_read size fits
+              , grind only (long, count, begins.3) )
+    ]
+
+-- A header with digits, from the digits
+pub long_header : (base first : ℕ) (others : List ℕ) → AreBytes (first ∷ others) → 0 < first → length others < 8 →
+    0x38 ≤ of_big_endian (first ∷ others) →
+    header base (of_big_endian (first ∷ others)) ≡ (base + 0x38 + length others) ∷ first ∷ others
+long_header base first others each some few large =
+    let size = of_big_endian (first ∷ others) in
+    let digits : shortest size ≡ first ∷ others = shortest_of first others each some (omega only (few)) in
+    let below : size < 256 ^ suc (length others) = number_below (first ∷ others) each in
+    let small : size < 2 ^ 256 =
+      omega only (below, pow-le-pow_right {n = 256} (omega only) {i = suc (length others)} {j = 8} (omega only (few))) in
+    let count : byte_length size ≡ suc (length others) = sym (length-shortest size small) ∙ ap length digits in
+    grind only (large, count, digits)
+
+-- ---- Bytes that begin with a header
+
+abbrev pub ShortView : (base size : ℕ) (rest input : List ℕ) → Type 0
+ShortView base size rest input = (size < 0x38) × (input ≡ (base + size) ∷ rest)
+
+abbrev pub LongView : (base size : ℕ) (rest input : List ℕ) → Type 0
+LongView base size rest input =
+    (first : ℕ) × (others : List ℕ) × (0x38 ≤ size) × (0 < first) × (length others < 8)
+    × (of_big_endian (first ∷ others) ≡ size)
+    × (input ≡ (base + 0x38 + length others) ∷ first ∷ others ++ rest)
+
+pub view : (base size : ℕ) (rest input : List ℕ) → length input < 2 ^ 64 → size ≤ length rest →
+    input ≡ header base size ++ rest → ShortView base size rest input ⊎ LongView base size rest input
+view base size rest input limit fits same =
+    let whole : length input ≡ length (header base size) + length rest =
+      ap length same ∙ length-append (header base size) rest in
+    elim (header_is base size (omega only (limit, fits, whole))) [
+        inl short ↦ inl (short.0 , same ∙ ap (λ it. it ++ rest) short.1)
+      | inr long ↦
+          inr (long.0 , long.1 , long.2 , long.3 , long.4 , long.5 , same ∙ ap (λ it. it ++ rest) long.6)
+    ]

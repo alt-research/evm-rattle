@@ -1,0 +1,58 @@
+//! Writes items after what is already there.
+
+use word::U256;
+
+const STRING: u8 = 0x80;
+const LIST: u8 = 0xc0;
+
+/// A number's bytes, without zeros in front
+fn put_digits(out: &mut Vec<u8>, number: U256)
+    ensures { out.new ≡ out.old ++ specs.shortest number }
+{
+    out.extend_from_slice(&number.to_be_bytes()[32 - number.byte_length() as usize..]);
+}
+
+/// What comes before `size` bytes
+fn put_header(out: &mut Vec<u8>, base: u8, size: usize)
+    requires { base ≤ 0xc0 }
+    ensures { out.new ≡ out.old ++ specs.header base size }
+{
+    if size < 0x38 {
+        out.push(base + size as u8);
+        return;
+    }
+    let number = U256::from_u64(size as u64);
+    out.push(base + 0x37 + number.byte_length() as u8);
+    put_digits(out, number);
+}
+
+pub fn put_string(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ specs.string bytes.now }
+{
+    if bytes.len() != 1 || bytes[0] >= STRING {
+        put_header(out, STRING, bytes.len());
+    }
+    out.extend_from_slice(bytes);
+}
+
+/// A list, from the encodings of its items, one after the other
+pub fn put_list(out: &mut Vec<u8>, items: &[u8])
+    ensures { out.new ≡ out.old ++ specs.sequence items.now }
+{
+    put_header(out, LIST, items.len());
+    out.extend_from_slice(items);
+}
+
+pub fn put_number(out: &mut Vec<u8>, number: U256)
+    ensures { out.new ≡ out.old ++ specs.number number }
+{
+    put_string(out, &number.to_be_bytes()[32 - number.byte_length() as usize..]);
+}
+
+/// A number in exactly `size` bytes
+pub fn put_fixed(out: &mut Vec<u8>, size: usize, number: U256)
+    requires { size ≤ 32 }
+    ensures { out.new ≡ out.old ++ specs.fixed size number }
+{
+    put_string(out, &number.to_be_bytes()[32 - size..]);
+}

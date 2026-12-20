@@ -1,0 +1,42 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Signing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs.Lemmas.Numbers use zeros_front
+use Rattle.secp256k1.specs as secp256k1
+use Rattle.signed.crate.needs as needs
+from Rattle.signed.specs use signer
+from Rattle.word.specs use of_bool
+from native.List use drop, length, replicate, take, take-replicate, take_of_length-le
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+whole : (bytes : List ℕ) → length bytes ≡ 32 → take 32 (drop 0 bytes) ≡ bytes
+whole bytes count = take_of_length-le bytes {i = 32} (omega only (count))
+
+pub signing-signer-returns {𝓁} : needs.signing-signer-returns-goal {𝓁}
+signing-signer-returns known =
+    let message = known.args.message.now in
+    let key = known.in_ok-key.field-0 in
+    let hash : known.read.result ≡ of_big_endian (keccak256 message) =
+      known.read.ensures.value ∙ ap of_big_endian (whole known.keccak256.result known.keccak256.range-length)
+      ∙ ap of_big_endian known.keccak256.ensures.value in
+    let found : secp256k1.recover (of_big_endian (keccak256 message)) known.args.r known.args.s (of_bool known.args.is_odd)
+        ≡ some key =
+      ap (λ it. secp256k1.recover it known.args.r known.args.s (of_bool known.args.is_odd)) (sym hash)
+      ∙ sym known.recover-key.ensures.value ∙ known.in_ok-key.is in
+    let end : known.index-2.result.now ≡ drop 12 known.keccak256-2.result = grind only (known.index-2.ensures.value) in
+    let shape : known.borrow-index.new ≡ take 12 (replicate 32 0) ++ known.index.result.new =
+      grind only (known.index.ensures.value) in
+    let word : known.borrow-index.new ≡ replicate 12 0 ++ drop 12 (keccak256 key) =
+      shape
+      ∙ ap₂ (λ front back. front ++ back) (take-replicate 12 32 0)
+          (known.copy_from_slice.ensures.value ∙ end ∙ ap (drop 12) known.keccak256-2.ensures.value) in
+    let address : known.read-2.result ≡ of_big_endian (drop 12 (keccak256 key)) =
+      known.read-2.ensures.value
+      ∙ ap of_big_endian (whole known.borrow-index.new known.ranges-returned-word.word-length)
+      ∙ ap of_big_endian word ∙ zeros_front 12 (drop 12 (keccak256 key)) in
+    grind only (found, address, known.is_below.ensures.value, known.if-is_below.is)

@@ -1,0 +1,162 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Decoding ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.rlp.specs use number, sequence
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+use Rattle.signed.crate.needs as needs
+from Rattle.signed.specs use Fits, FitsReceiver, Signed, call, encode, envelope, extras, fees, payload
+from Rattle.signed.specs.Lemmas.Clean use clean, cleaned, same_fields
+from Rattle.signed.specs.Lemmas.Parts use in_front, spread_payload, word_size
+from native.Bool use eqb, leb
+from native.List use length, length-append, take
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Option use none, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The outer list
+
+pub decoding-whole-returns-in_err-items-clause-missing {𝓁} :
+    needs.decoding-whole-returns-in_err-items-clause-missing-goal {𝓁}
+decoding-whole-returns-in_err-items-clause-missing known _ items same =
+    known.list-items.ensures.missing known.in_err-items.is items [] (same ∙ sym (append-nil (sequence items)))
+
+pub decoding-whole-returns-clause-missing {𝓁} : needs.decoding-whole-returns-clause-missing-goal {𝓁}
+decoding-whole-returns-clause-missing known is items same =
+    let read = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is items []
+      (same ∙ sym (append-nil (sequence items))) in
+    grind only (known.if-len-gt0.branch, known.len.ensures.value, is, read.1)
+
+-- ---- All fields
+
+abbrev ending : Signed → List ℕ
+ending tx = number tx.v ++ (number tx.r ++ number tx.s)
+
+pub decoding-decode-returns-in_err-called-clause-missing {𝓁} :
+    needs.decoding-decode-returns-in_err-called-clause-missing-goal {𝓁}
+decoding-decode-returns-in_err-called-clause-missing known _ tx fits same =
+    let bytes = known.envelope-kind.ensures.only known.in_ok-kind.field-0 known.in_ok-kind.is tx.kind
+      (payload tx ++ ending tx) fits.0 same in
+    let kind = known.in_ok-kind.field-0.0 in
+    let parted = bytes.1 ∙ spread_payload kind tx (ending tx) bytes.0 in
+    let extra = extras kind tx.access_list tx.max_blob_fee tx.hashes tx.approvals ++ ending tx in
+    let at_first = known.fees-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is tx.chain_id tx.nonce
+      tx.max_tip tx.max_fee tx.gas (call tx.to tx.value tx.input ++ extra) fits.1 fits.2 fits.3 fits.4 fits.5 parted in
+    let receiver = subst (λ it. FitsReceiver it tx.to) (sym bytes.0) fits.6 in
+    known.call-called.ensures.missing known.in_err-called.is tx.to tx.value tx.input extra receiver fits.7 at_first.5
+
+pub decoding-decode-returns-in_err-more-clause-missing {𝓁} :
+    needs.decoding-decode-returns-in_err-more-clause-missing-goal {𝓁}
+decoding-decode-returns-in_err-more-clause-missing known _ tx fits same =
+    let bytes = known.envelope-kind.ensures.only known.in_ok-kind.field-0 known.in_ok-kind.is tx.kind
+      (payload tx ++ ending tx) fits.0 same in
+    let kind = known.in_ok-kind.field-0.0 in
+    let parted = bytes.1 ∙ spread_payload kind tx (ending tx) bytes.0 in
+    let extra = extras kind tx.access_list tx.max_blob_fee tx.hashes tx.approvals ++ ending tx in
+    let at_first = known.fees-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is tx.chain_id tx.nonce
+      tx.max_tip tx.max_fee tx.gas (call tx.to tx.value tx.input ++ extra) fits.1 fits.2 fits.3 fits.4 fits.5 parted in
+    let receiver = subst (λ it. FitsReceiver it tx.to) (sym bytes.0) fits.6 in
+    let at_called = known.call-called.ensures.only known.in_ok-called.field-0 known.in_ok-called.is tx.to tx.value
+      tx.input extra receiver fits.7 at_first.5 in
+    known.extras-more.ensures.missing known.in_err-more.is tx.access_list tx.max_blob_fee tx.hashes tx.approvals
+      (ending tx) fits.8 fits.9 fits.10 fits.11 at_called.3
+
+pub decoding-decode-returns-in_err-v-clause-missing {𝓁} :
+    needs.decoding-decode-returns-in_err-v-clause-missing-goal {𝓁}
+decoding-decode-returns-in_err-v-clause-missing known _ tx fits same =
+    let bytes = known.envelope-kind.ensures.only known.in_ok-kind.field-0 known.in_ok-kind.is tx.kind
+      (payload tx ++ ending tx) fits.0 same in
+    let kind = known.in_ok-kind.field-0.0 in
+    let parted = bytes.1 ∙ spread_payload kind tx (ending tx) bytes.0 in
+    let extra = extras kind tx.access_list tx.max_blob_fee tx.hashes tx.approvals ++ ending tx in
+    let at_first = known.fees-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is tx.chain_id tx.nonce
+      tx.max_tip tx.max_fee tx.gas (call tx.to tx.value tx.input ++ extra) fits.1 fits.2 fits.3 fits.4 fits.5 parted in
+    let receiver = subst (λ it. FitsReceiver it tx.to) (sym bytes.0) fits.6 in
+    let at_called = known.call-called.ensures.only known.in_ok-called.field-0 known.in_ok-called.is tx.to tx.value
+      tx.input extra receiver fits.7 at_first.5 in
+    let at_more = known.extras-more.ensures.only known.in_ok-more.field-0 known.in_ok-more.is tx.access_list
+      tx.max_blob_fee tx.hashes tx.approvals (ending tx) fits.8 fits.9 fits.10 fits.11 at_called.3 in
+    known.signature-v.ensures.missing known.in_err-v.is tx.v tx.r tx.s (omega only (fits.12, word_size)) fits.13 fits.14
+      at_more.4
+
+pub decoding-decode-returns-clause-only {𝓁} : needs.decoding-decode-returns-clause-only-goal {𝓁}
+decoding-decode-returns-clause-only known it is tx fits same =
+    let bytes = known.envelope-kind.ensures.only known.in_ok-kind.field-0 known.in_ok-kind.is tx.kind
+      (payload tx ++ ending tx) fits.0 same in
+    let kind = known.in_ok-kind.field-0.0 in
+    let parted = bytes.1 ∙ spread_payload kind tx (ending tx) bytes.0 in
+    let extra = extras kind tx.access_list tx.max_blob_fee tx.hashes tx.approvals ++ ending tx in
+    let at_first = known.fees-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is tx.chain_id tx.nonce
+      tx.max_tip tx.max_fee tx.gas (call tx.to tx.value tx.input ++ extra) fits.1 fits.2 fits.3 fits.4 fits.5 parted in
+    let receiver = subst (λ it. FitsReceiver it tx.to) (sym bytes.0) fits.6 in
+    let at_called = known.call-called.ensures.only known.in_ok-called.field-0 known.in_ok-called.is tx.to tx.value
+      tx.input extra receiver fits.7 at_first.5 in
+    let at_more = known.extras-more.ensures.only known.in_ok-more.field-0 known.in_ok-more.is tx.access_list
+      tx.max_blob_fee tx.hashes tx.approvals (ending tx) fits.8 fits.9 fits.10 fits.11 at_called.3 in
+    let at_end = known.signature-v.ensures.only known.in_ok-v.field-0 known.in_ok-v.is tx.v tx.r tx.s
+      (omega only (fits.12, word_size)) fits.13 fits.14 at_more.4 in
+    let copied = equal_clones known.in_ok-called.field-0.0.2.now known.to_vec-input.result
+      known.to_vec-input.ensures.value in
+    ap (λ it. it.0) (sym (some-injective _ it is))
+    ∙ same_fields _ (cleaned (leb 1 kind) (leb 2 kind) (eqb kind 3) (eqb kind 4) tx)
+        bytes.0 at_first.0 at_first.1 at_first.2 at_first.3 at_first.4 at_called.0 at_called.1 (copied ∙ at_called.2)
+        at_more.0 at_more.1 at_more.2 at_more.3 at_end.0 at_end.1 at_end.2
+    ∙ ap (λ it. cleaned (leb 1 it) (leb 2 it) (eqb it 3) (eqb it 4) tx) bytes.0
+
+after_some : {front back all : List ℕ} → all ≡ front ++ back → length back ≤ length all
+after_some {front} {back} same = omega only (ap length same, length-append front back)
+
+-- What is behind the payload is no longer than all of it.
+pub decoding-decode-overflow_sub-signed {𝓁} : needs.decoding-decode-overflow_sub-signed-goal {𝓁}
+decoding-decode-overflow_sub-signed known =
+    let one = known.fees-first.ensures.found known.in_ok-first.field-0 known.in_ok-first.is in
+    let two = known.call-called.ensures.found known.in_ok-called.field-0 known.in_ok-called.is in
+    let three = known.extras-more.ensures.found known.in_ok-more.field-0 known.in_ok-more.is in
+    let kind = known.in_ok-kind.field-0.0 in
+    let first = known.in_ok-first.field-0 in
+    let called = known.in_ok-called.field-0 in
+    let more = known.in_ok-more.field-0 in
+    let short_one = after_some {front = fees kind first.0.0 first.0.1 first.0.2 first.0.3 first.0.4}
+      {back = first.1.now} one.0 in
+    let short_two = after_some {front = call called.0.0 called.0.1 called.0.2.now} {back = called.1.now} two.0 in
+    let short_three = after_some {front = extras kind more.0.0 more.0.1 more.0.2 more.0.3} {back = more.1.now}
+      three.0 in
+    omega only (known.len.ensures.value, known.len-2.ensures.value, short_one, short_two, short_three)
+
+pub decoding-decode-returns-clause-found {𝓁} : needs.decoding-decode-returns-clause-found-goal {𝓁}
+decoding-decode-returns-clause-found known it is =
+    let outer = known.envelope-kind.ensures.found known.in_ok-kind.field-0 known.in_ok-kind.is in
+    let one = known.fees-first.ensures.found known.in_ok-first.field-0 known.in_ok-first.is in
+    let two = known.call-called.ensures.found known.in_ok-called.field-0 known.in_ok-called.is in
+    let three = known.extras-more.ensures.found known.in_ok-more.field-0 known.in_ok-more.is in
+    let last = known.signature-v.ensures.found known.in_ok-v.field-0 known.in_ok-v.is in
+    let kind = known.in_ok-kind.field-0.0 in
+    let tx : Signed = record {
+      kind = kind;
+      chain_id = known.in_ok-first.field-0.0.0; nonce = known.in_ok-first.field-0.0.1;
+      max_tip = known.in_ok-first.field-0.0.2; max_fee = known.in_ok-first.field-0.0.3;
+      gas = known.in_ok-first.field-0.0.4;
+      to = known.in_ok-called.field-0.0.0; value = known.in_ok-called.field-0.0.1; input = known.to_vec-input.result;
+      access_list = known.in_ok-more.field-0.0.0; max_blob_fee = known.in_ok-more.field-0.0.1;
+      hashes = known.in_ok-more.field-0.0.2; approvals = known.in_ok-more.field-0.0.3;
+      v = known.in_ok-v.field-0.0; r = known.in_ok-v.field-0.1; s = known.in_ok-v.field-0.2 } in
+    let copied = equal_clones known.in_ok-called.field-0.0.2.now known.to_vec-input.result
+      known.to_vec-input.ensures.value in
+    let more = extras kind tx.access_list tx.max_blob_fee tx.hashes tx.approvals in
+    let fields : known.in_ok-kind.field-0.1.now ≡ payload tx ++ ending tx =
+      one.0
+      ∙ ap (λ it. fees kind tx.chain_id tx.nonce tx.max_tip tx.max_fee tx.gas ++ it)
+          (two.0 ∙ ap₂ (λ read it. call tx.to tx.value read ++ it) (sym copied)
+            (three.0 ∙ ap (λ it. more ++ it) last.0))
+      ∙ sym (spread_payload kind tx (ending tx) refl) in
+    let front : known.split_at-signed.result.0.now ≡ payload tx =
+      known.split_at-signed.ensures.front
+      ∙ in_front (payload tx) (ending tx) known.in_ok-kind.field-0.1.now known.in_ok-more.field-0.1.now
+          (known.len.result - known.len-2.result) fields last.0
+          (ap₂ (λ a b. a - b) known.len.ensures.value known.len-2.ensures.value) in
+    subst (λ it. (known.args.bytes.now ≡ encode it.0) × Fits it.0 × (it.1.now ≡ payload it.0))
+      (some-injective (tx , known.split_at-signed.result.0) it is)
+      ( outer.0 ∙ ap (λ it. envelope kind it) fields
+      , ( outer.1 , one.1 , one.2 , one.3 , one.4 , one.5 , two.1 , two.2 , three.1 , three.2 , three.3 , three.4
+        , omega only (last.1, word_size) , last.2 , last.3 )
+      , front )

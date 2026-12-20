@@ -1,0 +1,104 @@
+//! From a signed transaction to what the EVM runs
+
+use rlp::{put_list, put_number};
+use transactions::{Blobs, Transaction};
+use word::U256;
+
+use crate::decoding::{Signed, decode};
+use crate::lists::authorizations;
+use crate::signing::signer;
+
+ghost { from Rattle.word.specs use of_bool };
+
+/// Which of two keys signed, and the chain that the v of a legacy transaction holds
+fn parity(kind: u8, v: U256) -> Option<(bool, Option<U256>)>
+    ensures found {
+        (it : _) → result ≡ Some it → (specs.has_parity kind v ≡ true) × (specs.parity kind v ≡ of_bool it.0)
+        × (it.1 ≡ cond (eqb kind 0 && leb 35 v) (Some ((v - 35) / 2)) None)
+    }
+    ensures missing { result ≡ None → specs.has_parity kind v ≡ false }
+{
+    if kind > 0 {
+        return if v.is_zero() || v.is(&U256::from_u64(1)) { Some((!v.is_zero(), None)) } else { None };
+    }
+    if v.is(&U256::from_u64(27)) || v.is(&U256::from_u64(28)) {
+        return Some((v.is(&U256::from_u64(28)), None));
+    }
+    if v.is_below(U256::from_u64(35)) {
+        return None;
+    }
+    v.bounded();
+    let (chain_id, odd) = v.sub(U256::from_u64(35)).divide(U256::from_u64(2));
+    if chain_id.to_u64().is_none() {
+        return None;
+    }
+    Some((!odd.is_zero(), Some(chain_id)))
+}
+
+/// What was hashed and signed, if these are the bytes of the fields
+fn message(kind: u8, fields: &[u8], chain_id: Option<U256>) -> Vec<u8>
+    ensures open { chain_id ≡ None → result ≡ specs.envelope kind fields.now }
+    ensures chained {
+        (it : ℕ) → chain_id ≡ Some it →
+        result ≡ specs.sequence (fields.now ++ (specs.number it ++ (specs.number 0 ++ specs.number 0)))
+    }
+{
+    let mut out = Vec::new();
+    match chain_id {
+        Some(chain_id) => {
+            let mut all = fields.to_vec();
+            put_number(&mut all, chain_id);
+            put_number(&mut all, U256::from_u64(0));
+            put_number(&mut all, U256::from_u64(0));
+            put_list(&mut out, &all);
+        }
+        None => {
+            if kind > 0 {
+                out.push(kind);
+            }
+            put_list(&mut out, fields);
+        }
+    }
+    out
+}
+
+/// What the EVM runs, if the signature is right. These bytes are the fields that were signed.
+fn opened(tx: Signed, fields: &[u8]) -> Option<Transaction>
+    requires signed { fields.now ≡ specs.payload tx }
+    requires fits { specs.Fits tx }
+    requires listed { tx.access_list ≡ cond (leb 1 tx.kind) tx.access_list [] }
+    ensures { result ≡ specs.opened tx }
+{
+    let (is_odd, old_chain) = parity(tx.kind, tx.v)?;
+    let sender = signer(&message(tx.kind, fields, old_chain), is_odd, tx.r, tx.s)?;
+    let chain_id = if tx.kind == 0 { old_chain } else { Some(tx.chain_id) };
+    let max_tip = if tx.kind >= 2 { tx.max_tip } else { tx.max_fee };
+    let blobs = if tx.kind == 3 { Some(Blobs { hashes: tx.hashes, max_fee: tx.max_blob_fee }) } else { None };
+    let authorizations = if tx.kind == 4 { Some(authorizations(&tx.approvals)) } else { None };
+    Some(Transaction {
+        sender,
+        nonce: tx.nonce.saturating_u64(),
+        gas: tx.gas.saturating_u64(),
+        to: tx.to,
+        value: tx.value,
+        input: tx.input,
+        max_fee: tx.max_fee,
+        max_tip,
+        chain_id,
+        access_list: tx.access_list,
+        blobs,
+        authorizations,
+    })
+}
+
+/// The transaction that these bytes are, with the sender that its signature gives
+pub fn transaction(bytes: &[u8]) -> Option<Transaction>
+    ensures only { (it : specs.Signed) → specs.Fits it → bytes.now ≡ specs.encode it → result ≡ specs.opened it }
+    ensures found {
+        (tx : _) → result ≡ Some tx →
+        (it : specs.Signed) × (bytes.now ≡ specs.encode it) × specs.Fits it × (specs.opened it ≡ Some tx)
+    }
+{
+    let (tx, fields) = decode(bytes)?;
+    opened(tx, fields)
+}

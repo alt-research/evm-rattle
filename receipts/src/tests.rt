@@ -1,0 +1,70 @@
+//! Known filters and receipts, which execution-specs gives. A receipt is long, so its Keccak-256 hash stands for it.
+
+use keccak::keccak256;
+use word::U256;
+use world::Log;
+
+use super::*;
+
+fn logs() -> Vec<Log> {
+    // An event of the kind Transfer(address,address,uint256), and a log with nothing but its address
+    let transfer = U256::new(0x28f55a4df523b3ef, 0x952ba7f163c4a116, 0x69c2b068fc378daa, 0xddf252ad1be2c89b);
+    let mut all = Vec::new();
+    all.push(Log {
+        address: U256::new(0x9cbe05303d7705fa, 0x219ab540356cbb83, 0, 0),
+        topics: vec![transfer, U256::from_u64(7)],
+        bytes: vec![1, 2, 3],
+    });
+    all.push(Log {
+        address: U256::new(0x1111111111111111, 0x1111111111111111, 0x11111111, 0),
+        topics: Vec::new(),
+        bytes: Vec::new(),
+    });
+    all
+}
+
+#[test]
+fn filter()
+    panics_only_if { ⊤ }
+{
+    let places = [10, 44, 50, 66, 75, 123, 127, 167, 184, 195, 218, 231];
+    let bytes = [64, 64, 16, 32, 8, 16, 16, 1, 64, 2, 1, 2];
+    let found = bloom(&logs());
+    let mut next = 0;
+    for i in 0..256 {
+        if next < 12 && places[next] == i {
+            assert!(found[i] == bytes[next]);
+            next += 1;
+        } else {
+            assert!(found[i] == 0);
+        }
+    }
+    assert!(bloom(&[]) == [0u8; 256]);
+}
+
+/// A transaction of type 2 that succeeded, with two logs
+#[test]
+fn with_logs()
+    panics_only_if { ⊤ }
+{
+    let found = receipt(2, true, 0x1234567, &logs());
+    assert!(found.len() == 390 && found[0] == 2 && found[1] == 0xf9);
+    assert!(keccak256(&found) == [
+        0xf9, 0x21, 0x7b, 0x97, 0x11, 0x00, 0x99, 0x17, 0x66, 0xe3, 0xb5, 0xae, 0x43, 0x29, 0x3e, 0x81,
+        0x4b, 0x6c, 0xb2, 0xcc, 0xbf, 0x6c, 0xab, 0x3b, 0x03, 0x0d, 0xf0, 0xde, 0xca, 0xed, 0x26, 0x93,
+    ]);
+}
+
+/// A legacy transaction that failed. Its receipt has no type in front.
+#[test]
+fn failed()
+    panics_only_if { ⊤ }
+{
+    let found = receipt(0, false, 21000, &[]);
+    assert!(found.len() == 267 && found[0] == 0xf9 && found[3] == 0x80);
+    assert!(keccak256(&found) == [
+        0x76, 0x53, 0x43, 0xfe, 0x6c, 0x44, 0x78, 0x14, 0x21, 0x12, 0xdc, 0xa7, 0x57, 0xc0, 0xd8, 0xe7,
+        0x24, 0x21, 0xa6, 0xb9, 0x7d, 0x38, 0xcf, 0x47, 0x5f, 0x60, 0xc0, 0x03, 0xfd, 0x50, 0x18, 0x18,
+    ]);
+    assert!(keccak256(&receipt(0, true, 21000, &[])) != keccak256(&found));
+}

@@ -1,0 +1,57 @@
+-- Receipts and the filters over their logs. Yellow Paper, section 4.4.1. EELS: bloom.py, and Receipt, make_receipt and
+-- encode_receipt
+
+from Prim.Native.Nat use bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use fixed, number, sequence, string
+from Rattle.world.specs use Log
+from native.Bool use eqb
+from native.List use get_or, replicate, set
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ---- The filter
+
+-- Which of the 2048 bits two bytes of a hash name, counted from the highest bit of the first byte
+abbrev pub place : (hashed : List ℕ) (i : ℕ) → ℕ
+place hashed i = 2047 - (get_or hashed i 0 * 256 + get_or hashed (i + 1) 0) % 2048
+
+abbrev pub marked : (bloom : List ℕ) (at : ℕ) → List ℕ
+marked bloom at = set bloom (at / 8) (bit_or (get_or bloom (at / 8) 0) (2 ^ (7 - at % 8)))
+
+-- EELS: add_to_bloom
+abbrev pub added : (bloom entry : List ℕ) → List ℕ
+added bloom entry =
+  marked (marked (marked bloom (place (keccak256 entry) 0)) (place (keccak256 entry) 2)) (place (keccak256 entry) 4)
+
+abbrev pub topics_added : (bloom : List ℕ) (topics : List ℕ) → List ℕ
+topics_added bloom [] = bloom
+topics_added bloom (topic ∷ rest) = topics_added (added bloom (big_endian 32 topic)) rest
+
+abbrev pub logs_added : (bloom : List ℕ) → List Log → List ℕ
+logs_added bloom [] = bloom
+logs_added bloom (log ∷ rest) =
+  logs_added (topics_added (added bloom (big_endian 20 log.address)) log.topics) rest
+
+-- 256 bytes. EELS: logs_bloom
+abbrev pub bloom : List Log → List ℕ
+bloom logs = logs_added (replicate 256 0) logs
+
+-- ---- The bytes
+
+abbrev pub each : {A : Type 0} → (A → List ℕ) → List A → List ℕ
+each _ [] = []
+each encode (x ∷ xs) = encode x ++ each encode xs
+
+-- EELS: Log, as RLP writes it
+abbrev pub log : Log → List ℕ
+log it = sequence (fixed 20 it.address ++ (sequence (each (fixed 32) it.topics) ++ string it.bytes))
+
+-- Whether it succeeded, the gas that the block's transactions have paid for so far, the filter and the logs. The type
+-- of the transaction is in front, but for type 0. EELS: make_receipt, encode_receipt
+abbrev pub receipt : (kind : ℕ) (is_ok : Bool) (cumulative : ℕ) (logs : List Log) → List ℕ
+receipt kind is_ok cumulative logs =
+  cond (eqb kind 0) [] [ kind ]
+  ++ sequence
+    (number (cond is_ok 1 0) ++ (number cumulative ++ (string (bloom logs) ++ sequence (each log logs))))

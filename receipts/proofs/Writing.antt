@@ -1,0 +1,54 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Writing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Auto use with_elements
+use Rattle.receipts.crate.needs as needs
+from Rattle.receipts.specs use bloom, each, log
+from Rattle.rlp.specs use number, sequence, string
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+-- Four fields, as the code puts one after the other
+built : (empty first second third fourth items a b c d : List ℕ) → empty ≡ [] → first ≡ empty ++ a
+  → second ≡ first ++ b → third ≡ second ++ c → fourth ≡ third ++ d → items ≡ fourth
+  → items ≡ a ++ (b ++ (c ++ d))
+built empty first second third fourth items a b c d is_empty is_first is_second is_third is_fourth is_items =
+    grind only (append_assoc, is_empty, is_first, is_second, is_third, is_fourth, is_items)
+
+pub writing-receipt-returns {𝓁} : needs.writing-receipt-returns-goal {𝓁}
+writing-receipt-returns known =
+    let kind = known.args.kind in
+    let logs = known.args.logs.now in
+    let all : known.deref.result.now ≡ each log logs =
+      grind (with_elements, append-nil, known.deref.ensures.value, known.loop-log.invariant,
+        known.next.ensures.value, known.in-None.is) in
+    let success : known.from_u64.result ≡ cond known.args.is_ok 1 0 =
+      elim known.if-is_ok.branch [
+        inl way ↦ grind only (known.from_u64.ensures.value, way.value-is, way.if-is_ok.is)
+      | inr way ↦ grind only (known.from_u64.ensures.value, way.value-is, way.if-is_ok.is)
+      ] in
+    let items : known.deref-2.result.now
+        ≡ number (cond known.args.is_ok 1 0)
+          ++ (number known.args.cumulative ++ (string (bloom logs) ++ sequence (each log logs))) =
+      built known.new-fields.result known.borrow-put_number.new known.borrow-put_number-2.new
+        known.borrow-put_string.new known.borrow-put_list.new known.deref-2.result.now
+        (number (cond known.args.is_ok 1 0)) (number known.args.cumulative) (string (bloom logs))
+        (sequence (each log logs))
+        known.new-fields.ensures.value
+        (known.put_number.ensures.value ∙ ap (λ (n : ℕ). known.new-fields.result ++ number n) success)
+        (known.put_number-2.ensures.value
+          ∙ ap (λ (n : ℕ). known.borrow-put_number.new ++ number n) known.from_u64-2.ensures.value)
+        (known.put_string.ensures.value
+          ∙ ap (λ (it : List ℕ). known.borrow-put_number-2.new ++ string it) known.bloom.ensures.value)
+        (known.put_list.ensures.value ∙ ap (λ (it : List ℕ). known.borrow-put_string.new ++ sequence it) all)
+        (grind only (with_elements, known.deref-2.ensures.value)) in
+    let front : known.if-kind-ne0.out ≡ cond (eqb kind 0) [] [ kind ] =
+      elim known.if-kind-ne0.branch [
+        inl way ↦ grind only (way.out-is, way.push.ensures.value, known.new-out.ensures.value, way.if-kind-ne0.is)
+      | inr way ↦ grind only (way.out-is, known.new-out.ensures.value, way.if-kind-ne0.is)
+      ] in
+    known.put_list-2.ensures.value ∙ ap₂ (λ (start inside : List ℕ). start ++ sequence inside) front items

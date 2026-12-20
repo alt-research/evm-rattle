@@ -195,7 +195,7 @@ fork.process_unchecked_system_transaction = counting_call
 
 
 def outcomes(replay, transactions, withdrawals, result, before):
-    receipts, _, requests, _ = result
+    receipts, _, _, requests, _ = result
     if replay.error is not None:
         kind = type(replay.error).__name__
         text = f"{replay.error}"

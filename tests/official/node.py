@@ -159,6 +159,11 @@ def take(url, most_blobs, n):
         ";".join(f"{number(it['address']):x}:{number(it['amount']):x}" for it in block["withdrawals"]) or "-",
         ";".join(results) or "-",
         "|".join(show_logs(it["logs"]) for it in receipts) or "-",
+        ":".join([
+            "".join(str(number(tx["type"])) for tx in block["transactions"]),
+            block["receiptsRoot"][2:],
+            block["logsBloom"][2:],
+        ]),
         "?",
         "-",
         state(url, places, n - 1),

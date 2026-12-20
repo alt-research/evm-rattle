@@ -28,6 +28,8 @@ or a whole block:
     withdrawals    ADDRESS:AMOUNT;.. with amounts in units of 10^9 wei
     receipts       invalid, or the result of each transaction as above: RESULT;..
     logs           as above for each transaction: LOGS|..
+    header         the type of each transaction as a digit, and what the block's header names: the root of the
+                   receipts, and the filter of all logs: TYPES:RECEIPTS_ROOT:BLOOM
     requests       what the contracts of EIP-7002 and EIP-7251 give at the end: BYTES:BYTES
                    in Amsterdam also the two of EIP-8282
     accesses       in Amsterdam the block's access list: ADDRESS:READS:WRITES:BALANCES:NONCES:CODES;.. with
@@ -46,6 +48,7 @@ from importlib import import_module
 
 from ethereum.crypto.hash import Hash32, keccak256
 from ethereum.exceptions import InvalidBlock, InvalidSignatureError, InvalidTransaction
+from ethereum.merkle_patricia_trie import root
 from ethereum.state import Account
 from ethereum_types.bytes import Bytes, Bytes0, Bytes20, Bytes32
 from ethereum_types.numeric import U8, U64, U256, Uint
@@ -257,6 +260,12 @@ class Run:
     receipts = []
 
 
+def kind(tx):
+    """The type of a transaction, which is 0 for a legacy one"""
+    encoded = part("transactions").encode_transaction(tx)
+    return encoded[0] if isinstance(encoded, bytes) else 0
+
+
 def gas_used(output):
     """What the transactions so far have used: in Amsterdam what they pay for, and what counts in the block"""
     if IS_AMSTERDAM:
@@ -429,7 +438,8 @@ class Replay:
         return Run.receipts.pop()
 
     def run_whole(self, transactions, withdrawals):
-        """The fields from `receipts` to `accesses` of a block, from its transactions and withdrawals"""
+        """The fields from `receipts` to `accesses` of a block, from its transactions and withdrawals. The header's part
+        is what the specification computes."""
         Run.state, Run.asks_for_hash, Run.receipts = self.before, False, []
         given = []
         for item in split(withdrawals, ";"):
@@ -440,7 +450,7 @@ class Replay:
             self.output = fork.apply_body(self.env, decoded, tuple(given))
         except (InvalidBlock, InvalidTransaction) as error:
             self.error = error
-            return ["invalid", "-", "-", "-"]
+            return ["invalid", "-", "-", "-", "-"]
         finally:
             self.asks_for_hash = Run.asks_for_hash
         # Each request starts with its type.
@@ -448,6 +458,11 @@ class Replay:
         return [
             ";".join(result for result, _ in Run.receipts) or "-",
             "|".join(show_logs(logs) for _, logs in Run.receipts) or "-",
+            ":".join([
+                "".join(str(kind(tx)) for tx in decoded),
+                root(self.output.receipts_trie).hex(),
+                part("bloom").logs_bloom(self.output.block_logs).hex(),
+            ]),
             ":".join(requests.get(kind, "-") for kind in ((1, 2, 3, 4) if IS_AMSTERDAM else (1, 2))),
             show_accesses(self.output.block_access_list) if IS_AMSTERDAM else "-",
         ]

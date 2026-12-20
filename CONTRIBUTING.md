@@ -107,8 +107,8 @@ withdrawals and with the system contracts, some of them missing or broken. `make
 
 ### Blocks of a live chain
 
-`node.py` takes blocks from a node of your own, with the status, gas and logs of each transaction, and with all accounts
-and slots that they touch before and after. Then the same program runs them. It needs a node that still knows the state
+`node.py` takes blocks from a node of your own, with the status, gas and logs of each transaction, the root of the
+receipts and the filter of the logs in the header, and all accounts and slots that the block touches before and after. Then the same program runs them. It needs a node that still knows the state
 at these blocks, such as an archive node, and that has `debug_traceBlockByNumber` with geth's prestate tracer. We tried
 it with Erigon:
 

@@ -16,6 +16,7 @@ what they follow:
 | `field` | Peter L. Montgomery, *Modular Multiplication Without Trial Division* | a published algorithm |
 | `rlp` | [Yellow Paper](https://github.com/ethereum/yellowpaper), appendix B, and the package [ethereum-rlp](https://github.com/ethereum/ethereum-rlp) | CC BY-SA 4.0, and CC0 1.0 |
 | `trie` | [Yellow Paper](https://github.com/ethereum/yellowpaper), appendix D, and `merkle_patricia_trie.py` of execution-specs. Building the root from all entries at once is as in [eth-rattle](https://github.com/jiayaoqijia/eth-rattle) | CC BY-SA 4.0, CC0 1.0, and GPL-3.0 |
+| `receipts` | [Yellow Paper](https://github.com/ethereum/yellowpaper), section 4.4.1, and `make_receipt` and `bloom.py` of execution-specs | CC BY-SA 4.0, and CC0 1.0 |
 | The way that `rlp` and `signed` go through the bytes | [eth-rattle](https://github.com/jiayaoqijia/eth-rattle), by the same author | GPL-3.0 |
 | `curves`, but for its constants | [eth-rattle](https://github.com/jiayaoqijia/eth-rattle), by the same author | GPL-3.0 |
 | The constants of hashing to curves, in `curves/src/constants.rs` | [RFC 9380](https://www.rfc-editor.org/rfc/rfc9380), sections 8.8 and E.2 to E.3, read by `tools/gen_curve_constants.py` | The [IETF Trust's terms](https://trustee.ietf.org/license-info/) |

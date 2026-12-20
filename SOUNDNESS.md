@@ -82,7 +82,15 @@ and values at once, as `patricialize` and `root` do in execution-specs: a leaf f
 extension where all keys go on alike, and else a branch, with every node of 32 bytes or more
 replaced by its hash. `root` and `ordered_root` give exactly that. The second is for a block's
 transactions, receipts and withdrawals, whose keys are the encodings of 0, 1, 2 and so on. Nothing
-here keeps a trie that changes, and nobody compares a root with a header yet.
+here keeps a trie that changes.
+
+**Receipts.** `receipts/specs` says what the bytes of a receipt are, as `make_receipt` does in
+execution-specs: the type in front unless it is 0, then whether the transaction succeeded, the
+gas that the block has used up to here, the filter of the logs, and the logs. It also says what
+the filter of some logs is, as `logs_bloom` does: three bits of 2048 for each address and each
+topic, taken from its Keccak-256 hash. `receipt` and `bloom` give exactly that. No proof joins
+them to a block: `tests/official` builds the receipts of each block from what `execute_block`
+returns, and compares their root and the filter of all logs with the block's header.
 
 **Whole blocks.** `blocks/specs` says what a block does to the world. First the protocol calls
 two contracts, for the beacon chain's root (EIP-4788) and for the hash of the block before

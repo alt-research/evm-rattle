@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "heads",
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//headers",
+        "//tests/lines",
+        "//word",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,589 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Parts ⦃this_target : ThisTarget⦄ where
+
+-- Each field is where it has to be, if the ones before it are.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+use Rattle.headers.crate.needs as needs
+from Rattle.headers.specs use both, counts, later, roots, seal
+from Rattle.headers.specs.Lemmas.Spread use spread_both, spread_counts, spread_later, spread_roots, spread_seal
+from Rattle.rlp.specs use fixed, number, string
+from native.List use length
+from std.List use List, ◌++◌
+from std.Option use some-injective
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub parts-roots-returns-in_err-parent_hash-clause-missing {𝓁} :
+    needs.parts-roots-returns-in_err-parent_hash-clause-missing-goal {𝓁}
+parts-roots-returns-in_err-parent_hash-clause-missing known _ parent_hash ommers_hash coinbase state_root
+    transactions_root receipts_root rest fits_parent_hash fits_ommers_hash fits_coinbase fits_state_root
+    fits_transactions_root fits_receipts_root same =
+    let start = same ∙ spread_roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root rest
+      in
+    known.fixed-parent_hash.ensures.missing known.in_err-parent_hash.is parent_hash (fixed 32 ommers_hash ++ (fixed 20
+      coinbase ++ (fixed 32 state_root ++ (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))))) start
+
+pub parts-roots-returns-in_err-ommers_hash-clause-missing {𝓁} :
+    needs.parts-roots-returns-in_err-ommers_hash-clause-missing-goal {𝓁}
+parts-roots-returns-in_err-ommers_hash-clause-missing known _ parent_hash ommers_hash coinbase state_root
+    transactions_root receipts_root rest fits_parent_hash fits_ommers_hash fits_coinbase fits_state_root
+    fits_transactions_root fits_receipts_root same =
+    let start = same ∙ spread_roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root rest
+      in
+    let at_parent_hash = known.fixed-parent_hash.ensures.only known.in_ok-parent_hash.field-0
+      known.in_ok-parent_hash.is parent_hash (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ (fixed 32 state_root ++
+      (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))))) fits_parent_hash start in
+    known.fixed-ommers_hash.ensures.missing known.in_err-ommers_hash.is ommers_hash (fixed 20 coinbase ++ (fixed 32
+      state_root ++ (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest)))) at_parent_hash.1
+
+pub parts-roots-returns-in_err-coinbase-clause-missing {𝓁} :
+    needs.parts-roots-returns-in_err-coinbase-clause-missing-goal {𝓁}
+parts-roots-returns-in_err-coinbase-clause-missing known _ parent_hash ommers_hash coinbase state_root
+    transactions_root receipts_root rest fits_parent_hash fits_ommers_hash fits_coinbase fits_state_root
+    fits_transactions_root fits_receipts_root same =
+    let start = same ∙ spread_roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root rest
+      in
+    let at_parent_hash = known.fixed-parent_hash.ensures.only known.in_ok-parent_hash.field-0
+      known.in_ok-parent_hash.is parent_hash (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ (fixed 32 state_root ++
+      (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))))) fits_parent_hash start in
+    let at_ommers_hash = known.fixed-ommers_hash.ensures.only known.in_ok-ommers_hash.field-0
+      known.in_ok-ommers_hash.is ommers_hash (fixed 20 coinbase ++ (fixed 32 state_root ++ (fixed 32 transactions_root
+      ++ (fixed 32 receipts_root ++ rest)))) fits_ommers_hash at_parent_hash.1 in
+    known.fixed-coinbase.ensures.missing known.in_err-coinbase.is coinbase (fixed 32 state_root ++ (fixed 32
+      transactions_root ++ (fixed 32 receipts_root ++ rest))) at_ommers_hash.1
+
+pub parts-roots-returns-in_err-state_root-clause-missing {𝓁} :
+    needs.parts-roots-returns-in_err-state_root-clause-missing-goal {𝓁}
+parts-roots-returns-in_err-state_root-clause-missing known _ parent_hash ommers_hash coinbase state_root
+    transactions_root receipts_root rest fits_parent_hash fits_ommers_hash fits_coinbase fits_state_root
+    fits_transactions_root fits_receipts_root same =
+    let start = same ∙ spread_roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root rest
+      in
+    let at_parent_hash = known.fixed-parent_hash.ensures.only known.in_ok-parent_hash.field-0
+      known.in_ok-parent_hash.is parent_hash (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ (fixed 32 state_root ++
+      (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))))) fits_parent_hash start in
+    let at_ommers_hash = known.fixed-ommers_hash.ensures.only known.in_ok-ommers_hash.field-0
+      known.in_ok-ommers_hash.is ommers_hash (fixed 20 coinbase ++ (fixed 32 state_root ++ (fixed 32 transactions_root
+      ++ (fixed 32 receipts_root ++ rest)))) fits_ommers_hash at_parent_hash.1 in
+    let at_coinbase = known.fixed-coinbase.ensures.only known.in_ok-coinbase.field-0 known.in_ok-coinbase.is coinbase
+      (fixed 32 state_root ++ (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))) fits_coinbase
+      at_ommers_hash.1 in
+    known.fixed-state_root.ensures.missing known.in_err-state_root.is state_root (fixed 32 transactions_root ++ (fixed
+      32 receipts_root ++ rest)) at_coinbase.1
+
+pub parts-roots-returns-in_err-transactions_root-clause-missing {𝓁} :
+    needs.parts-roots-returns-in_err-transactions_root-clause-missing-goal {𝓁}
+parts-roots-returns-in_err-transactions_root-clause-missing known _ parent_hash ommers_hash coinbase state_root
+    transactions_root receipts_root rest fits_parent_hash fits_ommers_hash fits_coinbase fits_state_root
+    fits_transactions_root fits_receipts_root same =
+    let start = same ∙ spread_roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root rest
+      in
+    let at_parent_hash = known.fixed-parent_hash.ensures.only known.in_ok-parent_hash.field-0
+      known.in_ok-parent_hash.is parent_hash (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ (fixed 32 state_root ++
+      (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))))) fits_parent_hash start in
+    let at_ommers_hash = known.fixed-ommers_hash.ensures.only known.in_ok-ommers_hash.field-0
+      known.in_ok-ommers_hash.is ommers_hash (fixed 20 coinbase ++ (fixed 32 state_root ++ (fixed 32 transactions_root
+      ++ (fixed 32 receipts_root ++ rest)))) fits_ommers_hash at_parent_hash.1 in
+    let at_coinbase = known.fixed-coinbase.ensures.only known.in_ok-coinbase.field-0 known.in_ok-coinbase.is coinbase
+      (fixed 32 state_root ++ (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))) fits_coinbase
+      at_ommers_hash.1 in
+    let at_state_root = known.fixed-state_root.ensures.only known.in_ok-state_root.field-0 known.in_ok-state_root.is
+      state_root (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest)) fits_state_root at_coinbase.1 in
+    known.fixed-transactions_root.ensures.missing known.in_err-transactions_root.is transactions_root (fixed 32
+      receipts_root ++ rest) at_state_root.1
+
+pub parts-roots-returns-in_err-receipts_root-clause-missing {𝓁} :
+    needs.parts-roots-returns-in_err-receipts_root-clause-missing-goal {𝓁}
+parts-roots-returns-in_err-receipts_root-clause-missing known _ parent_hash ommers_hash coinbase state_root
+    transactions_root receipts_root rest fits_parent_hash fits_ommers_hash fits_coinbase fits_state_root
+    fits_transactions_root fits_receipts_root same =
+    let start = same ∙ spread_roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root rest
+      in
+    let at_parent_hash = known.fixed-parent_hash.ensures.only known.in_ok-parent_hash.field-0
+      known.in_ok-parent_hash.is parent_hash (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ (fixed 32 state_root ++
+      (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))))) fits_parent_hash start in
+    let at_ommers_hash = known.fixed-ommers_hash.ensures.only known.in_ok-ommers_hash.field-0
+      known.in_ok-ommers_hash.is ommers_hash (fixed 20 coinbase ++ (fixed 32 state_root ++ (fixed 32 transactions_root
+      ++ (fixed 32 receipts_root ++ rest)))) fits_ommers_hash at_parent_hash.1 in
+    let at_coinbase = known.fixed-coinbase.ensures.only known.in_ok-coinbase.field-0 known.in_ok-coinbase.is coinbase
+      (fixed 32 state_root ++ (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))) fits_coinbase
+      at_ommers_hash.1 in
+    let at_state_root = known.fixed-state_root.ensures.only known.in_ok-state_root.field-0 known.in_ok-state_root.is
+      state_root (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest)) fits_state_root at_coinbase.1 in
+    let at_transactions_root = known.fixed-transactions_root.ensures.only known.in_ok-transactions_root.field-0
+      known.in_ok-transactions_root.is transactions_root (fixed 32 receipts_root ++ rest) fits_transactions_root
+      at_state_root.1 in
+    known.fixed-receipts_root.ensures.missing known.in_err-receipts_root.is receipts_root (rest)
+      at_transactions_root.1
+
+pub parts-roots-returns-clause-only {𝓁} : needs.parts-roots-returns-clause-only-goal {𝓁}
+parts-roots-returns-clause-only known it is parent_hash ommers_hash coinbase state_root transactions_root
+    receipts_root rest fits_parent_hash fits_ommers_hash fits_coinbase fits_state_root fits_transactions_root
+    fits_receipts_root same =
+    let start = same ∙ spread_roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root rest
+      in
+    let at_parent_hash = known.fixed-parent_hash.ensures.only known.in_ok-parent_hash.field-0
+      known.in_ok-parent_hash.is parent_hash (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ (fixed 32 state_root ++
+      (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))))) fits_parent_hash start in
+    let at_ommers_hash = known.fixed-ommers_hash.ensures.only known.in_ok-ommers_hash.field-0
+      known.in_ok-ommers_hash.is ommers_hash (fixed 20 coinbase ++ (fixed 32 state_root ++ (fixed 32 transactions_root
+      ++ (fixed 32 receipts_root ++ rest)))) fits_ommers_hash at_parent_hash.1 in
+    let at_coinbase = known.fixed-coinbase.ensures.only known.in_ok-coinbase.field-0 known.in_ok-coinbase.is coinbase
+      (fixed 32 state_root ++ (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest))) fits_coinbase
+      at_ommers_hash.1 in
+    let at_state_root = known.fixed-state_root.ensures.only known.in_ok-state_root.field-0 known.in_ok-state_root.is
+      state_root (fixed 32 transactions_root ++ (fixed 32 receipts_root ++ rest)) fits_state_root at_coinbase.1 in
+    let at_transactions_root = known.fixed-transactions_root.ensures.only known.in_ok-transactions_root.field-0
+      known.in_ok-transactions_root.is transactions_root (fixed 32 receipts_root ++ rest) fits_transactions_root
+      at_state_root.1 in
+    let at_receipts_root = known.fixed-receipts_root.ensures.only known.in_ok-receipts_root.field-0
+      known.in_ok-receipts_root.is receipts_root (rest) fits_receipts_root at_transactions_root.1 in
+    subst (λ it. (it.0.0 ≡ parent_hash) × (it.0.1 ≡ ommers_hash) × (it.0.2 ≡ coinbase) × (it.0.3 ≡ state_root) ×
+        (it.0.4 ≡ transactions_root) × (it.0.5 ≡ receipts_root) × (it.1.now ≡ rest))
+      (some-injective ((known.in_ok-parent_hash.field-0.0 , known.in_ok-ommers_hash.field-0.0 ,
+        known.in_ok-coinbase.field-0.0 , known.in_ok-state_root.field-0.0 , known.in_ok-transactions_root.field-0.0 ,
+        known.in_ok-receipts_root.field-0.0) , known.in_ok-receipts_root.field-0.1) it is)
+      (at_parent_hash.0 , at_ommers_hash.0 , at_coinbase.0 , at_state_root.0 , at_transactions_root.0 ,
+        at_receipts_root.0 , at_receipts_root.1)
+
+pub parts-roots-returns-clause-found {𝓁} : needs.parts-roots-returns-clause-found-goal {𝓁}
+parts-roots-returns-clause-found known it is =
+    let read_parent_hash = known.fixed-parent_hash.ensures.found known.in_ok-parent_hash.field-0
+      known.in_ok-parent_hash.is in
+    let read_ommers_hash = known.fixed-ommers_hash.ensures.found known.in_ok-ommers_hash.field-0
+      known.in_ok-ommers_hash.is in
+    let read_coinbase = known.fixed-coinbase.ensures.found known.in_ok-coinbase.field-0 known.in_ok-coinbase.is in
+    let read_state_root = known.fixed-state_root.ensures.found known.in_ok-state_root.field-0
+      known.in_ok-state_root.is in
+    let read_transactions_root = known.fixed-transactions_root.ensures.found known.in_ok-transactions_root.field-0
+      known.in_ok-transactions_root.is in
+    let read_receipts_root = known.fixed-receipts_root.ensures.found known.in_ok-receipts_root.field-0
+      known.in_ok-receipts_root.is in
+    let parent_hash = known.in_ok-parent_hash.field-0.0 in
+    let ommers_hash = known.in_ok-ommers_hash.field-0.0 in
+    let coinbase = known.in_ok-coinbase.field-0.0 in
+    let state_root = known.in_ok-state_root.field-0.0 in
+    let transactions_root = known.in_ok-transactions_root.field-0.0 in
+    let receipts_root = known.in_ok-receipts_root.field-0.0 in
+    let rest = known.in_ok-receipts_root.field-0.1 in
+    let same : known.args.input.now ≡ roots parent_hash ommers_hash coinbase state_root transactions_root
+      receipts_root ++ rest.now =
+      read_parent_hash.0 ∙ ap (λ it. fixed 32 parent_hash ++ it) (read_ommers_hash.0 ∙ ap (λ it. fixed 32 ommers_hash
+        ++ it) (read_coinbase.0 ∙ ap (λ it. fixed 20 coinbase ++ it) (read_state_root.0 ∙ ap (λ it. fixed 32
+        state_root ++ it) (read_transactions_root.0 ∙ ap (λ it. fixed 32 transactions_root ++ it)
+        (read_receipts_root.0)))))
+      ∙ sym (spread_roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root rest.now) in
+    subst (λ it. (known.args.input.now ≡ roots it.0.0 it.0.1 it.0.2 it.0.3 it.0.4 it.0.5 ++ it.1.now) × (it.0.0 < 256
+        ^ 32) × (it.0.1 < 256 ^ 32) × (it.0.2 < 256 ^ 20) × (it.0.3 < 256 ^ 32) × (it.0.4 < 256 ^ 32) × (it.0.5 < 256
+        ^ 32))
+      (some-injective ((known.in_ok-parent_hash.field-0.0 , known.in_ok-ommers_hash.field-0.0 ,
+        known.in_ok-coinbase.field-0.0 , known.in_ok-state_root.field-0.0 , known.in_ok-transactions_root.field-0.0 ,
+        known.in_ok-receipts_root.field-0.0) , known.in_ok-receipts_root.field-0.1) it is)
+      (same , read_parent_hash.1 , read_ommers_hash.1 , read_coinbase.1 , read_state_root.1 , read_transactions_root.1
+        , read_receipts_root.1)
+
+pub parts-counts-returns-in_err-bloom-clause-missing {𝓁} :
+    needs.parts-counts-returns-in_err-bloom-clause-missing-goal {𝓁}
+parts-counts-returns-in_err-bloom-clause-missing known _ bloom difficulty height gas_limit gas_used timestamp rest
+    fits_bloom fits_difficulty fits_height fits_gas_limit fits_gas_used fits_timestamp same =
+    let start = same ∙ spread_counts bloom difficulty height gas_limit gas_used timestamp rest in
+    known.sized-bloom.ensures.missing known.in_err-bloom.is bloom (number difficulty ++ (number height ++ (number
+      gas_limit ++ (number gas_used ++ (number timestamp ++ rest))))) fits_bloom start
+
+pub parts-counts-returns-in_err-difficulty-clause-missing {𝓁} :
+    needs.parts-counts-returns-in_err-difficulty-clause-missing-goal {𝓁}
+parts-counts-returns-in_err-difficulty-clause-missing known _ bloom difficulty height gas_limit gas_used timestamp
+    rest fits_bloom fits_difficulty fits_height fits_gas_limit fits_gas_used fits_timestamp same =
+    let start = same ∙ spread_counts bloom difficulty height gas_limit gas_used timestamp rest in
+    let at_bloom = known.sized-bloom.ensures.only known.in_ok-bloom.field-0 known.in_ok-bloom.is bloom (number
+      difficulty ++ (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest)))))
+      fits_bloom start in
+    known.number-difficulty.ensures.missing known.in_err-difficulty.is difficulty (number height ++ (number gas_limit
+      ++ (number gas_used ++ (number timestamp ++ rest)))) fits_difficulty at_bloom.1
+
+pub parts-counts-returns-in_err-height-clause-missing {𝓁} :
+    needs.parts-counts-returns-in_err-height-clause-missing-goal {𝓁}
+parts-counts-returns-in_err-height-clause-missing known _ bloom difficulty height gas_limit gas_used timestamp rest
+    fits_bloom fits_difficulty fits_height fits_gas_limit fits_gas_used fits_timestamp same =
+    let start = same ∙ spread_counts bloom difficulty height gas_limit gas_used timestamp rest in
+    let at_bloom = known.sized-bloom.ensures.only known.in_ok-bloom.field-0 known.in_ok-bloom.is bloom (number
+      difficulty ++ (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest)))))
+      fits_bloom start in
+    let at_difficulty = known.number-difficulty.ensures.only known.in_ok-difficulty.field-0 known.in_ok-difficulty.is
+      difficulty (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest))))
+      fits_difficulty at_bloom.1 in
+    known.number-height.ensures.missing known.in_err-height.is height (number gas_limit ++ (number gas_used ++ (number
+      timestamp ++ rest))) fits_height at_difficulty.1
+
+pub parts-counts-returns-in_err-gas_limit-clause-missing {𝓁} :
+    needs.parts-counts-returns-in_err-gas_limit-clause-missing-goal {𝓁}
+parts-counts-returns-in_err-gas_limit-clause-missing known _ bloom difficulty height gas_limit gas_used timestamp rest
+    fits_bloom fits_difficulty fits_height fits_gas_limit fits_gas_used fits_timestamp same =
+    let start = same ∙ spread_counts bloom difficulty height gas_limit gas_used timestamp rest in
+    let at_bloom = known.sized-bloom.ensures.only known.in_ok-bloom.field-0 known.in_ok-bloom.is bloom (number
+      difficulty ++ (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest)))))
+      fits_bloom start in
+    let at_difficulty = known.number-difficulty.ensures.only known.in_ok-difficulty.field-0 known.in_ok-difficulty.is
+      difficulty (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest))))
+      fits_difficulty at_bloom.1 in
+    let at_height = known.number-height.ensures.only known.in_ok-height.field-0 known.in_ok-height.is height (number
+      gas_limit ++ (number gas_used ++ (number timestamp ++ rest))) fits_height at_difficulty.1 in
+    known.number-gas_limit.ensures.missing known.in_err-gas_limit.is gas_limit (number gas_used ++ (number timestamp
+      ++ rest)) fits_gas_limit at_height.1
+
+pub parts-counts-returns-in_err-gas_used-clause-missing {𝓁} :
+    needs.parts-counts-returns-in_err-gas_used-clause-missing-goal {𝓁}
+parts-counts-returns-in_err-gas_used-clause-missing known _ bloom difficulty height gas_limit gas_used timestamp rest
+    fits_bloom fits_difficulty fits_height fits_gas_limit fits_gas_used fits_timestamp same =
+    let start = same ∙ spread_counts bloom difficulty height gas_limit gas_used timestamp rest in
+    let at_bloom = known.sized-bloom.ensures.only known.in_ok-bloom.field-0 known.in_ok-bloom.is bloom (number
+      difficulty ++ (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest)))))
+      fits_bloom start in
+    let at_difficulty = known.number-difficulty.ensures.only known.in_ok-difficulty.field-0 known.in_ok-difficulty.is
+      difficulty (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest))))
+      fits_difficulty at_bloom.1 in
+    let at_height = known.number-height.ensures.only known.in_ok-height.field-0 known.in_ok-height.is height (number
+      gas_limit ++ (number gas_used ++ (number timestamp ++ rest))) fits_height at_difficulty.1 in
+    let at_gas_limit = known.number-gas_limit.ensures.only known.in_ok-gas_limit.field-0 known.in_ok-gas_limit.is
+      gas_limit (number gas_used ++ (number timestamp ++ rest)) fits_gas_limit at_height.1 in
+    known.number-gas_used.ensures.missing known.in_err-gas_used.is gas_used (number timestamp ++ rest) fits_gas_used
+      at_gas_limit.1
+
+pub parts-counts-returns-in_err-timestamp-clause-missing {𝓁} :
+    needs.parts-counts-returns-in_err-timestamp-clause-missing-goal {𝓁}
+parts-counts-returns-in_err-timestamp-clause-missing known _ bloom difficulty height gas_limit gas_used timestamp rest
+    fits_bloom fits_difficulty fits_height fits_gas_limit fits_gas_used fits_timestamp same =
+    let start = same ∙ spread_counts bloom difficulty height gas_limit gas_used timestamp rest in
+    let at_bloom = known.sized-bloom.ensures.only known.in_ok-bloom.field-0 known.in_ok-bloom.is bloom (number
+      difficulty ++ (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest)))))
+      fits_bloom start in
+    let at_difficulty = known.number-difficulty.ensures.only known.in_ok-difficulty.field-0 known.in_ok-difficulty.is
+      difficulty (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest))))
+      fits_difficulty at_bloom.1 in
+    let at_height = known.number-height.ensures.only known.in_ok-height.field-0 known.in_ok-height.is height (number
+      gas_limit ++ (number gas_used ++ (number timestamp ++ rest))) fits_height at_difficulty.1 in
+    let at_gas_limit = known.number-gas_limit.ensures.only known.in_ok-gas_limit.field-0 known.in_ok-gas_limit.is
+      gas_limit (number gas_used ++ (number timestamp ++ rest)) fits_gas_limit at_height.1 in
+    let at_gas_used = known.number-gas_used.ensures.only known.in_ok-gas_used.field-0 known.in_ok-gas_used.is gas_used
+      (number timestamp ++ rest) fits_gas_used at_gas_limit.1 in
+    known.number-timestamp.ensures.missing known.in_err-timestamp.is timestamp (rest) fits_timestamp at_gas_used.1
+
+pub parts-counts-returns-clause-only {𝓁} : needs.parts-counts-returns-clause-only-goal {𝓁}
+parts-counts-returns-clause-only known it is bloom difficulty height gas_limit gas_used timestamp rest fits_bloom
+    fits_difficulty fits_height fits_gas_limit fits_gas_used fits_timestamp same =
+    let start = same ∙ spread_counts bloom difficulty height gas_limit gas_used timestamp rest in
+    let at_bloom = known.sized-bloom.ensures.only known.in_ok-bloom.field-0 known.in_ok-bloom.is bloom (number
+      difficulty ++ (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest)))))
+      fits_bloom start in
+    let at_difficulty = known.number-difficulty.ensures.only known.in_ok-difficulty.field-0 known.in_ok-difficulty.is
+      difficulty (number height ++ (number gas_limit ++ (number gas_used ++ (number timestamp ++ rest))))
+      fits_difficulty at_bloom.1 in
+    let at_height = known.number-height.ensures.only known.in_ok-height.field-0 known.in_ok-height.is height (number
+      gas_limit ++ (number gas_used ++ (number timestamp ++ rest))) fits_height at_difficulty.1 in
+    let at_gas_limit = known.number-gas_limit.ensures.only known.in_ok-gas_limit.field-0 known.in_ok-gas_limit.is
+      gas_limit (number gas_used ++ (number timestamp ++ rest)) fits_gas_limit at_height.1 in
+    let at_gas_used = known.number-gas_used.ensures.only known.in_ok-gas_used.field-0 known.in_ok-gas_used.is gas_used
+      (number timestamp ++ rest) fits_gas_used at_gas_limit.1 in
+    let at_timestamp = known.number-timestamp.ensures.only known.in_ok-timestamp.field-0 known.in_ok-timestamp.is
+      timestamp (rest) fits_timestamp at_gas_used.1 in
+    subst (λ it. (it.0.0.now ≡ bloom) × (it.0.1 ≡ difficulty) × (it.0.2 ≡ height) × (it.0.3 ≡ gas_limit) × (it.0.4 ≡
+        gas_used) × (it.0.5 ≡ timestamp) × (it.1.now ≡ rest))
+      (some-injective ((known.in_ok-bloom.field-0.0 , known.in_ok-difficulty.field-0.0 , known.in_ok-height.field-0.0
+        , known.in_ok-gas_limit.field-0.0 , known.in_ok-gas_used.field-0.0 , known.in_ok-timestamp.field-0.0) ,
+        known.in_ok-timestamp.field-0.1) it is)
+      (at_bloom.0 , at_difficulty.0 , at_height.0 , at_gas_limit.0 , at_gas_used.0 , at_timestamp.0 , at_timestamp.1)
+
+pub parts-counts-returns-clause-found {𝓁} : needs.parts-counts-returns-clause-found-goal {𝓁}
+parts-counts-returns-clause-found known it is =
+    let read_bloom = known.sized-bloom.ensures.found known.in_ok-bloom.field-0 known.in_ok-bloom.is in
+    let read_difficulty = known.number-difficulty.ensures.found known.in_ok-difficulty.field-0
+      known.in_ok-difficulty.is in
+    let read_height = known.number-height.ensures.found known.in_ok-height.field-0 known.in_ok-height.is in
+    let read_gas_limit = known.number-gas_limit.ensures.found known.in_ok-gas_limit.field-0 known.in_ok-gas_limit.is
+      in
+    let read_gas_used = known.number-gas_used.ensures.found known.in_ok-gas_used.field-0 known.in_ok-gas_used.is in
+    let read_timestamp = known.number-timestamp.ensures.found known.in_ok-timestamp.field-0 known.in_ok-timestamp.is
+      in
+    let bloom = known.in_ok-bloom.field-0.0.now in
+    let difficulty = known.in_ok-difficulty.field-0.0 in
+    let height = known.in_ok-height.field-0.0 in
+    let gas_limit = known.in_ok-gas_limit.field-0.0 in
+    let gas_used = known.in_ok-gas_used.field-0.0 in
+    let timestamp = known.in_ok-timestamp.field-0.0 in
+    let rest = known.in_ok-timestamp.field-0.1 in
+    let same : known.args.input.now ≡ counts bloom difficulty height gas_limit gas_used timestamp ++ rest.now =
+      read_bloom.0 ∙ ap (λ it. string bloom ++ it) (read_difficulty.0 ∙ ap (λ it. number difficulty ++ it)
+        (read_height.0 ∙ ap (λ it. number height ++ it) (read_gas_limit.0 ∙ ap (λ it. number gas_limit ++ it)
+        (read_gas_used.0 ∙ ap (λ it. number gas_used ++ it) (read_timestamp.0)))))
+      ∙ sym (spread_counts bloom difficulty height gas_limit gas_used timestamp rest.now) in
+    subst (λ it. (known.args.input.now ≡ counts it.0.0.now it.0.1 it.0.2 it.0.3 it.0.4 it.0.5 ++ it.1.now) × (length
+        it.0.0.now ≡ 256) × (it.0.1 < 256 ^ 32) × (it.0.2 < 256 ^ 8) × (it.0.3 < 256 ^ 8) × (it.0.4 < 256 ^ 8) ×
+        (it.0.5 < 256 ^ 8))
+      (some-injective ((known.in_ok-bloom.field-0.0 , known.in_ok-difficulty.field-0.0 , known.in_ok-height.field-0.0
+        , known.in_ok-gas_limit.field-0.0 , known.in_ok-gas_used.field-0.0 , known.in_ok-timestamp.field-0.0) ,
+        known.in_ok-timestamp.field-0.1) it is)
+      (same , read_bloom.1 , read_difficulty.1 , read_height.1 , read_gas_limit.1 , read_gas_used.1 ,
+        read_timestamp.1)
+
+pub parts-seal-returns-in_err-extra-clause-missing {𝓁} :
+    needs.parts-seal-returns-in_err-extra-clause-missing-goal {𝓁}
+parts-seal-returns-in_err-extra-clause-missing known _ extra prev_randao nonce base_fee rest fits_prev_randao
+    fits_nonce fits_base_fee same =
+    let start = same ∙ spread_seal extra prev_randao nonce base_fee rest in
+    known.string-extra.ensures.missing known.in_err-extra.is extra (fixed 32 prev_randao ++ (fixed 8 nonce ++ (number
+      base_fee ++ rest))) start
+
+pub parts-seal-returns-in_err-prev_randao-clause-missing {𝓁} :
+    needs.parts-seal-returns-in_err-prev_randao-clause-missing-goal {𝓁}
+parts-seal-returns-in_err-prev_randao-clause-missing known _ extra prev_randao nonce base_fee rest fits_prev_randao
+    fits_nonce fits_base_fee same =
+    let start = same ∙ spread_seal extra prev_randao nonce base_fee rest in
+    let at_extra = known.string-extra.ensures.only known.in_ok-extra.field-0 known.in_ok-extra.is extra (fixed 32
+      prev_randao ++ (fixed 8 nonce ++ (number base_fee ++ rest))) start in
+    known.fixed-prev_randao.ensures.missing known.in_err-prev_randao.is prev_randao (fixed 8 nonce ++ (number base_fee
+      ++ rest)) at_extra.1
+
+pub parts-seal-returns-in_err-nonce-clause-missing {𝓁} :
+    needs.parts-seal-returns-in_err-nonce-clause-missing-goal {𝓁}
+parts-seal-returns-in_err-nonce-clause-missing known _ extra prev_randao nonce base_fee rest fits_prev_randao
+    fits_nonce fits_base_fee same =
+    let start = same ∙ spread_seal extra prev_randao nonce base_fee rest in
+    let at_extra = known.string-extra.ensures.only known.in_ok-extra.field-0 known.in_ok-extra.is extra (fixed 32
+      prev_randao ++ (fixed 8 nonce ++ (number base_fee ++ rest))) start in
+    let at_prev_randao = known.fixed-prev_randao.ensures.only known.in_ok-prev_randao.field-0
+      known.in_ok-prev_randao.is prev_randao (fixed 8 nonce ++ (number base_fee ++ rest)) fits_prev_randao at_extra.1
+      in
+    known.fixed-nonce.ensures.missing known.in_err-nonce.is nonce (number base_fee ++ rest) at_prev_randao.1
+
+pub parts-seal-returns-in_err-base_fee-clause-missing {𝓁} :
+    needs.parts-seal-returns-in_err-base_fee-clause-missing-goal {𝓁}
+parts-seal-returns-in_err-base_fee-clause-missing known _ extra prev_randao nonce base_fee rest fits_prev_randao
+    fits_nonce fits_base_fee same =
+    let start = same ∙ spread_seal extra prev_randao nonce base_fee rest in
+    let at_extra = known.string-extra.ensures.only known.in_ok-extra.field-0 known.in_ok-extra.is extra (fixed 32
+      prev_randao ++ (fixed 8 nonce ++ (number base_fee ++ rest))) start in
+    let at_prev_randao = known.fixed-prev_randao.ensures.only known.in_ok-prev_randao.field-0
+      known.in_ok-prev_randao.is prev_randao (fixed 8 nonce ++ (number base_fee ++ rest)) fits_prev_randao at_extra.1
+      in
+    let at_nonce = known.fixed-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is nonce (number
+      base_fee ++ rest) fits_nonce at_prev_randao.1 in
+    known.number-base_fee.ensures.missing known.in_err-base_fee.is base_fee (rest) fits_base_fee at_nonce.1
+
+pub parts-seal-returns-clause-only {𝓁} : needs.parts-seal-returns-clause-only-goal {𝓁}
+parts-seal-returns-clause-only known it is extra prev_randao nonce base_fee rest fits_prev_randao fits_nonce
+    fits_base_fee same =
+    let start = same ∙ spread_seal extra prev_randao nonce base_fee rest in
+    let at_extra = known.string-extra.ensures.only known.in_ok-extra.field-0 known.in_ok-extra.is extra (fixed 32
+      prev_randao ++ (fixed 8 nonce ++ (number base_fee ++ rest))) start in
+    let at_prev_randao = known.fixed-prev_randao.ensures.only known.in_ok-prev_randao.field-0
+      known.in_ok-prev_randao.is prev_randao (fixed 8 nonce ++ (number base_fee ++ rest)) fits_prev_randao at_extra.1
+      in
+    let at_nonce = known.fixed-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is nonce (number
+      base_fee ++ rest) fits_nonce at_prev_randao.1 in
+    let at_base_fee = known.number-base_fee.ensures.only known.in_ok-base_fee.field-0 known.in_ok-base_fee.is base_fee
+      (rest) fits_base_fee at_nonce.1 in
+    subst (λ it. (it.0.0.now ≡ extra) × (it.0.1 ≡ prev_randao) × (it.0.2 ≡ nonce) × (it.0.3 ≡ base_fee) × (it.1.now ≡
+        rest))
+      (some-injective ((known.in_ok-extra.field-0.0 , known.in_ok-prev_randao.field-0.0 , known.in_ok-nonce.field-0.0
+        , known.in_ok-base_fee.field-0.0) , known.in_ok-base_fee.field-0.1) it is)
+      (at_extra.0 , at_prev_randao.0 , at_nonce.0 , at_base_fee.0 , at_base_fee.1)
+
+pub parts-seal-returns-clause-found {𝓁} : needs.parts-seal-returns-clause-found-goal {𝓁}
+parts-seal-returns-clause-found known it is =
+    let read_extra = known.string-extra.ensures.found known.in_ok-extra.field-0 known.in_ok-extra.is in
+    let read_prev_randao = known.fixed-prev_randao.ensures.found known.in_ok-prev_randao.field-0
+      known.in_ok-prev_randao.is in
+    let read_nonce = known.fixed-nonce.ensures.found known.in_ok-nonce.field-0 known.in_ok-nonce.is in
+    let read_base_fee = known.number-base_fee.ensures.found known.in_ok-base_fee.field-0 known.in_ok-base_fee.is in
+    let extra = known.in_ok-extra.field-0.0.now in
+    let prev_randao = known.in_ok-prev_randao.field-0.0 in
+    let nonce = known.in_ok-nonce.field-0.0 in
+    let base_fee = known.in_ok-base_fee.field-0.0 in
+    let rest = known.in_ok-base_fee.field-0.1 in
+    let same : known.args.input.now ≡ seal extra prev_randao nonce base_fee ++ rest.now =
+      read_extra ∙ ap (λ it. string extra ++ it) (read_prev_randao.0 ∙ ap (λ it. fixed 32 prev_randao ++ it)
+        (read_nonce.0 ∙ ap (λ it. fixed 8 nonce ++ it) (read_base_fee.0)))
+      ∙ sym (spread_seal extra prev_randao nonce base_fee rest.now) in
+    subst (λ it. (known.args.input.now ≡ seal it.0.0.now it.0.1 it.0.2 it.0.3 ++ it.1.now) × (it.0.1 < 256 ^ 32) ×
+        (it.0.2 < 256 ^ 8) × (it.0.3 < 256 ^ 32))
+      (some-injective ((known.in_ok-extra.field-0.0 , known.in_ok-prev_randao.field-0.0 , known.in_ok-nonce.field-0.0
+        , known.in_ok-base_fee.field-0.0) , known.in_ok-base_fee.field-0.1) it is)
+      (same , read_prev_randao.1 , read_nonce.1 , read_base_fee.1)
+
+pub parts-later-returns-in_err-withdrawals_root-clause-missing {𝓁} :
+    needs.parts-later-returns-in_err-withdrawals_root-clause-missing-goal {𝓁}
+parts-later-returns-in_err-withdrawals_root-clause-missing known _ withdrawals_root blob_gas_used excess_blob_gas
+    beacon_root requests_hash rest fits_withdrawals_root fits_blob_gas_used fits_excess_blob_gas fits_beacon_root
+    fits_requests_hash same =
+    let start = same ∙ spread_later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash rest in
+    known.fixed-withdrawals_root.ensures.missing known.in_err-withdrawals_root.is withdrawals_root (number
+      blob_gas_used ++ (number excess_blob_gas ++ (fixed 32 beacon_root ++ (fixed 32 requests_hash ++ rest)))) start
+
+pub parts-later-returns-in_err-blob_gas_used-clause-missing {𝓁} :
+    needs.parts-later-returns-in_err-blob_gas_used-clause-missing-goal {𝓁}
+parts-later-returns-in_err-blob_gas_used-clause-missing known _ withdrawals_root blob_gas_used excess_blob_gas
+    beacon_root requests_hash rest fits_withdrawals_root fits_blob_gas_used fits_excess_blob_gas fits_beacon_root
+    fits_requests_hash same =
+    let start = same ∙ spread_later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash rest in
+    let at_withdrawals_root = known.fixed-withdrawals_root.ensures.only known.in_ok-withdrawals_root.field-0
+      known.in_ok-withdrawals_root.is withdrawals_root (number blob_gas_used ++ (number excess_blob_gas ++ (fixed 32
+      beacon_root ++ (fixed 32 requests_hash ++ rest)))) fits_withdrawals_root start in
+    known.number-blob_gas_used.ensures.missing known.in_err-blob_gas_used.is blob_gas_used (number excess_blob_gas ++
+      (fixed 32 beacon_root ++ (fixed 32 requests_hash ++ rest))) fits_blob_gas_used at_withdrawals_root.1
+
+pub parts-later-returns-in_err-excess_blob_gas-clause-missing {𝓁} :
+    needs.parts-later-returns-in_err-excess_blob_gas-clause-missing-goal {𝓁}
+parts-later-returns-in_err-excess_blob_gas-clause-missing known _ withdrawals_root blob_gas_used excess_blob_gas
+    beacon_root requests_hash rest fits_withdrawals_root fits_blob_gas_used fits_excess_blob_gas fits_beacon_root
+    fits_requests_hash same =
+    let start = same ∙ spread_later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash rest in
+    let at_withdrawals_root = known.fixed-withdrawals_root.ensures.only known.in_ok-withdrawals_root.field-0
+      known.in_ok-withdrawals_root.is withdrawals_root (number blob_gas_used ++ (number excess_blob_gas ++ (fixed 32
+      beacon_root ++ (fixed 32 requests_hash ++ rest)))) fits_withdrawals_root start in
+    let at_blob_gas_used = known.number-blob_gas_used.ensures.only known.in_ok-blob_gas_used.field-0
+      known.in_ok-blob_gas_used.is blob_gas_used (number excess_blob_gas ++ (fixed 32 beacon_root ++ (fixed 32
+      requests_hash ++ rest))) fits_blob_gas_used at_withdrawals_root.1 in
+    known.number-excess_blob_gas.ensures.missing known.in_err-excess_blob_gas.is excess_blob_gas (fixed 32 beacon_root
+      ++ (fixed 32 requests_hash ++ rest)) fits_excess_blob_gas at_blob_gas_used.1
+
+pub parts-later-returns-in_err-beacon_root-clause-missing {𝓁} :
+    needs.parts-later-returns-in_err-beacon_root-clause-missing-goal {𝓁}
+parts-later-returns-in_err-beacon_root-clause-missing known _ withdrawals_root blob_gas_used excess_blob_gas
+    beacon_root requests_hash rest fits_withdrawals_root fits_blob_gas_used fits_excess_blob_gas fits_beacon_root
+    fits_requests_hash same =
+    let start = same ∙ spread_later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash rest in
+    let at_withdrawals_root = known.fixed-withdrawals_root.ensures.only known.in_ok-withdrawals_root.field-0
+      known.in_ok-withdrawals_root.is withdrawals_root (number blob_gas_used ++ (number excess_blob_gas ++ (fixed 32
+      beacon_root ++ (fixed 32 requests_hash ++ rest)))) fits_withdrawals_root start in
+    let at_blob_gas_used = known.number-blob_gas_used.ensures.only known.in_ok-blob_gas_used.field-0
+      known.in_ok-blob_gas_used.is blob_gas_used (number excess_blob_gas ++ (fixed 32 beacon_root ++ (fixed 32
+      requests_hash ++ rest))) fits_blob_gas_used at_withdrawals_root.1 in
+    let at_excess_blob_gas = known.number-excess_blob_gas.ensures.only known.in_ok-excess_blob_gas.field-0
+      known.in_ok-excess_blob_gas.is excess_blob_gas (fixed 32 beacon_root ++ (fixed 32 requests_hash ++ rest))
+      fits_excess_blob_gas at_blob_gas_used.1 in
+    known.fixed-beacon_root.ensures.missing known.in_err-beacon_root.is beacon_root (fixed 32 requests_hash ++ rest)
+      at_excess_blob_gas.1
+
+pub parts-later-returns-in_err-requests_hash-clause-missing {𝓁} :
+    needs.parts-later-returns-in_err-requests_hash-clause-missing-goal {𝓁}
+parts-later-returns-in_err-requests_hash-clause-missing known _ withdrawals_root blob_gas_used excess_blob_gas
+    beacon_root requests_hash rest fits_withdrawals_root fits_blob_gas_used fits_excess_blob_gas fits_beacon_root
+    fits_requests_hash same =
+    let start = same ∙ spread_later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash rest in
+    let at_withdrawals_root = known.fixed-withdrawals_root.ensures.only known.in_ok-withdrawals_root.field-0
+      known.in_ok-withdrawals_root.is withdrawals_root (number blob_gas_used ++ (number excess_blob_gas ++ (fixed 32
+      beacon_root ++ (fixed 32 requests_hash ++ rest)))) fits_withdrawals_root start in
+    let at_blob_gas_used = known.number-blob_gas_used.ensures.only known.in_ok-blob_gas_used.field-0
+      known.in_ok-blob_gas_used.is blob_gas_used (number excess_blob_gas ++ (fixed 32 beacon_root ++ (fixed 32
+      requests_hash ++ rest))) fits_blob_gas_used at_withdrawals_root.1 in
+    let at_excess_blob_gas = known.number-excess_blob_gas.ensures.only known.in_ok-excess_blob_gas.field-0
+      known.in_ok-excess_blob_gas.is excess_blob_gas (fixed 32 beacon_root ++ (fixed 32 requests_hash ++ rest))
+      fits_excess_blob_gas at_blob_gas_used.1 in
+    let at_beacon_root = known.fixed-beacon_root.ensures.only known.in_ok-beacon_root.field-0
+      known.in_ok-beacon_root.is beacon_root (fixed 32 requests_hash ++ rest) fits_beacon_root at_excess_blob_gas.1 in
+    known.fixed-requests_hash.ensures.missing known.in_err-requests_hash.is requests_hash (rest) at_beacon_root.1
+
+pub parts-later-returns-clause-only {𝓁} : needs.parts-later-returns-clause-only-goal {𝓁}
+parts-later-returns-clause-only known it is withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash
+    rest fits_withdrawals_root fits_blob_gas_used fits_excess_blob_gas fits_beacon_root fits_requests_hash same =
+    let start = same ∙ spread_later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash rest in
+    let at_withdrawals_root = known.fixed-withdrawals_root.ensures.only known.in_ok-withdrawals_root.field-0
+      known.in_ok-withdrawals_root.is withdrawals_root (number blob_gas_used ++ (number excess_blob_gas ++ (fixed 32
+      beacon_root ++ (fixed 32 requests_hash ++ rest)))) fits_withdrawals_root start in
+    let at_blob_gas_used = known.number-blob_gas_used.ensures.only known.in_ok-blob_gas_used.field-0
+      known.in_ok-blob_gas_used.is blob_gas_used (number excess_blob_gas ++ (fixed 32 beacon_root ++ (fixed 32
+      requests_hash ++ rest))) fits_blob_gas_used at_withdrawals_root.1 in
+    let at_excess_blob_gas = known.number-excess_blob_gas.ensures.only known.in_ok-excess_blob_gas.field-0
+      known.in_ok-excess_blob_gas.is excess_blob_gas (fixed 32 beacon_root ++ (fixed 32 requests_hash ++ rest))
+      fits_excess_blob_gas at_blob_gas_used.1 in
+    let at_beacon_root = known.fixed-beacon_root.ensures.only known.in_ok-beacon_root.field-0
+      known.in_ok-beacon_root.is beacon_root (fixed 32 requests_hash ++ rest) fits_beacon_root at_excess_blob_gas.1 in
+    let at_requests_hash = known.fixed-requests_hash.ensures.only known.in_ok-requests_hash.field-0
+      known.in_ok-requests_hash.is requests_hash (rest) fits_requests_hash at_beacon_root.1 in
+    subst (λ it. (it.0.0 ≡ withdrawals_root) × (it.0.1 ≡ blob_gas_used) × (it.0.2 ≡ excess_blob_gas) × (it.0.3 ≡
+        beacon_root) × (it.0.4 ≡ requests_hash) × (it.1.now ≡ rest))
+      (some-injective ((known.in_ok-withdrawals_root.field-0.0 , known.in_ok-blob_gas_used.field-0.0 ,
+        known.in_ok-excess_blob_gas.field-0.0 , known.in_ok-beacon_root.field-0.0 ,
+        known.in_ok-requests_hash.field-0.0) , known.in_ok-requests_hash.field-0.1) it is)
+      (at_withdrawals_root.0 , at_blob_gas_used.0 , at_excess_blob_gas.0 , at_beacon_root.0 , at_requests_hash.0 ,
+        at_requests_hash.1)
+
+pub parts-later-returns-clause-found {𝓁} : needs.parts-later-returns-clause-found-goal {𝓁}
+parts-later-returns-clause-found known it is =
+    let read_withdrawals_root = known.fixed-withdrawals_root.ensures.found known.in_ok-withdrawals_root.field-0
+      known.in_ok-withdrawals_root.is in
+    let read_blob_gas_used = known.number-blob_gas_used.ensures.found known.in_ok-blob_gas_used.field-0
+      known.in_ok-blob_gas_used.is in
+    let read_excess_blob_gas = known.number-excess_blob_gas.ensures.found known.in_ok-excess_blob_gas.field-0
+      known.in_ok-excess_blob_gas.is in
+    let read_beacon_root = known.fixed-beacon_root.ensures.found known.in_ok-beacon_root.field-0
+      known.in_ok-beacon_root.is in
+    let read_requests_hash = known.fixed-requests_hash.ensures.found known.in_ok-requests_hash.field-0
+      known.in_ok-requests_hash.is in
+    let withdrawals_root = known.in_ok-withdrawals_root.field-0.0 in
+    let blob_gas_used = known.in_ok-blob_gas_used.field-0.0 in
+    let excess_blob_gas = known.in_ok-excess_blob_gas.field-0.0 in
+    let beacon_root = known.in_ok-beacon_root.field-0.0 in
+    let requests_hash = known.in_ok-requests_hash.field-0.0 in
+    let rest = known.in_ok-requests_hash.field-0.1 in
+    let same : known.args.input.now ≡ later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash
+      ++ rest.now =
+      read_withdrawals_root.0 ∙ ap (λ it. fixed 32 withdrawals_root ++ it) (read_blob_gas_used.0 ∙ ap (λ it. number
+        blob_gas_used ++ it) (read_excess_blob_gas.0 ∙ ap (λ it. number excess_blob_gas ++ it) (read_beacon_root.0 ∙
+        ap (λ it. fixed 32 beacon_root ++ it) (read_requests_hash.0))))
+      ∙ sym (spread_later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash rest.now) in
+    subst (λ it. (known.args.input.now ≡ later it.0.0 it.0.1 it.0.2 it.0.3 it.0.4 ++ it.1.now) × (it.0.0 < 256 ^ 32) ×
+        (it.0.1 < 256 ^ 8) × (it.0.2 < 256 ^ 8) × (it.0.3 < 256 ^ 32) × (it.0.4 < 256 ^ 32))
+      (some-injective ((known.in_ok-withdrawals_root.field-0.0 , known.in_ok-blob_gas_used.field-0.0 ,
+        known.in_ok-excess_blob_gas.field-0.0 , known.in_ok-beacon_root.field-0.0 ,
+        known.in_ok-requests_hash.field-0.0) , known.in_ok-requests_hash.field-0.1) it is)
+      (same , read_withdrawals_root.1 , read_blob_gas_used.1 , read_excess_blob_gas.1 , read_beacon_root.1 ,
+        read_requests_hash.1)
+
+pub parts-both-returns-in_err-access_list_hash-clause-missing {𝓁} :
+    needs.parts-both-returns-in_err-access_list_hash-clause-missing-goal {𝓁}
+parts-both-returns-in_err-access_list_hash-clause-missing known _ access_list_hash slot_number rest
+    fits_access_list_hash fits_slot_number same =
+    let start = same ∙ spread_both access_list_hash slot_number rest in
+    known.fixed-access_list_hash.ensures.missing known.in_err-access_list_hash.is access_list_hash (number slot_number
+      ++ rest) start
+
+pub parts-both-returns-in_err-slot_number-clause-missing {𝓁} :
+    needs.parts-both-returns-in_err-slot_number-clause-missing-goal {𝓁}
+parts-both-returns-in_err-slot_number-clause-missing known _ access_list_hash slot_number rest fits_access_list_hash
+    fits_slot_number same =
+    let start = same ∙ spread_both access_list_hash slot_number rest in
+    let at_access_list_hash = known.fixed-access_list_hash.ensures.only known.in_ok-access_list_hash.field-0
+      known.in_ok-access_list_hash.is access_list_hash (number slot_number ++ rest) fits_access_list_hash start in
+    known.number-slot_number.ensures.missing known.in_err-slot_number.is slot_number (rest) fits_slot_number
+      at_access_list_hash.1
+
+pub parts-both-returns-clause-only {𝓁} : needs.parts-both-returns-clause-only-goal {𝓁}
+parts-both-returns-clause-only known it is access_list_hash slot_number rest fits_access_list_hash fits_slot_number
+    same =
+    let start = same ∙ spread_both access_list_hash slot_number rest in
+    let at_access_list_hash = known.fixed-access_list_hash.ensures.only known.in_ok-access_list_hash.field-0
+      known.in_ok-access_list_hash.is access_list_hash (number slot_number ++ rest) fits_access_list_hash start in
+    let at_slot_number = known.number-slot_number.ensures.only known.in_ok-slot_number.field-0
+      known.in_ok-slot_number.is slot_number (rest) fits_slot_number at_access_list_hash.1 in
+    subst (λ it. (it.0.0 ≡ access_list_hash) × (it.0.1 ≡ slot_number) × (it.1.now ≡ rest))
+      (some-injective ((known.in_ok-access_list_hash.field-0.0 , known.in_ok-slot_number.field-0.0) ,
+        known.in_ok-slot_number.field-0.1) it is)
+      (at_access_list_hash.0 , at_slot_number.0 , at_slot_number.1)
+
+pub parts-both-returns-clause-found {𝓁} : needs.parts-both-returns-clause-found-goal {𝓁}
+parts-both-returns-clause-found known it is =
+    let read_access_list_hash = known.fixed-access_list_hash.ensures.found known.in_ok-access_list_hash.field-0
+      known.in_ok-access_list_hash.is in
+    let read_slot_number = known.number-slot_number.ensures.found known.in_ok-slot_number.field-0
+      known.in_ok-slot_number.is in
+    let access_list_hash = known.in_ok-access_list_hash.field-0.0 in
+    let slot_number = known.in_ok-slot_number.field-0.0 in
+    let rest = known.in_ok-slot_number.field-0.1 in
+    let same : known.args.input.now ≡ both access_list_hash slot_number ++ rest.now =
+      read_access_list_hash.0 ∙ ap (λ it. fixed 32 access_list_hash ++ it) (read_slot_number.0)
+      ∙ sym (spread_both access_list_hash slot_number rest.now) in
+    subst (λ it. (known.args.input.now ≡ both it.0.0 it.0.1 ++ it.1.now) × (it.0.0 < 256 ^ 32) × (it.0.1 < 256 ^ 8))
+      (some-injective ((known.in_ok-access_list_hash.field-0.0 , known.in_ok-slot_number.field-0.0) ,
+        known.in_ok-slot_number.field-0.1) it is)
+      (same , read_access_list_hash.1 , read_slot_number.1)

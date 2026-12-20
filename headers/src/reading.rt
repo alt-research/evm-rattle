@@ -1,0 +1,108 @@
+//! From bytes to a header
+
+use rlp::list;
+use std::marker::Model;
+use word::U256;
+
+use crate::parts::{counts, later, newest, roots, seal};
+
+/// A header. One of Osaka has no `access_list_hash` and no `slot_number`: here both are 0.
+#[derive(Drop)]
+pub struct Header {
+    /// The hash of the block before
+    pub parent_hash: U256,
+    /// The hash of an empty list, since no block has ommers any more
+    pub ommers_hash: U256,
+    /// Who gets the tips
+    pub coinbase: U256,
+    /// The root of all accounts after the block
+    pub state_root: U256,
+    pub transactions_root: U256,
+    pub receipts_root: U256,
+    /// The filter of all logs, in 256 bytes
+    pub bloom: Vec<u8>,
+    /// 0 since the Merge
+    pub difficulty: U256,
+    pub number: U256,
+    pub gas_limit: U256,
+    pub gas_used: U256,
+    pub timestamp: U256,
+    /// Up to 32 bytes that the block's author chooses
+    pub extra: Vec<u8>,
+    pub prev_randao: U256,
+    /// 0 since the Merge, in 8 bytes
+    pub nonce: U256,
+    /// EIP-1559
+    pub base_fee: U256,
+    /// EIP-4895
+    pub withdrawals_root: U256,
+    /// EIP-4844
+    pub blob_gas_used: U256,
+    pub excess_blob_gas: U256,
+    /// EIP-4788: the root of the parent's beacon block
+    pub beacon_root: U256,
+    /// EIP-7685
+    pub requests_hash: U256,
+    /// EIP-7928, in Amsterdam: the hash of the block's access list
+    pub access_list_hash: U256,
+    /// EIP-7843, in Amsterdam
+    pub slot_number: U256,
+}
+
+impl Model for Header {
+    ghost Value = { specs.Header };
+    ghost Header = {
+        λ parent_hash ommers_hash coinbase state_root transactions_root receipts_root bloom difficulty number
+        gas_limit gas_used timestamp extra prev_randao nonce base_fee withdrawals_root blob_gas_used
+        excess_blob_gas beacon_root requests_hash access_list_hash slot_number.
+        record {
+            parent_hash = parent_hash; ommers_hash = ommers_hash; coinbase = coinbase; state_root =
+            state_root; transactions_root = transactions_root; receipts_root = receipts_root; bloom = bloom;
+            difficulty = difficulty; number = number; gas_limit = gas_limit; gas_used = gas_used; timestamp
+            = timestamp; extra = extra; prev_randao = prev_randao; nonce = nonce; base_fee = base_fee;
+            withdrawals_root = withdrawals_root; blob_gas_used = blob_gas_used; excess_blob_gas =
+            excess_blob_gas; beacon_root = beacon_root; requests_hash = requests_hash; access_list_hash =
+            access_list_hash; slot_number = slot_number
+        }
+    };
+}
+
+/// The header that these bytes are, with the fields of Amsterdam or with those of Osaka
+pub fn decode(bytes: &[u8], is_amsterdam: bool) -> Option<Header>
+    ensures found {
+        (it : _) → result ≡ Some it → (bytes.now ≡ specs.encode is_amsterdam it) × specs.Fits is_amsterdam it
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (header : specs.Header) → specs.Fits is_amsterdam header →
+        bytes.now ≡ specs.encode is_amsterdam header → it ≡ header
+    }
+    ensures missing {
+        result ≡ None → (header : specs.Header) → specs.Fits is_amsterdam header →
+        bytes.now ≢ specs.encode is_amsterdam header
+    }
+{
+    let (fields, end) = list(bytes)?;
+    if end.len() > 0 {
+        return None;
+    }
+    let (first, others) = roots(fields)?;
+    let (second, others) = counts(others)?;
+    let (third, others) = seal(others)?;
+    let (fourth, others) = later(others)?;
+    let (fifth, others) = newest(others, is_amsterdam)?;
+    if others.len() > 0 {
+        return None;
+    }
+    let (parent_hash, ommers_hash, coinbase, state_root, transactions_root, receipts_root) = first;
+    let (filter, difficulty, number, gas_limit, gas_used, timestamp) = second;
+    let (data, prev_randao, nonce, base_fee) = third;
+    let (withdrawals_root, blob_gas_used, excess_blob_gas, beacon_root, requests_hash) = fourth;
+    let (access_list_hash, slot_number) = fifth;
+    let bloom = filter.to_vec();
+    let extra = data.to_vec();
+    Some(Header {
+        parent_hash, ommers_hash, coinbase, state_root, transactions_root, receipts_root, bloom, difficulty, number,
+        gas_limit, gas_used, timestamp, extra, prev_randao, nonce, base_fee, withdrawals_root, blob_gas_used,
+        excess_blob_gas, beacon_root, requests_hash, access_list_hash, slot_number,
+    })
+}

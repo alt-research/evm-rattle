@@ -1,0 +1,268 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Reading ⦃this_target : ThisTarget⦄ where
+
+-- Each group of fields is where it has to be, if the ones before it are.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+use Rattle.headers.crate.needs as needs
+from Rattle.headers.specs use Fits, Header, counts, encode, fields, later, newest, roots, seal
+from Rattle.headers.specs.Lemmas.Same use same_fields
+from Rattle.rlp.specs use sequence
+from native.List use length
+from std.Bool use Bool
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Option use some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What comes after each group
+abbrev ending : Bool → Header → List ℕ
+ending is_amsterdam it = newest is_amsterdam it.access_list_hash it.slot_number
+
+abbrev after_seal : Bool → Header → List ℕ
+after_seal is_amsterdam it =
+    later it.withdrawals_root it.blob_gas_used it.excess_blob_gas it.beacon_root it.requests_hash
+    ++ ending is_amsterdam it
+
+abbrev after_counts : Bool → Header → List ℕ
+after_counts is_amsterdam it = seal it.extra it.prev_randao it.nonce it.base_fee ++ after_seal is_amsterdam it
+
+abbrev after_roots : Bool → Header → List ℕ
+after_roots is_amsterdam it =
+    counts it.bloom it.difficulty it.number it.gas_limit it.gas_used it.timestamp ++ after_counts is_amsterdam it
+
+empty : (items : List ℕ) → length items ≤ 0 → items ≡ []
+empty [] _ = refl
+empty (_ ∷ _) none = absurd (omega only (none))
+
+pub reading-decode-returns-in_err-fields-clause-missing {𝓁} :
+    needs.reading-decode-returns-in_err-fields-clause-missing-goal {𝓁}
+reading-decode-returns-in_err-fields-clause-missing known _ header fits same =
+    known.list-fields.ensures.missing known.in_err-fields.is (fields known.args.is_amsterdam header) []
+      (same ∙ sym (append-nil (encode known.args.is_amsterdam header)))
+
+pub reading-decode-returns-then-len-gt0-clause-missing {𝓁} :
+    needs.reading-decode-returns-then-len-gt0-clause-missing-goal {𝓁}
+reading-decode-returns-then-len-gt0-clause-missing known _ header fits same =
+    let is_amsterdam = known.args.is_amsterdam in
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (fields is_amsterdam header) [] (same ∙ sym (append-nil (encode is_amsterdam header))) in
+    absurd (omega only (known.if-len-gt0.is, known.len.ensures.value, ap length inside.1))
+
+pub reading-decode-returns-in_err-second-clause-missing {𝓁} :
+    needs.reading-decode-returns-in_err-second-clause-missing-goal {𝓁}
+reading-decode-returns-in_err-second-clause-missing known _ header fits same =
+    let is_amsterdam = known.args.is_amsterdam in
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (fields is_amsterdam header) [] (same ∙ sym (append-nil (encode is_amsterdam header))) in
+    let at_first = known.roots-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is
+      header.parent_hash header.ommers_hash header.coinbase header.state_root
+          header.transactions_root header.receipts_root
+      (after_roots is_amsterdam header) fits.0 fits.1 fits.2 fits.3 fits.4 fits.5 inside.0 in
+    known.counts-second.ensures.missing known.in_err-second.is
+      header.bloom header.difficulty header.number header.gas_limit header.gas_used header.timestamp
+      (after_counts is_amsterdam header) fits.6 fits.7 fits.8 fits.9 fits.10 fits.11 at_first.6
+
+pub reading-decode-returns-in_err-third-clause-missing {𝓁} :
+    needs.reading-decode-returns-in_err-third-clause-missing-goal {𝓁}
+reading-decode-returns-in_err-third-clause-missing known _ header fits same =
+    let is_amsterdam = known.args.is_amsterdam in
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (fields is_amsterdam header) [] (same ∙ sym (append-nil (encode is_amsterdam header))) in
+    let at_first = known.roots-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is
+      header.parent_hash header.ommers_hash header.coinbase header.state_root
+          header.transactions_root header.receipts_root
+      (after_roots is_amsterdam header) fits.0 fits.1 fits.2 fits.3 fits.4 fits.5 inside.0 in
+    let at_second = known.counts-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is
+      header.bloom header.difficulty header.number header.gas_limit header.gas_used header.timestamp
+      (after_counts is_amsterdam header) fits.6 fits.7 fits.8 fits.9 fits.10 fits.11 at_first.6 in
+    known.seal-third.ensures.missing known.in_err-third.is
+      header.extra header.prev_randao header.nonce header.base_fee
+      (after_seal is_amsterdam header) fits.12 fits.13 fits.14 at_second.6
+
+pub reading-decode-returns-in_err-fourth-clause-missing {𝓁} :
+    needs.reading-decode-returns-in_err-fourth-clause-missing-goal {𝓁}
+reading-decode-returns-in_err-fourth-clause-missing known _ header fits same =
+    let is_amsterdam = known.args.is_amsterdam in
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (fields is_amsterdam header) [] (same ∙ sym (append-nil (encode is_amsterdam header))) in
+    let at_first = known.roots-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is
+      header.parent_hash header.ommers_hash header.coinbase header.state_root
+          header.transactions_root header.receipts_root
+      (after_roots is_amsterdam header) fits.0 fits.1 fits.2 fits.3 fits.4 fits.5 inside.0 in
+    let at_second = known.counts-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is
+      header.bloom header.difficulty header.number header.gas_limit header.gas_used header.timestamp
+      (after_counts is_amsterdam header) fits.6 fits.7 fits.8 fits.9 fits.10 fits.11 at_first.6 in
+    let at_third = known.seal-third.ensures.only known.in_ok-third.field-0 known.in_ok-third.is
+      header.extra header.prev_randao header.nonce header.base_fee
+      (after_seal is_amsterdam header) fits.12 fits.13 fits.14 at_second.6 in
+    known.later-fourth.ensures.missing known.in_err-fourth.is
+      header.withdrawals_root header.blob_gas_used header.excess_blob_gas header.beacon_root header.requests_hash
+      (ending is_amsterdam header) fits.15 fits.16 fits.17 fits.18 fits.19 at_third.4
+
+pub reading-decode-returns-in_err-fifth-clause-missing {𝓁} :
+    needs.reading-decode-returns-in_err-fifth-clause-missing-goal {𝓁}
+reading-decode-returns-in_err-fifth-clause-missing known _ header fits same =
+    let is_amsterdam = known.args.is_amsterdam in
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (fields is_amsterdam header) [] (same ∙ sym (append-nil (encode is_amsterdam header))) in
+    let at_first = known.roots-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is
+      header.parent_hash header.ommers_hash header.coinbase header.state_root
+          header.transactions_root header.receipts_root
+      (after_roots is_amsterdam header) fits.0 fits.1 fits.2 fits.3 fits.4 fits.5 inside.0 in
+    let at_second = known.counts-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is
+      header.bloom header.difficulty header.number header.gas_limit header.gas_used header.timestamp
+      (after_counts is_amsterdam header) fits.6 fits.7 fits.8 fits.9 fits.10 fits.11 at_first.6 in
+    let at_third = known.seal-third.ensures.only known.in_ok-third.field-0 known.in_ok-third.is
+      header.extra header.prev_randao header.nonce header.base_fee
+      (after_seal is_amsterdam header) fits.12 fits.13 fits.14 at_second.6 in
+    let at_fourth = known.later-fourth.ensures.only known.in_ok-fourth.field-0 known.in_ok-fourth.is
+      header.withdrawals_root header.blob_gas_used header.excess_blob_gas header.beacon_root header.requests_hash
+      (ending is_amsterdam header) fits.15 fits.16 fits.17 fits.18 fits.19 at_third.4 in
+    known.newest-fifth.ensures.missing known.in_err-fifth.is
+      header.access_list_hash header.slot_number
+      [] fits.20 fits.21 (at_fourth.5 ∙ sym (append-nil (ending is_amsterdam header)))
+
+pub reading-decode-returns-then-len-gt0-2-clause-missing {𝓁} :
+    needs.reading-decode-returns-then-len-gt0-2-clause-missing-goal {𝓁}
+reading-decode-returns-then-len-gt0-2-clause-missing known _ header fits same =
+    let is_amsterdam = known.args.is_amsterdam in
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (fields is_amsterdam header) [] (same ∙ sym (append-nil (encode is_amsterdam header))) in
+    let at_first = known.roots-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is
+      header.parent_hash header.ommers_hash header.coinbase header.state_root
+          header.transactions_root header.receipts_root
+      (after_roots is_amsterdam header) fits.0 fits.1 fits.2 fits.3 fits.4 fits.5 inside.0 in
+    let at_second = known.counts-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is
+      header.bloom header.difficulty header.number header.gas_limit header.gas_used header.timestamp
+      (after_counts is_amsterdam header) fits.6 fits.7 fits.8 fits.9 fits.10 fits.11 at_first.6 in
+    let at_third = known.seal-third.ensures.only known.in_ok-third.field-0 known.in_ok-third.is
+      header.extra header.prev_randao header.nonce header.base_fee
+      (after_seal is_amsterdam header) fits.12 fits.13 fits.14 at_second.6 in
+    let at_fourth = known.later-fourth.ensures.only known.in_ok-fourth.field-0 known.in_ok-fourth.is
+      header.withdrawals_root header.blob_gas_used header.excess_blob_gas header.beacon_root header.requests_hash
+      (ending is_amsterdam header) fits.15 fits.16 fits.17 fits.18 fits.19 at_third.4 in
+    let at_fifth = known.newest-fifth.ensures.only known.in_ok-fifth.field-0 known.in_ok-fifth.is
+      header.access_list_hash header.slot_number
+      [] fits.20 fits.21 fits.22 (at_fourth.5 ∙ sym (append-nil (ending is_amsterdam header))) in
+    absurd (omega only (known.if-len-gt0-2.is, known.len-2.ensures.value, ap length at_fifth.2))
+
+pub reading-decode-returns-clause-only {𝓁} : needs.reading-decode-returns-clause-only-goal {𝓁}
+reading-decode-returns-clause-only known it is header fits same =
+    let is_amsterdam = known.args.is_amsterdam in
+    let inside = known.list-fields.ensures.only known.in_ok-fields.field-0 known.in_ok-fields.is
+      (fields is_amsterdam header) [] (same ∙ sym (append-nil (encode is_amsterdam header))) in
+    let at_first = known.roots-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is
+      header.parent_hash header.ommers_hash header.coinbase header.state_root
+          header.transactions_root header.receipts_root
+      (after_roots is_amsterdam header) fits.0 fits.1 fits.2 fits.3 fits.4 fits.5 inside.0 in
+    let at_second = known.counts-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is
+      header.bloom header.difficulty header.number header.gas_limit header.gas_used header.timestamp
+      (after_counts is_amsterdam header) fits.6 fits.7 fits.8 fits.9 fits.10 fits.11 at_first.6 in
+    let at_third = known.seal-third.ensures.only known.in_ok-third.field-0 known.in_ok-third.is
+      header.extra header.prev_randao header.nonce header.base_fee
+      (after_seal is_amsterdam header) fits.12 fits.13 fits.14 at_second.6 in
+    let at_fourth = known.later-fourth.ensures.only known.in_ok-fourth.field-0 known.in_ok-fourth.is
+      header.withdrawals_root header.blob_gas_used header.excess_blob_gas header.beacon_root header.requests_hash
+      (ending is_amsterdam header) fits.15 fits.16 fits.17 fits.18 fits.19 at_third.4 in
+    let at_fifth = known.newest-fifth.ensures.only known.in_ok-fifth.field-0 known.in_ok-fifth.is
+      header.access_list_hash header.slot_number
+      [] fits.20 fits.21 fits.22 (at_fourth.5 ∙ sym (append-nil (ending is_amsterdam header))) in
+    let made : Header = record {
+      parent_hash = known.in_ok-first.field-0.0.0;
+      ommers_hash = known.in_ok-first.field-0.0.1;
+      coinbase = known.in_ok-first.field-0.0.2;
+      state_root = known.in_ok-first.field-0.0.3;
+      transactions_root = known.in_ok-first.field-0.0.4;
+      receipts_root = known.in_ok-first.field-0.0.5;
+      bloom = known.to_vec-bloom.result;
+      difficulty = known.in_ok-second.field-0.0.1;
+      number = known.in_ok-second.field-0.0.2;
+      gas_limit = known.in_ok-second.field-0.0.3;
+      gas_used = known.in_ok-second.field-0.0.4;
+      timestamp = known.in_ok-second.field-0.0.5;
+      extra = known.to_vec-extra.result;
+      prev_randao = known.in_ok-third.field-0.0.1;
+      nonce = known.in_ok-third.field-0.0.2;
+      base_fee = known.in_ok-third.field-0.0.3;
+      withdrawals_root = known.in_ok-fourth.field-0.0.0;
+      blob_gas_used = known.in_ok-fourth.field-0.0.1;
+      excess_blob_gas = known.in_ok-fourth.field-0.0.2;
+      beacon_root = known.in_ok-fourth.field-0.0.3;
+      requests_hash = known.in_ok-fourth.field-0.0.4;
+      access_list_hash = known.in_ok-fifth.field-0.0.0;
+      slot_number = known.in_ok-fifth.field-0.0.1 } in
+    let copied_bloom = equal_clones known.in_ok-second.field-0.0.0.now known.to_vec-bloom.result
+      known.to_vec-bloom.ensures.value in
+    let copied_extra = equal_clones known.in_ok-third.field-0.0.0.now known.to_vec-extra.result
+      known.to_vec-extra.ensures.value in
+    sym (some-injective made it is)
+    ∙ same_fields made header
+        at_first.0 at_first.1 at_first.2 at_first.3 at_first.4 at_first.5 (copied_bloom ∙ at_second.0) at_second.1
+        at_second.2 at_second.3 at_second.4 at_second.5 (copied_extra ∙ at_third.0) at_third.1 at_third.2 at_third.3
+        at_fourth.0 at_fourth.1 at_fourth.2 at_fourth.3 at_fourth.4 at_fifth.0 at_fifth.1
+
+pub reading-decode-returns-clause-found {𝓁} : needs.reading-decode-returns-clause-found-goal {𝓁}
+reading-decode-returns-clause-found known it is =
+    let is_amsterdam = known.args.is_amsterdam in
+    let outer = known.list-fields.ensures.found known.in_ok-fields.field-0 known.in_ok-fields.is in
+    let read_first = known.roots-first.ensures.found known.in_ok-first.field-0 known.in_ok-first.is in
+    let read_second = known.counts-second.ensures.found known.in_ok-second.field-0 known.in_ok-second.is in
+    let read_third = known.seal-third.ensures.found known.in_ok-third.field-0 known.in_ok-third.is in
+    let read_fourth = known.later-fourth.ensures.found known.in_ok-fourth.field-0 known.in_ok-fourth.is in
+    let read_fifth = known.newest-fifth.ensures.found known.in_ok-fifth.field-0 known.in_ok-fifth.is in
+    let made : Header = record {
+      parent_hash = known.in_ok-first.field-0.0.0;
+      ommers_hash = known.in_ok-first.field-0.0.1;
+      coinbase = known.in_ok-first.field-0.0.2;
+      state_root = known.in_ok-first.field-0.0.3;
+      transactions_root = known.in_ok-first.field-0.0.4;
+      receipts_root = known.in_ok-first.field-0.0.5;
+      bloom = known.to_vec-bloom.result;
+      difficulty = known.in_ok-second.field-0.0.1;
+      number = known.in_ok-second.field-0.0.2;
+      gas_limit = known.in_ok-second.field-0.0.3;
+      gas_used = known.in_ok-second.field-0.0.4;
+      timestamp = known.in_ok-second.field-0.0.5;
+      extra = known.to_vec-extra.result;
+      prev_randao = known.in_ok-third.field-0.0.1;
+      nonce = known.in_ok-third.field-0.0.2;
+      base_fee = known.in_ok-third.field-0.0.3;
+      withdrawals_root = known.in_ok-fourth.field-0.0.0;
+      blob_gas_used = known.in_ok-fourth.field-0.0.1;
+      excess_blob_gas = known.in_ok-fourth.field-0.0.2;
+      beacon_root = known.in_ok-fourth.field-0.0.3;
+      requests_hash = known.in_ok-fourth.field-0.0.4;
+      access_list_hash = known.in_ok-fifth.field-0.0.0;
+      slot_number = known.in_ok-fifth.field-0.0.1 } in
+    let copied_bloom = equal_clones known.in_ok-second.field-0.0.0.now known.to_vec-bloom.result
+      known.to_vec-bloom.ensures.value in
+    let copied_extra = equal_clones known.in_ok-third.field-0.0.0.now known.to_vec-extra.result
+      known.to_vec-extra.ensures.value in
+    let no_end = empty known.in_ok-fields.field-0.1.now (omega only (known.if-len-gt0.is, known.len.ensures.value)) in
+    let no_more = empty known.in_ok-fifth.field-0.1.now
+      (omega only (known.if-len-gt0-2.is, known.len-2.ensures.value)) in
+    let inside : known.in_ok-fields.field-0.0.now ≡ fields is_amsterdam made =
+      read_first.0
+      ∙ ap (λ it. roots made.parent_hash made.ommers_hash made.coinbase made.state_root
+          made.transactions_root made.receipts_root ++ it)
+          (read_second.0
+          ∙ ap₂ (λ bloom it. counts bloom made.difficulty made.number made.gas_limit made.gas_used made.timestamp ++ it)
+              (sym copied_bloom)
+              (read_third.0
+              ∙ ap₂ (λ extra it. seal extra made.prev_randao made.nonce made.base_fee ++ it) (sym copied_extra)
+                  (read_fourth.0
+                  ∙ ap (λ it. later made.withdrawals_root made.blob_gas_used made.excess_blob_gas
+                      made.beacon_root made.requests_hash ++ it)
+                      (read_fifth.0 ∙ (ap (λ it. ending is_amsterdam made ++ it) no_more
+                        ∙ append-nil (ending is_amsterdam made)))))) in
+    let whole : known.args.bytes.now ≡ encode is_amsterdam made =
+      outer ∙ (ap₂ (λ items end. sequence items ++ end) inside no_end ∙ append-nil (encode is_amsterdam made)) in
+    subst (λ it. (known.args.bytes.now ≡ encode is_amsterdam it) × Fits is_amsterdam it)
+      (some-injective made it is)
+      ( whole
+      , ( read_first.1 , read_first.2 , read_first.3 , read_first.4 , read_first.5 , read_first.6
+        , ap length copied_bloom ∙ read_second.1 , read_second.2 , read_second.3 , read_second.4 , read_second.5
+        , read_second.6 , read_third.1 , read_third.2 , read_third.3
+        , read_fourth.1 , read_fourth.2 , read_fourth.3 , read_fourth.4 , read_fourth.5
+        , read_fifth.1 , read_fifth.2 , read_fifth.3 ) )

@@ -1,0 +1,117 @@
+-- Block headers: their bytes and their hash. Yellow Paper, section 4.4.3. EELS: `blocks.py` (Header), and
+-- `keccak256(rlp.encode(header))` in `fork.py`
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.keccak.specs use keccak256
+pub from Rattle.rlp.specs use fixed, number, sequence, string
+from native.List use length
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+
+-- EELS: Header. A header of Osaka has no `access_list_hash` and no `slot_number`: here both are 0.
+pub record Header : Type 0 where
+  -- The hash of the block before
+  pub parent_hash : ℕ
+  -- The hash of an empty list, since no block has ommers any more
+  pub ommers_hash : ℕ
+  -- Who gets the tips
+  pub coinbase : ℕ
+  -- The root of all accounts after the block
+  pub state_root : ℕ
+  pub transactions_root : ℕ
+  pub receipts_root : ℕ
+  -- The filter of all logs, in 256 bytes
+  pub bloom : List ℕ
+  -- 0 since the Merge
+  pub difficulty : ℕ
+  pub number : ℕ
+  pub gas_limit : ℕ
+  pub gas_used : ℕ
+  pub timestamp : ℕ
+  -- Up to 32 bytes that the block's author chooses
+  pub extra : List ℕ
+  pub prev_randao : ℕ
+  -- 0 since the Merge, in 8 bytes
+  pub nonce : ℕ
+  -- EIP-1559
+  pub base_fee : ℕ
+  -- EIP-4895
+  pub withdrawals_root : ℕ
+  -- EIP-4844
+  pub blob_gas_used : ℕ
+  pub excess_blob_gas : ℕ
+  -- EIP-4788: the root of the parent's beacon block
+  pub beacon_root : ℕ
+  -- EIP-7685
+  pub requests_hash : ℕ
+  -- EIP-7928, in Amsterdam: the hash of the block's access list
+  pub access_list_hash : ℕ
+  -- EIP-7843, in Amsterdam
+  pub slot_number : ℕ
+
+-- ---- The bytes. The fields are in five groups, so that each can be read by itself.
+
+-- The hashes and the address that come first
+abbrev pub roots : (parent_hash ommers_hash coinbase state_root transactions_root receipts_root : ℕ) → List ℕ
+roots parent_hash ommers_hash coinbase state_root transactions_root receipts_root =
+    fixed 32 parent_hash ++ (fixed 32 ommers_hash ++ (fixed 20 coinbase ++ (fixed 32 state_root
+    ++ (fixed 32 transactions_root ++ fixed 32 receipts_root))))
+
+-- The filter of the logs, and the numbers after it
+abbrev pub counts : (bloom : List ℕ) (difficulty height gas_limit gas_used timestamp : ℕ) → List ℕ
+counts bloom difficulty height gas_limit gas_used timestamp =
+    string bloom ++ (number difficulty ++ (number height ++ (number gas_limit ++ (number gas_used
+    ++ number timestamp))))
+
+-- What the block's author adds, and the base fee
+abbrev pub seal : (extra : List ℕ) (prev_randao nonce base_fee : ℕ) → List ℕ
+seal extra prev_randao nonce base_fee = string extra ++ (fixed 32 prev_randao ++ (fixed 8 nonce ++ number base_fee))
+
+-- What Shanghai, Cancun and Prague added
+abbrev pub later : (withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash : ℕ) → List ℕ
+later withdrawals_root blob_gas_used excess_blob_gas beacon_root requests_hash =
+    fixed 32 withdrawals_root ++ (number blob_gas_used ++ (number excess_blob_gas ++ (fixed 32 beacon_root
+    ++ fixed 32 requests_hash)))
+
+-- What Amsterdam adds
+abbrev pub both : (access_list_hash slot_number : ℕ) → List ℕ
+both access_list_hash slot_number = fixed 32 access_list_hash ++ number slot_number
+
+abbrev pub newest : (is_amsterdam : Bool) (access_list_hash slot_number : ℕ) → List ℕ
+newest is_amsterdam access_list_hash slot_number = cond is_amsterdam (both access_list_hash slot_number) []
+
+abbrev pub fields : (is_amsterdam : Bool) → Header → List ℕ
+fields is_amsterdam it =
+    roots it.parent_hash it.ommers_hash it.coinbase it.state_root it.transactions_root it.receipts_root
+    ++ (counts it.bloom it.difficulty it.number it.gas_limit it.gas_used it.timestamp
+    ++ (seal it.extra it.prev_randao it.nonce it.base_fee
+    ++ (later it.withdrawals_root it.blob_gas_used it.excess_blob_gas it.beacon_root it.requests_hash
+    ++ newest is_amsterdam it.access_list_hash it.slot_number)))
+
+-- EELS: rlp.encode, of a Header
+abbrev pub encode : (is_amsterdam : Bool) → Header → List ℕ
+encode is_amsterdam it = sequence (fields is_amsterdam it)
+
+-- The hash that names a block. EELS: keccak256(rlp.encode(header))
+abbrev pub hash : (is_amsterdam : Bool) → Header → List ℕ
+hash is_amsterdam it = keccak256 (encode is_amsterdam it)
+
+-- ---- Which headers there are
+
+-- Every field has its size. EELS reads larger numbers for the difficulty, the number, the gas, the time and the base
+-- fee, and refuses such a block later or never.
+abbrev pub Fits : (is_amsterdam : Bool) → Header → Type 0
+Fits is_amsterdam it =
+    (it.parent_hash < 256 ^ 32) × (it.ommers_hash < 256 ^ 32) × (it.coinbase < 256 ^ 20) × (it.state_root < 256 ^ 32)
+    × (it.transactions_root < 256 ^ 32) × (it.receipts_root < 256 ^ 32)
+    × (length it.bloom ≡ 256) × (it.difficulty < 256 ^ 32) × (it.number < 256 ^ 8) × (it.gas_limit < 256 ^ 8)
+    × (it.gas_used < 256 ^ 8) × (it.timestamp < 256 ^ 8)
+    × (it.prev_randao < 256 ^ 32) × (it.nonce < 256 ^ 8) × (it.base_fee < 256 ^ 32)
+    × (it.withdrawals_root < 256 ^ 32) × (it.blob_gas_used < 256 ^ 8) × (it.excess_blob_gas < 256 ^ 8)
+    × (it.beacon_root < 256 ^ 32) × (it.requests_hash < 256 ^ 32)
+    × (it.access_list_hash < 256 ^ 32) × (it.slot_number < 256 ^ 8)
+    × (is_amsterdam ≡ false → (it.access_list_hash ≡ 0) × (it.slot_number ≡ 0))

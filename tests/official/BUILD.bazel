@@ -8,6 +8,7 @@ rattle_binary(
         "//blocks",
         "//evm",
         "//receipts",
+        "//state",
         "//tests/lines",
         "//transactions",
         "//trie",

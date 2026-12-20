@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "state",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//keccak",
+        "//rlp",
+        "//trie",
+        "//word",
+        "//world",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "state_test",
+    size = "small",
+    crate = ":state",
+)

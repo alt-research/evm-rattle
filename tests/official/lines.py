@@ -29,7 +29,8 @@ or a whole block:
     receipts       invalid, or the result of each transaction as above: RESULT;..
     logs           as above for each transaction: LOGS|..
     header         the type of each transaction as a digit, and what the block's header names: the root of the
-                   receipts, and the filter of all logs: TYPES:RECEIPTS_ROOT:BLOOM
+                   receipts, the filter of all logs, and the root of the state after the block:
+                   TYPES:RECEIPTS_ROOT:BLOOM:STATE_ROOT
     requests       what the contracts of EIP-7002 and EIP-7251 give at the end: BYTES:BYTES
                    in Amsterdam also the two of EIP-8282
     accesses       in Amsterdam the block's access list: ADDRESS:READS:WRITES:BALANCES:NONCES:CODES;.. with
@@ -38,7 +39,8 @@ or a whole block:
     after          as above, and nothing if the block is invalid
     name
 
-For blocks from a node, the output in each receipt and the field `requests` are `?`, which agrees with everything.
+For blocks from a node, the output in each receipt, the field `requests` and the root of the state are `?`, which agrees
+with everything: such a line has only the accounts that the block touches.
 """
 
 import os
@@ -49,6 +51,7 @@ from importlib import import_module
 from ethereum.crypto.hash import Hash32, keccak256
 from ethereum.exceptions import InvalidBlock, InvalidSignatureError, InvalidTransaction
 from ethereum.merkle_patricia_trie import root
+from ethereum.state_mpt import State, set_account, set_storage, state_root, store_code
 from ethereum.state import Account
 from ethereum_types.bytes import Bytes, Bytes0, Bytes20, Bytes32
 from ethereum_types.numeric import U8, U64, U256, Uint
@@ -260,6 +263,27 @@ class Run:
     receipts = []
 
 
+def clean(state):
+    """The state without zeros and empty accounts, which are the same as none"""
+    found = {}
+    for name, (nonce, balance, code, slots) in state.items():
+        account = (nonce, balance, code, {key: value for key, value in slots.items() if value})
+        if any(account):
+            found[name] = account
+    return found
+
+
+def trie(state):
+    """The state as the specification keeps it, so that it has a root"""
+    found = State()
+    for name, (nonce, balance, code, slots) in state.items():
+        code_hash = store_code(found, Bytes(code))
+        set_account(found, address(name), Account(nonce=Uint(nonce), balance=U256(balance), code_hash=code_hash))
+        for key, value in slots.items():
+            set_storage(found, address(name), word(key), U256(value))
+    return found
+
+
 def kind(tx):
     """The type of a transaction, which is 0 for a legacy one"""
     encoded = part("transactions").encode_transaction(tx)
@@ -462,6 +486,7 @@ class Replay:
                 "".join(str(kind(tx)) for tx in decoded),
                 root(self.output.receipts_trie).hex(),
                 part("bloom").logs_bloom(self.output.block_logs).hex(),
+                state_root(trie(clean(self.after()))).hex(),
             ]),
             ":".join(requests.get(kind, "-") for kind in ((1, 2, 3, 4) if IS_AMSTERDAM else (1, 2))),
             show_accesses(self.output.block_access_list) if IS_AMSTERDAM else "-",

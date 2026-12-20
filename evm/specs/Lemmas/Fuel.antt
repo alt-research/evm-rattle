@@ -1,0 +1,358 @@
+-- Every turn of a machine uses something up, so a message ends. What it uses up is the gas in all frames, and one for
+-- each frame that waits: a call pays more than it hands on, and a frame gives back no more than it had.
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.code.specs use byte_at, is_jumpdest, push_data
+from Rattle.evm.specs.Calls use
+    Ending, Entered, Entry, begin_creation, builtin_at, call, call_cost, called, create, created_address, delegate_cost,
+    deploy, deposit, deposited, enters, failed, give, is_reserved, most, pop_salt, pop_value, resume, salted_address,
+    send, settle, stays, warm_both
+from Rattle.evm.specs.Frames use Env, Frame, pay, pop, push, reach, with_memory
+from Rattle.evm.specs.Machines use
+    Machine, Turn, Waiting, after_step, asks, done, enter, enter_op, entered, finish, goes_on, is_full, then_turn, turn,
+    turns
+from Rattle.evm.specs.Opcodes use
+    binary, blob_hash, block_hash, copy_cost, copy_padded, copy_returned, copy_within, drop_top, dup, exp, gas_left,
+    hash_memory, input_word, jump, jump_if, jump_to, jumpdest, known, load, output, place, push_bytes, push_zero, store,
+    store_byte, swap, ternary, unary
+from Rattle.evm.specs.Options use both, then
+use Rattle.evm.specs.Running as running
+from Rattle.evm.specs.Running use
+    arithmetic_op, bit_op, block_op, flow_op, frame_op, is_leaving, is_world_op, or_halts, pick, run_op, simple_op,
+    step,
+    world_op
+from Rattle.evm.specs.Shared use
+    Both, about, access_cost, balance, code_hash_of, code_size, copy_code_of, load_slot, load_transient, log,
+    own_balance, self_destruct, store_slot, store_transient, to_address, when, write_cost
+use Rattle.evm.specs.Stack as stack
+use Rattle.memory.specs as memory
+from Rattle.memory.specs use Meter, words
+use Rattle.word.specs as word
+from Rattle.word.specs use byte_length
+from Rattle.word.specs.Reading use found
+from Rattle.world.specs use World, account, is_empty, is_warm, is_warm_slot, original, storage, touch
+from native.Bool use eqb, leb, leb-eq-true_iff, ltb
+from native.List use drop, get_elem?, length, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Gas in one frame
+
+abbrev gas_of : Frame → ℕ
+gas_of f = f.meter.gas
+
+unary-less : (cost : ℕ) (op : ℕ → ℕ) (f g : Frame) → 0 < cost → unary cost op f ≡ some g → gas_of g < gas_of f
+unary-less cost op f g some_cost is = grind only (some_cost, is)
+
+binary-less : (cost : ℕ) (op : ℕ → ℕ → ℕ) (f g : Frame) → 0 < cost → binary cost op f ≡ some g → gas_of g < gas_of f
+binary-less cost op f g some_cost is = grind only (some_cost, is)
+
+ternary-less : (cost : ℕ) (op : ℕ → ℕ → ℕ → ℕ) (f g : Frame)
+    → 0 < cost → ternary cost op f ≡ some g → gas_of g < gas_of f
+ternary-less cost op f g some_cost is = grind only (some_cost, is)
+
+known-less : (cost : ℕ) (word : ℕ) (f g : Frame) → 0 < cost → known cost word f ≡ some g → gas_of g < gas_of f
+known-less cost word f g some_cost is = grind only (some_cost, is)
+
+exp-less : (f g : Frame) → exp f ≡ some g → gas_of g < gas_of f
+exp-less f g is = grind only (is)
+
+drop_top-less : (f g : Frame) → drop_top f ≡ some g → gas_of g < gas_of f
+drop_top-less f g is = grind only (is)
+
+push_zero-less : (f g : Frame) → push_zero f ≡ some g → gas_of g < gas_of f
+push_zero-less f g is = grind only (is)
+
+gas_left-less : (f g : Frame) → gas_left f ≡ some g → gas_of g < gas_of f
+gas_left-less f g is = grind only (is)
+
+jump-less : (f g : Frame) → jump f ≡ some g → gas_of g < gas_of f
+jump-less f g is = grind only (is)
+
+jump_if-less : (f g : Frame) → jump_if f ≡ some g → gas_of g < gas_of f
+jump_if-less f g is = grind only (is)
+
+jumpdest-less : (f g : Frame) → jumpdest f ≡ some g → gas_of g < gas_of f
+jumpdest-less f g is = grind only (is)
+
+load-less : (f g : Frame) → load f ≡ some g → gas_of g < gas_of f
+load-less f g is = grind only (is)
+
+store-less : (f g : Frame) → store f ≡ some g → gas_of g < gas_of f
+store-less f g is = grind only (is)
+
+store_byte-less : (f g : Frame) → store_byte f ≡ some g → gas_of g < gas_of f
+store_byte-less f g is = grind only (is)
+
+copy_within-less : (f g : Frame) → copy_within f ≡ some g → gas_of g < gas_of f
+copy_within-less f g is = grind only (is)
+
+copy_returned-less : (f g : Frame) → copy_returned f ≡ some g → gas_of g < gas_of f
+copy_returned-less f g is = grind only (is)
+
+input_word-less : (f g : Frame) → input_word f ≡ some g → gas_of g < gas_of f
+input_word-less f g is = grind only (is)
+
+hash_memory-less : (f g : Frame) → hash_memory f ≡ some g → gas_of g < gas_of f
+hash_memory-less f g is = grind only (is)
+
+push_bytes-less : (size : ℕ) (f g : Frame) → push_bytes size f ≡ some g → gas_of g < gas_of f
+push_bytes-less size f g is = grind only (is)
+
+dup-less : (n : ℕ) (f g : Frame) → dup n f ≡ some g → gas_of g < gas_of f
+dup-less n f g is = grind only (is)
+
+swap-less : (n : ℕ) (f g : Frame) → swap n f ≡ some g → gas_of g < gas_of f
+swap-less n f g is = grind only (is)
+
+copy_padded-less : (base : ℕ) (source : List ℕ) (f g : Frame)
+    → 0 < base → copy_padded base source f ≡ some g → gas_of g < gas_of f
+copy_padded-less base source f g some_cost is = grind only (some_cost, is)
+
+blob_hash-less : (env : Env) (f g : Frame) → blob_hash env f ≡ some g → gas_of g < gas_of f
+blob_hash-less env f g is = grind only (is)
+
+block_hash-less : (env : Env) (f g : Frame) → block_hash env f ≡ some g → gas_of g < gas_of f
+block_hash-less env f g is = grind only (is)
+
+balance-less : (f g : Frame) (w v : World) → balance f w ≡ some (g, v) → gas_of g < gas_of f
+balance-less f g w v is = grind only (is)
+
+code_size-less : (f g : Frame) (w v : World) → code_size f w ≡ some (g, v) → gas_of g < gas_of f
+code_size-less f g w v is = grind only (is)
+
+code_hash_of-less : (f g : Frame) (w v : World) → code_hash_of f w ≡ some (g, v) → gas_of g < gas_of f
+code_hash_of-less f g w v is = grind only (is)
+
+own_balance-less : (f g : Frame) (w v : World) → own_balance f w ≡ some (g, v) → gas_of g < gas_of f
+own_balance-less f g w v is = grind only (is)
+
+copy_code_of-less : (f g : Frame) (w v : World) → copy_code_of f w ≡ some (g, v) → gas_of g < gas_of f
+copy_code_of-less f g w v is = grind only (is)
+
+load_slot-less : (f g : Frame) (w v : World) → load_slot f w ≡ some (g, v) → gas_of g < gas_of f
+load_slot-less f g w v is = grind only (is)
+
+store_slot-less : (f g : Frame) (w v : World) → store_slot f w ≡ some (g, v) → gas_of g < gas_of f
+store_slot-less f g w v is = grind only (is)
+
+load_transient-less : (f g : Frame) (w v : World) → load_transient f w ≡ some (g, v) → gas_of g < gas_of f
+load_transient-less f g w v is = grind only (is)
+
+store_transient-less : (f g : Frame) (w v : World) → store_transient f w ≡ some (g, v) → gas_of g < gas_of f
+store_transient-less f g w v is = grind only (is)
+
+log-less : (n : ℕ) (f g : Frame) (w v : World) → log n f w ≡ some (g, v) → gas_of g < gas_of f
+log-less n f g w v is = grind only (is)
+
+self_destruct-less : (f g : Frame) (w v : World) → self_destruct f w ≡ some (g, v) → gas_of g < gas_of f
+self_destruct-less f g w v is = grind only (is)
+
+output-most : (f g : Frame) (bytes : List ℕ) → output f ≡ some (bytes, g) → gas_of g ≤ gas_of f
+output-most f g bytes is = grind only (is)
+
+-- ---- A step of one frame
+
+-- An opcode that stays in its frame and goes on uses gas up.
+frame_both : (it : Option Frame) (f g : Frame) (w v : World)
+    → ((h : Frame) → it ≡ some h → gas_of h < gas_of f) → both it w ≡ some (g, v) → gas_of g < gas_of f
+frame_both it f g w v less is = grind only (less, is)
+
+arithmetic-less : (op : ℕ) (f g : Frame) → arithmetic_op op f ≡ some g → gas_of g < gas_of f
+arithmetic-less op f g is = grind only (is)
+
+bit-less : (op : ℕ) (f g : Frame) → bit_op op f ≡ some g → gas_of g < gas_of f
+bit-less op f g is = grind only (is, hash_memory-less f g)
+
+frame_op-less : (env : Env) (op : ℕ) (f g : Frame) → frame_op env op f ≡ some g → gas_of g < gas_of f
+frame_op-less env op f g is =
+    grind only (is, input_word-less f g, copy_returned-less f g, copy_padded-less 3 f.input f g,
+      copy_padded-less 3 f.code f g)
+
+block_op-less : (env : Env) (op : ℕ) (f g : Frame) → block_op env op f ≡ some g → gas_of g < gas_of f
+block_op-less env op f g is = grind only (is, block_hash-less env f g, blob_hash-less env f g)
+
+flow_op-less : (op : ℕ) (f g : Frame) → flow_op op f ≡ some g → gas_of g < gas_of f
+flow_op-less op f g is =
+    grind only (is, load-less f g, store-less f g, store_byte-less f g, jump-less f g, jump_if-less f g,
+      copy_within-less f g)
+
+world_op-less : (op : ℕ) (f g : Frame) (w v : World) → world_op op f w ≡ some (g, v) → gas_of g < gas_of f
+world_op-less op f g w v is =
+    grind only (is, balance-less f g w v, code_size-less f g w v, copy_code_of-less f g w v, code_hash_of-less f g w v,
+      own_balance-less f g w v, load_slot-less f g w v, store_slot-less f g w v, load_transient-less f g w v,
+      store_transient-less f g w v)
+
+-- Where a condition chooses, both ways have to use gas up.
+either : {C : Type 0} (b : Bool) (x y : Both) (it : Frame × World)
+    → (x ≡ some it → C) → (y ≡ some it → C) → cond b x y ≡ some it → C
+either true x y it left _ is = left is
+either false x y it _ right is = right is
+
+simple-less : (env : Env) (op : ℕ) (f g : Frame) (w v : World)
+    → simple_op env op f w ≡ some (g, v) → gas_of g < gas_of f
+simple-less env op f g w v =
+    let own : (it : Option Frame) → ((h : Frame) → it ≡ some h → gas_of h < gas_of f)
+        → both it w ≡ some (g, v) → gas_of g < gas_of f =
+      λ it. frame_both it f g w v in
+    either (leb op 0x0b) _ _ _ (own (arithmetic_op op f) (arithmetic-less op f))
+    (either (leb op 0x20) _ _ _ (own (bit_op op f) (bit-less op f))
+    (either (leb op 0x5f) _ _ _
+      (either (is_world_op op) _ _ _ (world_op-less op f g w v)
+      (either (leb op 0x3f) _ _ _ (own (frame_op env op f) (frame_op-less env op f))
+      (either (leb op 0x4f) _ _ _ (own (block_op env op f) (block_op-less env op f))
+        (own (flow_op op f) (flow_op-less op f)))))
+    (either (leb op 0x7f) _ _ _ (own (push_bytes (op - 0x5f) f) (push_bytes-less (op - 0x5f) f))
+    (either (leb op 0x8f) _ _ _ (own (dup (op - 0x7f) f) (dup-less (op - 0x7f) f))
+    (either (leb op 0x9f) _ _ _ (own (swap (op - 0x8f) f) (swap-less (op - 0x8f) f))
+    (either (leb op 0xa4) _ _ _ (log-less (op - 0xa0) f g w v) λ is. absurd (grind only (is))))))))
+
+-- ---- Calls and creations
+
+-- What a frame and the one that it starts have together
+abbrev entered_gas : Entry → Frame → ℕ
+entered_gas stays f = gas_of f
+entered_gas (enters child _ _ _) f = gas_of child + gas_of f + 1
+
+-- A call that sends ether pays for more than the gas that comes with it for free.
+call_cost-least : (op to value : ℕ) (w : World) → 100 + when (not (eqb value 0)) 9000 ≤ call_cost op to value w
+call_cost-least op to value w = grind_qf
+
+call_with-less : (op : ℕ) (is_full : Bool) (words : List ℕ) (f g : Frame) (w v : World) (entry : Entry)
+    → call op is_full (record f { stack = words }) w ≡ some (entry, g, v) → entered_gas entry g < gas_of f
+call_with-less op is_full [] f g w v entry is = absurd (grind only (is))
+call_with-less op is_full (_ ∷ []) f g w v entry is = absurd (grind only (is))
+call_with-less op is_full (_ ∷ _ ∷ []) f g w v entry is = absurd (grind only (is))
+call_with-less op is_full (_ ∷ _ ∷ _ ∷ []) f g w v entry is = absurd (grind only (is))
+call_with-less op is_full (_ ∷ _ ∷ _ ∷ _ ∷ []) f g w v entry is = absurd (grind only (is))
+call_with-less op is_full (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) f g w v entry is = absurd (grind only (is))
+call_with-less op is_full (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ rest) f g w v entry is = grind only (is, call_cost-least)
+
+call-less : (op : ℕ) (is_full : Bool) (f g : Frame) (w v : World) (entry : Entry)
+    → call op is_full f w ≡ some (entry, g, v) → entered_gas entry g < gas_of f
+call-less op is_full f = call_with-less op is_full f.stack f
+
+create-less : (op : ℕ) (is_full : Bool) (f g : Frame) (w v : World) (entry : Entry)
+    → create op is_full f w ≡ some (entry, g, v) → entered_gas entry g < gas_of f
+create-less op is_full f g w v entry is = grind only (is)
+
+-- The end of a frame gives back no more gas than it had.
+settle-most : (creates : Option ℕ) (ending : Ending) (w : World) → (settle creates ending w).0.gas ≤ ending.gas
+settle-most creates ending w = grind_qf
+
+resume-most : (creates : Option ℕ) (place : ℕ × ℕ) (ending : Ending) (f : Frame)
+    → gas_of (resume creates place ending f) ≤ gas_of f + ending.gas
+resume-most creates place ending f = omega only
+
+-- ---- A step, whatever it comes to
+
+-- A frame that goes on has less gas than before, and one that ends or calls has at most as much.
+abbrev Spends : (gas : ℕ) → running.Outcome → Type 0
+Spends gas (running.goes_on f _) = gas_of f < gas
+Spends _ running.halts = Unit {0}
+Spends gas (running.ends _ _ f _) = gas_of f ≤ gas
+Spends gas (running.leaves _ f _) = gas_of f ≤ gas
+
+spends_either : (gas : ℕ) (b : Bool) (x y : running.Outcome) → Spends gas x → Spends gas y → Spends gas (cond b x y)
+spends_either _ true _ _ left _ = left
+spends_either _ false _ _ _ right = right
+
+spends_simple : (it : Both) (f : Frame) → ((g : Frame) (v : World) → it ≡ some (g, v) → gas_of g < gas_of f)
+    → Spends (gas_of f) (or_halts it running.goes_on)
+spends_simple none _ _ = tt
+spends_simple (some it) _ less = less it.0 it.1 refl
+
+spends_last : (it : Both) (f : Frame) → ((g : Frame) (v : World) → it ≡ some (g, v) → gas_of g < gas_of f)
+    → Spends (gas_of f) (or_halts it (running.ends true []))
+spends_last none _ _ = tt
+spends_last (some it) f less = let is = less it.0 it.1 refl in omega only (is)
+
+spends_output : (it : Option (List ℕ × Frame)) (f : Frame) (is_ok : Bool) (w : World)
+    → ((g : Frame) (bytes : List ℕ) → it ≡ some (bytes, g) → gas_of g ≤ gas_of f)
+    → Spends (gas_of f) (elim it [ none ↦ running.halts | some it ↦ running.ends is_ok it.0 it.1 w ])
+spends_output none _ _ _ _ = tt
+spends_output (some it) _ _ _ most = most it.1 it.0 refl
+
+op-spends : (env : Env) (op : ℕ) (f : Frame) (w : World) → Spends (gas_of f) (run_op env op f w)
+op-spends env op f w =
+    let gas = gas_of f in
+    let same : gas_of f ≤ gas_of f = omega in
+    spends_either gas (eqb op 0x00) _ _ same
+    (spends_either gas (leb op 0xa4) _ _ (spends_simple (simple_op env op f w) f λ g v. simple-less env op f g w v)
+    (spends_either gas (eqb op 0xf3) _ _ (spends_output (output f) f true w λ g bytes. output-most f g bytes)
+    (spends_either gas (eqb op 0xfd) _ _ (spends_output (output f) f false w λ g bytes. output-most f g bytes)
+    (spends_either gas (eqb op 0xff) _ _ (spends_last (self_destruct f w) f λ g v. self_destruct-less f g w v)
+    (spends_either gas (is_leaving op) _ _ same tt)))))
+
+step-spends : (env : Env) (f : Frame) (w : World) → Spends (gas_of f) (step env f w)
+step-spends env f w =
+    spends_either (gas_of f) (leb (length f.code) f.pc) _ _ omega
+      (op-spends env (byte_at f.code f.pc) (record f { pc = f.pc + 1 }) w)
+
+-- ---- A turn of the machine
+
+abbrev pub waiting_fuel : List Waiting → ℕ
+waiting_fuel [] = 0
+waiting_fuel (under ∷ rest) = under.frame.meter.gas + 1 + waiting_fuel rest
+
+-- What a machine can still use up
+abbrev pub fuel : Machine → ℕ
+fuel m = m.frame.meter.gas + waiting_fuel m.below
+
+-- A machine that isn't done has less fuel than that.
+abbrev pub Uses : (before : ℕ) → Turn → Type 0
+Uses before (goes_on m _) = fuel m < before
+Uses before (asks _ m _) = fuel m < before
+Uses _ (done _ _) = Unit {0}
+
+pub finish-uses : (ending : Ending) (m : Machine) (w : World)
+    → ending.gas ≤ gas_of m.frame → Uses (fuel m) (finish ending m w)
+finish-uses ending record { frame = _; creates = _; below = [] } w most = tt
+finish-uses ending record { frame = f; creates = creates; below = under ∷ rest } w most =
+    let it = settle creates ending w in
+    let settled : it.0.gas ≤ ending.gas = settle-most creates ending w in
+    let resumed : gas_of (resume creates under.place it.0 under.frame) ≤ gas_of under.frame + it.0.gas =
+      resume-most creates under.place it.0 under.frame in
+    omega only (most, settled, resumed)
+
+-- A frame that is new or goes on, for the machine `m` whose frame on top had at least the gas `f` has
+entered-uses : (it : Entered) (m : Machine) (f : Frame) (w : World) → gas_of f ≤ gas_of m.frame
+    → ((entry : Entry) (g : Frame) (v : World) → it ≡ some (entry, g, v) → entered_gas entry g < gas_of f)
+    → Uses (fuel m) (entered it (record m { frame = f }) w)
+entered-uses none m f w most less =
+    weaker (finish failed (record m { frame = f }) w) (finish-uses failed (record m { frame = f }) w omega)
+  where
+    weaker : (it : Turn) → Uses (fuel (record m { frame = f })) it → Uses (fuel m) it
+    weaker (goes_on _ _) is = omega only (is, most)
+    weaker (asks _ _ _) is = omega only (is, most)
+    weaker (done _ _) _ = tt
+entered-uses (some (stays, g, v)) m f w most less =
+    let is = less stays g v refl in omega only (is, most)
+entered-uses (some (enters child place creates none, g, v)) m f w most less =
+    let is = less (enters child place creates none) g v refl in omega only (is, most)
+entered-uses (some (enters child place creates (some address), g, v)) m f w most less =
+    let is = less (enters child place creates (some address)) g v refl in omega only (is, most)
+
+enter_op-less : (op : ℕ) (is_full : Bool) (f : Frame) (w : World) (entry : Entry) (g : Frame) (v : World)
+    → enter_op op is_full f w ≡ some (entry, g, v) → entered_gas entry g < gas_of f
+enter_op-less op is_full f w entry g v = chosen (eqb op 0xf0 || eqb op 0xf5)
+  where
+    chosen : (b : Bool) → cond b (create op is_full f w) (call op is_full f w) ≡ some (entry, g, v)
+        → entered_gas entry g < gas_of f
+    chosen true = create-less op is_full f g w v entry
+    chosen false = call-less op is_full f g w v entry
+
+after-uses : (it : running.Outcome) (m : Machine) (w : World)
+    → Spends (gas_of m.frame) it → Uses (fuel m) (after_step it m w)
+after-uses (running.goes_on f v) m w less = omega only (less)
+after-uses running.halts m w _ = finish-uses failed m w omega
+after-uses (running.ends is_ok output f v) m w most =
+    finish-uses (record { is_ok = is_ok; gas = f.meter.gas; output = output }) m v most
+after-uses (running.leaves op f v) m w most =
+    entered-uses (enter_op op (is_full m) f v) m f v most (enter_op-less op (is_full m) f v)
+
+-- After each turn, the machine has less fuel, or it is done.
+pub turn-uses : (env : Env) (m : Machine) (w : World) → Uses (fuel m) (turn env m w)
+turn-uses env m w = after-uses (step env m.frame w) m w (step-spends env m.frame w)

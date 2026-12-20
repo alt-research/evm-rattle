@@ -6,6 +6,7 @@ from Rattle.core.specs.Lemmas.Auto use with_elements
 use Rattle.evm.crate.needs as needs
 from Rattle.evm.specs.Calls use Ending, Entered, Entry, answer, enters, failed, resume, settle, stays, told, with_entry
 from Rattle.evm.specs.Frames use Frame
+from Rattle.evm.specs.Lemmas.Fuel use Uses, fuel, turn-uses
 from Rattle.evm.specs.Machines use
     Machine, Turn, Waiting, asks, done, enter, enter_op, entered, finish, goes_on, is_full, then_turn, with_machine
 from Rattle.evm.specs.Stack use set_top
@@ -20,7 +21,7 @@ from std.Bool use Bool, cond, false, true, ◌||◌
 from std.List use List, [], reverse, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub machine-impl-Machine-run-loop-self-init {𝓁} : needs.machine-impl-Machine-run-loop-self-init-goal {𝓁}
 machine-impl-Machine-run-loop-self-init known = (zero, refl)
@@ -37,6 +38,15 @@ machine-impl-Machine-run-returns-in_default known =
     (suc before.0,
       ap₂ (with_machine known.turn.result) known.end-self known.end-world
       ∙ known.turn.ensures.value ∙ ap (then_turn known.args.env.now) (sym before.1))
+
+-- A run ends, since each turn uses some of the machine's fuel up.
+pub machine-impl-Machine-run-loop-self-smaller {𝓁} : needs.machine-impl-Machine-run-loop-self-smaller-goal {𝓁}
+machine-impl-Machine-run-loop-self-smaller known =
+    let m = known.loop-self.self in
+    subst (Uses (fuel m))
+      (sym known.turn.ensures.value
+      ∙ ap (λ kind. with_machine kind known.borrow-turn-2.new known.borrow-turn.new) known.in-GoesOn.is)
+      (turn-uses known.args.env.now m known.loop-self.world)
 
 -- ---- A frame that goes on
 

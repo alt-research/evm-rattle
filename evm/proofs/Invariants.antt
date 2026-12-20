@@ -3,6 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ
 from Rattle.evm.crate.given use machine-impl-Machine-run-given, stack-impl-Stack-pop_many-given
+from Rattle.evm.specs.Lemmas.Fuel use fuel
 use Rattle.evm.specs.Machines as machines
 from native.List use length
 from std.List use List, reverse, ◌++◌
@@ -22,4 +23,5 @@ machine-impl-Machine-run = record {
   loop-self = λ now.
     (n : ℕ)
     × (machines.turns n now.args.env.now now.args.self.old now.args.world.old ≡ machines.goes_on now.self.old now.world.old);
+  loop-self-measure = λ now. fuel now.self;
 }

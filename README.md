@@ -62,7 +62,7 @@ fork, function by function.
 - 🧩 **All 18 precompiled contracts.** SHA-256, RIPEMD-160, modular exponentiation,
   BLAKE2 and the identity are proved too. The 13 on elliptic curves are tested, with
   proved prices.
-- 📖 **A specification you can read.** 1,810 lines. Comments name the functions in
+- 📖 **A specification you can read.** 1,820 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
 - ⚖️ **Compared with Ethereum's own.** 100,000 random messages give the same
   result here and in execution-specs.
@@ -81,12 +81,12 @@ fork, function by function.
 | ✅ A message with all its calls and creations is some number of the specification's steps, one after another | **Proved** |
 | ✅ Five precompiled contracts, 0x02 to 0x05 and 0x09, answer what our specification says, and all 18 take the gas that it says | **Proved** |
 | 🧪 The 13 contracts on elliptic curves compute the right thing | **Tested** against execution-specs, also with the official inputs |
-| ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**, if it ends |
+| ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls a contract on an elliptic curve |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
-| ✅ No step panics or runs forever. The arithmetic on elliptic curves isn't covered | **Proved** |
+| ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The arithmetic on elliptic curves isn't covered | **Proved** |
+| ✅ By our specification, every message and every transaction comes to an outcome | **Proved** |
 | ✅ The programs have no undefined behaviour, down to the executable | **Proved** |
 | 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official state tests and against execution-specs, and read beside it |
-| ❌ A whole run always ends | Not proved yet. Each opcode that goes on costs gas, so it should |
 | ⏳ Signatures of transactions, RLP, and whole blocks | Not here yet |
 
 [SOUNDNESS.md](SOUNDNESS.md) says what each of these is worth.
@@ -204,8 +204,8 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 7,200 lines of
-lemmas, for 5,900 lines of code and 1,810 of specification. The arithmetic on elliptic
+Rattle's tactics close most goals by themselves. The rest took about 7,500 lines of
+lemmas, for 5,900 lines of code and 1,820 of specification. The arithmetic on elliptic
 curves, 2,400 lines, isn't counted, since only its safety is proved.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,

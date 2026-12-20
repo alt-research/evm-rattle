@@ -1,0 +1,21 @@
+-- Every transaction comes to something: it is refused, or it runs to its end.
+
+from Rattle.evm.specs.Frames use Env
+from Rattle.precompiles.specs.Lemmas.Ends use message-ends
+from Rattle.transactions.specs use
+    Executes, Receipt, Transaction, Used, env_for, is_valid, message, prepared, ran, receipt, refused, settled
+from Rattle.world.specs use World
+from std.Bool use Bool, false, true
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+pub transaction-ends : (env : Env) (used : Used) (tx : Transaction) (w : World)
+    → (result : Option Receipt) × (after : World) × Executes env used tx w result after
+transaction-ends env used tx w = chosen (is_valid env used tx w) refl
+  where
+    chosen : (b : Bool) → is_valid env used tx w ≡ b
+        → (result : Option Receipt) × (after : World) × Executes env used tx w result after
+    chosen false is = (none, w, refused is)
+    chosen true is =
+      let it = message-ends (env_for env tx) (message tx (prepared env tx w)) in
+      (some (receipt tx it.0 it.1), settled env tx it.0 it.1, ran it.0 it.1 is it.2)

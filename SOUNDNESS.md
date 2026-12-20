@@ -60,9 +60,15 @@ specification says that a new transaction forgets.
 costs what the formula says. Going back to a checkpoint gives back exactly the
 tables of that moment.
 
-**No crash and no endless work in a step.** Functions are total: they neither
-panic nor run forever. The exceptions are the two loops, `run` and `complete`, then `execute`, which uses them, and the
-crate `curves`.
+**No crash and no endless work.** Functions are total: they neither panic nor run forever.
+That includes `run`, the loop of the machine. Each turn leaves less gas than before in the
+running frame and the waiting ones together (`evm/specs/Lemmas/Fuel.antt`). The exceptions are
+the crate `curves`, which may panic or run forever as far as its proofs go, and what calls it:
+`complete` and `execute`.
+
+**Everything has an outcome.** From any start, the specification takes a message to an ending
+(`message-ends` in `precompiles/specs/Lemmas/Ends.antt`), and a transaction to a refusal or a
+receipt (`transaction-ends` in `transactions/specs/Lemmas/Ends.antt`).
 
 **No undefined behaviour in the programs.** For `examples/run`, `tests/frames`,
 `tests/contracts`, `tests/official` and `tests/words`, Rattle has checked a proof about the executable itself.
@@ -76,7 +82,7 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 |---|---|
 | Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 100,000 random messages gave the same result in both. Ethereum's 19,517 official state tests for Osaka pass, 14 of them with the result of today's execution-specs instead of the published one |
 | Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
-| Does `run` always end? | Every opcode that goes on costs gas, so it should. Nobody has written that proof yet |
+| Do `complete` and `execute` always end? | The specification does, and so does all code but the arithmetic on elliptic curves, which isn't proved |
 | Do the contracts on elliptic curves compute the right thing? | 13 contracts gave the same as execution-specs in 6,000 cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
 | Do several transactions in a row work? | The official state tests have one each, in a fresh world. Nothing but the proof of `next_transaction` covers what comes between two |
 | Are the signatures right, and what does a block do around its transactions? | Neither is here yet |
@@ -101,8 +107,9 @@ on paper, and not a proof.
 - **Gas that comes back** is capped, so that a frame's gas and what it paid for memory stay
   below 2^64. The cap is never reached, since a frame gets back no more than it lent. That
   isn't proved.
-- **Accounts that delegate to a precompiled contract** run the code at that address. We take
-  it to be empty, so whoever loads a world must not put code there.
+- **An account that delegates, with nonce 0 and no ether,** can't come from a transaction,
+  since each authorization raises the nonce. If a world has one anyway, taking its delegation
+  back deletes its storage in execution-specs, and not here.
 - **A message without enough ether**, or a creation at an address that is taken, fails at
   once. execution-specs refuses the first as a transaction, before it gets here.
 - **An account that isn't there** is the same as an empty one. EIP-7523 says that no

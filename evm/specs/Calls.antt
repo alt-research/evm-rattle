@@ -70,11 +70,19 @@ is_designation code =
 abbrev pub delegate_of : List ℕ → Option ℕ
 delegate_of code = cond (is_designation code) (some (push_data code 3 20)) none
 
+-- EELS: `vm/precompiled_contracts/__init__.py`, for Osaka
+abbrev pub is_builtin : (address : ℕ) → Bool
+is_builtin address = leb 1 address && leb address 0x11 || eqb address 0x100
+
 -- The code that a call to an account runs, what it costs to look that up, and the world once both accounts are warm.
--- EELS: `vm/eoa_delegation.py` (access_delegation)
+-- EELS: `vm/eoa_delegation.py` (access_delegation). A precompiled contract doesn't run for an account that delegates to
+-- it, nor does any code at its address. EELS: `vm/interpreter.py` (process_message, disable_precompiles). EIP-7702
 abbrev pub code_at : World → (to : ℕ) → List ℕ
 code_at w to =
-    elim (delegate_of (account w to).code) [ none ↦ (account w to).code | some delegate ↦ (account w delegate).code ]
+    elim (delegate_of (account w to).code) [
+    | none ↦ (account w to).code
+    | some delegate ↦ cond (is_builtin delegate) [] (account w delegate).code
+    ]
 
 abbrev pub delegate_cost : World → (to : ℕ) → ℕ
 delegate_cost w to =
@@ -84,11 +92,7 @@ abbrev pub warm_both : (to : ℕ) → World → World
 warm_both to w =
     elim (delegate_of (account w to).code) [ none ↦ touch to w | some delegate ↦ touch delegate (touch to w) ]
 
--- EELS: `vm/precompiled_contracts/__init__.py`, for Osaka
-abbrev pub is_builtin : (address : ℕ) → Bool
-is_builtin address = leb 1 address && leb address 0x11 || eqb address 0x100
-
--- An account that delegates to a precompiled contract runs that account's code, which is empty.
+-- The precompiled contract that runs, if it is called directly
 abbrev pub builtin_at : World → (to : ℕ) → Option ℕ
 builtin_at w to =
     elim (delegate_of (account w to).code) [ none ↦ cond (is_builtin to) (some to) none | some _ ↦ none ]

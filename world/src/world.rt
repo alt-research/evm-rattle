@@ -1,6 +1,6 @@
 //! All that contracts can read and change
 
-use crate::{Account, Log, Tallies};
+use crate::{Access, Account, AccountAccess, Log, Tallies};
 use code::Code;
 use std::marker::Model;
 use std::rc::Rc;
@@ -26,15 +26,16 @@ pub struct World {
     destroyed: Journal<()>,
     tallies: Tallies,
     created: Table<()>,
+    access: Access,
 }
 
 impl Model for World {
     ghost Value = { specs.World };
     ghost World = {
-        λ accounts slots originals transient warm warm_slots destroyed tallies created.
+        λ accounts slots originals transient warm warm_slots destroyed tallies created access.
         record {
             accounts = accounts; slots = slots; originals = originals; transient = transient; warm = warm;
-            warm_slots = warm_slots; destroyed = destroyed; tallies = tallies; created = created
+            warm_slots = warm_slots; destroyed = destroyed; tallies = tallies; created = created; access = access
         }
     };
 }
@@ -61,6 +62,7 @@ impl World {
             destroyed: Journal::new(),
             tallies: Tallies::new(),
             created: Table::new(),
+            access: Access::new(),
         }
     }
 
@@ -303,26 +305,30 @@ impl World {
     }
 
     /// Moves all that an account has to another, and deletes it if this transaction created it.
-    pub fn retire(&mut self, address: U256, to: U256)
-        ensures { self.new ≡ specs.retire address to self.old }
+    pub fn retire(&mut self, burns: bool, address: U256, to: U256)
+        ensures { self.new ≡ specs.retire burns address to self.old }
     {
         let all = self.balance(address);
         self.transfer(address, to, all);
         if self.was_created(address) {
-            let mut account = self.account(address);
-            account.set_balance(zero());
-            self.set_account(address, account);
+            if burns {
+                let mut account = self.account(address);
+                account.set_balance(zero());
+                self.set_account(address, account);
+            }
             self.destroy(address);
         }
     }
 
-    /// Deletes the accounts that are to go when the transaction ends, with their storage.
-    pub fn delete_destroyed(&mut self)
-        ensures { self.new ≡ specs.delete_destroyed self.old }
+    /// Deletes the accounts that are to go when the transaction ends, with their storage. `burns` says whether their
+    /// ether goes too, as it did until Amsterdam.
+    pub fn delete_destroyed(&mut self, burns: bool)
+        ensures { self.new ≡ specs.delete_destroyed burns self.old }
     {
         let doomed = self.destroyed.keys(zero());
         for address in doomed {
-            self.accounts.set(zero(), address, Account::new(0, zero(), Vec::new()));
+            let balance = if burns { zero() } else { self.balance(address) };
+            self.accounts.set(zero(), address, Account::new(0, balance, Vec::new()));
             self.slots.wipe(address);
         }
     }
@@ -340,8 +346,36 @@ impl World {
     pub fn next_transaction(&mut self)
         ensures { self.new ≡ specs.next_transaction self.old }
     {
+        self.accounts.restart();
+        self.slots.restart();
+        self.forget();
+    }
+
+    /// The same between two of the protocol's own calls, whose changes a block's access list puts together.
+    pub fn next_call(&mut self)
+        ensures { self.new ≡ specs.next_call self.old }
+    {
         self.accounts.settle();
         self.slots.settle();
+        self.forget();
+    }
+
+    /// Keeps accounts and storage, and forgets the rest, also what the last block read and wrote.
+    pub fn next_block(&mut self)
+        ensures { self.new ≡ specs.next_block self.old }
+    {
+        self.next_transaction();
+        self.access = Access::new();
+    }
+
+    fn forget(&mut self)
+        ensures {
+            self.new
+                ≡ record specs.nothing_yet {
+                    accounts = self.old.accounts; slots = self.old.slots; access = self.old.access
+                }
+        }
+    {
         self.originals = Grid::new();
         self.transient = Journal::new();
         self.warm = Journal::new();
@@ -349,6 +383,76 @@ impl World {
         self.destroyed = Journal::new();
         self.tallies = Tallies::new();
         self.created = Table::new();
+    }
+
+    // ---- What a block reads and writes (EIP-7928)
+
+    /// Remembers that something looked at an account. No undoing forgets it.
+    #[inline]
+    pub fn see(&mut self, address: U256)
+        ensures { self.new ≡ specs.see address self.old }
+    {
+        self.access.see(address);
+    }
+
+    #[inline]
+    pub fn see_slot(&mut self, address: U256, key: U256)
+        ensures { self.new ≡ specs.see_slot address key self.old }
+    {
+        self.access.see_slot(address, key);
+    }
+
+    /// Takes down what changed since the last `next_transaction`. `index` is its place in the block: 0 for the calls
+    /// before the transactions, i + 1 for transaction i, and the last for all that comes after them.
+    pub fn note_changes(&mut self, index: u64)
+        ensures { self.new ≡ specs.note_changes index self.old }
+    {
+        self.note_accounts(index);
+        self.note_slots(index);
+    }
+
+    fn note_accounts(&mut self, index: u64)
+        ensures {
+            self.new
+                ≡ record self.old {
+                    access = record (self.old.access) { changes = (specs.note_changes index self.old).access.changes }
+                }
+        }
+    {
+        let mut starts = self.accounts.starts();
+        for place in starts.places() {
+            if let Some(was) = starts.remove(zero(), place.1) {
+                let was = was.unwrap_or(Account::new(0, zero(), Vec::new()));
+                let now = self.account(place.1);
+                self.access.note_account(index, place.1, &was, &now);
+            }
+        }
+    }
+
+    fn note_slots(&mut self, index: u64)
+        ensures {
+            self.new
+                ≡ record self.old {
+                    access = record (self.old.access) { writes = (specs.note_changes index self.old).access.writes }
+                }
+        }
+    {
+        let mut starts = self.slots.starts();
+        for place in starts.places() {
+            let (address, key) = place;
+            if let Some(was) = starts.remove(address, key) {
+                if let Some(now) = self.slots.get(address, key) {
+                    self.access.note_slot(index, address, key, was.unwrap_or(zero()), *now);
+                }
+            }
+        }
+    }
+
+    /// The block's access list, in rising order of the addresses
+    pub fn access_list(&self) -> Vec<AccountAccess>
+        ensures { specs.Lists self.now.access result }
+    {
+        self.access.list()
     }
 
     #[inline]

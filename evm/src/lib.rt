@@ -8,12 +8,15 @@ mod calls;
 mod control;
 mod copying;
 mod env;
+mod fork;
 mod frame;
 mod machine;
 mod running;
 mod stack;
 mod storage;
 
-pub use calls::{created_address, delegate_of};
+pub use calls::{created_address, delegate_cost, delegate_of, see_code};
 pub use env::Env;
+pub use fork::Fork;
 pub use machine::{Ending, Machine, Turn};
+pub use memory::Gas;

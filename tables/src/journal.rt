@@ -1,17 +1,19 @@
 //! Tables that can go back to how they were
 
-use crate::{Grid, Table};
+use crate::Grid;
+use std::clone::ExactClone;
 use std::marker::Model;
 use word::U256;
 
-/// What to put back
+/// What was in a place before a change
 #[derive(Drop)]
-enum Undo<V> {
-    One(U256, U256, Option<V>),
-    Row(U256, Option<Table<V>>),
+struct Undo<V> {
+    row: U256,
+    key: U256,
+    old: Option<V>,
 }
 
-/// A table with two keys, and all that it takes to return to each checkpoint that is still open
+/// A table with two keys, and all that it takes to return to each checkpoint that is still open, and to the start
 #[derive(Drop)]
 pub struct Journal<V> {
     grid: Grid<V>,
@@ -25,21 +27,24 @@ ghost { from std.List use reverse };
 
 impl<V> Model for Undo<V> {
     ghost Value = { specs.Undo V };
-    ghost One = { λ row key old. specs.one row key old };
-    ghost Row = { λ row old. specs.whole row (specs.row old) };
+    ghost Undo = { λ row key old. record { row = row; key = key; old = old } };
 }
 
 impl<V> Model for Journal<V> {
     ghost Value = { specs.Journal V };
     ghost Journal = {
         λ grid undo marks.
-        record { now = grid; saved = specs.saved (length undo) (reverse undo) (reverse marks) grid }
+        record {
+            now = grid;
+            saved = specs.saved (length undo) (reverse undo) (reverse marks) grid;
+            start = specs.back (length undo) (reverse undo) grid
+        }
     };
 }
 
 impl<V> Journal<V> {
     pub fn new() -> Journal<V>
-        ensures { result ≡ record { now = specs.empty_grid; saved = [] } }
+        ensures { result ≡ specs.empty_journal }
     {
         Journal { grid: Grid::new(), undo: Vec::new(), marks: Vec::new() }
     }
@@ -58,16 +63,25 @@ impl<V> Journal<V> {
         ensures { self.new ≡ record self.old { now = specs.put self.old.now row key (Some value) } }
     {
         let old = self.grid.insert(row, key, value);
-        self.undo.push(Undo::One(row, key, old));
+        self.undo.push(Undo { row, key, old });
+    }
+
+    /// Leaves nothing in a place.
+    #[inline]
+    pub fn remove(&mut self, row: U256, key: U256)
+        ensures { self.new ≡ record self.old { now = specs.put self.old.now row key None } }
+    {
+        let old = self.grid.remove(row, key);
+        self.undo.push(Undo { row, key, old });
     }
 
     /// Leaves nothing in a row.
-    #[inline]
     pub fn wipe(&mut self, row: U256)
         ensures { self.new ≡ record self.old { now = specs.update self.old.now row specs.nothing } }
     {
-        let old = self.grid.take(row);
-        self.undo.push(Undo::Row(row, old));
+        for key in self.keys(row) {
+            self.remove(row, key);
+        }
     }
 
     /// The keys in a row that hold something, in any order
@@ -79,12 +93,35 @@ impl<V> Journal<V> {
 
     /// Forgets all checkpoints and keeps all changes.
     pub fn settle(&mut self)
+        ensures { self.new ≡ specs.settle self.old }
+    {
+        self.marks.clear();
+    }
+
+    /// Forgets all checkpoints, and starts from how the table is now.
+    pub fn restart(&mut self)
     where
         V: Drop,
-        ensures { self.new ≡ specs.settle self.old }
+        ensures { self.new ≡ specs.restart self.old }
     {
         self.undo.clear();
         self.marks.clear();
+    }
+
+    /// What each place held at the start, if it has changed since
+    pub fn starts(&self) -> Grid<Option<V>>
+    where
+        V: Clone + ExactClone + Drop,
+        ensures { specs.AreStarts self.now result }
+    {
+        let mut starts = Grid::new();
+        let mut left = self.undo.len();
+        while left > 0 {
+            left -= 1;
+            let change = &self.undo[left];
+            starts.insert(change.row, change.key, change.old.clone());
+        }
+        starts
     }
 
     /// Remembers how the table is now.
@@ -102,6 +139,7 @@ impl<V> Journal<V> {
     {
         self.marks.pop();
     }
+
     /// Takes back all changes since the last checkpoint.
     pub fn revert(&mut self)
     where
@@ -123,16 +161,12 @@ impl<V> Journal<V> {
 fn put_back<V: Drop>(grid: &mut Grid<V>, change: Undo<V>)
     ensures { grid.new ≡ specs.undone change grid.old }
 {
-    match change {
-        Undo::One(row, key, Some(old)) => {
-            grid.insert(row, key, old);
+    match change.old {
+        Some(old) => {
+            grid.insert(change.row, change.key, old);
         }
-        Undo::One(row, key, None) => {
-            grid.remove(row, key);
-        }
-        Undo::Row(row, Some(old)) => grid.give(row, old),
-        Undo::Row(row, None) => {
-            grid.take(row);
+        None => {
+            grid.remove(change.row, change.key);
         }
     }
 }

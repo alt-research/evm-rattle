@@ -1,6 +1,7 @@
-//! Words as the keys of hash maps
+//! Words as the keys of hash maps, and their order
 
 use crate::U256;
+use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};
 
 impl PartialEq for U256 {
@@ -13,6 +14,32 @@ impl PartialEq for U256 {
 }
 
 impl Eq for U256 {}
+
+ghost { from Rattle.core.specs.Traits.Cmp use nat_cmp };
+
+impl PartialOrd for U256 {
+    ghost partial_cmp = { λ x y. Some (nat_cmp x y) };
+
+    #[inline]
+    fn partial_cmp(&self, other: &U256) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for U256 {
+    ghost cmp = { nat_cmp };
+
+    #[inline]
+    fn cmp(&self, other: &U256) -> Ordering {
+        if self.is_below(*other) {
+            Ordering::Less
+        } else if other.is_below(*self) {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    }
+}
 
 impl Hash for U256 {
     ghost hash = { specs.hash_of };

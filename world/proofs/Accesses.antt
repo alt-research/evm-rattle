@@ -1,0 +1,166 @@
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod Accesses ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Clone use AreClones, Equal, all_equal, both_equal, same
+use Rattle.world.crate.needs as needs
+from Rattle.tables.specs use Rising, has, is_held
+from Rattle.world.specs use Access, AccountAccess, Entries, IsEntry, no_changes, only_read, or_no_changes, or_no_writes, written
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Copies
+
+pairs_equal : {A B : Type 0} (list copy : List (A × B))
+    → AreClones (λ x y. Equal x.0 y.0 × Equal x.1 y.1) list copy → copy ≡ list
+pairs_equal list copy = all_equal (both_equal same same) list copy
+
+pub access-impl-Access-writes_to-returns {𝓁} : needs.access-impl-Access-writes_to-returns-goal {𝓁}
+access-impl-Access-writes_to-returns known = elim known.match-get.branch [
+  | inl way ↦
+      let copy : way.clone.result ≡ way.in-Some.field-0.now = pairs_equal way.in-Some.field-0.now way.clone.result way.clone.ensures.value in
+      grind only (copy, way.value-is, known.get.ensures.value, way.in-Some.is, known.fields_of-self.is)
+  | inr way ↦ grind only (way.new.ensures.value, way.value-is, known.get.ensures.value, way.in-None.is, known.fields_of-self.is)
+]
+
+pub access-impl-Access-changes_of-returns {𝓁} : needs.access-impl-Access-changes_of-returns-goal {𝓁}
+access-impl-Access-changes_of-returns known = elim known.match-get.branch [
+  | inl way ↦
+      let it = way.in-Some.field-0.now in
+      let balances : way.clone.result ≡ it.balances =
+        pairs_equal it.balances way.clone.result (subst (λ x. AreClones (λ x y. Equal x.0 y.0 × Equal x.1 y.1) x way.clone.result)
+          (sym (ap (λ x. x.balances) way.fields_of-it.is)) way.clone.ensures.value) in
+      let nonces : way.clone-in-Some.result ≡ it.nonces =
+        pairs_equal it.nonces way.clone-in-Some.result (subst (λ x. AreClones (λ x y. Equal x.0 y.0 × Equal x.1 y.1) x way.clone-in-Some.result)
+          (sym (ap (λ x. x.nonces) way.fields_of-it.is)) way.clone-in-Some.ensures.value) in
+      let codes : way.clone-in-Some-2.result ≡ it.codes =
+        pairs_equal it.codes way.clone-in-Some-2.result (subst (λ x. AreClones (λ x y. Equal x.0 y.0 × Equal x.1 y.1) x way.clone-in-Some-2.result)
+          (sym (ap (λ x. x.codes) way.fields_of-it.is)) way.clone-in-Some-2.ensures.value) in
+      grind only (balances, nonces, codes, way.value-is, known.get.ensures.value, way.in-Some.is, known.fields_of-self.is)
+  | inr way ↦ grind only (way.new.ensures.value, way.value-is, known.get.ensures.value, way.in-None.is, known.fields_of-self.is)
+]
+
+-- ---- Entries
+
+written-some : (changes : ℕ → List (ℕ × ℕ)) (slot : ℕ) (rest : List ℕ)
+    → eqb (length (changes slot)) 0 ≡ false
+    → written changes (slot ∷ rest) ≡ (slot, changes slot) ∷ written changes rest
+written-some changes slot rest some = grind only (some)
+
+only_read-some : (changes : ℕ → List (ℕ × ℕ)) (slot : ℕ) (rest : List ℕ)
+    → eqb (length (changes slot)) 0 ≡ false → only_read changes (slot ∷ rest) ≡ only_read changes rest
+only_read-some changes slot rest some = grind only (some)
+
+written-none : (changes : ℕ → List (ℕ × ℕ)) (slot : ℕ) (rest : List ℕ)
+    → eqb (length (changes slot)) 0 ≡ true → written changes (slot ∷ rest) ≡ written changes rest
+written-none changes slot rest none_there = grind only (none_there)
+
+only_read-none : (changes : ℕ → List (ℕ × ℕ)) (slot : ℕ) (rest : List ℕ)
+    → eqb (length (changes slot)) 0 ≡ true → only_read changes (slot ∷ rest) ≡ slot ∷ only_read changes rest
+only_read-none changes slot rest none_there = grind only (none_there)
+
+-- One more slot
+abbrev Split : (changes : ℕ → List (ℕ × ℕ)) → (slots : List ℕ) → (writes : List (ℕ × List (ℕ × ℕ))) → (reads left : List ℕ)
+    → Type 0
+Split changes slots writes reads left =
+    (writes ++ written changes left ≡ written changes slots) × (reads ++ only_read changes left ≡ only_read changes slots)
+
+split-read : (changes : ℕ → List (ℕ × ℕ)) (slots : List ℕ) (writes : List (ℕ × List (ℕ × ℕ))) (reads : List ℕ)
+    (slot : ℕ) (left : List ℕ)
+    → eqb (length (changes slot)) 0 ≡ true → Split changes slots writes reads (slot ∷ left)
+    → Split changes slots writes (reads ++ [ slot ]) left
+split-read changes slots writes reads slot left none_there it =
+    (ap (λ rest. writes ++ rest) (sym (written-none changes slot left none_there)) ∙ it.0,
+      append_assoc reads [ slot ] (only_read changes left)
+        ∙ ap (λ rest. reads ++ rest) (sym (only_read-none changes slot left none_there)) ∙ it.1)
+
+split-write : (changes : ℕ → List (ℕ × ℕ)) (slots : List ℕ) (writes : List (ℕ × List (ℕ × ℕ))) (reads : List ℕ)
+    (slot : ℕ) (left : List ℕ)
+    → eqb (length (changes slot)) 0 ≡ false → Split changes slots writes reads (slot ∷ left)
+    → Split changes slots (writes ++ [ (slot, changes slot) ]) reads left
+split-write changes slots writes reads slot left some it =
+    (append_assoc writes [ (slot, changes slot) ] (written changes left)
+        ∙ ap (λ rest. writes ++ rest) (sym (written-some changes slot left some)) ∙ it.0,
+      ap (λ rest. reads ++ rest) (sym (only_read-some changes slot left some)) ∙ it.1)
+
+pub access-impl-Access-entry-loop-key-preserved {𝓁} : needs.access-impl-Access-entry-loop-key-preserved-goal {𝓁}
+access-impl-Access-entry-loop-key-preserved known =
+    let changes = known.args.self.now.writes known.args.address in
+    let slots = known.into_iter.result in
+    let slot = known.in-Some.field-0 in
+    let was = known.loop-key in
+    let left : was.key-iterator ≡ slot ∷ known.borrow-next.new = grind only (known.next.ensures.value, known.in-Some.is) in
+    let before : Split changes slots was.writes was.reads (slot ∷ known.borrow-next.new) =
+      subst (Split changes slots was.writes was.reads) left was.invariant in
+    let list : known.writes_to-list.result ≡ changes slot = known.writes_to-list.ensures.value in
+    elim known.if-is_empty.branch [
+      | inl way ↦
+          let none_there : eqb (length (changes slot)) 0 ≡ true =
+            ap (λ it. eqb (length it) 0) (sym list) ∙ sym known.is_empty.ensures.value ∙ way.if-is_empty.is in
+          subst (λ it. Split changes slots it known.if-is_empty.reads known.borrow-next.new) (sym way.writes-is)
+            (subst (λ it. Split changes slots was.writes it known.borrow-next.new) (sym (way.reads-is ∙ way.push.ensures.value))
+              (split-read changes slots was.writes was.reads slot known.borrow-next.new none_there before))
+      | inr way ↦
+          let some : eqb (length (changes slot)) 0 ≡ false =
+            ap (λ it. eqb (length it) 0) (sym list) ∙ sym known.is_empty.ensures.value ∙ way.if-is_empty.is in
+          let wrote : known.if-is_empty.writes ≡ was.writes ++ [ (slot, changes slot) ] =
+            way.writes-is ∙ way.push-else-is_empty.ensures.value ∙ ap (λ it. was.writes ++ [ (slot, it) ]) list in
+          subst (λ it. Split changes slots it known.if-is_empty.reads known.borrow-next.new) (sym wrote)
+            (subst (λ it. Split changes slots (was.writes ++ [ (slot, changes slot) ]) it known.borrow-next.new) (sym way.reads-is)
+              (split-write changes slots was.writes was.reads slot known.borrow-next.new some before))
+    ]
+
+pub access-impl-Access-entry-returns {𝓁} : needs.access-impl-Access-entry-returns-goal {𝓁}
+access-impl-Access-entry-returns known =
+    let access = known.args.self.now in
+    let changes = access.writes known.args.address in
+    let slots = known.into_iter.result in
+    let was = known.loop-key in
+    let sorted : slots ≡ known.in_order.result = known.into_iter.ensures.value in
+    let over : was.key-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    let all : Split changes slots was.writes was.reads [] =
+      subst (Split changes slots was.writes was.reads) over was.invariant in
+    let writes : was.writes ≡ written changes slots = sym (append-nil was.writes) ∙ all.0 in
+    let reads : was.reads ≡ only_read changes slots = sym (append-nil was.reads) ∙ all.1 in
+    (slots,
+      record {
+        rises = subst Rising (sym sorted) known.in_order.ensures.order;
+        has_all = λ key.
+          ap (has key) sorted ∙ known.in_order.ensures.members key ∙ known.keys.ensures.value key
+            ∙ ap (λ it. is_held (it.slots known.args.address key)) (sym known.fields_of-self.is)
+      },
+      grind only (writes, reads, known.changes_of-balances.ensures.value, known.fields_of-value.is))
+
+-- ---- The list
+
+pub access-impl-Access-list-loop-address-preserved {𝓁} : needs.access-impl-Access-list-loop-address-preserved-goal {𝓁}
+access-impl-Access-list-loop-address-preserved known rest more =
+    let access = known.args.self.now in
+    let was = known.loop-address in
+    let left : was.address-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    let whole : Entries access known.into_iter.result (was.list ++ known.entry.result ∷ rest) =
+      was.invariant (known.entry.result ∷ rest)
+        (subst (λ it. Entries access it (known.entry.result ∷ rest)) (sym left) (known.entry.ensures.value, more)) in
+    subst (Entries access known.into_iter.result)
+      (sym (append_assoc was.list [ known.entry.result ] rest) ∙ ap (λ it. it ++ rest) (sym known.push.ensures.value)) whole
+
+pub access-impl-Access-list-returns {𝓁} : needs.access-impl-Access-list-returns-goal {𝓁}
+access-impl-Access-list-returns known =
+    let access = known.args.self.now in
+    let was = known.loop-address in
+    let sorted : known.into_iter.result ≡ known.in_order.result = known.into_iter.ensures.value in
+    let over : was.address-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    (known.into_iter.result,
+      record {
+        rises = subst Rising (sym sorted) known.in_order.ensures.order;
+        has_all = λ key.
+          ap (has key) sorted ∙ known.in_order.ensures.members key ∙ known.keys.ensures.value key
+            ∙ ap (λ it. is_held (it.accounts key)) (sym known.fields_of-self.is)
+      },
+      subst (Entries access known.into_iter.result) (append-nil was.list)
+        (was.invariant [] (subst (λ it. Entries access it []) (sym over) tt)))

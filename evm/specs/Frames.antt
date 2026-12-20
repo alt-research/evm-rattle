@@ -5,15 +5,17 @@
 -- costs and charges it at once. Here it is charged in parts, which comes to the same.
 
 from Prim.Native.Nat use ℕ, ◌+◌
+pub from Rattle.evm.specs.Forks use Fork
 use Rattle.evm.specs.Stack as stack
 use Rattle.memory.specs as memory
 from Rattle.evm.specs.Options use then
-from Rattle.memory.specs use Meter
+from Rattle.memory.specs use Gas, Meter
 from std.Bool use Bool
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 
 pub record Frame : Type 0 where
+  pub fork : Fork
   pub code : List ℕ
   pub input : List ℕ
   -- The account that runs: its storage, balance and name. EELS: `message.current_target`
@@ -29,15 +31,17 @@ pub record Frame : Type 0 where
   pub stack : List ℕ
 
 -- A frame at its first opcode
-abbrev pub start : (code input : List ℕ) (address caller value : ℕ) (is_static : Bool) (gas : ℕ) → Frame
-start code input address caller value is_static gas = record {
-  code = code; input = input; address = address; caller = caller; value = value; is_static = is_static;
+abbrev pub start : Fork → (code input : List ℕ) (address caller value : ℕ) (is_static : Bool) → Gas → Frame
+start fork code input address caller value is_static gas = record {
+  fork = fork; code = code; input = input; address = address; caller = caller; value = value; is_static = is_static;
   returned = []; pc = 0; meter = record { gas = gas; memory = [] }; stack = []
 }
 
 -- What contracts can read of their block and transaction. EELS: `vm/__init__.py` (BlockEnvironment,
 -- TransactionEnvironment)
 pub record Env : Type 0 where
+  -- The block's rules. No contract can read that.
+  pub fork : Fork
   pub origin : ℕ
   pub gas_price : ℕ
   pub blobs : List ℕ
@@ -52,12 +56,22 @@ pub record Env : Type 0 where
   pub blob_base_fee : ℕ
   -- How many blobs the block has room for, which no contract can read. EELS: `vm/gas.py` (BLOB_SCHEDULE_MAX)
   pub blob_limit : ℕ
+  -- Of the consensus layer. EIP-7843
+  pub slot_number : ℕ
   -- The hashes of earlier blocks, by their numbers
   pub hashes : ℕ → Option ℕ
 
 -- EELS: `vm/gas.py` (charge_gas)
 abbrev pub pay : (cost : ℕ) → Frame → Option Frame
 pay cost f = then (memory.pay cost f.meter) λ meter. some (record f { meter = meter })
+
+-- EELS: `vm/gas.py` (charge_state_gas). EIP-8037
+abbrev pub pay_state : (cost : ℕ) → Frame → Option Frame
+pay_state cost f = then (memory.pay_state cost f.meter) λ meter. some (record f { meter = meter })
+
+-- EELS: `vm/gas.py` (credit_state_gas_refund)
+abbrev pub refund_state : (amount : ℕ) → Frame → Frame
+refund_state amount f = record f { meter = memory.refund_state amount f.meter }
 
 -- Pays for the memory that an access needs, and adds it. EELS: `vm/gas.py` (calculate_gas_extend_memory)
 abbrev pub reach : (start size : ℕ) → Frame → Option Frame

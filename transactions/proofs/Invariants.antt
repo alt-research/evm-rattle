@@ -3,11 +3,13 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌
 from Rattle.transactions.crate.given use
-    checks-are_versioned-given, costs-access_cost-given, costs-tokens-given, warming-delegate_each-given,
-    warming-touch_builtins-given, warming-touch_listed-given, warming-touch_slots-given
+    checks-are_versioned-given, costs-access_cost-given, costs-tokens-given, opening-delegated-given,
+    opening-has-given, opening-impl-Opening-delegate_each-given, warming-touch_builtins-given,
+    warming-touch_listed-given, warming-touch_slots-given
 from Rattle.transactions.specs use
-    access_cost, are_versioned, builtins, delegate_each, tokens, touch_each, touch_listed, touch_slots
+    access_cost, are_versioned, builtins, delegate_each, delegated, has, tokens, touch_each, touch_listed, touch_slots
 from Rattle.transactions.specs.Costs use capped
+from std.List use ◌++◌
 from std.Path use ◌≡◌
 
 -- Each loop does to what is left of its list what it had to do to the whole list at first.
@@ -24,7 +26,9 @@ costs-tokens = record {
 
 abbrev pub costs-access_cost {𝓁} : costs-access_cost-given {𝓁, _}
 costs-access_cost = record {
-  loop-access = λ now. capped (now.cost + access_cost now.access-iterator) ≡ capped (access_cost now.args.list.now);
+  loop-access = λ now.
+    capped (now.cost + access_cost now.args.account now.args.key now.access-iterator)
+    ≡ capped (access_cost now.args.account now.args.key now.args.list.now);
 }
 
 abbrev pub warming-touch_slots {𝓁} : warming-touch_slots-given {𝓁, _}
@@ -45,9 +49,20 @@ warming-touch_builtins = record {
   loop-address = λ now. touch_each now.address-iterator now.world.old ≡ touch_each builtins now.args.world.old;
 }
 
-abbrev pub warming-delegate_each {𝓁} : warming-delegate_each-given {𝓁, _}
-warming-delegate_each = record {
+abbrev pub opening-has {𝓁} : opening-has-given {𝓁, _}
+opening-has = record {
+  loop-it = λ now. has now.args.word now.it-iterator ≡ has now.args.word now.args.list.now;
+}
+
+abbrev pub opening-delegated {𝓁} : opening-delegated-given {𝓁, _}
+opening-delegated = record {
   loop-it = λ now.
-    delegate_each now.args.chain_id now.it-iterator now.world.old
-    ≡ delegate_each now.args.chain_id now.args.list.now now.args.world.old;
+    now.found ++ delegated now.args.world.now now.it-iterator ≡ delegated now.args.world.now now.args.list.now;
+}
+
+abbrev pub opening-impl-Opening-delegate_each {𝓁} : opening-impl-Opening-delegate_each-given {𝓁, _}
+opening-impl-Opening-delegate_each = record {
+  loop-it = λ now.
+    delegate_each now.args.fork now.args.chain_id now.it-iterator now.self.old now.world.old
+    ≡ delegate_each now.args.fork now.args.chain_id now.args.list.now now.args.self.old now.args.world.old;
 }

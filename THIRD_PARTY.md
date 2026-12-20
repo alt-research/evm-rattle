@@ -6,7 +6,7 @@ what they follow:
 
 | Files | Follow | Licence |
 |---|---|---|
-| `*/specs`, and the rules in `world` and `evm` | [ethereum/execution-specs](https://github.com/ethereum/execution-specs), fork `osaka` | CC0 1.0 |
+| `*/specs`, and the rules in `world` and `evm` | [ethereum/execution-specs](https://github.com/ethereum/execution-specs), forks `osaka` and `amsterdam` | CC0 1.0 |
 | The same | [Ethereum Improvement Proposals](https://github.com/ethereum/EIPs) | CC0 1.0 |
 | `keccak` | NIST, [FIPS 202](https://csrc.nist.gov/pubs/fips/202/final), with Keccak's own padding | public domain |
 | `sha256` | NIST, [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | public domain |

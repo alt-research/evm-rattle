@@ -77,17 +77,22 @@ python3 tests/official/make.py --random-blocks whole 20000 7
 bazel-bin/tests/official/official whole/*.txt
 ```
 
-Both should end with `0 failed`. COUNT is the number of blocks. The first kind has 1 to 5 transactions, most of them at
-some limit, and compares the world after each. The second kind is whole blocks, with withdrawals and with the system
-contracts, some of them missing or broken. `make.py` prints how many reach each outcome.
+All of this is for Osaka. For Amsterdam, give `tests/frames/make.py` and `tests/official/make.py` the option
+`--amsterdam` first, as in `make.py --amsterdam --random random 20000 7`. The programs read from the file which fork it
+is for. The official tests are in `fixtures/state_tests/for_amsterdam`, `$b/for_amsterdam` and
+`$b/for_bpo2toamsterdamattime15k`, and should end with `16882 passed` and `28549 passed`.
+
+Both kinds of random blocks should end with `0 failed`. COUNT is the number of blocks. The first kind has 1 to 5
+transactions, most of them at some limit, and compares the world after each. The second kind is whole blocks, with
+withdrawals and with the system contracts, some of them missing or broken. `make.py` prints how many reach each outcome.
 
 ## The specification comes first
 
 A proof is worth as much as the specification that it is about, and that is where
 mistakes hide. So a change to a file in `specs/`:
 
-- names the function in execution-specs that it follows, in the fork `osaka`, and the EIP
-  if there is one,
+- names the function in execution-specs that it follows, in the forks `osaka` and
+  `amsterdam`, and the EIP if there is one,
 - reads like that function, and not like our code,
 - comes with a run of `tests/frames` that reaches the changed part.
 

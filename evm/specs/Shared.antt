@@ -5,18 +5,22 @@
 -- the frame. Here they are in the world, which is put back with everything else.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
-from Rattle.evm.specs.Frames use Frame, pay, pop, push, reach
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.evm.specs.Forks use
+    Fork, account_state, burns, clearing, code_access, cold_account, first_write, is_amsterdam, new_heir, next_write,
+    restoring, slot_state, warm_write
+from Rattle.evm.specs.Frames use Frame, pay, pay_state, pop, push, reach, refund_state
 from Rattle.evm.specs.Opcodes use copy_padded
 from Rattle.evm.specs.Options use then
 from Rattle.evm.specs.Stack use split
 from Rattle.word.specs.Reading use found
 from Rattle.world.specs use
-    Account, World, account, add_log, add_refund, code_hash, is_empty, is_warm, is_warm_slot, original, retire,
+    Account, Log, World, account, add_log, add_refund, code_hash, is_empty, is_warm, is_warm_slot, original, retire,
     set_storage, set_transient, storage, touch, touch_slot, transient
 from native.Bool use eqb, leb
 from native.List use length
 from std.Bool use Bool, cond, not, ◌&&◌
-from std.List use List
+from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 
 abbrev pub Both : Type 0
@@ -30,33 +34,46 @@ load_slot f w = pop f λ key f.
     then (pay (cond (is_warm_slot w f.address key) 100 2100) f) λ f.
     then (push (storage w f.address key) f) λ f. some (f, touch_slot f.address key w)
 
--- What a write costs, apart from a cold slot. EIP-2200, with the numbers of EIP-2929 and EIP-3529
-abbrev pub write_cost : (original now new : ℕ) → ℕ
-write_cost original now new =
-    cond (eqb original now && not (eqb now new)) (cond (eqb original 0) 20000 (5000 - 2100)) 100
-
 abbrev pub when : Bool → ℕ → ℕ
 when condition amount = cond condition amount 0
 
--- How a write changes the refund, modulo 2 ^ 64: `2 ^ 64 - 4800` takes 4800 away. EIP-3529
-abbrev pub write_refund : (original now new : ℕ) → ℕ
-write_refund original now new =
+-- Whether a write is the first one that changes the slot
+abbrev pub is_first : (original now new : ℕ) → Bool
+is_first original now new = eqb original now && not (eqb now new)
+
+-- EIP-2200, with the numbers of EIP-2929 and EIP-3529
+abbrev pub write_cost : Fork → (is_warm : Bool) → (original now new : ℕ) → ℕ
+write_cost fork is_warm original now new =
+    cond is_warm (warm_write fork) 2100 + cond (is_first original now new) (first_write fork original) (next_write fork)
+
+-- How a write changes the refund, modulo 2 ^ 64: `2 ^ 64 - n` takes `n` away. EIP-3529
+abbrev pub write_refund : Fork → (original now new : ℕ) → ℕ
+write_refund fork original now new =
     let had = not (eqb original 0) in
     when (not (eqb now new))
-      ((when (had && not (eqb now 0) && eqb new 0) 4800
-        + when (had && eqb now 0) (2 ^ 64 - 4800)
-        + when (eqb original new) (cond (eqb original 0) (20000 - 100) (5000 - 2100 - 100)))
+      ((when (had && not (eqb now 0) && eqb new 0) (clearing fork)
+        + when (had && eqb now 0) (2 ^ 64 - clearing fork)
+        + when (eqb original new) (restoring fork original))
         % 2 ^ 64)
+
+-- A slot that held nothing before the transaction is new in the state, and isn't once it holds nothing again. EIP-8037
+abbrev pub new_slot : Fork → (original now new : ℕ) → ℕ
+new_slot fork original now new = when (eqb original 0 && is_first original now new) (slot_state fork)
+
+abbrev pub old_slot : Fork → (original now new : ℕ) → ℕ
+old_slot fork original now new = when (eqb original 0 && (eqb original new && not (eqb now new))) (slot_state fork)
 
 -- EELS: sstore. EIP-2200: too little gas is left if it is no more than what a call with value gets for free.
 abbrev pub store_slot : Frame → World → Both
 store_slot f w = pop f λ key f. pop f λ new f.
     let was = original w f.address key in
     let now = storage w f.address key in
-    cond (leb f.meter.gas 2300) none
-      (then (pay (cond (is_warm_slot w f.address key) 0 2100 + write_cost was now new) f) λ f.
-        cond f.is_static none
-          (some (f, set_storage f.address key new (add_refund (write_refund was now new) (touch_slot f.address key w)))))
+    cond (leb f.meter.gas.left 2300) none (
+      let f = refund_state (old_slot f.fork was now new) f in
+      then (pay (write_cost f.fork (is_warm_slot w f.address key) was now new) f) λ f.
+      then (pay_state (new_slot f.fork was now new) f) λ f.
+      cond f.is_static none (some (f,
+        set_storage f.address key new (add_refund (write_refund f.fork was now new) (touch_slot f.address key w)))))
 
 -- EELS: tload. EIP-1153
 abbrev pub load_transient : Frame → World → Both
@@ -75,24 +92,24 @@ abbrev pub to_address : ℕ → ℕ
 to_address word = word % 2 ^ 160
 
 -- EIP-2929
-abbrev pub access_cost : World → (address : ℕ) → ℕ
-access_cost w address = cond (is_warm w address) 100 2600
+abbrev pub access_cost : Fork → World → (address : ℕ) → ℕ
+access_cost fork w address = cond (is_warm w address) 100 (cold_account fork)
 
 -- Pushes something about the account whose address is on the stack.
-abbrev pub about : (Account → ℕ) → Frame → World → Both
-about what f w = pop f λ word f.
-    then (pay (access_cost w (to_address word)) f) λ f.
+abbrev pub about : (extra : Fork → ℕ) → (Account → ℕ) → Frame → World → Both
+about extra what f w = pop f λ word f.
+    then (pay (access_cost f.fork w (to_address word) + extra f.fork) f) λ f.
     then (push (what (account w (to_address word))) f) λ f. some (f, touch (to_address word) w)
 
 -- EELS: balance, extcodesize, extcodehash
 abbrev pub balance : Frame → World → Both
-balance = about λ a. a.balance
+balance = about (λ _. 0) λ a. a.balance
 
 abbrev pub code_size : Frame → World → Both
-code_size = about λ a. length a.code
+code_size = about code_access λ a. length a.code
 
 abbrev pub code_hash_of : Frame → World → Both
-code_hash_of = about code_hash
+code_hash_of = about (λ _. 0) code_hash
 
 -- EELS: self_balance. EIP-1884
 abbrev pub own_balance : Frame → World → Both
@@ -101,7 +118,7 @@ own_balance f w = then (pay 5 f) λ f. then (push (account w f.address).balance 
 -- EELS: extcodecopy
 abbrev pub copy_code_of : Frame → World → Both
 copy_code_of f w = pop f λ word f.
-    then (pay (access_cost w (to_address word)) f) λ f.
+    then (pay (access_cost f.fork w (to_address word) + code_access f.fork) f) λ f.
     then (copy_padded 0 (account w (to_address word)).code f) λ f. some (f, touch (to_address word) w)
 
 -- ---- Logs and the end of an account
@@ -114,10 +131,27 @@ log n f w = pop f λ start f. pop f λ size f. then (split n f.stack) λ parts.
     cond f.is_static none
       (some (f, add_log (record { address = f.address; topics = parts.0; bytes = found f.meter.memory start size }) w))
 
+-- The log that ether leaves when it moves. Its name is the hash of `Transfer(address,address,uint256)`, and it comes from
+-- the protocol's own address. EELS: `vm/__init__.py` (emit_transfer_log). EIP-7708
+abbrev pub transfer_log : (from_address to value : ℕ) → Log
+transfer_log from_address to value = record {
+  address = 0xfffffffffffffffffffffffffffffffffffffffe;
+  topics = [ 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef, from_address, to ];
+  bytes = big_endian 32 value
+}
+
+abbrev pub log_transfer : Fork → (from_address to value : ℕ) → World → World
+log_transfer fork from_address to value w =
+    cond (is_amsterdam fork && (not (eqb value 0) && not (eqb from_address to)))
+      (add_log (transfer_log from_address to value) w) w
+
 -- EELS: system.py (selfdestruct). EIP-6780, EIP-2929, EIP-161
 abbrev pub self_destruct : Frame → World → Both
 self_destruct f w = pop f λ word f.
     let to = to_address word in
-    let is_new = is_empty (account w to) && not (eqb (account w f.address).balance 0) in
-    then (pay (5000 + cond (is_warm w to) 0 2600 + cond is_new 25000 0) f) λ f.
-    cond f.is_static none (some (f, retire f.address to (touch to w)))
+    let all = (account w f.address).balance in
+    let is_new = is_empty (account w to) && not (eqb all 0) in
+    then (pay (5000 + cond (is_warm w to) 0 (cold_account f.fork) + cond is_new (new_heir f.fork) 0) f) λ f.
+    then (pay_state (when is_new (account_state f.fork)) f) λ f.
+    cond f.is_static none
+      (some (f, log_transfer f.fork f.address to all (retire (burns f.fork) f.address to (touch to w))))

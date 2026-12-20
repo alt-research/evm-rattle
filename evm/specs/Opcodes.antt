@@ -3,8 +3,8 @@
 -- Each names what states it: the function in EELS's `vm/instructions`, and the EIP that added or changed it. The rest
 -- are from the yellow paper's appendix H. The gas that they cost is in EELS's `vm/gas.py` (GasCosts).
 
-from Prim.Native.Nat use max, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
-from Rattle.code.specs use is_jumpdest, push_data
+from Prim.Native.Nat use bit_xor, max, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.code.specs use byte_at, is_jumpdest, push_data
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 from Rattle.evm.specs.Frames use Env, Frame, pay, pop, push, reach, with_memory
 from Rattle.evm.specs.Options use then
@@ -16,7 +16,7 @@ from Rattle.word.specs.Reading use found, padded
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
 from Rattle.world.specs use or_zero
-from std.Bool use cond, ◌&&◌
+from std.Bool use cond, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 
@@ -56,6 +56,36 @@ dup n f = then (pay 3 f) λ f. then (stack.dup n f.stack) λ it. some (record f 
 abbrev pub swap : (n : ℕ) → Frame → Option Frame
 swap n f = then (pay 3 f) λ f. then (stack.swap n f.stack) λ it. some (record f { stack = it })
 
+-- DUPN, SWAPN and EXCHANGE read the byte after them, which says how far down they go. A byte past the code's end is 0.
+-- EIP-8024
+
+-- EELS: `vm/stack.py` (decode_single). The bytes that are left out are JUMPDEST and PUSH1 to PUSH32.
+abbrev pub one_place : (byte : ℕ) → Option ℕ
+one_place byte = cond (leb byte 90 || leb 128 byte) (some ((byte + 145) % 256)) none
+
+-- EELS: `vm/stack.py` (decode_pair)
+abbrev pub two_places : (byte : ℕ) → Option (ℕ × ℕ)
+two_places byte =
+    let k = bit_xor byte 143 in
+    let q = k / 16 in
+    let r = k % 16 in
+    cond (leb byte 81 || leb 128 byte) (some (cond (ltb q r) (q + 1, r + 1) (r + 1, 29 - q))) none
+
+-- EELS: dupn
+abbrev pub dup_far : Frame → Option Frame
+dup_far f = then (pay 3 f) λ f. then (one_place (byte_at f.code f.pc)) λ n.
+    then (stack.dup n f.stack) λ it. some (record f { stack = it; pc = f.pc + 1 })
+
+-- EELS: swapn
+abbrev pub swap_far : Frame → Option Frame
+swap_far f = then (pay 3 f) λ f. then (one_place (byte_at f.code f.pc)) λ n.
+    then (stack.swap n f.stack) λ it. some (record f { stack = it; pc = f.pc + 1 })
+
+-- EELS: exchange
+abbrev pub exchange : Frame → Option Frame
+exchange f = then (pay 3 f) λ f. then (two_places (byte_at f.code f.pc)) λ at.
+    then (stack.exchange at.0 at.1 f.stack) λ it. some (record f { stack = it; pc = f.pc + 1 })
+
 -- ---- What the frame knows of itself. EELS: environment.py, control_flow.py, memory.py (msize)
 
 -- Pushes a word that is at hand.
@@ -68,7 +98,7 @@ place f = known 2 (f.pc - 1) f
 
 -- GAS gives what is left after its own cost.
 abbrev pub gas_left : Frame → Option Frame
-gas_left f = then (pay 2 f) λ f. push f.meter.gas f
+gas_left f = then (pay 2 f) λ f. push f.meter.gas.left f
 
 -- ---- Jumps. EELS: control_flow.py
 

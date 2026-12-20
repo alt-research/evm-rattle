@@ -150,6 +150,54 @@ stack-impl-Stack-swap-returns known =
       ∙ ap (λ it. set it n a) first in
     ap some last ∙ sym (ap₂ (λ x y. then x λ top. then y λ below. some (set (set stack 0 below) n top)) top below)
 
+pub stack-impl-Stack-exchange-returns-then-m-len {𝓁} : needs.stack-impl-Stack-exchange-returns-then-m-len-goal {𝓁}
+stack-impl-Stack-exchange-returns-then-m-len known =
+    let xs = known.fields_of-self.items in
+    let stack = known.args.self.old in
+    let n = known.args.n in
+    let m = known.args.m in
+    elim known.after-if-n-len-2.branch [
+    | inl way ↦
+        let nothing = too_deep xs stack n known.fields_of-self.is (omega only (way.if-n-len.is, known.len-len.ensures.value)) in
+        ap (λ it. then it λ a. then (get_elem? stack m) λ b. some (set (set stack n b) m a)) (sym nothing)
+    | inr way ↦
+        let nothing = too_deep xs stack m known.fields_of-self.is (omega only (way.if-m-len.is, known.len-len.ensures.value)) in
+        no_exchange (get_elem? stack n) stack n m nothing
+    ]
+  where
+    no_exchange : (a : Option ℕ) (stack : List ℕ) (n m : ℕ) → get_elem? stack m ≡ none
+        → none ≡ then a λ a. then (get_elem? stack m) λ b. some (set (set stack n b) m a)
+    no_exchange none _ _ _ _ = refl
+    no_exchange (some a) stack n m nothing = ap (λ it. then it λ b. some (set (set stack n b) m a)) (sym nothing)
+
+pub stack-impl-Stack-exchange-returns {𝓁} : needs.stack-impl-Stack-exchange-returns-goal {𝓁}
+stack-impl-Stack-exchange-returns known =
+    let xs = known.fields_of-self.items in
+    let stack = known.args.self.old in
+    let n = known.args.n in
+    let m = known.args.m in
+    let len = known.len-len.result in
+    let a = known.element-value.value in
+    let b = known.element-value-2.value in
+    let size : len ≡ length xs = known.len-len.ensures.value in
+    let first = from_top xs stack (len - 1 - n) n a known.fields_of-self.is (omega only (known.if-n-len.is, size))
+      (ap (λ it. get_elem? it (len - 1 - n)) (sym known.deref-a.ensures.value) ∙ known.element-value.is) in
+    let second = from_top xs stack (len - 1 - m) m b known.fields_of-self.is (omega only (known.if-m-len.is, size))
+      (ap (λ it. get_elem? it (len - 1 - m)) (sym known.deref-b.ensures.value) ∙ known.element-value-2.is) in
+    let once : known.borrow-deref_mut.new ≡ set xs (len - 1 - n) b =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it (len - 1 - n) b) known.deref_mut.ensures.before in
+    let twice : known.borrow-deref_mut-2.new ≡ set (set xs (len - 1 - n) b) (len - 1 - m) a =
+      sym known.deref_mut-2.ensures.after ∙ known.end-value-2
+      ∙ ap (λ it. set it (len - 1 - m) a) (known.deref_mut-2.ensures.before ∙ once) in
+    let one : reverse (set xs (len - 1 - n) b) ≡ set stack n b =
+      set_reversed xs (len - 1 - n) n b (omega only (known.if-n-len.is, size)) ∙ ap (λ it. set it n b) (sym known.fields_of-self.is) in
+    let both_set : known.args.self.new ≡ set (set stack n b) m a =
+      known.end-self ∙ ap reverse twice
+      ∙ set_reversed (set xs (len - 1 - n) b) (len - 1 - m) m a
+          (omega only (known.if-m-len.is, size, length-set xs (len - 1 - n) b))
+      ∙ ap (λ it. set it m a) one in
+    ap some both_set ∙ sym (ap₂ (λ x y. then x λ a. then y λ b. some (set (set stack n b) m a)) first second)
+
 -- ---- Popping many
 
 pub stack-impl-Stack-pop_many-loop-self-preserved {𝓁} : needs.stack-impl-Stack-pop_many-loop-self-preserved-goal {𝓁}

@@ -4,15 +4,14 @@ Ethereum's own specification says what they do."""
 import random
 from collections import Counter
 
-from ethereum.forks.osaka import fork
 from ethereum.utils.numeric import taylor_exponential
 from ethereum_types.numeric import Uint
 
 import invent
 import lines
-from invent import ABSENT, AUTHOR, BLOB, CONTRACTS, DELEGATED, NUMBER, OTHERS, PRECOMPILED, RICH, SENDER, TIME, TOP
+from invent import ABSENT, AUTHOR, CONTRACTS, DELEGATED, NUMBER, OTHERS, PRECOMPILED, RICH, SENDER, TIME, TOP
 from invent import WORD, contract, created, often
-from lines import whole
+from lines import IS_AMSTERDAM, fork, whole
 
 # The system contracts, each with the code that its EIP gives
 # EIP-4788: keeps the beacon roots
@@ -54,6 +53,37 @@ MERGERS_CODE = bytes.fromhex(
     "1561017357505f5b6001546001828201116101885750505f61018e565b01600190035b5f555f6001556074025ff35b5f5ffd"
 )
 
+# EIP-8282, from Amsterdam on: collects deposits of builders
+DEPOSITS = 0xBFF46984E3725691FA540A8C7589300D8282
+DEPOSITS_CODE = bytes.fromhex(
+    "3373fffffffffffffffffffffffffffffffffffffffe1461011c575f54807fffffffffffffffffffffffffffffffffffffffffff"
+    "ffffffffffffffffffffff146102705760015460088111605257506058565b60089003015b601190600182026001905f5b5f8211"
+    "15607f57810190830284830290049160010191906064565b90939004925050503660b814609f57366102705734610270575f5260"
+    "205ff35b8034106102705760383567ffffffffffffffff1680633b9aca001161027057633b9aca00029034031061027057600154"
+    "600101600155600354806006026004015f3581556001016020358155600101604035815560010160603581556001016080358155"
+    "60010160a035905560b85f5f3760b85fa0600101600355005b60035460025480820380604011610131575060405b5f5b81811461"
+    "01d7578281016006026004018160b8028154815260200181600101548152602001816002015480825260401c67ffffffffffffff"
+    "ff16816010018160381c81600701538160301c81600601538160281c81600501538160201c81600401538160181c816003015381"
+    "60101c81600201538160081c81600101535360200181600301548152602001816004015481526020019060050154905260010161"
+    "0133565b91018092146101e957906002556101f4565b90505f6002555f6003555b36610242575f54600154817fffffffffffffff"
+    "ffffffffffffffffffffffffffffffffffffffffffffffffff1461023057600882820111610238575b50505f610264565b016008"
+    "9003610264565b7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff5b5f555f60015560b8025ff3"
+    "5b5f5ffd"
+)
+# EIP-8282: collects requests of builders to leave
+LEAVERS = 0x64D678505AD48F8CCB093BC65613800E8282
+LEAVERS_CODE = bytes.fromhex(
+    "3373fffffffffffffffffffffffffffffffffffffffe1460e1575f54807fffffffffffffffffffffffffffffffffffffffffffff"
+    "ffffffffffffffffffff146101c65760015460028111605157506057565b60029003015b601190600182026001905f5b5f821115"
+    "607e57810190830284830290049160010191906063565b909390049250505036603014609e57366101c657346101c6575f526020"
+    "5ff35b34106101c657600154600101600155600354806003026004013381556001015f35815560010160203590553360601b5f52"
+    "60305f60143760445fa0600101600355005b6003546002548082038060101160f5575060105b5f5b81811461012d578281016003"
+    "0260040181604402815460601b8152601401816001015481526020019060020154905260010160f7565b910180921461013f5790"
+    "60025561014a565b90505f6002555f6003555b36610198575f54600154817fffffffffffffffffffffffffffffffffffffffffff"
+    "ffffffffffffffffffffff146101865760028282011161018e575b50505f6101ba565b01600290036101ba565b7fffffffffffff"
+    "ffffffffffffffffffffffffffffffffffffffffffffffffffff5b5f555f6001556044025ff35b5f5ffd"
+)
+
 # Who calls them
 CALLER = 2**160 - 2
 # The address, the code, how many requests it gives for a block, and how many slots one takes
@@ -63,6 +93,13 @@ SYSTEM = {
     EXITS: ("withdrawal requests", EXITS_CODE, 16, 3),
     MERGERS: ("consolidation requests", MERGERS_CODE, 2, 4),
 }
+if IS_AMSTERDAM:
+    SYSTEM |= {
+        DEPOSITS: ("builder deposits", DEPOSITS_CODE, 64, 6),
+        LEAVERS: ("builder exits", LEAVERS_CODE, 16, 3),
+    }
+# How many bytes a request of each kind takes in the block's
+SIZES = {EXITS: 76, MERGERS: 116, DEPOSITS: 184, LEAVERS: 68}
 
 
 def invent_queue(most, width):
@@ -106,20 +143,29 @@ class Block(invent.Block):
         """Uses a system contract as it is meant, or nearly"""
         if not often(0.25):
             return None
-        place = random.choice([ROOTS, HISTORY, EXITS, EXITS, EXITS, MERGERS, MERGERS, MERGERS])
+        place = random.choice([ROOTS, HISTORY, *[place for place in SYSTEM if place in SIZES] * 3])
         if place == ROOTS:
             # Only the root that this block stores is there.
             return place, 0, random.choice([TIME, TIME, TIME - 12, 0]).to_bytes(32, "big")
         if place == HISTORY:
             back = random.choice([0, 1, 1, 2, 8191, 8192])
             return place, 0, abs(NUMBER - back).to_bytes(32, "big")
-        size = (56 if place == EXITS else 96) + random.choice([0, 0, 0, 0, 0, 0, 1, -1])
+        size = {EXITS: 56, MERGERS: 96, DEPOSITS: 184, LEAVERS: 48}[place] + random.choice([0, 0, 0, 0, 0, 0, 1, -1])
         if often(0.1):
             # Asks for the fee
             return place, 0, b""
-        excess = state.get(place, (0, 0, b"", {}))[3].get(0, 0)
+        slots = state.get(place, (0, 0, b"", {}))[3]
+        excess = slots.get(0, 0)
+        if place in (DEPOSITS, LEAVERS):
+            excess += max(slots.get(1, 0) - (8 if place == DEPOSITS else 2), 0)
         fee = int(taylor_exponential(Uint(1), Uint(excess if excess < 1000 else 0), Uint(17)))
-        return place, max(fee + random.choice([0, 0, 0, 0, 1, -1]), 0), random.randbytes(size)
+        data = random.randbytes(size)
+        if place == DEPOSITS:
+            # At least 10^9 times 10^9 wei, which the value has to cover too
+            amount = 10**9 + random.choice([0, 0, 0, 0, 1, -1])
+            data = data[:80] + amount.to_bytes(8, "big") + data[88:]
+            fee += amount * 10**9
+        return place, max(fee + random.choice([0, 0, 0, 0, 1, -1]), 0), data
 
 
 def invent_withdrawals(places):
@@ -149,7 +195,7 @@ fork.process_unchecked_system_transaction = counting_call
 
 
 def outcomes(replay, transactions, withdrawals, result, before):
-    receipts, _, requests = result
+    receipts, _, requests, _ = result
     if replay.error is not None:
         kind = type(replay.error).__name__
         text = f"{replay.error}"
@@ -162,16 +208,21 @@ def outcomes(replay, transactions, withdrawals, result, before):
         place = lines.number(head.split(",")[3].replace("-", "0"))
         if place in SYSTEM and data != "-":
             yield f"a transaction to {SYSTEM[place][0]} {'works' if receipt.startswith('ok') else 'fails'}"
-    for it, size, name in zip(requests.split(":"), (76, 116), ("withdrawals", "consolidations"), strict=True):
+    askers = [(name, most, SIZES[place]) for place, (name, _, most, _) in SYSTEM.items() if place in SIZES]
+    for it, (name, most, size) in zip(requests.split(":"), askers, strict=True):
         if it != "-":
-            n = len(it) / 2 / size
-            yield f"valid: {'the most' if n == (16 if size == 76 else 2) else 'some'} requests for {name}"
+            yield f"valid: {'the most' if len(it) / 2 / size == most else 'some'} {name}"
     if withdrawals:
         yield "valid: with withdrawals"
     for place, amount in withdrawals:
         nonce, balance, code, _ = before.get(place, (0, 0, b"", {}))
         what = "a contract" if code else "an account" if nonce or balance else "nobody"
         yield f"withdrawals of {'0' if amount == 0 else 'more'} to {what}"
+
+
+def count_items(replay):
+    """How many accounts and storage slots a block's access list has"""
+    return sum(1 + len(it.storage_changes) + len(it.storage_reads) for it in replay.output.block_access_list)
 
 
 def invent_block(seed, index):
@@ -196,9 +247,7 @@ def invent_block(seed, index):
     transactions = []
     wanted = random.choice([0, 1, 2, 2, 3, 4, 6])
     for _ in range(3 * wanted):
-        gas_left = block.gas_limit - int(replay.output.block_gas_used)
-        blobs_left = block.most_blobs - int(replay.output.blob_gas_used) // BLOB
-        tx = invent.invent_transaction(replay.after(), block, gas_left, blobs_left, places).show()
+        tx = invent.invent_transaction(replay.after(), block, block.left(replay.output), places).show()
         if replay.run(tx)[0] != "invalid" or often(0.05):
             transactions.append("/".join(tx))
         if len(transactions) == wanted:
@@ -210,6 +259,15 @@ def invent_block(seed, index):
     given = ";".join(f"{place:x}:{amount:x}" for place, amount in withdrawals) or "-"
     last = lines.Replay(shown, hashes, before, block.excess, roots)
     result = last.run_whole("|".join(transactions) or "-", given)
+    if IS_AMSTERDAM and last.error is None and often(0.5 if len(transactions) < 2 else 0.05):
+        # Again, with about as little gas as there can be for so long an access list
+        block.gas_limit = 2000 * count_items(last) + random.choice([0, -1, -1, 1999])
+        parts = shown.split(",")
+        shown = ",".join([*parts[:3], f"{block.gas_limit:x}", *parts[4:]])
+        CALLS.clear()
+        last = lines.Replay(shown, hashes, before, block.excess, roots)
+        result = last.run_whole("|".join(transactions) or "-", given)
+        seen[f"as little gas as the access list allows: {'valid' if last.error is None else 'invalid'}"] += 1
     after = "-" if last.error is not None else lines.show_accounts(last.after())
     seen.update(["blocks", *outcomes(last, transactions, withdrawals, result, replay.after())])
     seen["transactions"] += len(transactions)

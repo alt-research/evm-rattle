@@ -26,8 +26,9 @@ that come with Rattle.
 
 ## The order of work
 
-1. **Read execution-specs first**, in `src/ethereum/forks/osaka` at the commit that
-   `SOUNDNESS.md` names, and the EIP. Not our code, and not another EVM.
+1. **Read execution-specs first**, in `src/ethereum/forks/osaka` and `forks/amsterdam` at the
+   commit that `SOUNDNESS.md` names, and the EIP. Not our code, and not another EVM. A number
+   that depends on the fork goes into `evm/specs/Forks.antt` and `evm/src/fork.rt`.
 2. **Write the specification** as a plain function, with a comment `-- EELS: name. EIP-n`.
    An opcode takes the frame (and the world) and gives an `Option`: `none` is any error. Use
    `pop`, `push`, `pay`, `reach` and `then` like the functions around it.

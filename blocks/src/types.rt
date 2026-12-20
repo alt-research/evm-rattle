@@ -3,7 +3,7 @@
 use std::marker::Model;
 use transactions::{Receipt, Transaction};
 use word::U256;
-use world::Log;
+use world::{AccountAccess, Log};
 
 /// Ether that comes back from the beacon chain. EIP-4895
 #[derive(Drop)]
@@ -53,19 +53,16 @@ impl Model for Executed {
 #[derive(Drop)]
 pub struct Outcome {
     pub results: Vec<Executed>,
-    /// What the contract of EIP-7002 asks of the beacon chain
-    pub withdrawal_requests: Vec<u8>,
-    /// What the contract of EIP-7251 asks of it
-    pub consolidation_requests: Vec<u8>,
+    /// What contracts ask of the beacon chain: withdrawals (EIP-7002), consolidations (EIP-7251) and, since Amsterdam,
+    /// deposits and exits of builders (EIP-8282)
+    pub requests: Vec<Vec<u8>>,
+    /// All that the block reads and writes (EIP-7928), or nothing in Osaka
+    pub accesses: Vec<AccountAccess>,
 }
 
 impl Model for Outcome {
     ghost Value = { specs.Outcome };
     ghost Outcome = {
-        λ results withdrawal_requests consolidation_requests.
-        record {
-            results = results; withdrawal_requests = withdrawal_requests;
-            consolidation_requests = consolidation_requests
-        }
+        λ results requests accesses. record { results = results; requests = requests; accesses = accesses }
     };
 }

@@ -1,0 +1,102 @@
+//! What each fork asks for the parts of a transaction
+
+use evm::Fork;
+
+/// What every transaction costs
+#[total]
+pub fn base(fork: Fork) -> u64
+    ensures { result ≡ specs.prices.base fork }
+{
+    match fork {
+        Fork::Osaka => 21000,
+        Fork::Amsterdam => 12000,
+    }
+}
+
+/// What a transaction costs that creates a contract
+#[total]
+pub fn creation(fork: Fork) -> u64
+    ensures { result ≡ specs.prices.creation fork }
+{
+    match fork {
+        Fork::Osaka => 32000,
+        Fork::Amsterdam => 12000,
+    }
+}
+
+/// What an account in the access list costs
+#[total]
+pub fn listed_account(fork: Fork) -> u64
+    ensures { result ≡ specs.prices.listed_account fork }
+{
+    match fork {
+        Fork::Osaka => 2400,
+        Fork::Amsterdam => 4180,
+    }
+}
+
+/// What a key in the access list costs
+#[total]
+pub fn listed_key(fork: Fork) -> u64
+    ensures { result ≡ specs.prices.listed_key fork }
+{
+    match fork {
+        Fork::Osaka => 1900,
+        Fork::Amsterdam => 4048,
+    }
+}
+
+/// What an authorization costs
+#[total]
+pub fn authorization(fork: Fork) -> u64
+    ensures { result ≡ specs.prices.authorization fork }
+{
+    match fork {
+        Fork::Osaka => 25000,
+        Fork::Amsterdam => 7816,
+    }
+}
+
+/// What comes back for an authorization if its account wasn't empty
+#[total]
+pub fn known_authority(fork: Fork) -> u64
+    ensures { result ≡ specs.prices.known_authority fork }
+{
+    match fork {
+        Fork::Osaka => 12500,
+        Fork::Amsterdam => 0,
+    }
+}
+
+/// What the first authorization costs that writes to an account
+#[total]
+pub fn account_write(fork: Fork) -> u64
+    ensures { result ≡ specs.prices.account_write fork }
+{
+    match fork {
+        Fork::Osaka => 0,
+        Fork::Amsterdam => 9000,
+    }
+}
+
+/// The state gas of a designation
+#[total]
+pub fn designation_state(fork: Fork) -> u64
+    ensures { result ≡ specs.prices.designation_state fork }
+{
+    match fork {
+        Fork::Osaka => 0,
+        Fork::Amsterdam => 35190,
+    }
+}
+
+/// The most gas that a transaction may have
+#[total]
+pub fn most_gas(fork: Fork) -> u64
+    ensures { result ≡ specs.prices.most_gas fork }
+{
+    match fork {
+        Fork::Osaka => 1 << 24,
+        Fork::Amsterdam => (1 << 32) - 1,
+    }
+}

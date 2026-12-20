@@ -1,0 +1,107 @@
+//! What a frame can still pay with
+
+use std::marker::Model;
+
+/// Gas, and since Amsterdam also gas that only pays for what is new in Ethereum's state
+#[derive(Clone, Copy)]
+pub struct Gas {
+    pub left: u64,
+    /// What is there for new state. Once it is used up, `left` pays for that too.
+    pub state: u64,
+    /// How much of `left` went into new state
+    pub spilled: u64,
+    ghost fits: { left + spilled < 2 ^ 64 },
+}
+
+impl Model for Gas {
+    ghost Value = { specs.paying.Gas };
+    ghost Gas = { λ left state spilled. record { left = left; state = state; spilled = spilled } };
+}
+
+impl Gas {
+    #[inline]
+    pub fn new(left: u64, state: u64) -> Gas
+        ensures { result ≡ record { left = left; state = state; spilled = 0 } }
+    {
+        Gas { left, state, spilled: 0 }
+    }
+
+    /// `left` and `spilled` together fit in 64 bits.
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now.left + self.now.spilled < 2 ^ 64 }
+    {
+        let _left = self.left;
+    }
+
+    #[inline]
+    pub fn left(&self) -> u64
+        ensures { result ≡ self.now.left }
+    {
+        self.left
+    }
+
+    #[inline]
+    pub fn state(&self) -> u64
+        ensures { result ≡ self.now.state }
+    {
+        self.state
+    }
+
+    #[inline]
+    pub fn spilled(&self) -> u64
+        ensures { result ≡ self.now.spilled }
+    {
+        self.spilled
+    }
+
+    #[inline]
+    pub fn pay(&mut self, cost: u64) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.paying.pay cost self.old }
+        ensures kept { result ≡ None → self.new ≡ self.old }
+    {
+        if self.left < cost {
+            return None;
+        }
+        self.left -= cost;
+        Some(())
+    }
+
+    /// Pays for something that is new in Ethereum's state.
+    #[inline]
+    pub fn pay_state(&mut self, cost: u64) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.paying.pay_state cost self.old }
+        ensures kept { result ≡ None → self.new ≡ self.old }
+    {
+        if cost <= self.state {
+            self.state -= cost;
+            return Some(());
+        }
+        let rest = cost - self.state;
+        if self.left < rest {
+            return None;
+        }
+        self.left -= rest;
+        self.state = 0;
+        self.spilled += rest;
+        Some(())
+    }
+
+    /// Takes back what was paid for something that isn't new after all.
+    pub fn refund_state(&mut self, amount: u64)
+        ensures { self.new ≡ specs.paying.refund_state amount self.old }
+    {
+        let back = if amount < self.spilled { amount } else { self.spilled };
+        self.left += back;
+        self.spilled -= back;
+        self.state = self.state.saturating_add(amount - back);
+    }
+
+    /// What is left if nothing that was paid for stays
+    #[inline]
+    pub fn undone(&self) -> u64
+        ensures { result ≡ specs.paying.undone self.now }
+    {
+        self.left + self.spilled
+    }
+}

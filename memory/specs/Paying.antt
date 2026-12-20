@@ -1,0 +1,43 @@
+-- What a frame can still pay with. EELS: `vm/gas.py` (GasMeter). EIP-8037
+
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌^◌
+from native.Bool use leb
+from std.Bool use cond
+from std.Option use Option, none, some
+
+-- EELS: `gas_left`, `state_gas_left` and `state_gas_spilled`. From Amsterdam on, `state` pays for what is new in
+-- Ethereum's state, and `left` does so once `state` is used up. `spilled` is how much of `left` went there. In Osaka,
+-- both stay 0.
+pub record Gas : Type 0 where
+  pub left : ℕ
+  pub state : ℕ
+  pub spilled : ℕ
+
+-- EELS: charge_gas
+abbrev pub pay : (cost : ℕ) → Gas → Option Gas
+pay cost g = cond (leb cost g.left) (some (record g { left = g.left - cost })) none
+
+-- What `left` has to pay of a cost that `state` pays first
+abbrev pub rest : (cost : ℕ) → Gas → ℕ
+rest cost g = cost - g.state
+
+abbrev pub without_state : (cost : ℕ) → Gas → Gas
+without_state cost g =
+    record { left = g.left - rest cost g; state = g.state - cost; spilled = g.spilled + rest cost g }
+
+-- EELS: charge_state_gas
+abbrev pub pay_state : (cost : ℕ) → Gas → Option Gas
+pay_state cost g = cond (leb (rest cost g) g.left) (some (without_state cost g)) none
+
+-- What was new isn't after all. `left` gets back first what it gave. EELS just adds the rest to `state`, which is never
+-- near 2 ^ 64, and here that is the most that it can be. EELS: credit_state_gas_refund
+abbrev pub refund_state : (amount : ℕ) → Gas → Gas
+refund_state amount g = record {
+    left = g.left + min amount g.spilled;
+    state = min (g.state + (amount - g.spilled)) (2 ^ 64 - 1);
+    spilled = g.spilled - amount
+  }
+
+-- What is left to a frame that gives up: nothing that it did is new any more. EELS: restore_state_gas
+abbrev pub undone : Gas → ℕ
+undone g = g.left + g.spilled

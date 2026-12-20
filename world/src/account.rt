@@ -77,6 +77,13 @@ impl Account {
         self.nonce == 0 && self.code.len() == 0
     }
 
+    #[inline]
+    pub(crate) fn hash(&self) -> U256
+        ensures { result ≡ specs.hash_of self.now }
+    {
+        self.hash
+    }
+
     /// The hash of the code, or 0 if the account is empty
     #[inline]
     pub fn code_hash(&self) -> U256

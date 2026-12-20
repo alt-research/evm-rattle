@@ -1,20 +1,30 @@
 //! Which transactions are valid
 
 use crate::fees::{blob_gas, most_cost};
+use crate::prices::most_gas;
 use crate::{Transaction, Used};
-use evm::{Env, delegate_of};
+use evm::{Env, Fork, delegate_of};
 use word::U256;
 use world::World;
 
+/// The most of a transaction's gas that can go into work
 #[total]
-fn is_well_formed(tx: &Transaction, base: u64, floor: u64) -> bool
-    requires { base ≡ specs.costs.capped (specs.base_cost tx.now) }
-    requires { floor ≡ specs.costs.capped (specs.floor_cost tx.now) }
-    ensures { result ≡ specs.is_well_formed tx.now }
+fn for_work(gas: u64) -> u64
+    ensures { result ≡ min gas (2 ^ 24) }
 {
-    tx.gas <= 1 << 24
-        && (base <= tx.gas && floor <= tx.gas)
-        && (tx.to.is_some() || tx.input.len() <= 49152)
+    if gas < 1 << 24 { gas } else { 1 << 24 }
+}
+
+#[total]
+fn is_well_formed(tx: &Transaction, fork: Fork, base: u64, floor: u64) -> bool
+    requires { base ≡ specs.costs.capped (specs.base_cost fork tx.now) }
+    requires { floor ≡ specs.costs.capped (specs.floor_cost fork tx.now) }
+    ensures { result ≡ specs.is_well_formed fork tx.now }
+{
+    let most = for_work(tx.gas);
+    tx.gas <= most_gas(fork)
+        && (base <= most && floor <= most)
+        && (tx.to.is_some() || tx.input.len() <= fork.first_code_limit())
         && tx.nonce < u64::MAX
         && !tx.max_fee.is_below(tx.max_tip)
 }
@@ -72,8 +82,11 @@ fn fits_block(tx: &Transaction, env: &Env, used: &Used) -> bool
     requires { length (specs.blob_hashes tx.now) ≤ 6 }
     ensures { result ≡ specs.fits_block env.now used.now tx.now }
 {
-    let gas = U256::from_u64(used.gas).add(U256::from_u64(tx.gas));
-    !env.gas_limit.is_below(gas) && used.blob_gas as u128 + blob_gas(tx) as u128 <= (env.blob_limit as u128) << 17
+    let gas = U256::from_u64(used.gas).add(U256::from_u64(for_work(tx.gas)));
+    let state_gas = U256::from_u64(used.state_gas).add(U256::from_u64(tx.gas));
+    !env.gas_limit.is_below(gas)
+        && !env.gas_limit.is_below(state_gas)
+        && used.blob_gas as u128 + blob_gas(tx) as u128 <= (env.blob_limit as u128) << 17
 }
 
 #[total]
@@ -98,11 +111,11 @@ fn is_sender(tx: &Transaction, world: &World) -> bool
 
 #[total]
 pub fn is_valid(tx: &Transaction, base: u64, floor: u64, env: &Env, used: &Used, world: &World) -> bool
-    requires { base ≡ specs.costs.capped (specs.base_cost tx.now) }
-    requires { floor ≡ specs.costs.capped (specs.floor_cost tx.now) }
+    requires { base ≡ specs.costs.capped (specs.base_cost env.now.fork tx.now) }
+    requires { floor ≡ specs.costs.capped (specs.floor_cost env.now.fork tx.now) }
     ensures { result ≡ specs.is_valid env.now used.now tx.now world.now }
 {
-    is_well_formed(tx, base, floor)
+    is_well_formed(tx, env.fork, base, floor)
         && is_chain(tx, env)
         && !tx.max_fee.is_below(env.base_fee)
         && has_valid_blobs(tx, env)

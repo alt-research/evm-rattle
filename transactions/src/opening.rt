@@ -1,0 +1,221 @@
+//! What a transaction pays for and does before its first frame: delegations, and since Amsterdam some costs
+
+use crate::prices::{account_write, designation_state, known_authority};
+use crate::{Authorization, Transaction};
+use evm::{Env, Fork, Gas, created_address, delegate_cost, delegate_of, see_code};
+use std::marker::Model;
+use word::U256;
+use world::World;
+
+/// How far a transaction's authorizations are
+#[derive(Drop)]
+struct Opening {
+    gas: Gas,
+    /// The accounts that somebody has paid for writing to
+    written: Vec<U256>,
+    /// The accounts that delegated before the transaction, or whose designation is paid for
+    designated: Vec<U256>,
+}
+
+impl Model for Opening {
+    ghost Value = { specs.Opening };
+    ghost Opening = {
+        λ gas written designated. record { gas = gas; written = written; designated = designated }
+    };
+}
+
+/// What the first frame starts with
+#[derive(Drop)]
+pub struct Ready {
+    pub gas: Gas,
+    /// What is left for new state if the frame fails
+    pub kept: u64,
+    /// The gas that went into the state of delegations
+    pub committed: u64,
+}
+
+impl Model for Ready {
+    ghost Value = { specs.Ready };
+    ghost Ready = { λ gas kept committed. record { gas = gas; kept = kept; committed = committed } };
+}
+
+#[total]
+fn has(list: &[U256], word: U256) -> bool
+    ensures { result ≡ specs.has word list.now }
+{
+    for it in list {
+        if word == *it {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn designation(address: U256) -> Vec<u8>
+    ensures { result ≡ specs.designation address }
+{
+    if address.is_zero() {
+        return Vec::new();
+    }
+    let mut code = vec![0xef, 0x01, 0x00];
+    code.extend_from_slice(&address.to_be_bytes()[12..]);
+    code
+}
+
+#[total]
+fn may_delegate(world: &World, authority: U256, nonce: u64) -> bool
+    ensures { result ≡ specs.may_delegate nonce (specs.account world.now authority) }
+{
+    let code = world.code(authority);
+    (code.len() == 0 || delegate_of(&code).is_some()) && world.nonce(authority) == nonce
+}
+
+impl Opening {
+    /// Pays for a delegation.
+    #[total]
+    fn pay(&mut self, fork: Fork, authority: U256, address: U256, is_new: bool) -> Option<()>
+        ensures { specs.after result self.new ≡ specs.pay_delegation fork authority address is_new self.old }
+    {
+        self.gas.pay_state(if is_new { fork.account_state() } else { 0 })?;
+        let is_first = !has(&self.written, authority);
+        self.gas.pay(if is_first { account_write(fork) } else { 0 })?;
+        let is_undesignated = !address.is_zero() && !has(&self.designated, authority);
+        self.gas.pay_state(if is_undesignated { designation_state(fork) } else { 0 })?;
+        if is_first {
+            self.written.push(authority);
+        }
+        if is_undesignated {
+            self.designated.push(authority);
+        }
+        Some(())
+    }
+
+    #[total]
+    fn delegate_to(&mut self, world: &mut World, fork: Fork, authority: U256, address: U256) -> Option<()>
+        requires { (specs.account world.old authority).nonce < 2 ^ 64 - 1 }
+        ensures {
+            (specs.after result self.new, world.new) ≡ specs.delegate_to fork authority address self.old world.old
+        }
+    {
+        let is_new = world.is_empty(authority);
+        self.pay(fork, authority, address, is_new)?;
+        world.add_refund(if is_new { 0 } else { known_authority(fork) });
+        world.set_code(authority, designation(address));
+        world.bump_nonce(authority);
+        Some(())
+    }
+
+    #[total]
+    fn delegate(&mut self, world: &mut World, fork: Fork, chain_id: U256, it: &Authorization) -> Option<()>
+        ensures {
+            (specs.after result self.new, world.new) ≡ specs.delegate fork chain_id it.now self.old world.old
+        }
+    {
+        if !it.chain_id.is_zero() && !it.chain_id.is(&chain_id) || it.nonce == u64::MAX {
+            return Some(());
+        }
+        let Some(authority) = it.authority else {
+            return Some(());
+        };
+        world.touch(authority);
+        world.see(authority);
+        if !may_delegate(world, authority, it.nonce) {
+            return Some(());
+        }
+        self.delegate_to(world, fork, authority, it.address)
+    }
+
+    #[total]
+    fn delegate_each(
+        &mut self, world: &mut World, fork: Fork, chain_id: U256, list: &[Authorization],
+    ) -> Option<()>
+        ensures {
+            (specs.after result self.new, world.new) ≡ specs.delegate_each fork chain_id list.now self.old world.old
+        }
+    {
+        for it in list {
+            self.delegate(world, fork, chain_id, it)?;
+        }
+        Some(())
+    }
+}
+
+/// The accounts that have delegated, among those that signed authorizations
+#[total]
+fn delegated(world: &World, list: &[Authorization]) -> Vec<U256>
+    ensures { result ≡ specs.delegated world.now list.now }
+{
+    let mut found = Vec::new();
+    for it in list {
+        if let Some(authority) = it.authority && delegate_of(&world.code(authority)).is_some() {
+            found.push(authority);
+        }
+    }
+    found
+}
+
+/// The accounts that the transaction itself writes to
+#[total]
+fn written(tx: &Transaction) -> Vec<U256>
+    ensures { result ≡ specs.written tx.now }
+{
+    let mut written = vec![tx.sender];
+    if let Some(to) = tx.to {
+        if !tx.value.is_zero() {
+            written.push(to);
+        }
+    }
+    written
+}
+
+/// Pays for what the first frame costs before it starts.
+#[total]
+fn pay_first(gas: &mut Gas, world: &World, fork: Fork, tx: &Transaction) -> Option<()>
+    ensures { specs.after result gas.new ≡ specs.pay_first fork tx.now world.now gas.old }
+{
+    if !fork.is_amsterdam() {
+        return Some(());
+    }
+    match tx.to {
+        None => {
+            let is_new = world.is_empty(created_address(tx.sender, tx.nonce));
+            gas.pay_state(if is_new { fork.account_state() } else { 0 })
+        }
+        Some(to) => {
+            let is_new = !tx.value.is_zero() && world.is_empty(to);
+            gas.pay_state(if is_new { fork.account_state() } else { 0 })?;
+            gas.pay(delegate_cost(fork, world, to))
+        }
+    }
+}
+
+/// Looks at where the message goes, and once all is paid, at the account whose code runs instead.
+#[total]
+fn see_first(world: &mut World, tx: &Transaction, is_paid: bool)
+    ensures { world.new ≡ specs.see_first tx.now is_paid world.old }
+{
+    match tx.to {
+        None => world.see(created_address(tx.sender, tx.nonce)),
+        Some(to) => if is_paid { see_code(world, to) } else { world.see(to) },
+    }
+}
+
+/// All that comes before the first frame, or nothing if the gas doesn't suffice
+#[total]
+pub fn ready(world: &mut World, env: &Env, tx: &Transaction, granted: Gas) -> Option<Ready>
+    requires { granted ≡ specs.granted env.now.fork tx.now }
+    ensures { (result, world.new) ≡ specs.readied env.now tx.now world.old }
+{
+    let mut opening = Opening { gas: granted, written: written(tx), designated: Vec::new() };
+    if let Some(list) = &tx.authorizations {
+        opening.designated = delegated(world, list);
+        opening.delegate_each(world, env.fork, env.chain_id, list)?;
+    }
+    let (kept, committed) = (opening.gas.state(), opening.gas.spilled());
+    let mut gas = Gas::new(opening.gas.left(), kept);
+    let paid = pay_first(&mut gas, world, env.fork, tx);
+    see_first(world, tx, paid.is_some());
+    paid?;
+    Some(Ready { gas, kept, committed })
+}

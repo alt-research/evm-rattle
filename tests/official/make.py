@@ -1,18 +1,18 @@
 """Writes transactions and blocks for `official`, and what Ethereum's own specification says that they do. For the
 format see `lines.py`.
 
-    python make.py OUT FIXTURES [FILTER]
-    python make.py --random OUT COUNT SEED
-    python make.py --random-blocks OUT COUNT SEED
+    python make.py [--amsterdam] OUT FIXTURES [FILTER]
+    python make.py [--amsterdam] --random OUT COUNT SEED
+    python make.py [--amsterdam] --random-blocks OUT COUNT SEED
 
 The first takes Ethereum's official tests for the Osaka fork, and the blockchain tests for BPO1 and BPO2, which have
-room for more blobs, and for the changes between these forks. FIXTURES is the folder `state_tests` or `blockchain_tests`
-(or one within them) of `fixtures.tar.gz`, release tests@v21.0.3 (20 November 2026), of
-https://github.com/ethereum/execution-specs/releases/tag/tests%40v21.0.3. The file's SHA-256 is
-46bd48fb71a23da084218fe856fe442ab0c8d00c85c1c1aead0d2a965804fd24. Only the tests with FILTER in their names are taken,
-if it is given. The second invents COUNT blocks and runs their transactions one by one. The third invents COUNT whole
-blocks, with withdrawals and with the system contracts. The lines go into the folder OUT, spread over as many files as
-there are cores.
+room for more blobs, and for the changes between these forks. With --amsterdam, all is for the Amsterdam fork instead.
+FIXTURES is the folder `state_tests` or `blockchain_tests` (or one within them) of `fixtures.tar.gz`, release
+tests@v21.0.3 (20 November 2026), of https://github.com/ethereum/execution-specs/releases/tag/tests%40v21.0.3. The
+file's SHA-256 is 46bd48fb71a23da084218fe856fe442ab0c8d00c85c1c1aead0d2a965804fd24. Only the tests with FILTER in their
+names are taken, if it is given. The second invents COUNT blocks and runs their transactions one by one. The third
+invents COUNT whole blocks, with withdrawals and with the system contracts. The lines go into the folder OUT, spread
+over as many files as there are cores.
 
 All run https://github.com/ethereum/execution-specs, whose `src` folder has to be on PYTHONPATH, with its dependencies
 installed. It sees nothing but what a line says. For the official tests its answer is compared with the fixture: so the
@@ -109,8 +109,12 @@ def invented(of, out, count, seed):
 if __name__ == "__main__":
     sys.setrecursionlimit(50_000)
     threading.stack_size(512 * 2**20)
-    if sys.argv[1] in ("--random", "--random-blocks"):
-        of = "transactions" if sys.argv[1] == "--random" else "blocks"
-        invented(of, Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
+    arguments = sys.argv[1:]
+    if arguments[0] == "--amsterdam":
+        # `lines.py` reads this, also in the other processes.
+        os.environ["EVM_FORK"] = arguments.pop(0)[2:]
+    if arguments[0] in ("--random", "--random-blocks"):
+        of = "transactions" if arguments[0] == "--random" else "blocks"
+        invented(of, Path(arguments[1]), int(arguments[2]), int(arguments[3]))
     else:
-        official(Path(sys.argv[1]), *sys.argv[2:])
+        official(Path(arguments[0]), *arguments[1:])

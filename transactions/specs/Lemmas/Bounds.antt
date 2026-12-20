@@ -1,0 +1,118 @@
+-- The gas that a transaction has left is no more than what it got, so all sums fit in 64 bits.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌≤◌
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Lemmas.Fuel use gas_in
+from Rattle.evm.specs.Options use then
+from Rattle.memory.specs use Gas
+from Rattle.memory.specs.Paying use pay, pay_state, undone
+from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs.Lemmas.Ends use comes-most
+from Rattle.precompiles.specs.Runs use Comes
+from Rattle.transactions.specs use
+    Authorization, Opening, Ready, Transaction, authorized, delegate, delegate_each, delegate_to, go_on, granted,
+    launch, launched, message, opening, pay_delegation, pay_first, readied, remaining, see_first
+from Rattle.world.specs use World, checkpoint, commit
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌
+
+paid-most : (cost : ℕ) (g next : Gas) → pay cost g ≡ some next → undone next ≤ undone g
+paid-most cost g next is = grind only (is)
+
+paid_state-most : (cost : ℕ) (g next : Gas) → pay_state cost g ≡ some next → undone next ≤ undone g
+paid_state-most cost g next is = grind only (is)
+
+delegation-most : (fork : Fork) (authority address : ℕ) (is_new : Bool) (it next : Opening)
+    → pay_delegation fork authority address is_new it ≡ some next → undone next.gas ≤ undone it.gas
+delegation-most fork authority address is_new it next is = grind only (is)
+
+delegate_to-most : (fork : Fork) (authority address : ℕ) (it next : Opening) (w v : World)
+    → delegate_to fork authority address it w ≡ (some next, v) → undone next.gas ≤ undone it.gas
+delegate_to-most fork authority address it next w v is = grind only (is)
+
+delegate-most : (fork : Fork) (chain_id : ℕ) (by : Authorization) (it next : Opening) (w v : World)
+    → delegate fork chain_id by it w ≡ (some next, v) → undone next.gas ≤ undone it.gas
+delegate-most fork chain_id by it next w v is = grind only (is)
+
+delegates-most : (fork : Fork) (chain_id : ℕ) (list : List Authorization) (it next : Opening) (w v : World)
+    → delegate_each fork chain_id list it w ≡ (some next, v) → undone next.gas ≤ undone it.gas
+delegates-most fork chain_id [] it next w v is = grind only (is)
+delegates-most fork chain_id (by ∷ rest) it next w v is =
+    chosen (λ middle u. delegates-most fork chain_id rest middle next u v) (delegate fork chain_id by it w) refl is
+  where
+    chosen : ((middle : Opening) (u : World) → delegate_each fork chain_id rest middle u ≡ (some next, v)
+            → undone next.gas ≤ undone middle.gas)
+        → (first : Option Opening × World) → delegate fork chain_id by it w ≡ first
+        → go_on first (delegate_each fork chain_id rest) ≡ (some next, v)
+        → undone next.gas ≤ undone it.gas
+    chosen _ (none, _) _ is = grind only (is)
+    chosen others (some middle, u) first is =
+      omega only (others middle u is, delegate-most fork chain_id by it middle w u first)
+
+first-most : (fork : Fork) (tx : Transaction) (w : World) (g next : Gas) → pay_first fork tx w g ≡ some next
+    → undone next ≤ undone g
+first-most osaka tx w g next is = grind only (is)
+first-most amsterdam tx w g next is = grind only (is)
+
+pub readied-most : (env : Env) (tx : Transaction) (w v : World) (it : Ready) → readied env tx w ≡ (some it, v)
+    → undone it.gas + it.committed ≤ (granted env.fork tx).left
+readied-most env tx w v it is =
+    chosen (delegate_each env.fork env.chain_id (authorized tx) (opening tx (granted env.fork tx) w) w) refl is
+  where
+    paid : (opened : Opening) (u : World) (first : Option Gas)
+        → pay_first env.fork tx u (record (opened.gas) { spilled = 0 }) ≡ first
+        → then {B = Ready} first (λ gas.
+            some (record { gas = gas; kept = opened.gas.state; committed = opened.gas.spilled })) ≡ some it
+        → undone it.gas + it.committed ≤ undone opened.gas
+    paid opened u none _ is = grind only (is)
+    paid opened u (some gas) first is =
+      let most = first-most env.fork tx u (record (opened.gas) { spilled = 0 }) gas first in
+      grind only (is, most)
+    chosen : (opened : Option Opening × World)
+        → delegate_each env.fork env.chain_id (authorized tx) (opening tx (granted env.fork tx) w) w ≡ opened
+        → go_on {B = Ready} opened (λ it w.
+            let had = it.gas in
+            let paid = pay_first env.fork tx w (record had { spilled = 0 }) in
+            (then paid λ gas. some (record { gas = gas; kept = had.state; committed = had.spilled }),
+              see_first tx (elim paid [ some _ ↦ true | none ↦ false ]) w)) ≡ (some it, v)
+        → undone it.gas + it.committed ≤ (granted env.fork tx).left
+    chosen (none, _) _ is = grind only (is)
+    chosen (some opened, u) begun is =
+      omega only (
+        paid opened u (pay_first env.fork tx u (record (opened.gas) { spilled = 0 })) refl (ap (λ it. it.0) is),
+        delegates-most env.fork env.chain_id (authorized tx) (opening tx (granted env.fork tx) w) opened w u begun)
+
+pub message-most : (fork : Fork) (tx : Transaction) (gas : Gas) (w : World) → gas_in (message fork tx gas w) ≤ undone gas
+message-most fork tx gas w = grind_qf
+
+pub run-most : (env : Env) (tx : Transaction) (w v : World) (it : Ready) (ending : Ending) (after : World)
+    → readied env tx w ≡ (some it, v) → Comes Answers env (message env.fork tx it.gas (commit v)) ending after
+    → undone ending.gas + it.committed ≤ (granted env.fork tx).left
+run-most env tx w v it ending after is comes =
+    omega only (readied-most env tx w v it is, message-most env.fork tx it.gas (commit v), comes-most comes)
+
+pub granted-most : (fork : Fork) (tx : Transaction) → (granted fork tx).left ≤ 2 ^ 24
+granted-most fork tx = omega
+
+-- The gas that went into new state came out of what a transaction had for work.
+pub spilled-most : {env env' : Env} {tx : Transaction} {w : World} {ending : Ending} {after : World}
+    → Comes Answers env' (launched env tx w).1 ending after
+    → (remaining (launched env tx w).0 ending).spilled ≤ (granted env.fork tx).left
+spilled-most {env} {env'} {tx} {w} {ending} {after} = chosen (readied env tx (checkpoint w)) refl
+  where
+    parts : (ready : Ready) (most : ℕ) → undone ending.gas + ready.committed ≤ most
+        → (remaining ready ending).spilled ≤ most
+    parts ready most is = grind only (is)
+    chosen : (it : Option Ready × World) → readied env tx (checkpoint w) ≡ it
+        → Comes Answers env' (launch env tx it).1 ending after
+        → (remaining (launch env tx it).0 ending).spilled ≤ (granted env.fork tx).left
+    chosen (none, u) _ comes =
+      parts (launch env tx (none, u)).0 (granted env.fork tx).left (omega only (comes-most comes))
+    chosen (some it, v) is comes =
+      parts it (granted env.fork tx).left
+        (omega only (readied-most env tx (checkpoint w) v it is, message-most env.fork tx it.gas (commit v),
+          comes-most comes))

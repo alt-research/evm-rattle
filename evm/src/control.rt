@@ -3,6 +3,30 @@
 use crate::frame::Frame;
 use word::U256;
 
+/// How far down the operand of DUPN or SWAPN goes. The bytes of JUMPDEST and PUSH1 to PUSH32 say nothing.
+fn one_place(byte: u8) -> Option<usize>
+    ensures { result ≡ specs.op.one_place byte }
+    ensures far { (n : ℕ) → result ≡ Some n → 0 < n }
+{
+    if byte > 90 && byte < 128 {
+        return None;
+    }
+    Some((byte as usize + 145) % 256)
+}
+
+/// The two places that the operand of EXCHANGE names
+fn two_places(byte: u8) -> Option<(usize, usize)>
+    ensures { result ≡ specs.op.two_places byte }
+{
+    if byte > 81 && byte < 128 {
+        return None;
+    }
+    let k = (byte ^ 143) as usize;
+    let q = k / 16;
+    let r = k % 16;
+    Some(if q < r { (q + 1, r + 1) } else { (r + 1, 29 - q) })
+}
+
 impl Frame {
     #[inline]
     pub fn drop_top(&mut self) -> Option<()>
@@ -50,6 +74,42 @@ impl Frame {
         self.stack.swap(n)
     }
 
+    /// DUPN, whose operand is the byte after it
+    pub fn dup_far(&mut self) -> Option<()>
+        requires { self.old.pc ≤ length self.old.code }
+        ensures { specs.after result self.new ≡ specs.op.dup_far self.old }
+    {
+        self.meter.pay(3)?;
+        let n = one_place(self.code.byte_at(self.pc))?;
+        self.stack.dup(n)?;
+        self.pc += 1;
+        Some(())
+    }
+
+    /// SWAPN
+    pub fn swap_far(&mut self) -> Option<()>
+        requires { self.old.pc ≤ length self.old.code }
+        ensures { specs.after result self.new ≡ specs.op.swap_far self.old }
+    {
+        self.meter.pay(3)?;
+        let n = one_place(self.code.byte_at(self.pc))?;
+        self.stack.swap(n)?;
+        self.pc += 1;
+        Some(())
+    }
+
+    /// EXCHANGE
+    pub fn exchange(&mut self) -> Option<()>
+        requires { self.old.pc ≤ length self.old.code }
+        ensures { specs.after result self.new ≡ specs.op.exchange self.old }
+    {
+        self.meter.pay(3)?;
+        let (n, m) = two_places(self.code.byte_at(self.pc))?;
+        self.stack.exchange(n, m)?;
+        self.pc += 1;
+        Some(())
+    }
+
     #[inline]
     pub fn known(&mut self, cost: u64, word: U256) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.known cost word self.old }
@@ -71,7 +131,7 @@ impl Frame {
         ensures { specs.after result self.new ≡ specs.op.gas_left self.old }
     {
         self.meter.pay(2)?;
-        self.stack.push(U256::from_u64(self.meter.gas()))
+        self.stack.push(U256::from_u64(self.meter.gas().left()))
     }
 
     #[inline]

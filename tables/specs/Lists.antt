@@ -1,0 +1,14 @@
+-- What a list of keys or places has
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, false, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub has : ℕ → List ℕ → Bool
+has _ [] = false
+has key (first ∷ rest) = eqb key first || has key rest
+
+abbrev pub has_place : (row key : ℕ) → List (ℕ × ℕ) → Bool
+has_place _ _ [] = false
+has_place row key (first ∷ rest) = eqb row first.0 && eqb key first.1 || has_place row key rest

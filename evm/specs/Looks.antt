@@ -1,0 +1,131 @@
+-- Which accounts and slots an opcode looks at. A block's access list has them, also if the opcode fails after that or if
+-- what looked at them is undone. EIP-7928. EELS: `state_tracker.py` (get_account, get_storage)
+--
+-- What an opcode does to the frame and the world is in the other files. It looks at something once it has paid for that,
+-- so an opcode that can't pay looks at nothing. A frame's own account isn't named here: whoever called it has looked at it.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.code.specs use byte_at
+from Rattle.evm.specs.Calls use
+    calling_with, created_address, creating_with, delegate_cost, delegate_of, salted_address
+from Rattle.evm.specs.Forks use Fork, code_access, cold_account, sending
+from Rattle.evm.specs.Frames use Frame, pay, pop
+from Rattle.evm.specs.Opcodes use copy_padded
+from Rattle.evm.specs.Options use then
+from Rattle.evm.specs.Shared use access_cost, to_address, when
+from Rattle.world.specs use World, account, is_warm, is_warm_slot, see, see_slot, touch
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
+from std.List use List
+from std.Option use Option, none, some
+
+abbrev pub see_if : Option ℕ → World → World
+see_if none w = w
+see_if (some address) w = see address w
+
+abbrev pub see_slot_if : (address : ℕ) → Option ℕ → World → World
+see_slot_if _ none w = w
+see_slot_if address (some key) w = see_slot address key w
+
+-- An account whose code is to run, and the one whose code runs instead
+abbrev pub see_code : (to : ℕ) → World → World
+see_code to w = see_if (delegate_of (account w to).code) (see to w)
+
+-- ---- Opcodes that go on in the same frame, and SELFDESTRUCT
+
+-- BALANCE, EXTCODESIZE, EXTCODEHASH
+abbrev pub asked_about : (extra : Fork → ℕ) → Frame → World → Option ℕ
+asked_about extra f w = pop f λ word f.
+    then (pay (access_cost f.fork w (to_address word) + extra f.fork) f) λ _. some (to_address word)
+
+-- EXTCODECOPY, which pays for the memory and the copying at the same time
+abbrev pub copied_from : Frame → World → Option ℕ
+copied_from f w = pop f λ word f.
+    then (pay (access_cost f.fork w (to_address word) + code_access f.fork) f) λ f.
+    then (copy_padded 0 (account w (to_address word)).code f) λ _. some (to_address word)
+
+-- SELFDESTRUCT. EELS checks for the rest of its cost only after that.
+abbrev pub heir : Frame → World → Option ℕ
+heir f w = pop f λ word f.
+    then (pay (5000 + cond (is_warm w (to_address word)) 0 (cold_account f.fork)) f) λ f.
+    cond f.is_static none (some (to_address word))
+
+-- The slot of SLOAD
+abbrev pub loaded : Frame → World → Option ℕ
+loaded f w = pop f λ key f. then (pay (cond (is_warm_slot w f.address key) 100 2100) f) λ _. some key
+
+-- The slot of SSTORE. The gas that it needs to go on at all pays for looking at the slot too.
+abbrev pub stored : Frame → Option ℕ
+stored f = pop f λ key f. pop f λ _ f. cond (f.is_static || leb f.meter.gas.left 2300) none (some key)
+
+abbrev pub looks_at : (op : ℕ) → Frame → World → Option ℕ
+looks_at op f w =
+    cond (eqb op 0x31) (asked_about (λ _. 0) f w)
+    (cond (eqb op 0x3b) (asked_about code_access f w)
+    (cond (eqb op 0x3c) (copied_from f w)
+    (cond (eqb op 0x3f) (asked_about (λ _. 0) f w)
+    (cond (eqb op 0xff) (heir f w) none))))
+
+abbrev pub looks_into : (op : ℕ) → Frame → World → Option ℕ
+looks_into op f w = cond (eqb op 0x54) (loaded f w) (cond (eqb op 0x55) (stored f) none)
+
+-- The world once the opcode has looked
+abbrev pub seen_by : (op : ℕ) → Frame → World → World
+seen_by op f w = see_if (looks_at op f w) (see_slot_if f.address (looks_into op f w) w)
+
+-- The same for the opcode that a frame stands at
+abbrev pub seen_by_next : Frame → World → World
+seen_by_next f w =
+    cond (leb (length f.code) f.pc) w (seen_by (byte_at f.code f.pc) (record f { pc = f.pc + 1 }) w)
+
+-- ---- Opcodes that call or create
+
+-- The account that is called, and the frame once it has paid for looking at it
+abbrev pub paid_for : (to : ℕ) → (sends : Bool) → Frame → World → Option (ℕ × Frame)
+paid_for to sends f w = then (pay (access_cost f.fork w to + when sends (sending f.fork)) f) λ f. some (to, f)
+
+abbrev pub looks_to : (op : ℕ) → Frame → World → Option (ℕ × Frame)
+looks_to op f w = calling_with op f λ _ to value _ _ f.
+    cond (eqb op 0xf1 && (f.is_static && not (eqb value 0))) none (paid_for to (not (eqb value 0)) f w)
+
+-- The account whose code runs instead of that one's
+abbrev pub looks_behind : (to : ℕ) → Frame → World → Option ℕ
+looks_behind to f w =
+    elim (delegate_of (account w to).code) [
+    | none ↦ none
+    | some delegate ↦ then (pay (access_cost f.fork (touch to w) delegate) f) λ _. some delegate
+    ]
+
+abbrev pub seen_behind : Option (ℕ × Frame) → World → World
+seen_behind none w = w
+seen_behind (some (to, f)) w = see_if (looks_behind to f w) (see to w)
+
+abbrev pub seen_by_call : (op : ℕ) → Frame → World → World
+seen_by_call op f w = seen_behind (looks_to op f w) w
+
+-- Where a contract is to come, unless the opcode that creates it goes on at once
+abbrev pub looks_for : (op : ℕ) → (is_full : Bool) → (value salt : ℕ) → (code : List ℕ) → Frame → World → Option ℕ
+looks_for op is_full value salt code f w =
+    let me = account w f.address in
+    cond (is_full || (ltb me.balance value || eqb me.nonce (2 ^ 64 - 1))) none
+      (some (cond (eqb op 0xf5) (salted_address f.address salt code) (created_address f.address me.nonce)))
+
+abbrev pub seen_by_creation : (op : ℕ) → (is_full : Bool) → Frame → World → World
+seen_by_creation op is_full f w =
+    see_if (creating_with op f λ value salt code f. looks_for op is_full value salt code f w) w
+
+abbrev pub seen_by_entry : (op : ℕ) → (is_full : Bool) → Frame → World → World
+seen_by_entry op is_full f w =
+    cond (eqb op 0xf0 || eqb op 0xf5) (seen_by_creation op is_full f w) (seen_by_call op f w)
+
+-- ---- How the code gets there. Nothing here matters to a caller.
+
+-- The frame once it has paid for looking at both accounts
+abbrev pub paid_to_look : (to : ℕ) → (sends : Bool) → Frame → World → Option Frame
+paid_to_look to sends f w = then (paid_for to sends f w) λ it. pay (delegate_cost f.fork w to) it.1
+
+abbrev pub is_found : {A : Type 0} → Option A → Option ⊤
+is_found none = none
+is_found (some _) = some tt

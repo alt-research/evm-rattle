@@ -2,10 +2,13 @@
 
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.evm.specs.Calls use
-    Ending, Entered, begin_creation, builtin_at, call, code_at, create, enters, failed, resume, send, settle, stays,
-    warm_both, warm_delegate
+    Ending, Entered, begin_creation, builtin_at, call, code_at, create, ended, enters, failed, replied, resume, send,
+    settle, stays, warm_both, warm_delegate
+from Rattle.evm.specs.Forks use Fork
 from Rattle.evm.specs.Frames use Env, Frame, start
+from Rattle.evm.specs.Looks use seen_by_entry, seen_by_next
 use Rattle.evm.specs.Running as running
+from Rattle.memory.specs use Gas
 from Rattle.world.specs use World, account, checkpoint, is_deployable, touch
 from native.Bool use eqb, leb, ltb
 from native.List use length
@@ -18,6 +21,8 @@ pub record Waiting : Type 0 where
   pub frame : Frame
   -- The contract that this frame creates, if it creates one
   pub creates : Option ℕ
+  -- Whether it has paid for the account that the frame above it calls or creates, which is new
+  pub is_new : Bool
   -- Where in its memory the output of its call goes, and how much of it at most
   pub place : ℕ × ℕ
 
@@ -38,24 +43,28 @@ pub data Turn : Type 0 where
 pub data Kind : Type 0 where
   going : Kind
   asking : (address : ℕ) → Kind
-  ended : Ending → Kind
+  is_done : Ending → Kind
 
 abbrev pub with_machine : Kind → Machine → World → Turn
 with_machine going m w = goes_on m w
 with_machine (asking address) m w = asks address m w
-with_machine (ended ending) _ w = done ending w
+with_machine (is_done ending) _ w = done ending w
 
 -- A frame has ended, and the one below it goes on.
 abbrev pub finish : Ending → Machine → World → Turn
 finish ending m w =
-    let it = settle m.creates ending w in
+    let it = settle m.frame.fork m.creates ending w in
     elim m.below [
     | [] ↦ done it.0 it.1
     | under ∷ rest ↦
         goes_on (record {
-          frame = resume m.creates under.place it.0 under.frame; creates = under.creates; below = rest
+          frame = resume m.creates under.is_new under.place it.0 under.frame; creates = under.creates; below = rest
         }) it.1
     ]
+
+-- A precompiled contract has ended.
+abbrev pub reply : (is_ok : Bool) → (gas : ℕ) → (output : List ℕ) → Machine → World → Turn
+reply is_ok gas output m w = finish (replied is_ok gas output m.frame.meter.gas) m w
 
 -- EELS: `vm/interpreter.py` (STACK_DEPTH_LIMIT). The first frame's depth is 0.
 abbrev pub is_full : Machine → Bool
@@ -68,49 +77,51 @@ enter_op op is_full f w = cond (eqb op 0xf0 || eqb op 0xf5) (create op is_full f
 abbrev pub entered : Entered → Machine → World → Turn
 entered none m w = finish failed m w
 entered (some (stays, f, w)) m _ = goes_on (record m { frame = f }) w
-entered (some (enters child place creates builtin, f, w)) m _ =
-    let m : Machine = record {
-      frame = child; creates = creates; below = record { frame = f; creates = m.creates; place = place } ∷ m.below
-    } in
+entered (some (enters child place creates is_new builtin, f, w)) m _ =
+    let under : Waiting = record { frame = f; creates = m.creates; is_new = is_new; place = place } in
+    let m : Machine = record { frame = child; creates = creates; below = under ∷ m.below } in
     elim builtin [ none ↦ goes_on m w | some address ↦ asks address m w ]
 
 -- EELS: an opcode that calls or creates, up to where `process_message` starts to run the code
 abbrev pub enter : (op : ℕ) → Machine → World → Turn
-enter op m w = entered (enter_op op (is_full m) m.frame w) m w
+enter op m w =
+    let w = seen_by_entry op (is_full m) m.frame w in entered (enter_op op (is_full m) m.frame w) m w
 
 -- What a machine makes of what one step of its frame came to
 abbrev pub after_step : running.Outcome → Machine → World → Turn
 after_step (running.goes_on f w) m _ = goes_on (record m { frame = f }) w
 after_step running.halts m w = finish failed m w
 after_step (running.ends is_ok output f w) m _ =
-    finish (record { is_ok = is_ok; gas = f.meter.gas; output = output }) m w
+    finish (ended is_ok f.meter.gas output) (record m { frame = f }) w
 after_step (running.leaves op f w) m _ = enter op (record m { frame = f }) w
 
 -- ---- Messages from outside, which no frame waits for. EELS: `vm/interpreter.py` (process_message_call),
 -- `utils/message.py` (prepare_message)
 --
--- EELS turns a transaction away before this if its sender has too little ether. Here such a message fails.
+-- EELS turns a transaction away before this if its sender has too little ether. Here such a message fails. What a
+-- transaction of Amsterdam pays at this point for a new account or for a delegate is taken before, in `transactions`.
 
-abbrev pub message_call : (caller to value : ℕ) → (input : List ℕ) → (gas : ℕ) → World → Turn
-message_call caller to value input gas w =
-    let m : Machine = record { frame = start (code_at w to) input to caller value false gas; creates = none; below = [] } in
-    let next = send caller to value (checkpoint (warm_both to w)) in
+abbrev pub message_call : Fork → (caller to value : ℕ) → (input : List ℕ) → Gas → World → Turn
+message_call fork caller to value input gas w =
+    let frame = start fork (code_at w to) input to caller value false gas in
+    let m : Machine = record { frame = frame; creates = none; below = [] } in
+    let next = send fork caller to value (checkpoint (warm_both to w)) in
     cond (ltb (account w caller).balance value) (done failed w)
       (elim (builtin_at w to) [ none ↦ goes_on m next | some address ↦ asks address m next ])
 
-abbrev pub message_create : (creator address value : ℕ) → (code : List ℕ) → (gas : ℕ) → World → Turn
-message_create creator address value code gas w =
+abbrev pub message_create : Fork → (creator address value : ℕ) → (code : List ℕ) → Gas → World → Turn
+message_create fork creator address value code gas w =
     let m : Machine = record {
-      frame = start code [] address creator value false gas; creates = some address; below = []
+      frame = start fork code [] address creator value false gas; creates = some address; below = []
     } in
     cond (ltb (account w creator).balance value || not (is_deployable (account w address))) (done failed w)
-      (goes_on m (begin_creation creator address value (touch address w)))
+      (goes_on m (begin_creation fork creator address value (touch address w)))
 
 -- A message that the protocol sends at the start or the end of a block, without ether. The contract isn't warm.
 -- EELS: `fork.py` (process_unchecked_system_transaction)
-abbrev pub message_system : (caller to : ℕ) → (input : List ℕ) → (gas : ℕ) → World → Turn
-message_system caller to input gas w =
-    let frame = start (code_at w to) input to caller 0 false gas in
+abbrev pub message_system : Fork → (caller to : ℕ) → (input : List ℕ) → Gas → World → Turn
+message_system fork caller to input gas w =
+    let frame = start fork (code_at w to) input to caller 0 false gas in
     let m : Machine = record { frame = frame; creates = none; below = [] } in
     let next = checkpoint (warm_delegate to w) in
     elim (builtin_at w to) [ none ↦ goes_on m next | some address ↦ asks address m next ]
@@ -118,7 +129,7 @@ message_system caller to input gas w =
 -- ---- Turns
 
 abbrev pub turn : Env → Machine → World → Turn
-turn env m w = after_step (running.step env m.frame w) m w
+turn env m w = let w = seen_by_next m.frame w in after_step (running.step env m.frame w) m w
 
 -- Another turn, if the machine goes on
 abbrev pub then_turn : Env → Turn → Turn

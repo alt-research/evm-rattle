@@ -4,14 +4,18 @@ from Prim.Native.Nat use ℕ
 use Rattle.std.specs as std_specs
 from RattleOwnership.References use RefValue
 from native.Bool use eqb
-from std.Bool use Bool, false, true, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, false, true
+from std.List use List
 from std.Option use Option, none, some
 
 pub mod Grids
 pub from Grids use *
 pub mod Journals
 pub from Journals use *
+pub mod Lists
+pub from Lists use *
+pub mod Order
+pub from Order use *
 
 -- What a hash map holds for each key
 abbrev pub held : {V : Type 0} → List (ℕ × V) → ℕ → Option V
@@ -20,10 +24,6 @@ held map key = std_specs.hashed.lookup map (eqb key)
 abbrev pub is_held : {V : Type 0} → Option V → Bool
 is_held none = false
 is_held (some _) = true
-
-abbrev pub has : ℕ → List ℕ → Bool
-has _ [] = false
-has key (first ∷ rest) = eqb key first || has key rest
 
 abbrev pub seen : {V : Type 0} → Option (RefValue V) → Option V
 seen none = none

@@ -6,20 +6,11 @@ import itertools
 import json
 import linecache
 import traceback
-from importlib import import_module
 from types import SimpleNamespace
 
 from ethereum.crypto.elliptic_curve import secp256k1_recover
 from ethereum.crypto.hash import keccak256
 from ethereum.exceptions import EthereumException, InvalidSignatureError
-from ethereum.forks.osaka import fork
-from ethereum.forks.osaka.transactions import (
-    BlobTransaction,
-    LegacyTransaction,
-    SetCodeTransaction,
-    chain_id,
-    decode_transaction,
-)
 from ethereum.merkle_patricia_trie import Trie, root, trie_set
 from ethereum.state import Account
 from ethereum.state_mpt import State, set_account, set_storage, state_root, store_code
@@ -29,26 +20,27 @@ from ethereum_types.bytes import Bytes
 from ethereum_types.numeric import U64, U256, Uint
 
 import lines
-from lines import Transaction, address, number, whole, word
-
-FORK = "Osaka"
+from lines import FORK, IS_AMSTERDAM, Transaction, address, fork, its_types, number, whole, word
 
 # The networks of the blockchain tests: the fork at the start, and the one from second 15,000 on if there is another
 NETWORKS = {
-    "Osaka": ["osaka"],
-    "BPO1": ["bpo1"],
-    "BPO2": ["bpo2"],
-    "PragueToOsakaAtTime15k": ["prague", "osaka"],
-    "OsakaToBPO1AtTime15k": ["osaka", "bpo1"],
-    "BPO1ToBPO2AtTime15k": ["bpo1", "bpo2"],
-}
-MOST_BLOBS = {"osaka": 9, "bpo1": 15, "bpo2": 21}
+    "osaka": {
+        "Osaka": ["osaka"],
+        "BPO1": ["bpo1"],
+        "BPO2": ["bpo2"],
+        "PragueToOsakaAtTime15k": ["prague", "osaka"],
+        "OsakaToBPO1AtTime15k": ["osaka", "bpo1"],
+        "BPO1ToBPO2AtTime15k": ["bpo1", "bpo2"],
+    },
+    "amsterdam": {"Amsterdam": ["amsterdam"], "BPO2ToAmsterdamAtTime15k": ["bpo2", "amsterdam"]},
+}[FORK]
+MOST_BLOBS = {"osaka": {"osaka": 9, "bpo1": 15, "bpo2": 21}, "amsterdam": {"amsterdam": 21}}[FORK]
 
 
 @functools.cache
 def specification(name):
     """What of the specification of a fork is used as it is"""
-    parts = [import_module(f"ethereum.forks.{name}.{part}") for part in ("fork", "blocks", "transactions")]
+    parts = [lines.part(part, name) for part in ("fork", "blocks", "transactions")]
     return SimpleNamespace(fork=parts[0], Block=parts[1].Block, decode_transaction=parts[2].decode_transaction)
 
 
@@ -72,9 +64,14 @@ def authority(authorization):
 def decode(encoded):
     """The transaction. Blobs and authorizations without a `to` can't be decoded, but `execute` can get such a
     transaction, so it is decoded with another `to`."""
+    def read(encoded):
+        if encoded[0] >= 0xC0:
+            return rlp.decode_to(its_types.LegacyTransaction, encoded)
+        return its_types.decode_transaction(Bytes(encoded))
+
     sender = None
     try:
-        tx = rlp.decode_to(LegacyTransaction, encoded) if encoded[0] >= 0xC0 else decode_transaction(Bytes(encoded))
+        tx = read(encoded)
     except DecodingError:
         fields = list(rlp.decode(encoded[1:]))
         if encoded[0] not in (3, 4) or len(fields) < 13 or fields[5] != b"":
@@ -84,15 +81,15 @@ def decode(encoded):
         key = secp256k1_recover(U256(whole(r)), U256(whole(s)), U256(whole(parity)), signed_hash)
         sender = keccak256(key)[12:]
         fields[5] = address(0)
-        tx = decode_transaction(Bytes(encoded[:1] + rlp.encode(fields)))
-    chain = chain_id(tx)
+        tx = read(encoded[:1] + rlp.encode(fields))
+    chain = its_types.chain_id(tx)
     fees = [tx.max_fee_per_gas, tx.max_priority_fee_per_gas] if hasattr(tx, "max_fee_per_gas") else [tx.gas_price] * 2
     # The program's types have no room for more.
     assert int(tx.nonce) < 2**64 and int(tx.gas) < 2**64 and all(int(fee) < 2**256 for fee in fees)
     blobs = authorizations = None
-    if isinstance(tx, BlobTransaction):
+    if isinstance(tx, its_types.BlobTransaction):
         blobs = (int(tx.max_fee_per_blob_gas), [whole(it) for it in tx.blob_versioned_hashes])
-    if isinstance(tx, SetCodeTransaction):
+    if isinstance(tx, its_types.SetCodeTransaction):
         authorizations = [
             (int(it.chain_id), whole(it.address), int(it.nonce), authority(it)) for it in tx.authorizations
         ]
@@ -128,7 +125,8 @@ def convert(name, test, entry):
     tx = decode(bytes.fromhex(entry["txbytes"][2:]))
     fields = ["Number", "Timestamp", "Coinbase", "GasLimit", "BaseFee", "Random", "ExcessBlobGas"]
     values = [number(env["current" + field]) for field in fields]
-    block = lines.show_block(*values, number(test["config"]["chainid"]), MOST_BLOBS[FORK.lower()])
+    its = (number(test["config"]["chainid"]), MOST_BLOBS[FORK], number(env.get("slotNumber", "0x0")))
+    block = lines.show_block(*values, *its)
     hashes, before = lines.show_hashes(values[0]), lines.show_accounts(accounts(test["pre"]))
     wanted = accounts(entry["state"])
     replay = lines.Replay(block, hashes, before, values[-1])
@@ -177,6 +175,8 @@ def refusal(error):
         return f"encoding of a transaction: {kind}", isinstance(error, DecodingError)
     if "parse_deposit_requests" in names:
         return "layout of a deposit", False
+    if kind == "BlockAccessListGasLimitExceededError":
+        return "length of the access list", True
     if not calls:
         return f"encoding of the block: {kind}", False
     # The condition above the `raise`. An error of the arithmetic has none.
@@ -201,7 +201,7 @@ def receipts_root(spec, block, receipts):
     found, used = Trie(secured=False, default=None), 0
     for i, (tx, (result, logs)) in enumerate(zip(block.transactions, receipts, strict=True)):
         how, gas, _ = result.split(":")
-        used += number(gas)
+        used += number(gas.split(",")[0])
         error = None if how == "ok" else Exception()
         receipt = spec.fork.make_receipt(spec.decode_transaction(tx), error, Uint(used), logs)
         trie_set(found, rlp.encode(Uint(i)), receipt)
@@ -215,7 +215,11 @@ def convert_block(name, item, chain, forks):
     timestamp = whole(rlp.decode(encoded)[0][11])
     name_of_fork = forks[-1] if timestamp >= 15_000 else forks[0]
     spec, state = specification(name_of_fork), read(chain.state)
-    block = rlp.decode_to(spec.Block, encoded)
+    try:
+        block = rlp.decode_to(spec.Block, encoded)
+    except DecodingError as error:
+        # Its header has other fields than those of its fork.
+        return None, [] if "expectException" in item else [repr(error)], refusal(error)[0]
     # The first block's parent is there too.
     header, hashes = block.header, fork.get_last_256_block_hashes(chain)[-int(block.header.number) :]
     first = int(header.number) - len(hashes)
@@ -241,6 +245,7 @@ def convert_block(name, item, chain, forks):
     withdrawals = ";".join(f"{whole(it.address):x}:{int(it.amount):x}" for it in block.withdrawals) or "-"
     values = [header.number, header.timestamp, whole(header.coinbase), header.gas_limit, header.base_fee_per_gas]
     values += [whole(header.prev_randao), header.excess_blob_gas, chain.chain_id, MOST_BLOBS[name_of_fork]]
+    values += [getattr(header, "slot_number", 0)]
     shown = lines.show_block(*map(int, values))
     given = ",".join(f"{first + i:x}={whole(it):x}" for i, it in enumerate(hashes))
     roots = f"{whole(header.parent_hash):x},{whole(header.parent_beacon_block_root):x}"
@@ -261,7 +266,14 @@ def convert_block(name, item, chain, forks):
             wrong.append("receipts")
         if fork.compute_requests_hash(output.requests) != header.requests_hash:
             wrong.append("requests")
-        if (output.block_gas_used, output.blob_gas_used) != (header.gas_used, header.blob_gas_used):
+        used = output.block_gas_used
+        if IS_AMSTERDAM:
+            used = max(used, output.block_state_gas_used)
+            if lines.part("block_access_lists").hash_block_access_list(output.block_access_list) != (
+                header.block_access_list_hash
+            ):
+                wrong.append("access list")
+        if (used, output.blob_gas_used) != (header.gas_used, header.blob_gas_used):
             wrong.append("gas")
     fields = ["=", shown, given if replay.asks_for_hash else "-", roots, transactions, withdrawals, *result, before]
     return " ".join([*fields, after, name.replace(" ", "_")]), wrong, reason
@@ -308,7 +320,7 @@ def convert_file(task):
             if test["network"] in NETWORKS and only in name:
                 found += convert_chain(name, test)
             continue
-        entries = test["post"].get(FORK, [])
+        entries = test["post"].get(FORK.capitalize(), [])
         for i, entry in enumerate(entries):
             full = name if len(entries) == 1 else f"{name}#{i}"
             if only in full:

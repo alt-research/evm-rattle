@@ -1,38 +1,45 @@
 """Writes random contracts that call and create each other, and what Ethereum's own specification says that they do.
 
-    python make.py OUT [COUNT [SEED]]
+    python make.py [--amsterdam] OUT [COUNT [SEED]]
 
-It runs the Osaka fork of https://github.com/ethereum/execution-specs, whose `src` folder has to be on PYTHONPATH, with
-its dependencies installed.
+It runs the Osaka or the Amsterdam fork of https://github.com/ethereum/execution-specs, whose `src` folder has to be on
+PYTHONPATH, with its dependencies installed.
 """
 
 import random
 import sys
 import threading
+from importlib import import_module
 
 from ethereum.crypto.hash import Hash32, keccak256
-from ethereum.forks.osaka.state_tracker import (
-    BlockState,
-    TransactionState,
-    destroy_storage,
-    get_account,
-    get_code,
-    get_storage,
-    mark_account_created,
-)
-from ethereum.forks.osaka.utils.address import compute_contract_address
-from ethereum.forks.osaka.vm import BlockEnvironment, Message, TransactionEnvironment
-from ethereum.forks.osaka.vm.exceptions import Revert
-from ethereum.forks.osaka.vm.gas import calculate_blob_gas_price
-from ethereum.forks.osaka.vm.instructions import Ops, op_implementation
-from ethereum.forks.osaka.vm.interpreter import process_message_call
 from ethereum.state import Account
 from ethereum_types.bytes import Bytes, Bytes0, Bytes20, Bytes32
-from ethereum_types.numeric import U64, U256, Uint
+from ethereum_types.numeric import U8, U64, U256, Uint
 
-out = sys.argv[1]
-messages = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
-random.seed(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+IS_AMSTERDAM = "--amsterdam" in sys.argv
+FORK = "amsterdam" if IS_AMSTERDAM else "osaka"
+
+
+def part(name):
+    """A module of the fork"""
+    return import_module(f"ethereum.forks.{FORK}.{name}")
+
+
+tracker, vm, interpreter, stack = (
+    part("state_tracker"), part("vm"), part("vm.interpreter"), part("vm.instructions.stack")
+)
+Revert = part("vm.exceptions").Revert
+calculate_blob_gas_price = part("vm.gas").calculate_blob_gas_price
+compute_contract_address = part("utils.address").compute_contract_address
+Ops, op_implementation = part("vm.instructions").Ops, part("vm.instructions").op_implementation
+
+given = [it for it in sys.argv[1:] if it != "--amsterdam"]
+out = given[0]
+messages = int(given[1]) if len(given) > 1 else 2000
+random.seed(int(given[2]) if len(given) > 2 else 1)
+
+# The largest code that a contract can have, and the largest first code
+LARGEST, LARGEST_FIRST = (65536, 131072) if IS_AMSTERDAM else (24576, 49152)
 
 # Three contracts, accounts that delegate to one of them, to a precompiled contract and to another such account, one with
 # only a balance, one that isn't there, the sender, some precompiled contracts, and where the first contract creates
@@ -40,7 +47,8 @@ A, B, C = 0xAA << 152, 0xBB, 0xCC << 40
 TO_B, TO_COPY, TO_TO_B = 0xD1, 0xD2 << 100, 0xD3
 RICH, ABSENT, ORIGIN, COPY = 2**160 - 1, 0xDD << 80, 0xEE, 4
 PRECOMPILED = [1, 2, 3, COPY, 5, 6, 8, 9, 0x100]
-NUMBER, EXCESS = 1000, 90_000_000
+NUMBER, EXCESS, SLOT = 1000, 90_000_000, 123_456
+BLOBS = tuple(Hash32((1 << 248 | n).to_bytes(32, "big")) for n in (5, 6))
 KEYS = range(8)
 
 
@@ -93,6 +101,8 @@ for names, takes, gives in [
 ]:
     for name in names.split():
         SHAPE[name] = (takes, gives)
+if IS_AMSTERDAM:
+    SHAPE["SLOTNUM"] = (0, 1)
 
 
 def number():
@@ -144,8 +154,10 @@ class Program:
         self.op(name, len(operands), gives)
 
     def step(self):
-        kind = random.randrange(121)
-        if kind >= 118:
+        kind = random.randrange(124 if IS_AMSTERDAM else 121)
+        if kind >= 121:
+            self.reach_far()
+        elif kind >= 118:
             self.call_precompiled()
         elif kind >= 106:
             self.call()
@@ -206,6 +218,26 @@ class Program:
         else:
             self.loop()
 
+    def reach_far(self):
+        """Copies or swaps a word that is far down. EIP-8024"""
+        name = random.choice(["DUPN", "SWAPN", "EXCHANGE"])
+        immediate = random.randrange(256)
+        try:
+            if name == "EXCHANGE":
+                needed = max(int(n) for n in stack.decode_pair(U8(immediate))) + 1
+            else:
+                needed = int(stack.decode_single(U8(immediate))) + (name == "SWAPN")
+        except Exception:
+            # This stops the frame, which shall be rare.
+            if random.random() < 0.9:
+                return
+            needed = 0
+        if random.random() < 0.95:
+            while self.depth < needed:
+                self.push(random.randrange(256))
+        self.op(name, 0, name == "DUPN")
+        self.bytes.append(immediate)
+
     def call(self, created=False):
         """A call, of the contract whose address is on top of the stack if `created` is set"""
         name = random.choice(["CALL", "CALL", "CALL", "CALLCODE", "DELEGATECALL", "STATICCALL", "STATICCALL"])
@@ -259,7 +291,7 @@ class Program:
         kind = random.random()
         if kind < 0.08:
             # Around the largest first code, and the largest code that a contract can have
-            length = random.choice([49152, 49153])
+            length = random.choice([LARGEST_FIRST, LARGEST_FIRST + 1])
         elif kind < 0.15:
             length = random.choice([0, 0, 1, 1, 33, number()])
         elif kind < 0.3 or self.nested > 1:
@@ -344,7 +376,7 @@ def first_code(nested):
     if kind < 0.45:
         return returns(b"\xef" + random.randbytes(random.randrange(3)))
     if kind < 0.5:
-        return returns(b"", random.choice([24576, 24577]))
+        return returns(b"", random.choice([LARGEST, LARGEST + 1]))
     return contract(nested)
 
 
@@ -420,47 +452,38 @@ def hexes(b):
     return bytes(b).hex() or "-"
 
 
-def run(before, to, creates, data, gas, value, created):
-    """The result as `frames` prints it"""
-    state = TransactionState(parent=BlockState(pre_state=Before(before)))
+class End:
+    """What a message comes to. `gas` is what is left, and in Amsterdam also what is left for new state, and how much
+    went there from the rest."""
+
+    def __init__(self, error, gas, output, refund, logs, deleted, warm, warm_slots):
+        self.error, self.gas, self.output, self.refund = error, gas, output, refund
+        self.logs, self.deleted, self.warm, self.warm_slots = logs, deleted, warm, warm_slots
+
+
+def run_osaka(state, block, before, to, creates, data, gas, value):
     me = address(to)
-    if created:
-        destroy_storage(state, me)
-        mark_account_created(state, me)
-    block = BlockEnvironment(
-        chain_id=U64(1),
-        state=state.parent,
-        block_gas_limit=Uint(60_000_000),
-        block_hashes=[Hash32(word(0x123456789 * n)) for n in range(NUMBER - 256, NUMBER)],
-        coinbase=address(0xC0FFEE),
-        number=Uint(NUMBER),
-        base_fee_per_gas=Uint(9),
-        time=U256(1_700_000_000),
-        prev_randao=word(2**255 + 12345),
-        excess_blob_gas=U64(EXCESS),
-        parent_beacon_block_root=Hash32(word(0)),
-    )
-    transaction = TransactionEnvironment(
+    transaction = vm.TransactionEnvironment(
         origin=address(ORIGIN),
         gas_price=Uint(12),
-        gas=Uint(gas),
+        gas=Uint(gas[0]),
         access_list_addresses=set(),
         access_list_storage_keys=set(),
         state=state,
-        blob_versioned_hashes=(Hash32(word(1 << 248 | 5)), Hash32(word(1 << 248 | 6))),
+        blob_versioned_hashes=BLOBS,
         authorizations=(),
         index_in_block=None,
         tx_hash=None,
     )
     warm, warm_slots = {me, address(ORIGIN)}, set()
-    end = process_message_call(
-        Message(
-            block_env=block,
+    end = interpreter.process_message_call(
+        vm.Message(
+            block_env=vm.BlockEnvironment(**block),
             tx_env=transaction,
             caller=address(ORIGIN),
             target=Bytes0(b"") if creates else me,
             current_target=me,
-            gas=Uint(gas),
+            gas=Uint(gas[0]),
             value=U256(value),
             data=Bytes(b"" if creates else data),
             code_address=None if creates else me,
@@ -474,35 +497,135 @@ def run(before, to, creates, data, gas, value, created):
             parent_evm=None,
         )
     )
+    return End(
+        end.error, [end.gas_left], end.return_data, end.refund_counter, end.logs, end.accounts_to_delete, warm, warm_slots
+    )
+
+
+def run_amsterdam(state, block, before, to, creates, data, gas, value):
+    """This starts the message itself, since `create_evm` also takes what the transaction pays at this point."""
+    me = address(to)
+    transaction = vm.TransactionEnvironment(
+        origin=address(ORIGIN),
+        recipient=me,
+        is_create=creates,
+        data=Bytes(data),
+        value=U256(value),
+        gas_limit=Uint(sum(gas)),
+        effective_gas_price=Uint(12),
+        execution_gas_grant=Uint(gas[0]),
+        state_gas_reservoir=Uint(gas[1]),
+        calldata_floor=Uint(0),
+        access_list_addresses=set(),
+        access_list_storage_keys=set(),
+        accounts_with_paid_writes=set(),
+        state=state,
+        blob_versioned_hashes=BLOBS,
+        authorizations=(),
+        index_in_block=None,
+        tx_hash=None,
+    )
+    warm, warm_slots = {me, address(ORIGIN)}, set()
+    if creates and not tracker.account_deployable(state, me):
+        return End(Exception("there is a contract"), [0], b"", 0, (), set(), warm, warm_slots)
+    place, code = me, Bytes(data if creates else before[to][2] if to in before else b"")
+    if not creates and code[:3] == b"\xef\x01\x00":
+        place = Bytes20(code[3:])
+        name = int.from_bytes(place, "big")
+        code = Bytes(before[name][2] if name in before else b"")
+        warm.add(place)
+    meter = vm.GasMeter(
+        gas_left=Uint(gas[0]), state_gas_left=Uint(gas[1]), state_gas_baseline=Uint(gas[1])
+    )
+    end = vm.Evm(
+        pc=Uint(0),
+        stack=[],
+        memory=bytearray(),
+        code=code,
+        gas_meter=meter,
+        valid_jump_destinations=interpreter.get_valid_jump_destinations(code),
+        logs=(),
+        running=True,
+        block_env=vm.BlockEnvironment(
+            **block, block_access_list_builder=part("block_access_lists").BlockAccessListBuilder(), slot_number=U64(SLOT)
+        ),
+        tx_env=transaction,
+        caller=address(ORIGIN),
+        current_target=me,
+        value=U256(value),
+        call_data=Bytes(b"" if creates else data),
+        code_address=None if creates else place,
+        depth=Uint(0),
+        should_transfer_value=True,
+        is_static=False,
+        disable_precompiles=place != me,
+        parent_evm=None,
+        output=b"",
+        accounts_to_delete=set(),
+        return_data=b"",
+        error=None,
+        accessed_addresses=warm,
+        accessed_storage_keys=warm_slots,
+    )
+    (interpreter.process_create if creates else interpreter.process_call)(end)
+    left = [meter.gas_left] if end.error else [meter.gas_left, meter.state_gas_left, meter.state_gas_spilled]
+    return End(
+        end.error, left, end.output, meter.refund_counter, end.logs, end.accounts_to_delete, warm, warm_slots
+    )
+
+
+def run(before, to, creates, data, gas, value, created):
+    """The result as `frames` prints it"""
+    state = tracker.TransactionState(parent=tracker.BlockState(pre_state=Before(before)))
+    me = address(to)
+    if created:
+        tracker.destroy_storage(state, me)
+        tracker.mark_account_created(state, me)
+    block = dict(
+        chain_id=U64(1),
+        state=state.parent,
+        block_gas_limit=Uint(60_000_000),
+        block_hashes=[Hash32(word(0x123456789 * n)) for n in range(NUMBER - 256, NUMBER)],
+        coinbase=address(0xC0FFEE),
+        number=Uint(NUMBER),
+        base_fee_per_gas=Uint(9),
+        time=U256(1_700_000_000),
+        prev_randao=word(2**255 + 12345),
+        excess_blob_gas=U64(EXCESS),
+        parent_beacon_block_root=Hash32(word(0)),
+    )
+    run_message = run_amsterdam if IS_AMSTERDAM else run_osaka
+    end = run_message(state, block, before, to, creates, data, gas, value)
     failed = end.error is not None
     logs = []
-    for log in end.logs:
+    # What a failed message has logged doesn't count.
+    for log in () if failed else end.logs:
         topics = ",".join(f"{int.from_bytes(topic, 'big'):x}" for topic in log.topics)
         logs.append(f"{int.from_bytes(log.address, 'big'):x}:{topics}:{hexes(log.data)}")
-    touched = {int.from_bytes(a, "big") for a in state.account_writes} | {int.from_bytes(a, "big") for a in warm}
+    touched = {int.from_bytes(a, "big") for a in {*state.account_writes, *end.warm}}
     seen = []
     for name in sorted({*KNOWN, to, *touched}):
         a = address(name)
-        account = get_account(state, a)
-        flags = [a in warm, a in end.accounts_to_delete]
-        flags += [(a, word(k)) in warm_slots for k in KEYS]
+        account = tracker.get_account(state, a)
+        flags = [a in end.warm, a in end.deleted]
+        flags += [(a, word(k)) in end.warm_slots for k in KEYS]
         seen.append(
             ":".join(
                 [
                     f"{name:x}",
                     f"{int(account.nonce):x}",
                     f"{int(account.balance):x}",
-                    hexes(get_code(state, account.code_hash)),
-                    ",".join(f"{int(get_storage(state, a, word(k))):x}" for k in KEYS),
+                    hexes(tracker.get_code(state, account.code_hash)),
+                    ",".join(f"{int(tracker.get_storage(state, a, word(k))):x}" for k in KEYS),
                     "-" if failed else "".join(str(int(flag)) for flag in flags),
                 ]
             )
         )
     return [
         "revert" if isinstance(end.error, Revert) else "halt" if failed else "ok",
-        f"{int(end.gas_left):x}",
-        hexes(end.return_data),
-        "-" if failed else f"{int(end.refund_counter):x}",
+        ",".join(f"{int(it):x}" for it in end.gas),
+        hexes(end.output),
+        "-" if failed else f"{int(end.refund):x}",
         ";".join(logs) or "-",
         ";".join(seen),
     ]
@@ -512,8 +635,8 @@ def main():
     ends = {"ok": 0, "revert": 0, "halt": 0}
     blob_base_fee = int(calculate_blob_gas_price(U64(EXCESS)))
     with open(out, "w") as file:
-        env = [ORIGIN, 12, NUMBER, 0xC0FFEE, 1_700_000_000, 2**255 + 12345, 60_000_000, 1, 9, blob_base_fee]
-        file.write(" ".join(f"{n:x}" for n in env) + "\n")
+        env = [ORIGIN, 12, NUMBER, 0xC0FFEE, 1_700_000_000, 2**255 + 12345, 60_000_000, 1, 9, blob_base_fee, SLOT]
+        file.write(" ".join([FORK] + [f"{n:x}" for n in env]) + "\n")
         for _ in range(messages):
             is_deep = random.random() < 0.002
             before = accounts(is_deep)
@@ -523,9 +646,11 @@ def main():
             if not is_deep and random.random() < 0.08:
                 to = random.choice(others)
             data = first_code(1) if creates else random.randbytes(random.choice([0, 4, 36, random.randrange(200)]))
-            gas = random.choice([random.randrange(60_000), *[1_000_000] * 5, 12_000_000, 12_000_000])
+            gas = [random.choice([random.randrange(60_000), *[1_000_000] * 5, 12_000_000, 12_000_000]), 0]
+            if IS_AMSTERDAM:
+                gas[1] = random.choice([0, 0, 0, random.randrange(200_000), random.randrange(2_000_000), 2**31])
             if is_deep:
-                gas = 10**13
+                gas[0] = 10**13
             value = random.choice([0, 1, 300])
             created = not creates and random.random() < 0.15
             answer = run(before, to, creates, data, gas, value, created)
@@ -535,7 +660,7 @@ def main():
                 for name, (nonce, balance, code, its) in before.items()
             )
             how = "creates" if creates else "created" if created else "calls"
-            case = [f"{to:x}", hexes(data), f"{gas:x}", f"{value:x}", how, state, "|"]
+            case = [f"{to:x}", hexes(data), f"{gas[0]:x},{gas[1]:x}", f"{value:x}", how, state, "|"]
             file.write(" ".join(case + answer) + "\n")
     missing = [op.name for op in Ops if op not in COUNTS]
     print(f"{messages} messages: {ends}. Opcodes run: {sum(COUNTS.values())}. Never run: {missing or 'none'}")

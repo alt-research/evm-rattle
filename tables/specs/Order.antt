@@ -1,0 +1,39 @@
+-- Words in rising order
+
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from Rattle.tables.specs.Lists use has
+from RattleGenerated.Prelude use ⊤
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Each is above the one before it, and the first is above `low`.
+abbrev pub RisingFrom : (low : ℕ) → List ℕ → Type 0
+RisingFrom _ [] = ⊤
+RisingFrom low (first ∷ rest) = (low < first) × RisingFrom first rest
+
+abbrev pub Rising : List ℕ → Type 0
+Rising [] = ⊤
+Rising (first ∷ rest) = RisingFrom first rest
+
+-- ---- How the code gets there. Nothing here matters to a caller.
+
+abbrev pub ClimbingFrom : (low : ℕ) → List ℕ → Type 0
+ClimbingFrom _ [] = ⊤
+ClimbingFrom low (first ∷ rest) = (low ≤ first) × ClimbingFrom first rest
+
+-- From the last word on, if there is one
+abbrev pub Climbing : Option ℕ → List ℕ → Type 0
+Climbing none [] = ⊤
+Climbing none (first ∷ rest) = ClimbingFrom first rest
+Climbing (some last) list = ClimbingFrom last list
+
+abbrev pub AllBelow : List ℕ → ℕ → Type 0
+AllBelow [] _ = ⊤
+AllBelow (first ∷ rest) bound = (first < bound) × AllBelow rest bound
+
+-- None is above the last word.
+abbrev pub EndsWith : List ℕ → Option ℕ → Type 0
+EndsWith list none = list ≡ []
+EndsWith list (some last) = AllBelow list (suc last) × (has last list ≡ true)

@@ -8,7 +8,6 @@
 
 from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use of_big_endian
-from Rattle.evm.specs.Calls use Ending, failed
 from Rattle.keccak.specs use keccak256
 from Rattle.memory.specs use words
 from Rattle.word.specs use bit_length
@@ -34,6 +33,7 @@ pub mod Curves
 pub use Rattle.precompiles.specs.Curves as curves
 pub mod Runs
 pub use Rattle.precompiles.specs.Runs as runs
+pub from Rattle.precompiles.specs.Runs use Reply, refused
 
 -- EELS: buffer_read, as a number
 abbrev pub number_at : List ℕ → (start size : ℕ) → ℕ
@@ -156,20 +156,20 @@ output address input =
     (cond (eqb address 0x09) (blake2.blake2f input)
     (some (p256verify_output input)))))))))
 
-abbrev pub paid : (gas cost : ℕ) → Option (List ℕ) → Ending
-paid _ _ none = failed
-paid gas cost (some output) = cond (ltb gas cost) failed (record { is_ok = true; gas = gas - cost; output = output })
+abbrev pub paid : (gas cost : ℕ) → Option (List ℕ) → Reply
+paid _ _ none = refused
+paid gas cost (some output) = cond (ltb gas cost) refused (record { is_ok = true; gas = gas - cost; output = output })
 
-abbrev pub answer : (address : ℕ) → (input : List ℕ) → (gas : ℕ) → Ending
+abbrev pub answer : (address : ℕ) → (input : List ℕ) → (gas : ℕ) → Reply
 answer address input gas =
-    elim (price address input) [ none ↦ failed | some cost ↦ paid gas cost (output address input) ]
+    elim (price address input) [ none ↦ refused | some cost ↦ paid gas cost (output address input) ]
 
 -- A contract on a curve either fails, or takes its price.
-abbrev pub Priced : (address : ℕ) → (input : List ℕ) → (gas : ℕ) → Ending → Type 0
-Priced address input gas ending =
-    (ending ≡ failed)
-    ⊎ ((cost : ℕ) × (price address input ≡ some cost) × (ending ≡ paid gas cost (some ending.output)))
+abbrev pub Priced : (address : ℕ) → (input : List ℕ) → (gas : ℕ) → Reply → Type 0
+Priced address input gas reply =
+    (reply ≡ refused)
+    ⊎ ((cost : ℕ) × (price address input ≡ some cost) × (reply ≡ paid gas cost (some reply.output)))
 
-abbrev pub Answers : (address : ℕ) → (input : List ℕ) → (gas : ℕ) → Ending → Type 0
-Answers address input gas ending =
-    (is_defined address ≡ true → ending ≡ answer address input gas) × Priced address input gas ending
+abbrev pub Answers : (address : ℕ) → (input : List ℕ) → (gas : ℕ) → Reply → Type 0
+Answers address input gas reply =
+    (is_defined address ≡ true → reply ≡ answer address input gas) × Priced address input gas reply

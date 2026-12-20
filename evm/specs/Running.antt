@@ -3,10 +3,13 @@
 
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌
 from Rattle.code.specs use byte_at
+from Rattle.evm.specs.Forks use is_amsterdam
 from Rattle.evm.specs.Frames use Env, Frame
 from Rattle.evm.specs.Opcodes use
-    binary, blob_hash, block_hash, copy_padded, copy_returned, copy_within, drop_top, dup, exp, gas_left, hash_memory,
+    binary, blob_hash, block_hash, copy_padded, copy_returned, copy_within, drop_top, dup, dup_far, exchange, exp, gas_left,
+    hash_memory,
     input_word, jump, jump_if, jumpdest, known, load, output, place, push_bytes, push_zero, store, store_byte, swap,
+    swap_far,
     ternary, unary
 from Rattle.evm.specs.Options use both
 from Rattle.evm.specs.Shared use
@@ -92,6 +95,7 @@ block_op env op f = pick op (
     (0x48, known 2 env.base_fee f) ∷ -- BASEFEE
     (0x49, blob_hash env f) ∷ -- BLOBHASH
     (0x4a, known 2 env.blob_base_fee f) ∷ -- BLOBBASEFEE
+    (0x4b, cond (is_amsterdam f.fork) (known 2 env.slot_number f) none) ∷ -- SLOTNUM
     [])
 
 -- The stack, memory and jumps
@@ -110,6 +114,14 @@ flow_op op f = pick op (
     (0x5e, copy_within f) ∷ -- MCOPY
     (0x5f, push_zero f) ∷ -- PUSH0
     [])
+
+-- The stack below its first words
+abbrev pub far_op : (op : ℕ) → Frame → Option Frame
+far_op op f = cond (is_amsterdam f.fork) (pick op (
+    (0xe6, dup_far f) ∷ -- DUPN
+    (0xe7, swap_far f) ∷ -- SWAPN
+    (0xe8, exchange f) ∷ -- EXCHANGE
+    [])) none
 
 -- Accounts and storage
 abbrev pub world_op : (op : ℕ) → Frame → World → Both
@@ -142,7 +154,7 @@ simple_op env op f w =
     (cond (leb op 0x7f) (both (push_bytes (op - 0x5f) f) w) -- PUSH1 to PUSH32
     (cond (leb op 0x8f) (both (dup (op - 0x7f) f) w) -- DUP1 to DUP16
     (cond (leb op 0x9f) (both (swap (op - 0x8f) f) w) -- SWAP1 to SWAP16
-    (cond (leb op 0xa4) (log (op - 0xa0) f w) none)))))) -- LOG0 to LOG4
+    (cond (leb op 0xa4) (log (op - 0xa0) f w) (both (far_op op f) w))))))) -- LOG0 to LOG4
 
 -- ---- A step
 
@@ -172,6 +184,9 @@ abbrev pub or_halts : Both → (Frame → World → Outcome) → Outcome
 or_halts none _ = halts
 or_halts (some it) next = next it.0 it.1
 
+abbrev pub is_simple : (op : ℕ) → Bool
+is_simple op = leb op 0xa4 || leb 0xe6 op && leb op 0xe8
+
 -- CREATE, CALL, CALLCODE, DELEGATECALL, CREATE2 and STATICCALL
 abbrev pub is_leaving : (op : ℕ) → Bool
 is_leaving op = leb 0xf0 op && leb op 0xf2 || (eqb op 0xf4 || (eqb op 0xf5 || eqb op 0xfa))
@@ -179,7 +194,7 @@ is_leaving op = leb 0xf0 op && leb op 0xf2 || (eqb op 0xf4 || (eqb op 0xf5 || eq
 abbrev pub run_op : Env → (op : ℕ) → Frame → World → Outcome
 run_op env op f w =
     cond (eqb op 0x00) (ends true [] f w) -- STOP
-    (cond (leb op 0xa4) (or_halts (simple_op env op f w) goes_on)
+    (cond (is_simple op) (or_halts (simple_op env op f w) goes_on)
     (cond (eqb op 0xf3) (elim (output f) [ none ↦ halts | some it ↦ ends true it.0 it.1 w ]) -- RETURN
     (cond (eqb op 0xfd) (elim (output f) [ none ↦ halts | some it ↦ ends false it.0 it.1 w ]) -- REVERT
     (cond (eqb op 0xff) (or_halts (self_destruct f w) (ends true [])) -- SELFDESTRUCT

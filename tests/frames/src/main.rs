@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use evm::{Env, Machine};
+use evm::{Env, Fork, Gas, Machine};
 use precompiles::complete;
 use tables::Table;
 use word::U256;
@@ -56,12 +56,14 @@ fn short(word: U256) -> String {
 }
 
 fn read_env(line: &str) -> Env {
-    let n: Vec<U256> = line.split(' ').map(number).collect();
+    let (fork, rest) = line.split_once(' ').expect("the first line starts with the fork");
+    let n: Vec<U256> = rest.split(' ').map(number).collect();
     let mut hashes = Table::new();
     for block in 700..1000u64 {
         hashes.insert(U256::from_u64(block), U256::from_u64(block * 0x1_2345_6789));
     }
     Env {
+        fork: if fork == "amsterdam" { Fork::Amsterdam } else { Fork::Osaka },
         origin: n[0],
         gas_price: n[1],
         blobs: vec![U256::new(5, 0, 0, 1 << 56), U256::new(6, 0, 0, 1 << 56)],
@@ -74,6 +76,7 @@ fn read_env(line: &str) -> Env {
         base_fee: n[8],
         blob_base_fee: n[9],
         blob_limit: 9,
+        slot_number: n[10],
         hashes,
     }
 }
@@ -100,6 +103,13 @@ fn read_world(text: &str) -> World {
         }
     }
     world
+}
+
+/// The gas of a case: what it is worth, and since Amsterdam what only new state can use
+fn read_gas(text: &str) -> Gas {
+    let (left, state) = text.split_once(',').expect("gas is LEFT,STATE");
+    let small = |text| number(text).to_u64().expect("gas fits 64 bits");
+    Gas::new(small(left), small(state))
 }
 
 /// What can be seen of one account, as `make.py` writes it
@@ -140,7 +150,7 @@ fn main() {
         let parts: Vec<&str> = line.split(' ').collect();
         let (to, data, value) = (number(parts[0]), bytes(parts[1]), number(parts[3]));
         let mut world = read_world(parts[5]);
-        let gas = number(parts[2]).to_u64().expect("gas fits 64 bits");
+        let gas = read_gas(parts[2]);
         if parts[4] == "created" {
             world.start_creation(to);
         }
@@ -148,9 +158,9 @@ fn main() {
         world.warm_up(sender);
         let start = Instant::now();
         let started = if parts[4] == "creates" {
-            Machine::create(&mut world, sender, to, value, data, gas)
+            Machine::create(env.fork, &mut world, sender, to, value, data, gas)
         } else {
-            Machine::call(&mut world, sender, to, value, data, gas)
+            Machine::call(env.fork, &mut world, sender, to, value, data, gas)
         };
         let ending = complete(started, &env, &mut world);
         nanos += start.elapsed().as_nanos() as usize;
@@ -159,12 +169,16 @@ fn main() {
             .split(';')
             .map(|it| describe(&world, number(it.split(':').next().expect("an account has an address")), !ending.is_ok))
             .collect();
-        let (gas, output, accounts) = (ending.gas, hex(&ending.output), accounts.join(";"));
+        let mut gas = format!("{:x}", ending.gas.left());
+        if ending.is_ok && env.fork.is_amsterdam() {
+            gas.push_str(&format!(",{:x},{:x}", ending.gas.state(), ending.gas.spilled()));
+        }
+        let (output, accounts) = (hex(&ending.output), accounts.join(";"));
         let found = if ending.is_ok {
-            format!("ok {gas:x} {output} {:x} {} {accounts}", world.tallies().refund(), logs(&world))
+            format!("ok {gas} {output} {:x} {} {accounts}", world.tallies().refund(), logs(&world))
         } else {
             let how = if parts[7] == "ok" { "fails" } else { parts[7] };
-            format!("{how} {gas:x} {output} - - {accounts}")
+            format!("{how} {gas} {output} - - {accounts}")
         };
         cases += 1;
         if found != wanted {

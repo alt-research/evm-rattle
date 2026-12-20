@@ -2,10 +2,11 @@
 
 use crate::checks::is_valid;
 use crate::costs::costs;
-use crate::fees::{gas_price, paid, spent};
-use crate::warming::{delegate_each, warm};
+use crate::fees::{gas_price, grant, paid, spent};
+use crate::opening::{Ready, ready};
+use crate::warming::warm;
 use crate::{Receipt, Transaction, Used};
-use evm::{Env, Machine, Turn, created_address};
+use evm::{Ending, Env, Fork, Gas, Machine, Turn, created_address};
 use precompiles::complete;
 use word::U256;
 use world::World;
@@ -30,7 +31,7 @@ fn charge(world: &mut World, env: &Env, tx: &Transaction, price: U256)
     world.set_account(tx.sender, account);
 }
 
-/// All that comes before the message
+/// All that stays if the message fails
 #[total]
 fn prepare(world: &mut World, env: &Env, tx: &Transaction, price: U256)
     requires { price ≡ specs.gas_price env.now tx.now }
@@ -41,9 +42,8 @@ fn prepare(world: &mut World, env: &Env, tx: &Transaction, price: U256)
 {
     charge(world, env, tx, price);
     warm(world, tx.sender, env.coinbase, &tx.access_list);
-    if let Some(list) = &tx.authorizations {
-        delegate_each(world, env.chain_id, list);
-    }
+    world.see(tx.sender);
+    world.see(env.coinbase);
 }
 
 /// Sets what contracts can read of the transaction.
@@ -62,17 +62,45 @@ fn show(env: &mut Env, tx: &Transaction, price: U256)
 }
 
 #[total]
-fn start(world: &mut World, tx: Transaction, gas: u64) -> (Machine, Turn)
-    requires { gas ≡ tx.gas - specs.base_cost tx }
-    ensures { specs.with_machine result.1 result.0 world.new ≡ specs.message tx world.old }
+fn start(world: &mut World, fork: Fork, tx: Transaction, gas: Gas) -> (Machine, Turn)
+    ensures { specs.with_machine result.1 result.0 world.new ≡ specs.message fork tx gas world.old }
 {
     match tx.to {
-        Some(to) => Machine::call(world, tx.sender, to, tx.value, tx.input, gas),
+        Some(to) => Machine::call(fork, world, tx.sender, to, tx.value, tx.input, gas),
         None => {
             let address = created_address(tx.sender, tx.nonce);
-            Machine::create(world, tx.sender, address, tx.value, tx.input, gas)
+            Machine::create(fork, world, tx.sender, address, tx.value, tx.input, gas)
         }
     }
+}
+
+/// Runs the message to its end, and gives the gas that is left then. Its `spilled` is all that went into new state.
+#[partial]
+fn run(world: &mut World, env: &Env, tx: Transaction, granted: Gas) -> (Ending, Gas)
+    requires { granted ≡ specs.granted env.now.fork tx }
+    ensures {
+        specs.Comes specs.Answers env.now (specs.launched env.now tx world.old).1 result.0 world.new
+    }
+    ensures left { result.1 ≡ specs.remaining (specs.launched env.now tx world.old).0 result.0 }
+    ensures small { result.1.spilled ≤ 2 ^ 24 }
+{
+    world.checkpoint();
+    let Some(ready) = ready(world, env, &tx, granted) else {
+        world.revert();
+        let ending = Ending { is_ok: false, gas: Gas::new(0, 0), output: Vec::new() };
+        return (ending, Gas::new(0, granted.state()));
+    };
+    world.commit();
+    let Ready { gas, kept, committed } = ready;
+    let start = start(world, env.fork, tx, gas);
+    let ending = complete(start, env, world);
+    prove! { specs.paying.undone ending.gas + committed ≤ 2 ^ 24 };
+    let left = if ending.is_ok {
+        Gas { left: ending.gas.left(), state: ending.gas.state(), spilled: committed + ending.gas.spilled() }
+    } else {
+        Gas { left: ending.gas.left(), state: kept, spilled: committed }
+    };
+    (ending, left)
 }
 
 /// Gives back what the sender paid for gas that is left, pays the block's author, and deletes what is to go.
@@ -86,7 +114,7 @@ fn settle(world: &mut World, env: &Env, sender: U256, left: u64, used: u64)
     let tip = env.gas_price.sub(env.base_fee).mul(U256::from_u64(used));
     world.pay_in(sender, back);
     world.pay_in(env.coinbase, tip);
-    world.delete_destroyed();
+    world.delete_destroyed(env.fork.burns());
 }
 
 /// Runs a transaction in a block. An invalid one gives nothing and changes nothing. `env` is the block's, and this sets
@@ -97,7 +125,8 @@ pub fn execute(world: &mut World, env: &mut Env, used: &Used, tx: Transaction) -
     ensures { specs.Executes env.old used.now tx world.old result world.new }
     ensures block { specs.block_part env.new ≡ specs.block_part env.old }
 {
-    let (base, floor) = costs(&tx);
+    let fork = env.fork;
+    let (base, floor) = costs(&tx, fork);
     if !is_valid(&tx, base, floor, env, used, world) {
         return None;
     }
@@ -105,9 +134,15 @@ pub fn execute(world: &mut World, env: &mut Env, used: &Used, tx: Transaction) -
     prepare(world, env, &tx, price);
     show(env, &tx, price);
     let (sender, gas) = (tx.sender, tx.gas);
-    let start = start(world, tx, gas - base);
-    let ending = complete(start, env, world);
-    let used = spent(gas, ending.gas, world.tallies().refund(), floor);
-    settle(world, env, sender, gas.saturating_sub(used), used);
-    Some(Receipt { is_ok: ending.is_ok, gas_used: used, output: ending.output })
+    let granted = grant(gas, base);
+    let (ending, left) = run(world, env, tx, granted);
+    let before = gas.saturating_sub(left.left()).saturating_sub(left.state());
+    let gas_used = spent(before, world.tallies().refund(), floor);
+    let state_gas = (granted.state() + left.spilled()).saturating_sub(left.state());
+    let block_gas = match fork {
+        Fork::Osaka => gas_used,
+        Fork::Amsterdam => spent(before.saturating_sub(state_gas), 0, floor),
+    };
+    settle(world, env, sender, gas.saturating_sub(gas_used), gas_used);
+    Some(Receipt { is_ok: ending.is_ok, gas_used, block_gas, state_gas, output: ending.output })
 }

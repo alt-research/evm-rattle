@@ -11,11 +11,11 @@ use std::thread;
 use std::time::Instant;
 
 use blocks::{Block, Withdrawal, execute_block};
-use evm::Env;
+use evm::{Env, Fork};
 use tables::Table;
 use transactions::{Access, Authorization, Blobs, Receipt, Transaction, Used, execute};
 use word::U256;
-use world::{Account, Log, World};
+use world::{Account, AccountAccess, Log, World};
 
 /// How many failures are shown without `--all`
 const FEW: usize = 10;
@@ -82,12 +82,14 @@ fn short(word: U256) -> String {
 
 fn read_block(text: &str, hashes: &str) -> Env {
     let n = numbers(text);
+    let is_amsterdam = n.len() > 9;
     let mut table = Table::new();
     for pair in parts(hashes, ',') {
         let (block, hash) = pair.split_once('=').expect("a hash is NUMBER=HASH");
         table.insert(number(block), number(hash));
     }
     Env {
+        fork: if is_amsterdam { Fork::Amsterdam } else { Fork::Osaka },
         // These three are the transaction's.
         origin: U256::from_u64(0),
         gas_price: U256::from_u64(0),
@@ -100,6 +102,7 @@ fn read_block(text: &str, hashes: &str) -> Env {
         prev_randao: n[5],
         blob_base_fee: n[6],
         blob_limit: n[8].to_u64().expect("a small number") as u32,
+        slot_number: if is_amsterdam { n[9] } else { U256::from_u64(0) },
         chain_id: n[7],
         hashes: table,
     }
@@ -177,9 +180,35 @@ fn show_logs(logs: &[Log]) -> String {
     join(shown, ";")
 }
 
-fn show_receipt(receipt: &Receipt) -> String {
+fn show_receipt(receipt: &Receipt, fork: Fork) -> String {
     let how = if receipt.is_ok { "ok" } else { "fails" };
-    format!("{how}:{:x}:{}", receipt.gas_used, hex(&receipt.output))
+    let mut gas = format!("{:x}", receipt.gas_used);
+    if fork.is_amsterdam() {
+        gas.push_str(&format!(",{:x},{:x}", receipt.block_gas, receipt.state_gas));
+    }
+    format!("{how}:{gas}:{}", hex(&receipt.output))
+}
+
+/// A block's access list
+fn show_accesses(list: &[AccountAccess]) -> String {
+    let mut shown: Vec<String> = Vec::new();
+    for it in list {
+        let reads: Vec<String> = it.reads.iter().map(|key| short(*key)).collect();
+        let mut writes: Vec<String> = Vec::new();
+        for (key, changes) in &it.writes {
+            let mut text = short(*key);
+            for (index, value) in changes {
+                text.push_str(&format!("={index:x}={}", short(*value)));
+            }
+            writes.push(text);
+        }
+        let balances: Vec<String> = it.balances.iter().map(|(index, to)| format!("{index:x}={}", short(*to))).collect();
+        let nonces: Vec<String> = it.nonces.iter().map(|(index, to)| format!("{index:x}={to:x}")).collect();
+        let codes: Vec<String> = it.codes.iter().map(|(index, to)| format!("{index:x}={}", hex(to.bytes()))).collect();
+        let parts = [reads, writes, balances, nonces, codes].map(|part| part.join(","));
+        shown.push(format!("{}:{}", short(it.address), parts.join(":")));
+    }
+    join(shown, ";")
 }
 
 /// Long values, such as code, are cut.
@@ -209,7 +238,8 @@ fn compare_world(world: &World, wanted: &str, wrong: &mut Vec<String>) {
 /// Runs the whole block of a line. Says what is wrong, and how long it took.
 fn run_whole(fields: &[&str]) -> (Vec<String>, u128) {
     let mut env = read_block(fields[1], fields[2]);
-    let mut world = read_world(fields[9]);
+    let fork = env.fork;
+    let mut world = read_world(fields[10]);
     let roots = numbers(fields[3]);
     let mut transactions = Vec::new();
     for transaction in parts(fields[4], '|') {
@@ -230,13 +260,14 @@ fn run_whole(fields: &[&str]) -> (Vec<String>, u128) {
         compare("receipts", fields[6], "invalid", &mut wrong);
         return (wrong, nanos);
     };
-    let receipts = outcome.results.iter().map(|it| show_receipt(&it.receipt)).collect();
+    let receipts = outcome.results.iter().map(|it| show_receipt(&it.receipt, fork)).collect();
     let logs = outcome.results.iter().map(|it| show_logs(&it.logs)).collect();
-    let requests = format!("{}:{}", hex(&outcome.withdrawal_requests), hex(&outcome.consolidation_requests));
+    let requests: Vec<String> = outcome.requests.iter().map(|it| hex(it)).collect();
     compare("receipts", fields[6], &join(receipts, ";"), &mut wrong);
     compare("logs", fields[7], &join(logs, "|"), &mut wrong);
-    compare("requests", fields[8], &requests, &mut wrong);
-    compare_world(&world, fields[10], &mut wrong);
+    compare("requests", fields[8], &requests.join(":"), &mut wrong);
+    compare("accesses", fields[9], &show_accesses(&outcome.accesses), &mut wrong);
+    compare_world(&world, fields[11], &mut wrong);
     (wrong, nanos)
 }
 
@@ -250,7 +281,7 @@ struct Open {
 
 impl Open {
     fn new(fields: &[&str]) -> Open {
-        let used = Used { gas: 0, blob_gas: 0 };
+        let used = Used { gas: 0, state_gas: 0, blob_gas: 0 };
         Open { env: read_block(fields[0], fields[1]), world: read_world(fields[9]), used }
     }
 
@@ -264,9 +295,10 @@ impl Open {
         let result = match receipt {
             None => "invalid".to_string(),
             Some(receipt) => {
-                self.used.gas += receipt.gas_used;
+                self.used.gas += receipt.block_gas;
+                self.used.state_gas += receipt.state_gas;
                 self.used.blob_gas += (blobs as u64) << 17;
-                show_receipt(&receipt)
+                show_receipt(&receipt, self.env.fork)
             }
         };
         let mut wrong = Vec::new();
@@ -291,7 +323,7 @@ fn run_file(path: &str, only: &str) -> Report {
     let mut block: Option<Open> = None;
     for line in text.lines() {
         let fields: Vec<&str> = line.split(' ').collect();
-        let name = fields[11];
+        let name = fields[fields.len() - 1];
         if fields[0] == "+" {
             if let Some(block) = &mut block {
                 block.world.next_transaction();

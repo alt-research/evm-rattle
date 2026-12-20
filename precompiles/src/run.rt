@@ -7,18 +7,32 @@ use blake2::blake2f;
 use evm::{Ending, Env, Machine, Turn};
 use ripemd160::ripemd160;
 use sha256::sha256;
+use std::marker::Model;
 use word::U256;
 use world::World;
 
-ghost { from Rattle.evm.specs.Calls use failed };
 ghost { from Rattle.evm.specs.Machines use with_machine };
 ghost { from native.List use replicate };
 
+/// How a precompiled contract ends
+#[derive(Drop)]
+pub struct Reply {
+    pub is_ok: bool,
+    /// What is left of the gas
+    pub gas: u64,
+    pub output: Vec<u8>,
+}
+
+impl Model for Reply {
+    ghost Value = { specs.Reply };
+    ghost Reply = { λ is_ok gas output. record { is_ok = is_ok; gas = gas; output = output } };
+}
+
 /// An error leaves no gas and no output.
-fn failed() -> Ending
-    ensures { result ≡ failed }
+fn refused() -> Reply
+    ensures { result ≡ specs.refused }
 {
-    Ending { is_ok: false, gas: 0, output: Vec::new() }
+    Reply { is_ok: false, gas: 0, output: Vec::new() }
 }
 
 /// The 20 bytes of the digest at the end of a word
@@ -55,21 +69,22 @@ fn output(address: u64, input: &[u8]) -> Option<Vec<u8>>
 /// How a call of the precompiled contract at an address ends. For those on curves, the contract here says only what
 /// they cost.
 #[partial]
-pub fn answer(address: U256, input: &[u8], gas: u64) -> Ending
+pub fn answer(address: U256, input: &[u8], gas: u64) -> Reply
     ensures { specs.Answers address input.now gas result }
+    ensures less { result.gas ≤ gas }
 {
     let Some(address) = address.to_u64() else {
-        return failed();
+        return refused();
     };
     let Some(cost) = price(address, input) else {
-        return failed();
+        return refused();
     };
     if (gas as u128) < cost {
-        return failed();
+        return refused();
     }
     match output(address, input) {
-        Some(output) => Ending { is_ok: true, gas: gas - cost as u64, output },
-        None => failed(),
+        Some(output) => Reply { is_ok: true, gas: gas - cost as u64, output },
+        None => refused(),
     }
 }
 
@@ -83,8 +98,8 @@ pub fn complete(start: (Machine, Turn), env: &Env, world: &mut World) -> Ending
         turn = match turn {
             Turn::GoesOn => machine.run(env, world),
             Turn::Asks(address) => {
-                let ending = answer(address, machine.input(), machine.gas());
-                machine.finish(ending, world)
+                let reply = answer(address, machine.input(), machine.gas());
+                machine.reply(reply.is_ok, reply.gas, reply.output, world)
             }
             Turn::Done(ending) => return ending,
         };

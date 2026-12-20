@@ -1,45 +1,81 @@
 //! Opcodes about accounts, and logs
 
+use crate::fork::Fork;
 use crate::frame::Frame;
 use word::U256;
 use world::{Log, World};
 
+/// The hash of `Transfer(address,address,uint256)`
+const TRANSFER: U256 = U256::new(0x28f55a4df523b3ef, 0x952ba7f163c4a116, 0x69c2b068fc378daa, 0xddf252ad1be2c89b);
+/// The address that the protocol acts under
+const PROTOCOL: U256 = U256::new(0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffff, 0);
+
 #[inline]
-pub fn access_cost(world: &World, address: U256) -> u64
-    ensures { result ≡ specs.shared.access_cost world.now address }
+pub fn access_cost(fork: Fork, world: &World, address: U256) -> u64
+    ensures { result ≡ specs.shared.access_cost fork world.now address }
+    ensures small { result ≤ 3000 }
 {
-    if world.is_warm(address) { 100 } else { 2600 }
+    if world.is_warm(address) { 100 } else { fork.cold_account() }
+}
+
+/// Leaves a log of ether that moved, as since Amsterdam.
+#[inline]
+pub fn log_transfer(fork: Fork, world: &mut World, from: U256, to: U256, value: U256)
+    ensures { world.new ≡ specs.shared.log_transfer fork from to value world.old }
+{
+    if fork.is_amsterdam() && !value.is_zero() && from != to {
+        let topics = vec![TRANSFER, from, to];
+        world.add_log(Log { address: PROTOCOL, topics, bytes: value.to_be_bytes().to_vec() });
+    }
 }
 
 impl Frame {
     pub fn balance(&mut self, world: &mut World) -> Option<()>
-        ensures { specs.after result (self.new, world.new) ≡ specs.shared.balance self.old world.old }
-        ensures kept { result ≡ None → world.new ≡ world.old }
+        ensures {
+            specs.after result (self.new, world.new)
+            ≡ specs.shared.balance self.old (specs.looks.see_if (specs.looks.asked_about (λ _. 0) self.old world.old) world.old)
+        }
+        ensures kept {
+            result ≡ None → world.new ≡ specs.looks.see_if (specs.looks.asked_about (λ _. 0) self.old world.old) world.old
+        }
     {
         let address = self.stack.pop()?.to_address();
-        self.meter.pay(access_cost(world, address))?;
+        self.meter.pay(access_cost(self.fork, world, address))?;
+        world.see(address);
         self.stack.push(world.balance(address))?;
         world.touch(address);
         Some(())
     }
 
     pub fn code_size(&mut self, world: &mut World) -> Option<()>
-        ensures { specs.after result (self.new, world.new) ≡ specs.shared.code_size self.old world.old }
-        ensures kept { result ≡ None → world.new ≡ world.old }
+        ensures {
+            specs.after result (self.new, world.new)
+            ≡ specs.shared.code_size self.old (specs.looks.see_if (specs.looks.asked_about specs.forks.code_access self.old world.old) world.old)
+        }
+        ensures kept {
+            result ≡ None → world.new ≡ specs.looks.see_if (specs.looks.asked_about specs.forks.code_access self.old world.old) world.old
+        }
     {
         let address = self.stack.pop()?.to_address();
-        self.meter.pay(access_cost(world, address))?;
+        self.meter.pay(access_cost(self.fork, world, address) + self.fork.code_access())?;
+        world.see(address);
         self.stack.push(U256::from_u64(world.code(address).len() as u64))?;
         world.touch(address);
         Some(())
     }
 
     pub fn code_hash_of(&mut self, world: &mut World) -> Option<()>
-        ensures { specs.after result (self.new, world.new) ≡ specs.shared.code_hash_of self.old world.old }
-        ensures kept { result ≡ None → world.new ≡ world.old }
+        ensures {
+            specs.after result (self.new, world.new)
+            ≡ specs.shared.code_hash_of self.old (specs.looks.see_if (specs.looks.asked_about (λ _. 0) self.old world.old) world.old)
+        }
+        ensures kept {
+            result ≡ None → world.new ≡ specs.looks.see_if (specs.looks.asked_about (λ _. 0) self.old world.old) world.old
+        }
     {
         let address = self.stack.pop()?.to_address();
-        self.meter.pay(access_cost(world, address))?;
+        self.meter.pay(access_cost(self.fork, world, address))?;
+        world.see(address);
         self.stack.push(world.code_hash(address))?;
         world.touch(address);
         Some(())
@@ -54,12 +90,18 @@ impl Frame {
     }
 
     pub fn copy_code_of(&mut self, world: &mut World) -> Option<()>
-        ensures { specs.after result (self.new, world.new) ≡ specs.shared.copy_code_of self.old world.old }
-        ensures kept { result ≡ None → world.new ≡ world.old }
+        ensures {
+            specs.after result (self.new, world.new)
+            ≡ specs.shared.copy_code_of self.old (specs.looks.see_if (specs.looks.copied_from self.old world.old) world.old)
+        }
+        ensures kept {
+            result ≡ None → world.new ≡ specs.looks.see_if (specs.looks.copied_from self.old world.old) world.old
+        }
     {
         let address = self.stack.pop()?.to_address();
-        self.meter.pay(access_cost(world, address))?;
+        self.meter.pay(access_cost(self.fork, world, address) + self.fork.code_access())?;
         self.copy_padded(0, world.code(address).bytes())?;
+        world.see(address);
         world.touch(address);
         Some(())
     }
@@ -83,18 +125,28 @@ impl Frame {
     }
 
     pub fn self_destruct(&mut self, world: &mut World) -> Option<()>
-        ensures { specs.after result (self.new, world.new) ≡ specs.shared.self_destruct self.old world.old }
-        ensures kept { result ≡ None → world.new ≡ world.old }
+        ensures {
+            specs.after result (self.new, world.new)
+            ≡ specs.shared.self_destruct self.old (specs.looks.see_if (specs.looks.heir self.old world.old) world.old)
+        }
+        ensures kept {
+            result ≡ None → world.new ≡ specs.looks.see_if (specs.looks.heir self.old world.old) world.old
+        }
     {
         let to = self.stack.pop()?.to_address();
-        let cold = if world.is_warm(to) { 0 } else { 2600 };
-        let new = if world.is_empty(to) && !world.balance(self.address).is_zero() { 25000 } else { 0 };
-        self.meter.pay(5000 + cold + new)?;
         if self.is_static {
             return None;
         }
+        let fork = self.fork;
+        self.meter.pay(5000 + if world.is_warm(to) { 0 } else { fork.cold_account() })?;
+        world.see(to);
+        let all = world.balance(self.address);
+        let is_new = world.is_empty(to) && !all.is_zero();
+        self.meter.pay(if is_new { fork.new_heir() } else { 0 })?;
+        self.meter.pay_state(if is_new { fork.account_state() } else { 0 })?;
         world.touch(to);
-        world.retire(self.address, to);
+        world.retire(fork.burns(), self.address, to);
+        log_transfer(fork, world, self.address, to, all);
         Some(())
     }
 }

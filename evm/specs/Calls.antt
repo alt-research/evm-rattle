@@ -9,13 +9,17 @@ from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/
 from Rattle.code.specs use push_data
 from RattleGenerated.Prelude use ⊤
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
-from Rattle.evm.specs.Frames use Env, Frame, pay, pop, push, reach, start, with_memory
+from Rattle.evm.specs.Forks use
+    Fork, account_state, code_limit, code_state, creating, first_code_limit, keeping_code, new_account, sending
+from Rattle.evm.specs.Frames use
+    Env, Frame, pay, pay_state, pop, push, reach, refund_state, start, with_memory
 from Rattle.evm.specs.Options use then
-from Rattle.evm.specs.Shared use access_cost, to_address, when
+from Rattle.evm.specs.Shared use access_cost, log_transfer, to_address, when
 use Rattle.evm.specs.Stack as stack
 from Rattle.keccak.specs use keccak256
 use Rattle.memory.specs as memory
-from Rattle.memory.specs use words, written
+from Rattle.memory.specs use Gas, words, written
+use Rattle.memory.specs.Paying as paying
 from Rattle.word.specs use byte_length
 from Rattle.word.specs.Reading use found
 from Rattle.world.specs use
@@ -32,8 +36,9 @@ from std.Option use Option, none, some
 pub data Entry : Type 0 where
   stays : Entry
   -- The new frame, where in the old one's memory its output goes and how much of it at most, the address of the
-  -- contract that it creates, and the precompiled contract that runs instead of the frame's code
-  enters : Frame → (place : ℕ × ℕ) → (creates builtin : Option ℕ) → Entry
+  -- contract that it creates, whether the old frame paid for an account that is new, and the precompiled contract that
+  -- runs instead of the frame's code
+  enters : Frame → (place : ℕ × ℕ) → (creates : Option ℕ) → (is_new : Bool) → (builtin : Option ℕ) → Entry
 
 -- The frame and the world here are those of the frame that calls.
 abbrev pub Entered : Type 0
@@ -48,7 +53,7 @@ with_entry (some entry) f w = some (entry, f, w)
 abbrev pub Fits : Option Entry → Frame → Type 0
 Fits none _ = ⊤
 Fits (some stays) _ = ⊤
-Fits (some (enters _ place _ _)) f = place.0 + place.1 ≤ length f.meter.memory
+Fits (some (enters _ place _ _ _)) f = place.0 + place.1 ≤ length f.meter.memory
 
 -- ---- Gas
 
@@ -58,6 +63,19 @@ most gas = gas - gas / 64
 
 abbrev pub give : (amount : ℕ) → Frame → Frame
 give amount f = record f { meter = memory.give amount f.meter }
+
+abbrev pub merge : (more : Gas) → Frame → Frame
+merge more f = record f { meter = memory.merge more f.meter }
+
+-- A frame takes over all that the one which starts it has for new state, whatever gas comes with it. The old frame waits
+-- with its own number, which is right again if the new one fails. EELS moves it to and fro instead:
+-- drain_state_gas_reservoir, and `state_gas_baseline` for a frame that fails.
+abbrev pub lend : (gas : ℕ) → Frame → Gas
+lend gas f = record { left = gas; state = f.meter.gas.state; spilled = 0 }
+
+-- What was paid for an account that didn't come to be. EIP-8037
+abbrev pub give_account : (is_new : Bool) → Frame → Frame
+give_account is_new f = refund_state (when is_new (account_state f.fork)) f
 
 -- ---- Where a call goes
 
@@ -84,9 +102,9 @@ code_at w to =
     | some delegate ↦ cond (is_builtin delegate) [] (account w delegate).code
     ]
 
-abbrev pub delegate_cost : World → (to : ℕ) → ℕ
-delegate_cost w to =
-    elim (delegate_of (account w to).code) [ none ↦ 0 | some delegate ↦ access_cost (touch to w) delegate ]
+abbrev pub delegate_cost : Fork → World → (to : ℕ) → ℕ
+delegate_cost fork w to =
+    elim (delegate_of (account w to).code) [ none ↦ 0 | some delegate ↦ access_cost fork (touch to w) delegate ]
 
 abbrev pub warm_both : (to : ℕ) → World → World
 warm_both to w =
@@ -102,8 +120,9 @@ builtin_at w to =
     elim (delegate_of (account w to).code) [ none ↦ cond (is_builtin to) (some to) none | some _ ↦ none ]
 
 -- EELS: `vm/interpreter.py` (process_message), the transfer
-abbrev pub send : (from_address to value : ℕ) → World → World
-send from_address to value w = cond (eqb value 0) w (transfer from_address to value w)
+abbrev pub send : Fork → (from_address to value : ℕ) → World → World
+send fork from_address to value w =
+    cond (eqb value 0) w (log_transfer fork from_address to value (transfer from_address to value w))
 
 -- ---- The opcodes
 
@@ -111,43 +130,63 @@ send from_address to value w = cond (eqb value 0) w (transfer from_address to va
 abbrev pub pop_value : {B : Type 0} → (op : ℕ) → Frame → (ℕ → Frame → Option B) → Option B
 pop_value op f next = cond (leb op 0xf2) (pop f next) (next 0 f)
 
--- What a call costs apart from memory and the gas that it hands on. EIP-2929, EIP-7702
-abbrev pub call_cost : (op : ℕ) → (to value : ℕ) → World → ℕ
-call_cost op to value w =
-    access_cost w to + delegate_cost w to + when (not (eqb value 0)) 9000
-    + when (eqb op 0xf1 && (not (eqb value 0) && is_empty (account w to))) 25000
+-- Only a CALL can make an empty account one that isn't.
+abbrev pub calls_new : (op : ℕ) → (to value : ℕ) → World → Bool
+calls_new op to value w = eqb op 0xf1 && (not (eqb value 0) && is_empty (account w to))
+
+-- What a call costs apart from memory, new state and the gas that it hands on. EIP-2929, EIP-7702
+abbrev pub call_cost : Fork → (op : ℕ) → (to value : ℕ) → World → ℕ
+call_cost fork op to value w =
+    access_cost fork w to + delegate_cost fork w to + when (not (eqb value 0)) (sending fork)
+    + when (calls_new op to value w) (new_account fork)
 
 -- The frame that runs. DELEGATECALL (0xf4) and CALLCODE run the other account's code as if it were their own, and
 -- DELEGATECALL keeps the caller and the value too. Nothing below a STATICCALL (0xfa) may change the world.
 abbrev pub called : (op : ℕ) → (to value gas : ℕ) → (input : List ℕ) → Frame → World → Frame
 called op to value gas input f w =
-    start (code_at w to) input
+    start f.fork (code_at w to) input
       (cond (eqb op 0xf2 || eqb op 0xf4) f.address to)
       (cond (eqb op 0xf4) f.caller f.address)
       (cond (eqb op 0xf4) f.value value)
       (f.is_static || eqb op 0xfa)
-      gas
+      (lend gas f)
+
+-- What a call takes from the stack, and the memory that it pays for: the gas that it asks for, the account that it calls,
+-- the ether that it sends, where its input is, and where its output goes
+abbrev pub calling_with :
+    {B : Type 0} → (op : ℕ) → Frame
+    → ((asked to value : ℕ) → (input output : ℕ × ℕ) → Frame → Option B) → Option B
+calling_with op f next =
+    pop f λ asked f. pop f λ word f. pop_value op f λ value f.
+    pop f λ in_start f. pop f λ in_size f. pop f λ out_start f. pop f λ out_size f.
+    then (reach in_start in_size f) λ f. then (reach out_start out_size f) λ f.
+    next asked (to_address word) value (in_start, in_size) (out_start, out_size) f
+
+-- A call that is paid for, but for the gas that it hands on. `place` is where its output goes, and how much of it at most.
+abbrev pub hand_on :
+    (op : ℕ) → (is_full is_new : Bool) → (asked to value : ℕ) → (input : List ℕ) → (place : ℕ × ℕ) → Frame → World
+    → Entered
+hand_on op is_full is_new asked to value input place f w =
+    let lent = min asked (most f.meter.gas.left) in
+    let gas = lent + when (not (eqb value 0)) 2300 in
+    then (pay lent f) λ f. then (push 0 (record f { returned = [] })) λ f.
+    let warm = warm_both to w in
+    cond (is_full || ltb (account w f.address).balance value)
+      (some (stays, give_account is_new (give gas f), warm))
+      (some (
+        enters (called op to value gas input f w) place none is_new (builtin_at w to),
+        f,
+        send f.fork f.address (cond (eqb op 0xf2 || eqb op 0xf4) f.address to) value (checkpoint warm)))
 
 -- EELS: call, callcode, delegatecall, staticcall, generic_call
 abbrev pub call : (op : ℕ) → (is_full : Bool) → Frame → World → Entered
-call op is_full f w =
-    pop f λ asked f. pop f λ word f. pop_value op f λ value f.
-    pop f λ in_start f. pop f λ in_size f. pop f λ out_start f. pop f λ out_size f.
-    let to = to_address word in
-    then (reach in_start in_size f) λ f. then (reach out_start out_size f) λ f.
-    then (pay (call_cost op to value w) f) λ f.
+call op is_full f w = calling_with op f λ asked to value input output f.
+    let is_new = calls_new op to value w in
+    then (pay (call_cost f.fork op to value w) f) λ f.
+    then (pay_state (when is_new (account_state f.fork)) f) λ f.
     cond (eqb op 0xf1 && (f.is_static && not (eqb value 0))) none (
-      let lent = min asked (most f.meter.gas) in
-      let gas = lent + when (not (eqb value 0)) 2300 in
-      then (pay lent f) λ f. then (push 0 (record f { returned = [] })) λ f.
-      let warm = warm_both to w in
-      cond (is_full || ltb (account w f.address).balance value)
-        (some (stays, give gas f, warm))
-        (some (
-          enters (called op to value gas (found f.meter.memory in_start in_size) f w)
-            (cond (eqb out_size 0) 0 out_start, out_size) none (builtin_at w to),
-          f,
-          send f.address (cond (eqb op 0xf2 || eqb op 0xf4) f.address to) value (checkpoint warm))))
+      hand_on op is_full is_new asked to value (found f.meter.memory input.0 input.1)
+        (cond (eqb output.1 0) 0 output.0, output.1) f w)
 
 -- The lowest 20 bytes of a word
 abbrev pub address_bytes : ℕ → List ℕ
@@ -171,53 +210,74 @@ salted_address creator salt code =
     to_address (of_big_endian (keccak256 (0xff ∷ address_bytes creator ++ big_endian 32 salt ++ keccak256 code)))
 
 -- The world in which a new contract's first code starts. EELS: process_create_message, the first half
-abbrev pub begin_creation : (creator address value : ℕ) → World → World
-begin_creation creator address value w =
-    send creator address value (bump_nonce address (start_creation address (checkpoint w)))
+abbrev pub begin_creation : Fork → (creator address value : ℕ) → World → World
+begin_creation fork creator address value w =
+    send fork creator address value (bump_nonce address (start_creation address (checkpoint w)))
 
 -- Only CREATE2 (0xf5) takes a salt from the stack.
 abbrev pub pop_salt : {B : Type 0} → (op : ℕ) → Frame → (ℕ → Frame → Option B) → Option B
 pop_salt op f next = cond (eqb op 0xf5) (pop f next) (next 0 f)
 
--- A creation that is paid for, with the gas that it hands on. EELS: generic_create
-abbrev pub deploy : (op : ℕ) → (is_full : Bool) → (value salt gas : ℕ) → (code : List ℕ) → Frame → World
-    → Entry × Frame × World
-deploy op is_full value salt gas code f w =
+-- A creation that is paid for, but for new state and for the gas that it hands on. EELS: generic_create, which takes
+-- that gas first and gives it back if the frame goes on at once
+abbrev pub deploy : (op : ℕ) → (is_full : Bool) → (value salt : ℕ) → (code : List ℕ) → Frame → World → Entered
+deploy op is_full value salt code f w =
     let me = account w f.address in
     let address = cond (eqb op 0xf5) (salted_address f.address salt code) (created_address f.address me.nonce) in
+    let is_new = is_empty (account w address) in
     let next = bump_nonce f.address (touch address w) in
     cond (is_full || (ltb me.balance value || eqb me.nonce (2 ^ 64 - 1)))
-      (stays, give gas f, w)
-      (cond (is_deployable (account w address))
-        (enters (start code [] address f.address value false gas) (0, 0) (some address) none,
-          f,
-          begin_creation f.address address value next)
-        -- A taken address costs all the gas that was handed on. EIP-684
-        (stays, f, next))
+      (some (stays, f, w))
+      (then (pay_state (when is_new (account_state f.fork)) f) λ f.
+        let gas = most f.meter.gas.left in
+        then (pay gas f) λ f. some (
+          cond (is_deployable (account w address))
+            (enters (start f.fork code [] address f.address value false (lend gas f)) (0, 0) (some address) is_new none,
+              f,
+              begin_creation f.fork f.address address value next)
+            -- A taken address costs all the gas that was handed on. EIP-684
+            (stays, f, next)))
 
--- EELS: create, create2, generic_create. EIP-3860
-abbrev pub create : (op : ℕ) → (is_full : Bool) → Frame → World → Entered
-create op is_full f w =
+-- What a creation takes from the stack and from memory, the ether that it sends, its salt and its code, once it has paid
+-- for that. EIP-3860
+abbrev pub creating_with :
+    {B : Type 0} → (op : ℕ) → Frame → ((value salt : ℕ) → (code : List ℕ) → Frame → Option B) → Option B
+creating_with op f next =
     pop f λ value f. pop f λ start_at f. pop f λ size f. pop_salt op f λ salt f.
     then (reach start_at size f) λ f.
-    then (pay (32000 + cond (eqb op 0xf5) 8 2 * words size) f) λ f.
-    cond (f.is_static || ltb 49152 size) none (
-      let code = found f.meter.memory start_at size in
-      let gas = most f.meter.gas in
-      then (pay gas f) λ f. then (push 0 (record f { returned = [] })) λ f.
-      some (deploy op is_full value salt gas code f w))
+    then (pay (creating f.fork + cond (eqb op 0xf5) 8 2 * words size) f) λ f.
+    cond (f.is_static || ltb (first_code_limit f.fork) size) none (
+      then (push 0 (record f { returned = [] })) λ f. next value salt (found f.meter.memory start_at size) f)
+
+-- EELS: create, create2, generic_create
+abbrev pub create : (op : ℕ) → (is_full : Bool) → Frame → World → Entered
+create op is_full f w = creating_with op f λ value salt code f. deploy op is_full value salt code f w
 
 -- ---- The end of a frame
 
--- EELS: what `process_message` leaves in `gas_left`, `output` and `error`
+-- EELS: what `process_message` leaves in `gas_meter`, `output` and `error`. After a failure, only `left` of the gas
+-- counts: whoever waits for the frame still has what there was for new state.
 pub record Ending : Type 0 where
   pub is_ok : Bool
-  pub gas : ℕ
+  pub gas : Gas
   pub output : List ℕ
+
+abbrev pub only : (gas : ℕ) → Gas
+only gas = record { left = gas; state = 0; spilled = 0 }
 
 -- After an error, no gas and no output are left.
 abbrev pub failed : Ending
-failed = record { is_ok = false; gas = 0; output = [] }
+failed = record { is_ok = false; gas = only 0; output = [] }
+
+-- The end of a frame by RETURN, STOP, SELFDESTRUCT or REVERT, with the gas that it has by then
+abbrev pub ended : (is_ok : Bool) → Gas → (output : List ℕ) → Ending
+ended is_ok gas output = record { is_ok = is_ok; gas = cond is_ok gas (only (paying.undone gas)); output = output }
+
+-- The end of a precompiled contract's frame, with what is left of the gas for work. What there is for new state stays as
+-- it was, unless the contract fails: like any error, that takes all.
+abbrev pub replied : (is_ok : Bool) → (left : ℕ) → (output : List ℕ) → (had : Gas) → Ending
+replied is_ok left output had =
+    cond is_ok (record { is_ok = true; gas = record had { left = left }; output = output }) failed
 
 -- EIP-3541
 abbrev pub is_reserved : (code : List ℕ) → Bool
@@ -225,21 +285,21 @@ is_reserved [] = false
 is_reserved (first ∷ _) = eqb first 0xef
 
 -- A new contract's first code has given the code to keep. EELS: process_create_message, the second half. EIP-170
-abbrev pub deposit : (address : ℕ) → Ending → World → Ending × World
-deposit address ending w =
-    let cost = 200 * length ending.output in
-    cond (is_reserved ending.output || (ltb 24576 (length ending.output) || ltb ending.gas cost))
-      (failed, w)
-      (record ending { gas = ending.gas - cost }, set_code address ending.output w)
+abbrev pub deposit : Fork → (address : ℕ) → Ending → World → Ending × World
+deposit fork address ending w =
+    let size = length ending.output in
+    let paid = then (paying.pay (keeping_code fork size) ending.gas) (paying.pay_state (code_state fork size)) in
+    cond (is_reserved ending.output || ltb (code_limit fork) size) (failed, w)
+      (elim paid [ none ↦ (failed, w) | some gas ↦ (record ending { gas = gas }, set_code address ending.output w) ])
 
-abbrev pub deposited : (creates : Option ℕ) → Ending → World → Ending × World
-deposited none ending w = (ending, w)
-deposited (some address) ending w = cond ending.is_ok (deposit address ending w) (ending, w)
+abbrev pub deposited : Fork → (creates : Option ℕ) → Ending → World → Ending × World
+deposited _ none ending w = (ending, w)
+deposited fork (some address) ending w = cond ending.is_ok (deposit fork address ending w) (ending, w)
 
 -- Keeps what a frame did to the world, or undoes it.
-abbrev pub settle : (creates : Option ℕ) → Ending → World → Ending × World
-settle creates ending w =
-    let it = deposited creates ending w in (it.0, cond it.0.is_ok (commit it.1) (revert it.1))
+abbrev pub settle : Fork → (creates : Option ℕ) → Ending → World → Ending × World
+settle fork creates ending w =
+    let it = deposited fork creates ending w in (it.0, cond it.0.is_ok (commit it.1) (revert it.1))
 
 -- What a frame that ends well leaves on the stack of the one that waits
 abbrev pub answer : (creates : Option ℕ) → ℕ
@@ -251,10 +311,14 @@ abbrev pub told : (creates : Option ℕ) → Ending → List ℕ
 told none ending = ending.output
 told (some _) ending = cond ending.is_ok [] ending.output
 
+-- The gas of the frame that waited, once the one above it has ended
+abbrev pub repaid : (is_new : Bool) → Ending → Frame → Frame
+repaid is_new ending f = cond ending.is_ok (merge ending.gas f) (give_account is_new (give ending.gas.left f))
+
 -- The frame that waited goes on. EELS: the ends of generic_call and generic_create
-abbrev pub resume : (creates : Option ℕ) → (place : ℕ × ℕ) → Ending → Frame → Frame
-resume creates place ending f =
-    let f = give ending.gas f in
+abbrev pub resume : (creates : Option ℕ) → (is_new : Bool) → (place : ℕ × ℕ) → Ending → Frame → Frame
+resume creates is_new place ending f =
+    let f = repaid is_new ending f in
     with_memory (written f.meter.memory place.0 (take place.1 ending.output))
       (record f {
         stack = cond ending.is_ok (stack.set_top (answer creates) f.stack) f.stack;

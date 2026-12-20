@@ -2,13 +2,18 @@
 
 from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
 from Rattle.blocks.specs use
-    Asks, Calls, Closes, Executed, Outcome, Runs, answers, closes, fails, finished, followed, goes_on, is_missing,
-    no_consolidations, no_withdrawals, refuses
+    Asks, Asks_each, Calls, Executed, Runs, all_asked, answers, close, fails, finished, followed, goes_on,
+    is_missing, no_answer, one_answer, refuses, use_more
 from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
 from Rattle.evm.specs.Frames use Env
 from Rattle.transactions.specs use
-    Blobs, Executes, Receipt, Transaction, Used, are_versioned, base_cost, blob_gas, blob_hashes, block_part, creates,
-    fits_block, floor_cost, has_valid_blobs, is_valid, ran, refused
+    Blobs, Executes, Receipt, Transaction, Used, are_versioned, base_cost, blob_gas, blob_hashes, block_part,
+    block_spent, creates, fits_block, floor_cost, has_valid_blobs, is_valid, left_after, prepared, ran, refused,
+    state_spent
+from Rattle.transactions.specs.Lemmas.Bounds use spilled-most
+from Rattle.transactions.specs.Prices use most_gas
+from Rattle.memory.specs use Gas
 from Rattle.world.specs use World, has_no_code
 from native.Bool use leb, ltb
 from native.List use length
@@ -47,20 +52,26 @@ moved_ask _ (is_missing is) = is_missing is
 moved_ask {env} {env'} {to} {w} same (fails calls is) = fails (moved_call env env' to [] w same calls) is
 moved_ask {env} {env'} {to} {w} same (answers calls is) = answers (moved_call env env' to [] w same calls) is
 
-pub moved_runs : {env env' : Env} {used : Used} {txs : List Transaction} {w after : World}
+pub moved_runs : {env env' : Env} {index : ℕ} {used : Used} {txs : List Transaction} {w after : World}
                  {results : Option (List Executed)}
-               → block_part env ≡ block_part env' → Runs env used txs w results after
-               → Runs env' used txs w results after
+               → block_part env ≡ block_part env' → Runs env index used txs w results after
+               → Runs env' index used txs w results after
 moved_runs _ finished = finished
 moved_runs same (refuses it) = refuses (moved same it)
-moved_runs same (goes_on it rest) = goes_on (moved same it) (moved_runs same rest)
+moved_runs {env} {env'} {index} same
+    (goes_on {used = used} {tx = tx} {rest = rest} {after = after} {last = last} {receipt = receipt} {results = results} it
+      more) =
+    goes_on (moved same it)
+      (subst
+        (λ (part : Env). Runs env' (index + 1) (use_more used tx receipt) rest (close part.fork index after) results last)
+        same (moved_runs same more))
 
-pub moved_close : {env env' : Env} {results : List Executed} {w after : World} {outcome : Option Outcome}
-                → block_part env ≡ block_part env' → Closes env results w outcome after
-                → Closes env' results w outcome after
-moved_close same (no_withdrawals first) = no_withdrawals (moved_ask same first)
-moved_close same (no_consolidations first second) = no_consolidations (moved_ask same first) (moved_ask same second)
-moved_close same (closes first second) = closes (moved_ask same first) (moved_ask same second)
+pub moved_each : {env env' : Env} {queues : List ℕ} {w after : World} {asked : Option (List (List ℕ))}
+               → block_part env ≡ block_part env' → Asks_each env queues w asked after
+               → Asks_each env' queues w asked after
+moved_each _ all_asked = all_asked
+moved_each same (no_answer it) = no_answer (moved_ask same it)
+moved_each same (one_answer it rest) = one_answer (moved_ask same it) (moved_each same rest)
 
 -- ---- The gas
 
@@ -68,15 +79,16 @@ moved_close same (closes first second) = closes (moved_ask same first) (moved_as
 abbrev pub Within : Env → Used → Transaction → Option Receipt → Type 0
 Within _ _ _ none = Unit {0}
 Within env used tx (some receipt) =
-    (used.gas + receipt.gas_used ≤ env.gas_limit)
+    (used.gas + receipt.block_gas ≤ env.gas_limit)
+    × (used.state_gas + receipt.state_gas ≤ env.gas_limit)
     × (used.blob_gas + blob_gas tx ≤ env.blob_limit * 2 ^ 17)
     × (length (blob_hashes tx) ≤ 6)
 
 -- The parts of `is_valid` that matter here
 parts : (small enough formed chain fee blobs authorizations fits sender : Bool)
       → (small && (enough && formed)) && (chain && (fee && (blobs && (authorizations && (fits && sender))))) ≡ true
-      → (enough ≡ true) × (blobs ≡ true) × (fits ≡ true)
-parts small enough formed chain fee blobs authorizations fits sender is = (grind_qf, grind_qf, grind_qf)
+      → (small ≡ true) × (enough ≡ true) × (blobs ≡ true) × (fits ≡ true)
+parts small enough formed chain fee blobs authorizations fits sender is = (grind_qf, grind_qf, grind_qf, grind_qf)
 
 few : (created : Bool) (price : ℕ) (blobs : Option Blobs)
     → (elim blobs [
@@ -94,31 +106,63 @@ few created price (some blobs) is = grind
 few_blobs : (env : Env) (tx : Transaction) → has_valid_blobs env tx ≡ true → length (blob_hashes tx) ≤ 6
 few_blobs env tx is = few (creates tx) env.blob_base_fee tx.blobs is
 
-at_most : (gas left refund floor : ℕ) → floor ≤ gas
-        → (let before = gas - left in max (before - min (before / 5) refund) floor) ≤ gas
-at_most gas left refund floor fits = omega
+-- The gas that counts as work is at most what a transaction may use for work.
+osaka_most : (gas left refund floor : ℕ) → gas ≤ 2 ^ 24 → floor ≤ gas
+           → (let before = gas - left in max (before - min (before / 5) refund) floor) ≤ min gas (2 ^ 24)
+osaka_most gas left refund floor small fits = omega
+
+amsterdam_most : (gas base left state spilled floor : ℕ) → base ≤ min gas (2 ^ 24) → floor ≤ min gas (2 ^ 24)
+    → (let had = (gas - base) - min (gas - base) (2 ^ 24 - base) in
+       max (gas - (left + state) - (had + spilled - state)) floor)
+      ≤ min gas (2 ^ 24)
+amsterdam_most gas base left state spilled floor enough fits = omega
+
+work_most : (env : Env) (tx : Transaction) (w : World) (ending : Ending) (refund : ℕ)
+    → tx.gas ≤ most_gas env.fork → max (base_cost env.fork tx) (floor_cost env.fork tx) ≤ min tx.gas (2 ^ 24)
+    → block_spent env.fork tx (left_after env tx w ending) refund ≤ min tx.gas (2 ^ 24)
+work_most env tx w ending refund = chosen env.fork (left_after env tx w ending)
+  where
+    chosen : (fork : Fork) (gas : Gas) → tx.gas ≤ most_gas fork
+        → max (base_cost fork tx) (floor_cost fork tx) ≤ min tx.gas (2 ^ 24)
+        → block_spent fork tx gas refund ≤ min tx.gas (2 ^ 24)
+    chosen osaka gas small fits =
+      osaka_most tx.gas (gas.left + gas.state) refund (floor_cost osaka tx) small (omega only (fits))
+    chosen amsterdam gas _ fits =
+      amsterdam_most tx.gas (base_cost amsterdam tx) gas.left gas.state gas.spilled (floor_cost amsterdam tx)
+        (omega only (fits)) (omega only (fits))
+
+state_most : (gas base state spilled : ℕ) → base ≤ min gas (2 ^ 24) → spilled ≤ min (gas - base) (2 ^ 24 - base)
+    → (gas - base) - min (gas - base) (2 ^ 24 - base) + spilled - state ≤ gas
+state_most gas base state spilled enough few = omega
 
 pub within : {env : Env} {used : Used} {tx : Transaction} {w after : World} {receipt : Option Receipt}
            → Executes env used tx w receipt after → Within env used tx receipt
 within (refused _) = tt
-within {env} {used} {tx} {w} (ran ending after valid _) =
-    let found : (leb (max (base_cost tx) (floor_cost tx)) tx.gas ≡ true)
+within {env} {used} {tx} {w} (ran ending after valid comes) =
+    let found : (leb tx.gas (most_gas env.fork) ≡ true)
+        × (leb (max (base_cost env.fork tx) (floor_cost env.fork tx)) (min tx.gas (2 ^ 24)) ≡ true)
         × (has_valid_blobs env tx ≡ true)
         × (fits_block env used tx ≡ true) =
       parts _ _ _ _ _ _ _ _ _ valid in
-    let enough = found.0 in
-    let fits = found.2 in
-    let floor : floor_cost tx ≤ tx.gas = grind_qf only (enough) in
-    let spent = at_most tx.gas ending.gas after.tallies.now.refund (floor_cost tx) floor in
-    (grind_qf only (spent, fits), grind_qf only (fits), few_blobs env tx found.1)
+    let small : tx.gas ≤ most_gas env.fork = grind_qf only (found.0) in
+    let enough : max (base_cost env.fork tx) (floor_cost env.fork tx) ≤ min tx.gas (2 ^ 24) =
+      grind_qf only (found.1) in
+    let fits : (used.gas + min tx.gas (2 ^ 24) ≤ env.gas_limit) × (used.state_gas + tx.gas ≤ env.gas_limit)
+        × (used.blob_gas + blob_gas tx ≤ env.blob_limit * 2 ^ 17) =
+      (grind_qf only (found.3), grind_qf only (found.3), grind_qf only (found.3)) in
+    let left = left_after env tx w ending in
+    let work = work_most env tx w ending after.tallies.now.refund small enough in
+    let new : state_spent env.fork tx left ≤ tx.gas =
+      state_most tx.gas (base_cost env.fork tx) left.state left.spilled (omega only (enough)) (spilled-most {env = env} comes) in
+    (omega only (work, fits.0), omega only (new, fits.1), fits.2, few_blobs env tx found.2)
 
 -- ---- Results in front
 
-abbrev pub preceded : List Executed → Option (List Executed) → Option (List Executed)
+abbrev pub preceded : {A : Type 0} → List A → Option (List A) → Option (List A)
 preceded _ none = none
 preceded before (some rest) = some (before ++ rest)
 
-pub one_more : (before : List Executed) (it : Executed) (rest : Option (List Executed))
+pub one_more : {A : Type 0} (before : List A) (it : A) (rest : Option (List A))
              → preceded before (followed it rest) ≡ preceded (before ++ [ it ]) rest
 one_more _ _ none = refl
 one_more before it (some rest) = ap some (sym (append_assoc before [ it ] rest))

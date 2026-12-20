@@ -2,12 +2,17 @@ from RattleGenerated.Prelude use ThisTarget
 mod Keys ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ
-from Rattle.tables.specs use has
+from Rattle.tables.specs use has, has_place
 from native.Bool use eqb
-from std.Bool use cond, false, true, ◌||◌
+from std.Bool use cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, ◌≡◌
 
 pub has-push : (key last : ℕ) (list : List ℕ) → has key (list ++ [ last ]) ≡ has key list || eqb key last
 has-push key last [] = grind_qf
 has-push key last (first ∷ rest) = grind only (has-push key last rest)
+
+pub has_place-push : (row key : ℕ) (last : ℕ × ℕ) (list : List (ℕ × ℕ))
+    → has_place row key (list ++ [ last ]) ≡ has_place row key list || eqb row last.0 && eqb key last.1
+has_place-push row key last [] = grind_qf
+has_place-push row key last (first ∷ rest) = grind only (has_place-push row key last rest)

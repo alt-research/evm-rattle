@@ -1,0 +1,228 @@
+-- A whole block from its bytes. EELS: `fork.py` (state_transition and execute_block)
+
+from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌≤◌
+from Rattle.blocks.specs use Applies, Executed, Outcome
+use Rattle.blocks.specs as blocks
+from Rattle.bodies.specs use Body, Entry, Withdrawal, sent
+use Rattle.bodies.specs as bodies
+use Rattle.chain.specs as chain
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
+from Rattle.evm.specs.Frames use Env
+from Rattle.headers.specs use Header
+use Rattle.headers.specs as headers
+from Rattle.keccak.specs use keccak256
+from Rattle.receipts.specs use bloom, receipt
+from Rattle.requests.specs use deposits, requests_hash
+pub from Rattle.rlp.specs use fixed, number, sequence, string
+pub from Rattle.signed.specs use each
+use Rattle.signed.specs as signed
+from Rattle.state.specs use Place, state_root
+from Rattle.transactions.specs use Transaction, blob_gas
+from Rattle.trie.specs use ordered
+pub from Rattle.world.specs use AccountAccess, Log, World
+from RattleGenerated.Prelude use ⊤
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ◌≡◌
+
+-- ---- The bytes of a block's access list, whose hash the header names. EIP-7928. EELS: `block_access_lists.py`
+
+-- A new value, with the index of the transaction that set it, or of the protocol's own calls before and after them.
+-- EELS: StorageChange, BalanceChange and NonceChange
+abbrev pub change : ℕ × ℕ → List ℕ
+change it = sequence (number it.0 ++ number it.1)
+
+-- A slot with all its changes. EELS: SlotChanges
+abbrev pub write : ℕ × List (ℕ × ℕ) → List ℕ
+write it = sequence (number it.0 ++ sequence (each change it.1))
+
+-- EELS: CodeChange
+abbrev pub code_change : ℕ × List ℕ → List ℕ
+code_change it = sequence (number it.0 ++ string it.1)
+
+-- EELS: AccountChanges
+abbrev pub account : AccountAccess → List ℕ
+account it =
+    sequence
+      (fixed 20 it.address
+      ++ (sequence (each write it.writes)
+      ++ (sequence (each number it.reads)
+      ++ (sequence (each change it.balances)
+      ++ (sequence (each change it.nonces) ++ sequence (each code_change it.codes))))))
+
+-- What `rlp.encode` gives for a BlockAccessList. Its Keccak-256 hash is `hash_block_access_list`.
+abbrev pub access_list : List AccountAccess → List ℕ
+access_list accounts = sequence (each account accounts)
+
+-- ---- What a block's bytes say
+
+-- The type of a transaction, which its receipt has too: the first byte, or 0 for a legacy one. EIP-2718
+abbrev pub first : List ℕ → ℕ
+first [] = 0
+first (byte ∷ _) = byte
+
+abbrev pub kind : Entry → ℕ
+kind entry = cond entry.is_typed (first entry.bytes) 0
+
+abbrev pub kinds : List Entry → List ℕ
+kinds [] = []
+kinds (entry ∷ rest) = kind entry ∷ kinds rest
+
+-- The bytes of each, as the trie of the transactions holds them
+abbrev pub all_sent : List Entry → List (List ℕ)
+all_sent [] = []
+all_sent (entry ∷ rest) = sent entry ∷ all_sent rest
+
+-- `tx` is what the EVM runs for these bytes of a transaction: they are a signed transaction, and its signature gives
+-- the sender.
+abbrev pub IsOpened : Entry → Transaction → Type 0
+IsOpened entry tx =
+    (it : signed.Signed) × (sent entry ≡ signed.encode it) × signed.Fits it × (signed.opened it ≡ some tx)
+
+-- One for each
+abbrev pub AllOpened : List Entry → List Transaction → Type 0
+AllOpened [] [] = ⊤
+AllOpened [] (_ ∷ _) = ⊥
+AllOpened (_ ∷ _) [] = ⊥
+AllOpened (entry ∷ entries) (tx ∷ txs) = IsOpened entry tx × AllOpened entries txs
+
+-- EELS: the sum of calculate_total_blob_gas
+abbrev pub all_blob_gas : List Transaction → ℕ
+all_blob_gas [] = 0
+all_blob_gas (tx ∷ rest) = blob_gas tx + all_blob_gas rest
+
+-- A withdrawal as the EVM pays it
+abbrev pub paid : Withdrawal → blocks.Withdrawal
+paid it = record { address = it.address; amount = it.amount }
+
+abbrev pub all_paid : List Withdrawal → List blocks.Withdrawal
+all_paid [] = []
+all_paid (it ∷ rest) = paid it ∷ all_paid rest
+
+-- The bytes of each, as the trie of the withdrawals holds them
+abbrev pub all_returned : List Withdrawal → List (List ℕ)
+all_returned [] = []
+all_returned (it ∷ rest) = Rattle.bodies.specs.withdrawal it ∷ all_returned rest
+
+-- ---- What came of running it
+
+abbrev pub block_gas : List Executed → ℕ
+block_gas [] = 0
+block_gas (it ∷ rest) = it.receipt.block_gas + block_gas rest
+
+abbrev pub state_gas : List Executed → ℕ
+state_gas [] = 0
+state_gas (it ∷ rest) = it.receipt.state_gas + state_gas rest
+
+-- The gas that the header names. Since Amsterdam, a block has used the larger of its work and its new state. EIP-8037
+abbrev pub gas_used : Fork → List Executed → ℕ
+gas_used osaka results = block_gas results
+gas_used amsterdam results = max (block_gas results) (state_gas results)
+
+-- The receipts as the trie of the receipts holds them. Each has the gas that the transactions up to it have paid
+-- for, after `before` of those before them.
+abbrev pub receipts : (before : ℕ) → (kinds : List ℕ) → List Executed → List (List ℕ)
+receipts _ _ [] = []
+receipts _ [] (_ ∷ _) = []
+receipts before (kind ∷ kinds) (it ∷ rest) =
+    receipt kind it.receipt.is_ok (before + it.receipt.gas_used) it.logs
+    ∷ receipts (before + it.receipt.gas_used) kinds rest
+
+-- All logs of the block, in their order
+abbrev pub logs : List Executed → List Log
+logs [] = []
+logs (it ∷ rest) = it.logs ++ logs rest
+
+-- ---- What the header says of it
+
+-- In Amsterdam the header names the hash of the access list. EELS: hash_block_access_list
+abbrev pub ListMatches : Fork → (hash : ℕ) → List AccountAccess → Type 0
+ListMatches osaka _ _ = ⊤
+ListMatches amsterdam hash accesses = big_endian 32 hash ≡ keccak256 (access_list accesses)
+
+-- The header's root of the state is the root of this world, over some list of its accounts and their keys.
+-- `SOUNDNESS.md` says what is known of that list.
+abbrev pub StateIs : Header → World → Type 0
+StateIs header after = (places : List Place) × (big_endian 32 header.state_root ≡ state_root after places)
+
+-- The logs have deposits that are well formed, and the header names the hash of them and of what the protocol's
+-- contracts answered.
+abbrev pub RequestsAre : Header → Outcome → Type 0
+RequestsAre header outcome =
+    (made : List ℕ) × (deposits (logs outcome.results) ≡ some made)
+    × (big_endian 32 header.requests_hash ≡ requests_hash made outcome.requests)
+
+-- All that execute_block of EELS compares with the header after it has run the block: the gas used, the blob gas
+-- used, the roots of the transactions, of the state, of the receipts and of the withdrawals, the filter of the logs,
+-- the hash of the requests and that of the access list
+abbrev pub Matches : Fork → Header → Body → (blobs : ℕ) → Outcome → World → Type 0
+Matches fork header body blobs outcome after =
+    (header.gas_used ≡ gas_used fork outcome.results)
+    × (header.blob_gas_used ≡ blobs)
+    × (big_endian 32 header.transactions_root ≡ ordered (all_sent body.transactions))
+    × StateIs header after
+    × (big_endian 32 header.receipts_root ≡ ordered (receipts 0 (kinds body.transactions) outcome.results))
+    × (header.bloom ≡ bloom (logs outcome.results))
+    × (big_endian 32 header.withdrawals_root ≡ ordered (all_returned body.withdrawals))
+    × RequestsAre header outcome
+    × ListMatches fork header.access_list_hash outcome.accesses
+
+-- ---- A valid block
+
+-- The rules that a block follows
+pub record Rules : Type 0 where
+  pub fork : Fork
+  -- Whether the block before follows the rules of Amsterdam
+  pub parent_is_amsterdam : Bool
+  pub schedule : chain.Schedule
+  pub chain_id : ℕ
+
+abbrev pub is_amsterdam : Fork → Bool
+is_amsterdam osaka = false
+is_amsterdam amsterdam = true
+
+-- What the EVM knows of the block. EELS: BlockEnvironment in execute_block
+abbrev pub env : Rules → Header → (blob_price : ℕ) → (hashes : ℕ → Option ℕ) → Env
+env rules header blob_price hashes =
+    record {
+      fork = rules.fork; origin = 0; gas_price = 0; blobs = []; coinbase = header.coinbase;
+      timestamp = header.timestamp; number = header.number; prev_randao = header.prev_randao;
+      gas_limit = header.gas_limit; chain_id = rules.chain_id; base_fee = header.base_fee;
+      blob_base_fee = blob_price; blob_limit = min rules.schedule.most 65535; slot_number = header.slot_number;
+      hashes = hashes
+    }
+
+abbrev pub block : Header → List Transaction → List Withdrawal → blocks.Block
+block header txs withdrawals =
+    record {
+      parent_hash = header.parent_hash; beacon_root = header.beacon_root; transactions = txs;
+      withdrawals = all_paid withdrawals
+    }
+
+-- A block's bytes may be this many at most. EIP-7934. EELS: MAX_RLP_BLOCK_SIZE
+abbrev pub most_bytes : ℕ
+most_bytes = 8388608
+
+-- `Accepted rules parent hashes bytes before header after`: these bytes are a valid block with this header, after
+-- the block with the header `parent`, and it takes the world `before` to the world `after`. `hashes` has the hashes
+-- of the blocks before. EELS: state_transition
+--
+-- That is: the bytes are few enough and are a block, its header may follow `parent`, each of its transactions is
+-- well signed, running them and the withdrawals comes to an outcome, and the header says all of that outcome that a
+-- header says.
+abbrev pub Accepted :
+    Rules → (parent : Header) → (hashes : ℕ → Option ℕ) → (bytes : List ℕ) → World → Header → World → Type 0
+Accepted rules parent hashes bytes before header after =
+    (length bytes ≤ most_bytes)
+    × (body : Body) × (bytes ≡ bodies.encode body) × bodies.Fits body
+    × (sequence body.header ≡ headers.encode (is_amsterdam rules.fork) header)
+    × headers.Fits (is_amsterdam rules.fork) header
+    × (chain.valid rules.schedule rules.parent_is_amsterdam parent header ≡ some true)
+    × (txs : List Transaction) × AllOpened body.transactions txs
+    × (price : ℕ) × (chain.blob_price rules.schedule header.excess_blob_gas ≡ some price)
+    × (outcome : Outcome)
+    × Applies (env rules header price hashes) (block header txs body.withdrawals) before (some outcome) after
+    × Matches rules.fork header body (all_blob_gas txs) outcome after

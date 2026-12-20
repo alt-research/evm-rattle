@@ -4,9 +4,13 @@ use rlp::{put_fixed, put_list, put_number, put_string};
 use word::U256;
 use world::AccountAccess;
 
+ghost { from Rattle.whole.specs use each };
+
 /// Adds each change as the list of its index and its value.
 #[total]
-fn put_changes(out: &mut Vec<u8>, changes: &[(u64, U256)]) {
+fn put_changes(out: &mut Vec<u8>, changes: &[(u64, U256)])
+    ensures { out.new ≡ out.old ++ each specs.change changes.now }
+{
     for it in changes {
         let mut fields = Vec::new();
         put_number(&mut fields, U256::from_u64(it.0));
@@ -17,9 +21,11 @@ fn put_changes(out: &mut Vec<u8>, changes: &[(u64, U256)]) {
 
 /// One account of the list. EELS: AccountChanges
 #[total]
-fn put_account(out: &mut Vec<u8>, account: &AccountAccess) {
+fn put_account(out: &mut Vec<u8>, account: &AccountAccess)
+    ensures { out.new ≡ out.old ++ specs.account account.now }
+{
     let mut writes = Vec::new();
-    for it in &account.writes {
+    'writes: for it in &account.writes {
         let mut changes = Vec::new();
         put_changes(&mut changes, &it.1);
         let mut fields = Vec::new();
@@ -28,20 +34,20 @@ fn put_account(out: &mut Vec<u8>, account: &AccountAccess) {
         put_list(&mut writes, &fields);
     }
     let mut reads = Vec::new();
-    for key in &account.reads {
+    'reads: for key in &account.reads {
         put_number(&mut reads, *key);
     }
     let mut balances = Vec::new();
     put_changes(&mut balances, &account.balances);
     let mut nonces = Vec::new();
-    for it in &account.nonces {
+    'nonces: for it in &account.nonces {
         let mut fields = Vec::new();
         put_number(&mut fields, U256::from_u64(it.0));
         put_number(&mut fields, U256::from_u64(it.1));
         put_list(&mut nonces, &fields);
     }
     let mut codes = Vec::new();
-    for it in &account.codes {
+    'codes: for it in &account.codes {
         let mut fields = Vec::new();
         put_number(&mut fields, U256::from_u64(it.0));
         put_string(&mut fields, it.1.bytes());
@@ -59,7 +65,9 @@ fn put_account(out: &mut Vec<u8>, account: &AccountAccess) {
 
 /// The bytes of a block's access list, as execution-specs encodes it
 #[total]
-pub fn access_list_bytes(list: &[AccountAccess]) -> Vec<u8> {
+pub fn access_list_bytes(list: &[AccountAccess]) -> Vec<u8>
+    ensures { result ≡ specs.access_list list.now }
+{
     let mut accounts = Vec::new();
     for account in list {
         put_account(&mut accounts, account);

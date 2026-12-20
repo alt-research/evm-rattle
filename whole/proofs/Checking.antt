@@ -1,0 +1,115 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Checking ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.blocks.specs use Applies, Outcome
+from Rattle.bodies.specs use Body
+use Rattle.bodies.specs as bodies
+use Rattle.chain.specs as chain
+from Rattle.headers.specs use Header
+use Rattle.headers.specs as headers
+from Rattle.rlp.specs use sequence
+from Rattle.transactions.specs use Transaction
+from Rattle.whole.specs use
+    Accepted, Matches, Rules, all_blob_gas, all_paid, block, env, is_amsterdam, most_bytes
+from Rattle.world.specs use World
+from native.List use length
+from std.Bool use true
+from std.List use List
+from std.Option use Option, some
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+use Rattle.whole.crate.needs as needs
+from Rattle.whole.specs use AllOpened
+from native.List use drop, elements, lengths
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use some-injective
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+pub checking-opened-returns {𝓁} : needs.checking-opened-returns-goal {𝓁}
+checking-opened-returns known txs is =
+    let done : known.loop-entry.entry-iterator ≡ [] = grind_qf only (known.next.ensures.value, known.in-None.is) in
+    let all : AllOpened known.args.entries.now (known.loop-entry.all ++ []) =
+      known.loop-entry.invariant [] (subst (λ it. AllOpened it []) (sym done) tt) in
+    let same : known.loop-entry.all ≡ txs = some-injective known.loop-entry.all txs is in
+    subst (λ it. AllOpened known.args.entries.now it) (append-nil known.loop-entry.all ∙ same) all
+
+pub checking-receipts_of-loop-it-preserved {𝓁} : needs.checking-receipts_of-loop-it-preserved-goal {𝓁}
+checking-receipts_of-loop-it-preserved known =
+    let kinds = known.args.kinds.now in
+    let next : drop known.loop-it.i kinds ≡ known.element-kinds.value ∷ drop (known.loop-it.i + 1) kinds =
+      drop_next kinds known.loop-it.i known.element-kinds.is in
+    grind (with_elements, elements, lengths, append-nil, append_assoc, next, known.loop-it.invariant.0,
+      known.loop-it.invariant.1, known.next.ensures.value, known.in-Some.is, known.fields_of-it.is,
+      known.fields_of-it-receipt.is, known.checked_add-paid.ensures.value, known.in_ok-paid.is,
+      known.receipt.ensures.value, known.push.ensures.value, known.i.is, known.if-i-len.is, known.len.ensures.value,
+      known.deref.ensures.value)
+
+-- Each part of `Accepted`, with nothing hidden in what it is said of
+accepted : (rules : Rules) (parent : Header) (hashes : ℕ → Option ℕ) (bytes : List ℕ) (before after : World)
+    (header : Header) (body : Body) (txs : List Transaction) (price : ℕ) (outcome : Outcome)
+    → length bytes ≤ most_bytes
+    → bytes ≡ bodies.encode body
+    → bodies.Fits body
+    → sequence body.header ≡ headers.encode (is_amsterdam rules.fork) header
+    → headers.Fits (is_amsterdam rules.fork) header
+    → chain.valid rules.schedule rules.parent_is_amsterdam parent header ≡ some true
+    → AllOpened body.transactions txs
+    → chain.blob_price rules.schedule header.excess_blob_gas ≡ some price
+    → Applies (env rules header price hashes) (block header txs body.withdrawals) before (some outcome) after
+    → Matches rules.fork header body (all_blob_gas txs) outcome after
+    → Accepted rules parent hashes bytes before header after
+accepted _ _ _ _ _ _ _ body txs price outcome few is fits heads head_fits follows opened priced ran agrees =
+    (few, body, is, fits, heads, head_fits, follows, txs, opened, price, priced, outcome, ran, agrees)
+
+pub checking-apply-returns {𝓁} : needs.checking-apply-returns-goal {𝓁}
+checking-apply-returns known given is =
+    let rules = known.args.rules.now in
+    let header = known.in_ok-header.field-0 in
+    let body = known.in_ok-body.field-0 in
+    let txs = known.in_ok-transactions.field-0 in
+    let price = known.in_ok-price.field-0 in
+    let outcome = known.in_ok-outcome.field-0 in
+    let after = known.borrow-execute_block-2.new in
+    let same : header ≡ given = some-injective header given is in
+    let few : length known.args.bytes.now ≤ most_bytes =
+      grind_qf only (known.len.ensures.value, known.if-len-gt8388608.is) in
+    let found = known.decode-body.ensures.found body known.in_ok-body.is in
+    let read = known.decode-header.ensures.found header known.in_ok-header.is in
+    let heads : sequence body.header ≡ headers.encode (is_amsterdam rules.fork) header =
+      grind only (with_elements, read.0, known.fields_of-rules.is, known.is_amsterdam.ensures.value,
+        known.listed.ensures.value, known.deref.ensures.value, known.deref-2.ensures.value, known.fields_of-body.is) in
+    let head_fits : headers.Fits (is_amsterdam rules.fork) header =
+      grind only (read.1, known.fields_of-rules.is, known.is_amsterdam.ensures.value) in
+    let follows : chain.valid rules.schedule rules.parent_is_amsterdam known.args.parent.now header ≡ some true =
+      grind only (known.valid.ensures.value true, known.in_ok-valid.is, known.if-not-valid.is,
+        known.fields_of-rules.is) in
+    let opened : AllOpened body.transactions txs =
+      grind only (with_elements, known.opened-transactions.ensures.value txs known.in_ok-transactions.is,
+        known.deref-3.ensures.value, known.fields_of-body.is) in
+    let priced : chain.blob_price rules.schedule header.excess_blob_gas ≡ some price =
+      grind only (known.blob_price-price.ensures.value price known.in_ok-price.is, known.to_u64.ensures.value,
+        known.in_ok-to_u64.is, known.fields_of-rules.is, known.fields_of-header.is) in
+    let ran :
+      Applies (env rules header price known.args.hashes) (block header txs body.withdrawals) known.args.world.old
+        (some outcome) after =
+      grind only (with_elements, known.execute_block-outcome.ensures.value, known.in_ok-outcome.is,
+        known.fields_of-rules.is, known.fields_of-header.is, known.fields_of-body.is, known.from_u64.ensures.value,
+        known.from_u64-2.ensures.value, known.new.ensures.value, known.blob_limit.ensures.value,
+        known.paid_out-withdrawals.ensures.value known.in_ok-withdrawals.field-0 known.in_ok-withdrawals.is,
+        known.deref-5.ensures.value) in
+    let agrees : Matches rules.fork header body (all_blob_gas txs) outcome after =
+      grind only (with_elements, known.matches.ensures.value known.if-not-matches.is, known.fields_of-rules.is,
+        known.blob_gas-blobs.ensures.value known.in_ok-blobs.field-0 known.in_ok-blobs.is,
+        known.deref-4.ensures.value) in
+    let all :
+      Accepted rules known.args.parent.now known.args.hashes known.args.bytes.now known.args.world.old header after =
+      accepted rules known.args.parent.now known.args.hashes known.args.bytes.now known.args.world.old after header
+        body txs price outcome few found.0 found.1 heads head_fits follows opened priced ran agrees in
+    subst
+      (λ it. Accepted rules known.args.parent.now known.args.hashes known.args.bytes.now known.args.world.old given it)
+      (sym known.end-world)
+      (subst
+        (λ it.
+          Accepted rules known.args.parent.now known.args.hashes known.args.bytes.now known.args.world.old it after)
+        same all)

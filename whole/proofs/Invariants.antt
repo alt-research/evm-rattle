@@ -1,0 +1,91 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.transactions.specs use Transaction
+from Rattle.whole.crate.given use
+    checking-add_logs-given, checking-all_returned-given, checking-all_sent-given, checking-blob_gas-given,
+    checking-gas_used-given, checking-kinds-given, checking-logs_of-given, checking-opened-given,
+    checking-paid_out-given, checking-receipts_of-given, lists-access_list_bytes-given, lists-put_account-given,
+    lists-put_changes-given
+from Rattle.whole.specs use
+    AllOpened, account, all_blob_gas, all_paid, all_returned, all_sent, block_gas, change, code_change, each, kinds,
+    logs, number, receipts, state_gas, write
+from native.List use drop, length
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub lists-put_changes {𝓁} : lists-put_changes-given {𝓁, _}
+lists-put_changes = record {
+  loop-it = λ now. now.out.old ++ each change now.it-iterator ≡ now.args.out.old ++ each change now.changes.now;
+}
+
+abbrev pub lists-put_account {𝓁} : lists-put_account-given {𝓁, _}
+lists-put_account = record {
+  writes = λ now. now.writes ++ each write now.writes-iterator ≡ each write now.account.now.writes;
+  reads = λ now. now.reads ++ each number now.reads-iterator ≡ each number now.account.now.reads;
+  nonces = λ now. now.nonces ++ each change now.nonces-iterator ≡ each change now.account.now.nonces;
+  codes = λ now. now.codes ++ each code_change now.codes-iterator ≡ each code_change now.account.now.codes;
+}
+
+abbrev pub lists-access_list_bytes {𝓁} : lists-access_list_bytes-given {𝓁, _}
+lists-access_list_bytes = record {
+  loop-account = λ now. now.accounts ++ each account now.account-iterator ≡ each account now.list.now;
+}
+
+abbrev pub checking-kinds {𝓁} : checking-kinds-given {𝓁, _}
+checking-kinds = record {
+  loop-entry = λ now. now.all ++ kinds now.entry-iterator ≡ kinds now.entries.now;
+}
+
+abbrev pub checking-all_sent {𝓁} : checking-all_sent-given {𝓁, _}
+checking-all_sent = record {
+  loop-entry = λ now. now.all ++ all_sent now.entry-iterator ≡ all_sent now.entries.now;
+}
+
+-- Whatever the entries that are left open to, all entries open to what is here and then that.
+abbrev pub checking-opened {𝓁} : checking-opened-given {𝓁, _}
+checking-opened = record {
+  loop-entry = λ now.
+    (rest : List Transaction) → AllOpened now.entry-iterator rest → AllOpened now.entries.now (now.all ++ rest);
+}
+
+abbrev pub checking-blob_gas {𝓁} : checking-blob_gas-given {𝓁, _}
+checking-blob_gas = record {
+  loop-tx = λ now. now.all + all_blob_gas now.tx-iterator ≡ all_blob_gas now.txs.now;
+}
+
+abbrev pub checking-paid_out {𝓁} : checking-paid_out-given {𝓁, _}
+checking-paid_out = record {
+  loop-it = λ now. now.all ++ all_paid now.it-iterator ≡ all_paid now.withdrawals.now;
+}
+
+abbrev pub checking-all_returned {𝓁} : checking-all_returned-given {𝓁, _}
+checking-all_returned = record {
+  loop-it = λ now. now.all ++ all_returned now.it-iterator ≡ all_returned now.withdrawals.now;
+}
+
+abbrev pub checking-gas_used {𝓁} : checking-gas_used-given {𝓁, _}
+checking-gas_used = record {
+  loop-it = λ now.
+    (now.work + block_gas now.it-iterator ≡ block_gas now.results.now)
+    × (now.state + state_gas now.it-iterator ≡ state_gas now.results.now);
+}
+
+abbrev pub checking-receipts_of {𝓁} : checking-receipts_of-given {𝓁, _}
+checking-receipts_of = record {
+  loop-it = λ now.
+    (now.all ++ receipts now.paid (drop now.i now.kinds.now) now.it-iterator
+      ≡ receipts 0 now.kinds.now now.results.now)
+    × (now.i ≤ length now.kinds.now);
+}
+
+abbrev pub checking-add_logs {𝓁} : checking-add_logs-given {𝓁, _}
+checking-add_logs = record {
+  loop-log = λ now. now.out.old ++ now.log-iterator ≡ now.args.out.old ++ now.logs.now;
+}
+
+abbrev pub checking-logs_of {𝓁} : checking-logs_of-given {𝓁, _}
+checking-logs_of = record {
+  loop-it = λ now. now.all ++ logs now.it-iterator ≡ logs now.results.now;
+}

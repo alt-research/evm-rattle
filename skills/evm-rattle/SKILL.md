@@ -337,7 +337,8 @@ match apply(&mut world, &rules, &parent, hashes, &bytes) {
 ```
 
 - **`world`** is what the block before has left, with the system contracts, as for `execute_block`.
-- **Each part is proved, and `apply` as a whole is tested**, with all official blocks from their bytes.
+- **What it accepts is proved valid**: `specs.Accepted` in `whole/specs/Lib.antt` holds of every header that it gives.
+  That it accepts every valid block is tested, with all official blocks from their bytes.
 - **Which fork a block has** is yours to say: on mainnet the block's time decides it.
 
 ## What a block asks of the beacon chain

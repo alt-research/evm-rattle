@@ -47,7 +47,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 > [!WARNING]
 > **This is an experiment, and not finished.** It runs whole blocks, with every
 > opcode and every precompiled contract, reads signed transactions, block headers and the parts of a block from their bytes, finds a block's deposits and hashes its requests, and computes the roots of
-> a block's lists, its receipts and the state, and checks a header against the one before it. No one function checks a whole block from its bytes yet, and the contracts for pairings and for the curve
+> a block's lists, its receipts and the state, and checks a header against the one before it. One function, `whole::apply`, takes a block's bytes and checks all of it against its header: its parts are proved, and that it puts them together as Ethereum does is tested, not proved yet. The contracts for pairings and for the curve
 > BLS12-381 are tested but not proved. Nobody has audited it, and Rattle is itself a research
 > preview with known holes.
 
@@ -68,7 +68,8 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
   state apart, and gives each block a list of all that it reads and writes. All of that is
   proved and tested like the rest.
 - 🏁 **Passes Ethereum's official tests** for Osaka, BPO1, BPO2 and Amsterdam: 31,521 transactions
-  and 49,206 whole blocks. [Some blocks are left out](#testing), since we don't check headers.
+  and 49,206 whole blocks. From their bytes alone, all 54,705 blocks of these tests are judged as
+  Ethereum judges them, the 7,672 invalid ones too.
 - 🧩 **All 18 precompiled contracts.** Nine are proved: `ECRECOVER`, P-256 signatures,
   addition and multiplication on BN254, SHA-256, RIPEMD-160, modular exponentiation,
   BLAKE2 and the identity. The others are tested, with proved prices.
@@ -110,7 +111,8 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ The deposits in a block's logs are found, a deposit's log of another shape is refused, and the hash of a block's requests is the one that its header must name (EIP-6110 and EIP-7685) | **Proved** |
 | ✅ Whether a header may follow the one before it, with its base fee, its gas limit and its excess blob gas, is what our specification says, wherever the check gives an answer | **Proved** |
 | 🧪 It gives an answer unless the price of blob gas or the base fee is far above any real one | **Tested** |
-| ⏳ One function that takes a block's bytes and checks all of it against its header | Not here yet |
+| 🧪 One function takes a block's bytes, reads them, checks the header against the one before, runs the block, and compares the gas, the roots, the filter and the hashes with the header | **Tested** with every block of the official tests from its bytes, valid or not, and with one bit changed. Each part is proved, and how they are put together isn't yet |
+| 🧪 The bytes of a block's access list, whose hash the header names (EIP-7928) | **Tested** with every block of the official tests for Amsterdam |
 
 [SOUNDNESS.md](SOUNDNESS.md) says what each of these is worth.
 
@@ -303,6 +305,8 @@ word for what they do.
 | Test | What it compares | Result |
 |---|---|---|
 | [`tests/official`](tests/official) | whole transactions, with Ethereum's official state tests | Osaka: 14,639 of 14,639 pass<br>Amsterdam: 16,882 of 16,882 pass |
+| [`tests/official`](tests/official) | whole blocks from their bytes alone, valid or not, with Ethereum's official blockchain tests: is the block valid, and which hash has its header | Osaka, BPO1 and BPO2: 21,475 of 21,475 pass, 1,878 of them invalid<br>Amsterdam: 33,230 of 33,230 pass, 5,794 of them invalid |
+| [`tests/official`](tests/official) | the same blocks with one bit changed, twice each, with execution-specs | 109,410 blocks, of which 4,121 are still valid: 0 failed |
 | [`tests/official`](tests/official) | whole blocks, with Ethereum's official blockchain tests, and the root of the receipts, the filter of the logs and the root of the state after the block with each block's header | Osaka, BPO1 and BPO2: 20,657 of 20,657 pass<br>Amsterdam: 28,549 of 28,549 pass |
 | [`tests/official`](tests/official) `--random` | whole transactions in random blocks, with execution-specs | Osaka: 60,000 blocks with 180,137 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 179,878 transactions, 0 failed |
 | [`tests/official`](tests/official) `--random-blocks` | random whole blocks, with execution-specs | Osaka: 60,000 blocks with 147,604 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 148,103 transactions, 0 failed |
@@ -317,14 +321,21 @@ word for what they do.
 | [`tests/statetest`](tests/statetest) | each step of Ethereum's official state tests, with execution-specs | Osaka: 14,664 tests with 12,670,982 steps, 0 differ<br>Amsterdam: 16,907 tests with 13,712,829 steps, 0 differ |
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 965 official inputs and 15,901 random ones, each with several amounts of gas | 30,762 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
-| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`receipts`](receipts), [`headers`](headers), [`state`](state), [`chain`](chain), [`bodies`](bodies), [`requests`](requests) and the curves | known answers | all pass |
+| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`receipts`](receipts), [`headers`](headers), [`state`](state), [`chain`](chain), [`bodies`](bodies), [`requests`](requests), [`whole`](whole) and the curves | known answers | all pass |
 
-The official blocks are those for these four forks, and for the changes between them. 5,565
-more are left out, with 25 state tests for each of Osaka and Amsterdam, because the block or
-transaction is wrong in something that isn't here yet. Most have a header with the wrong
-excess blob gas. Others have a bad signature, another access list than the header says, a
-wrong root or hash, or a bad deposit. 66 belong to Prague, which isn't here, and 181 to
-BPO2 in the tests of Amsterdam's first block.
+The official blocks are those for these four forks, and for the changes between them. Where
+a block is run from its parts, 5,565 more are left out, with 25 state tests for each of Osaka
+and Amsterdam, because the block or transaction is wrong in something that `execute_block`
+doesn't see. Most have a header with the wrong excess blob gas. Others have a bad signature,
+another access list than the header says, a wrong root or hash, or a bad deposit. 66 belong
+to Prague, which isn't here, and 181 to BPO2 in the tests of Amsterdam's first block. Where a
+block is run from its bytes, only the 66 of Prague are left out.
+
+`whole::apply` has no proof of its own yet, so its tests have to catch what a proof would. 24
+mistakes were planted in it, one at a time: each of the nine comparisons with the header left
+out, no check of the header against its parent, a bad deposit that is passed over, a receipt
+with the wrong type or the wrong gas, a block of any size, and others in the bytes of the
+access list. Each made at least two of these tests fail.
 
 [CONTRIBUTING.md](CONTRIBUTING.md#testing) says how to run them all. There is no CI, to
 save its cost. Run the build yourself before you rely on a commit.
@@ -386,6 +397,7 @@ flowchart LR
 | [`chain/`](chain) | Whether a header may follow the one before it: the base fee, the gas limit, the excess blob gas and the rest |
 | [`bodies/`](bodies) | A block from its bytes: the header's bytes, each transaction's bytes, and the withdrawals |
 | [`requests/`](requests) | The deposits in a block's logs, and the hash of its requests |
+| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Tested, and not proved as a whole |
 | [`blocks/`](blocks) | Whole blocks: the protocol's own calls, the transactions and the withdrawals |
 | [`examples/run`](examples/run) | The program of the quick start |
 
@@ -416,6 +428,10 @@ flowchart BT
   headers --> chain --> follows["tests/follows"]
   rlp --> bodies --> parts["tests/parts"]
   world --> requests --> asks["tests/asks"]
+  blocks --> whole --> official["tests/official"]
+  bodies --> whole
+  chain --> whole
+  requests --> whole
   rlp --> trie --> roots["tests/roots"]
   keccak --> trie
   precompiles --> run["examples/run"]

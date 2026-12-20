@@ -4,6 +4,8 @@ format see `lines.py`.
     python make.py [--amsterdam] OUT FIXTURES [FILTER]
     python make.py [--amsterdam] --random OUT COUNT SEED
     python make.py [--amsterdam] --random-blocks OUT COUNT SEED
+    python make.py [--amsterdam] --bytes OUT FIXTURES [FILTER]
+    python make.py [--amsterdam] --mutated COUNT OUT FIXTURES [FILTER]
 
 The first takes Ethereum's official tests for the Osaka fork, and the blockchain tests for BPO1 and BPO2, which have
 room for more blobs, and for the changes between these forks. With --amsterdam, all is for the Amsterdam fork instead.
@@ -11,8 +13,10 @@ FIXTURES is the folder `state_tests` or `blockchain_tests` (or one within them) 
 tests@v21.0.3 (20 November 2026), of https://github.com/ethereum/execution-specs/releases/tag/tests%40v21.0.3. The
 file's SHA-256 is 46bd48fb71a23da084218fe856fe442ab0c8d00c85c1c1aead0d2a965804fd24. Only the tests with FILTER in their
 names are taken, if it is given. The second invents COUNT blocks and runs their transactions one by one. The third
-invents COUNT whole blocks, with withdrawals and with the system contracts. The lines go into the folder OUT, spread
-over as many files as there are cores.
+invents COUNT whole blocks, with withdrawals and with the system contracts. The fourth takes each block of the
+blockchain tests as it is sent, valid or not, and says whether the specification takes these bytes for a valid block,
+and which hash its header has. The fifth takes each of these blocks also COUNT times with one bit changed. The lines
+go into the folder OUT, spread over as many files as there are cores.
 
 All run https://github.com/ethereum/execution-specs, whose `src` folder has to be on PYTHONPATH, with its dependencies
 installed. It sees nothing but what a line says. For the official tests its answer is compared with the fixture: so the
@@ -70,15 +74,15 @@ def write(out, texts):
     return files
 
 
-def official(out, fixtures, only=""):
+def official(out, fixtures, only="", as_bytes=False):
     tasks = []
     for path in sorted(Path(fixtures).glob("**/*.json"), key=lambda path: -path.stat().st_size):
         parts = 16 if path.stat().st_size > 4_000_000 else 1
-        tasks += [(path, only, part, parts) for part in range(parts)]
+        tasks += [(path, only, part, parts, as_bytes) for part in range(parts)]
     with Pool() as pool:
         found = pool.imap_unordered(official_part, tasks)
         cases = sorted(case for some in found for case in some)
-    texts = [line + "\n" for _, line, _, _ in cases if line]
+    texts = [text + "\n" for _, line, _, _ in cases if line for text in line.split("\n")]
     print(f"{len(texts)} cases in {write(out, texts)} files")
     reasons = Counter((line is None, reason) for _, line, _, reason in cases if reason)
     for (is_left_out, reason), n in sorted(reasons.items(), key=lambda it: (it[0][0], -it[1])):
@@ -116,5 +120,11 @@ if __name__ == "__main__":
     if arguments[0] in ("--random", "--random-blocks"):
         of = "transactions" if arguments[0] == "--random" else "blocks"
         invented(of, Path(arguments[1]), int(arguments[2]), int(arguments[3]))
+    elif arguments[0] == "--bytes":
+        official(Path(arguments[1]), arguments[2], *arguments[3:4], as_bytes=True)
+    elif arguments[0] == "--mutated":
+        # `fixtures.py` reads this, also in the other processes.
+        os.environ["EVM_MUTATED"] = arguments[1]
+        official(Path(arguments[2]), arguments[3], *arguments[4:5], as_bytes=True)
     else:
         official(Path(arguments[0]), *arguments[1:])

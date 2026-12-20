@@ -11,7 +11,7 @@ It runs one message, a call or a creation, with all the calls and creations that
 with its checks and fees, or a whole block. The precompiled contracts are here too. It reads signed transactions
 from their bytes and finds the sender, reads and hashes block headers, splits a block's bytes into its parts, finds
 a block's deposits and hashes its requests, and computes the roots of a block's lists and of the state, and checks a
-header against the one before it. No one function checks a whole block from its bytes, and there
+header against the one before it. `whole::apply` does all of that for a block's bytes. There
 is no RPC. It knows two forks, Osaka and
 Amsterdam, and `env.fork` says which. It is research, and unaudited: say so to whoever wants to depend on it.
 
@@ -311,6 +311,34 @@ for entry in &body.transactions {
 - **It doesn't look into the header or into a legacy transaction.** So `decode` can give a block whose header or
   whose transaction is then refused.
 - **A block with ommers** gives `None`. There are none since the Merge.
+
+## A whole block from its bytes
+
+Add `"@evm_rattle//whole"`, `"@evm_rattle//chain"`, `"@evm_rattle//headers"` and `"@evm_rattle//tables"` to the
+`deps`. `apply` reads a block's bytes, checks its header against the one before, runs it in `world`, and compares all
+that the header says with what came of it:
+
+```rust
+use chain::Schedule;
+use whole::{Rules, apply};
+
+let rules = Rules {
+    fork: Fork::Osaka,
+    parent_is_amsterdam: false,        // which fields the header before has
+    schedule: Schedule::bpo2(),        // blobs: osaka(), bpo1() or bpo2(), which is also Amsterdam's
+    chain_id: U256::from_u64(1),
+};
+let mut hashes = Table::new();         // the hashes of the 256 blocks before, by their numbers
+hashes.insert(parent.number, U256::read(&headers::hash(&parent, false), 0));
+match apply(&mut world, &rules, &parent, hashes, &bytes) {
+    Some(header) => println!("valid, and its number is {:?}", header.number.to_u64()),
+    None => println!("invalid"),       // and `world` is of no use any more
+}
+```
+
+- **`world`** is what the block before has left, with the system contracts, as for `execute_block`.
+- **Each part is proved, and `apply` as a whole is tested**, with all official blocks from their bytes.
+- **Which fork a block has** is yours to say: on mainnet the block's time decides it.
 
 ## What a block asks of the beacon chain
 

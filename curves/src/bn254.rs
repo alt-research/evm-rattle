@@ -2,7 +2,7 @@
 // EIP-197 call alt_bn128.
 
 use crate::InvalidInput;
-use crate::field::{Arithmetic, Extension, FE_ZERO, Fe, Fe2, Field, from_be_bytes};
+use crate::field::{Arithmetic, Extension, FE_ZERO, Fe, Fe2, Field};
 use crate::pairing::{Tower, Twist};
 use crate::point::{Affine, Curve};
 
@@ -114,32 +114,6 @@ impl Bn254 {
             return Err(InvalidInput);
         }
         Ok(Some((x, y)))
-    }
-
-    fn write_g1(&self, p: &Affine<Fe>) -> [u8; 64] {
-        let mut out = [0u8; 64];
-        if let Some((x, y)) = p {
-            self.field.write(x, &mut out[..32]);
-            self.field.write(y, &mut out[32..]);
-        }
-        out
-    }
-
-    /// Adds the two points in 128 bytes.
-    pub fn add(&self, input: &[u8]) -> Result<[u8; 64], InvalidInput> {
-        let curve = self.g1();
-        let p = curve.jacobian(&self.read_g1(&input[..64])?);
-        let q = curve.jacobian(&self.read_g1(&input[64..128])?);
-        Ok(self.write_g1(&curve.affine(&curve.add(&p, &q))))
-    }
-
-    /// Multiplies the point in the first 64 bytes by the number in the next
-    /// 32.
-    pub fn mul(&self, input: &[u8]) -> Result<[u8; 64], InvalidInput> {
-        let curve = self.g1();
-        let p = curve.jacobian(&self.read_g1(&input[..64])?);
-        let scalar = from_be_bytes(&input[64..96]);
-        Ok(self.write_g1(&curve.affine(&curve.mul(&p, &scalar[..4]))))
     }
 
     /// Whether the product of the pairings of all pairs is one. Each pair has

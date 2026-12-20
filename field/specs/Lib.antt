@@ -1,0 +1,57 @@
+-- Arithmetic modulo an odd number p below 2^256, such as the prime of a field.
+--
+-- Code holds an element a as the number a * 2^256 % p, which is Montgomery's form. `value` goes back, and
+-- each function of this crate says what it does to values.
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌
+from native.List use get_elem?
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- Four digits of 64 bits, the lowest first
+abbrev pub number : ℕ → ℕ → ℕ → ℕ → ℕ
+number w0 w1 w2 w3 = w0 + 2 ^ 64 * w1 + 2 ^ 128 * w2 + 2 ^ 192 * w3
+
+-- 2 * half p is p + 1, so that this is what 1 / 2 is modulo p.
+abbrev pub half : ℕ → ℕ
+half p = (p + 1) / 2
+
+-- The element that n is the form of: n / 2^256 modulo p.
+unfoldable pub value : (p n : ℕ) → ℕ
+value p n = n * half p ^ 256 % p
+
+-- A modulus. Nothing here needs it to be a prime.
+abbrev pub IsModulus : ℕ → Type 0
+IsModulus p = (1 < p) × (p % 2 ≡ 1)
+
+-- Only 1 and p divide a prime p.
+abbrev pub IsPrime : ℕ → Type 0
+IsPrime p = (1 < p) × ((d : ℕ) → d ∣ p → (d ≡ 1) ⊎ (d ≡ p))
+
+-- Arithmetic on the numbers modulo p. These four are shut, so that a proof can read them as signs.
+unfoldable pub plus : (p a b : ℕ) → ℕ
+plus p a b = (a + b) % p
+
+unfoldable pub minus : (p a b : ℕ) → ℕ
+minus p a b = (a + (p - b % p)) % p
+
+unfoldable pub times : (p a b : ℕ) → ℕ
+times p a b = a * b % p
+
+-- a / b modulo a prime p, by Fermat's little theorem. Dividing by 0 gives 0.
+unfoldable pub over : (p a b : ℕ) → ℕ
+over p a b = a * b ^ (p - 2) % p
+
+-- What code keeps beside a modulus: minus its inverse modulo 2^64, and the forms of 1 and of 2^256.
+abbrev pub AreConstants : (p factor one square : ℕ) → Type 0
+AreConstants p factor one square =
+  ((p * factor + 1) % 2 ^ 64 ≡ 0) × (one ≡ 2 ^ 256 % p) × (square ≡ 2 ^ 256 * 2 ^ 256 % p)
+
+-- The first n elements of a list are the powers of a, from a ^ 0 on.
+abbrev pub ArePowers : (p a n : ℕ) → List ℕ → Type 0
+ArePowers p a n powers = (i : ℕ) → i < n → (x : ℕ) × (get_elem? powers i ≡ some x) × (x < p) × (value p x ≡ a ^ i % p)

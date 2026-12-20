@@ -17,6 +17,13 @@ pub fn padded(input: &[u8], start: usize, size: usize) -> Vec<u8>
     out
 }
 
+/// 32 bytes of the input, as a number
+pub fn word_at(input: &[u8], start: u64) -> U256
+    ensures { result ≡ specs.number_at input.now start 32 }
+{
+    U256::read_padded(input, U256::from_u64(start))
+}
+
 /// The number in up to 32 of these bytes
 fn number_at(input: &[u8], start: usize, size: usize) -> U256
     requires { size ≤ 32 }

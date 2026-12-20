@@ -1,0 +1,16 @@
+-- That the fields of the tests have prime numbers
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+use Rattle.weierstrass.crate.needs as needs
+from Rattle.field.specs use IsPrime
+from Rattle.field.specs.Lemmas.Primes use prime-p256-p, prime-secp256k1-p
+from std.Path use refl, subst, sym, ◌∙◌
+
+pub tests-of_secp256k1-agrees-good-requires {𝓁} : needs.tests-of_secp256k1-agrees-good-requires-goal {𝓁}
+tests-of_secp256k1-agrees-good-requires known =
+    (subst IsPrime (sym known.new.ensures.value) prime-secp256k1-p, omega only known.new.ensures.value)
+
+pub tests-of_p256-agrees-good-requires {𝓁} : needs.tests-of_p256-agrees-good-requires-goal {𝓁}
+tests-of_p256-agrees-good-requires known =
+    (subst IsPrime (sym known.new.ensures.value) prime-p256-p, omega only known.new.ensures.value)

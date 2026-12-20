@@ -46,8 +46,8 @@ fork, function by function.
 > [!WARNING]
 > **This is an experiment, and not finished.** It runs whole transactions, with
 > every opcode and every precompiled contract. Whole blocks and the signatures of
-> transactions are still to come, and the contracts on elliptic curves are tested
-> but not proved. Nobody has audited it, and Rattle is itself a research preview
+> transactions are still to come, and the contracts for pairings and for the curve
+> BLS12-381 are tested but not proved. Nobody has audited it, and Rattle is itself a research preview
 > with known holes.
 
 ## Highlights
@@ -59,10 +59,10 @@ fork, function by function.
   delegations (EIP-7702), refunds and fees are proved to follow the specification too.
 - 🏁 **Passes Ethereum's official state tests** for Osaka, all 19,517 of them, with a
   [note on 14](#testing).
-- 🧩 **All 18 precompiled contracts.** SHA-256, RIPEMD-160, modular exponentiation,
-  BLAKE2 and the identity are proved too. The 13 on elliptic curves are tested, with
-  proved prices.
-- 📖 **A specification you can read.** 1,820 lines. Comments name the functions in
+- 🧩 **All 18 precompiled contracts.** Nine are proved: `ECRECOVER`, P-256 signatures,
+  addition and multiplication on BN254, SHA-256, RIPEMD-160, modular exponentiation,
+  BLAKE2 and the identity. The others are tested, with proved prices.
+- 📖 **A specification you can read.** 2,020 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
 - ⚖️ **Compared with Ethereum's own.** 700,000 random transactions and 100,000 random
   messages give the same result here and in execution-specs.
@@ -79,11 +79,11 @@ fork, function by function.
 |---|---|
 | ✅ Each opcode here does what our specification says, gas included, for every input | **Proved** |
 | ✅ A message with all its calls and creations is some number of the specification's steps, one after another | **Proved** |
-| ✅ Five precompiled contracts, 0x02 to 0x05 and 0x09, answer what our specification says, and all 18 take the gas that it says | **Proved** |
-| 🧪 The 13 contracts on elliptic curves compute the right thing | **Tested** against execution-specs, also with the official inputs |
-| ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls a contract on an elliptic curve |
+| ✅ Nine precompiled contracts, 0x01 to 0x07, 0x09 and 0x100, answer what our specification says, and all 18 take the gas that it says | **Proved** |
+| 🧪 The other nine, which are pairings and all of BLS12-381, compute the right thing | **Tested** against execution-specs, also with the official inputs |
+| ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the nine contracts without a proof |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
-| ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The arithmetic on elliptic curves isn't covered | **Proved** |
+| ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The nine contracts without a proof aren't covered | **Proved** |
 | ✅ By our specification, every message and every transaction comes to an outcome | **Proved** |
 | ✅ The programs have no undefined behaviour, down to the executable | **Proved** |
 | 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official state tests and against execution-specs, and read beside it |
@@ -204,9 +204,9 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 7,500 lines of
-lemmas, for 5,900 lines of code and 1,820 of specification. The arithmetic on elliptic
-curves, 2,400 lines, isn't counted, since only its safety is proved.
+Rattle's tactics close most goals by themselves. The rest took about 10,300 lines of
+lemmas, for 7,500 lines of code with its tests and 2,020 of specification. The crate `curves`,
+2,300 lines, isn't counted, since only its safety is proved.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
 a jump without its condition, a wrong rotation and a wrong padding byte in
@@ -297,7 +297,9 @@ flowchart LR
 | [`world/`](world) | Accounts, storage, logs and refunds, with checkpoints to return to |
 | [`evm/`](evm) | The stack, the opcodes, calls and creations, and the loop |
 | [`sha256/`](sha256), [`ripemd160/`](ripemd160), [`blake2/`](blake2), [`modexp/`](modexp) | What four of the precompiled contracts compute |
-| [`curves/`](curves) | Elliptic curves and pairings. Tested, not proved |
+| [`field/`](field), [`weierstrass/`](weierstrass) | Arithmetic modulo a prime, and the points of a curve over it |
+| [`secp256k1/`](secp256k1), [`p256/`](p256), [`bn254/`](bn254) | What `ECRECOVER`, `P256VERIFY`, `ECADD` and `ECMUL` compute |
+| [`curves/`](curves) | Pairings, and the curve BLS12-381. Tested, not proved |
 | [`precompiles/`](precompiles) | The precompiled contracts with their prices, and messages from start to end |
 | [`transactions/`](transactions) | Whole transactions: their checks, costs and fees |
 | [`examples/run`](examples/run) | The program of the quick start |
@@ -311,6 +313,7 @@ flowchart BT
   memory --> evm
   world --> evm
   hashes["sha256, ripemd160,<br/>blake2, modexp, curves"] --> precompiles
+  word --> field --> weierstrass --> points["secp256k1,<br/>p256, bn254"] --> precompiles
   evm --> precompiles
   precompiles --> transactions
   transactions --> official["tests/official"]

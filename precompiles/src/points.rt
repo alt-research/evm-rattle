@@ -1,0 +1,17 @@
+//! The contracts of EIP-196 on the curve BN254. Nothing means that a point isn't valid.
+
+use crate::powers::word_at;
+
+/// ECADD: the sum of two points
+pub fn add(input: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.add_output input.now }
+{
+    Some(bn254::add(word_at(input, 0), word_at(input, 32), word_at(input, 64), word_at(input, 96))?.to_vec())
+}
+
+/// ECMUL: a point, added to itself as often as a number says
+pub fn mul(input: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.mul_output input.now }
+{
+    Some(bn254::mul(word_at(input, 0), word_at(input, 32), word_at(input, 64))?.to_vec())
+}

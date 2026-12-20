@@ -1,0 +1,114 @@
+-- Powers of an element, from squares and a table
+from RattleGenerated.Prelude use ThisTarget
+mod Powers ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.field.crate.needs as needs
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from Rattle.field.specs use ArePowers, IsModulus, times, value
+from Rattle.field.specs.Lemmas.Fermat use inverse
+from Rattle.field.specs.Lemmas.Montgomery use one-small, value-below
+from native.List use get_elem?, length, length-replicate, length-set, replicate, set
+from native.Nat use div-div-eq-div-mul, mod-eq_of_lt, mod-mul-mod, mul-mod, pow-add, pow-suc, pow-zero
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some_inj
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+power-mul : (p a m n x y : ℕ) → x ≡ a ^ m % p → y ≡ a ^ n % p → times p x y ≡ a ^ (m + n) % p
+unfolding times
+power-mul p a m n x y of_x of_y =
+    ap₂ (λ s t. s * t % p) of_x of_y ∙ sym (mul-mod (a ^ m) (a ^ n) p) ∙ ap (λ it. it % p) (sym (pow-add a m n))
+
+-- a^1, also for an a that isn't below p
+power-next : (p a m x : ℕ) → x ≡ a ^ m % p → times p x a ≡ a ^ (m + 1) % p
+unfolding times
+power-next p a m x of_x =
+    ap (λ it. it * a % p) of_x ∙ mod-mul-mod (a ^ m) a p
+    ∙ ap (λ it. it % p) (sym (pow-suc a m) ∙ ap (λ it. a ^ it) {x = suc m} (omega only))
+
+pub powers-impl-Field-table-loop-i-init {𝓁} : needs.powers-impl-Field-table-loop-i-init-goal {𝓁}
+powers-impl-Field-table-loop-i-init known =
+    let p = known.args.self.now in
+    (omega, omega, length-replicate 16 known.one.result, λ i below.
+      let none : i ≡ 0 = omega only below in
+      (known.one.result, at_replicate 16 i known.one.result (omega only below), known.one.ensures.below,
+        known.one.ensures.value ∙ sym (one-small p known.bounded.ensures.value.0)
+        ∙ ap (λ it. it % p) (sym (pow-zero (value p known.args.a)) ∙ ap (λ it. value p known.args.a ^ it) (sym none))))
+
+-- One element more
+added : (p a i new last : ℕ) (powers : List ℕ)
+    → 1 ≤ i
+    → i < length powers
+    → ArePowers p a i powers
+    → get_elem? powers (i - 1) ≡ some last
+    → new < p
+    → value p new ≡ times p (value p last) a
+    → ArePowers p a (i + 1) (set powers i new)
+added p a i new last powers some_there inside each at_last small is j below =
+    let cases : (j < i) ⊎ (j ≡ i) = omega only below in
+    elim cases [
+      | inl before ↦
+        let (x, there, in_p, power) = each j before in
+        (x, at_set_other powers i j new (λ e. absurd (omega only (e, before))) ∙ there, in_p, power)
+      | inr same ↦
+        let (x, there, _, power) = each (i - 1) (omega only some_there) in
+        let of_last : last ≡ x = some_inj.0 (sym at_last ∙ there) in
+        (new, ap (get_elem? (set powers i new)) same ∙ at_set_same powers i new inside, small,
+          is ∙ power-next p a (i - 1) (value p last) (ap (value p) of_last ∙ power)
+          ∙ ap (λ it. a ^ it % p) (omega only (same, some_there)))
+    ]
+
+pub powers-impl-Field-table-loop-i-preserved {𝓁} : needs.powers-impl-Field-table-loop-i-preserved-goal {𝓁}
+powers-impl-Field-table-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let p = known.args.self.now in
+    let powers = known.loop-i.powers in
+    let (least, _, size, each) = known.loop-i.invariant in
+    let next = added p (value p known.args.a) i known.mul-powers.result known.element-powers.value powers least
+      (omega only (size, known.loop-i-test.is)) each known.element-powers.is known.mul-powers.ensures.below
+      known.mul-powers.ensures.value in
+    (omega only (known.i.is, least), omega only (known.i.is, known.loop-i-test.is),
+      length-set powers i known.mul-powers.result ∙ size,
+      rw known.i.is next)
+
+pub powers-impl-Field-pow-loop-left-preserved {𝓁} : needs.powers-impl-Field-pow-loop-left-preserved-goal {𝓁}
+powers-impl-Field-pow-loop-left-preserved known =
+    let p = known.args.self.now in
+    let a = value p known.args.a in
+    let e = known.args.exponent in
+    let before = known.loop-left.left in
+    let left = known.left.result in
+    let q = e / 2 ^ before in
+    let d = known.digit.result in
+    let (whole, most, _, so_far) = known.loop-left.invariant in
+    let (x, there, _, power) = known.table-powers.ensures.value d (omega only known.digit.is) in
+    let of_x : known.element-powers.value ≡ x = some_inj.0 (sym known.element-powers.is ∙ there) in
+    let two = known.square.ensures.value ∙ power-mul p a q q _ _ so_far so_far in
+    let four = known.square-fourth.ensures.value ∙ power-mul p a (q + q) (q + q) _ _ two two in
+    let eight = known.square-2.ensures.value ∙ power-mul p a (q + q + (q + q)) (q + q + (q + q)) _ _ four four in
+    let sixteen = known.square-3.ensures.value
+      ∙ power-mul p a (q + q + (q + q) + (q + q + (q + q))) (q + q + (q + q) + (q + q + (q + q))) _ _ eight eight in
+    let again : before ≡ left + 4 = omega only (known.left.is, known.loop-left-test.is, whole) in
+    let quotient : q ≡ e / 2 ^ left / 16 =
+      ap (λ it. e / it) (ap (λ it. 2 ^ it) again ∙ pow-add 2 left 4) ∙ sym (div-div-eq-div-mul e (2 ^ left) 16) in
+    let digit : d ≡ e / 2 ^ left % 256 % 16 =
+      known.digit.is ∙ ap (λ it. it % 16) (known.low_byte.ensures.value
+        ∙ ap (λ it. it % 256) known.shift_right.ensures.value) in
+    (omega only (again, whole), omega only (again, most), known.mul-result.ensures.below,
+      known.mul-result.ensures.value
+      ∙ power-mul p a (q + q + (q + q) + (q + q + (q + q)) + (q + q + (q + q) + (q + q + (q + q)))) d _ _ sixteen
+        (ap (value p) of_x ∙ power)
+      ∙ ap (λ it. a ^ it % p) (omega only (quotient, digit)))
+
+pub powers-impl-Field-invert-returns-clause-inverse {𝓁} : needs.powers-impl-Field-invert-returns-clause-inverse-goal {𝓁}
+powers-impl-Field-invert-returns-clause-inverse known prime some_a =
+    let p = known.args.self.now in
+    let a = value p known.args.a in
+    let odd = known.bounded.ensures.value.0 in
+    let exponent : known.sub.result ≡ p - 2 =
+      grind_qf only (known.sub.ensures.value, known.word.ensures.value, known.from_u64.ensures.value,
+        known.fields_of-self.is, known.bounded.ensures.value) in
+    ap (λ it. a * it % p) (known.pow.ensures.value ∙ ap (λ it. a ^ it % p) exponent)
+    ∙ inverse p a prime (λ none. some_a (sym (mod-eq_of_lt (value-below p known.args.a odd)) ∙ none))

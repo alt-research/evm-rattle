@@ -1,0 +1,299 @@
+//! Points of elliptic curves y^2 = x^3 + a x + b over fields of up to 256 bits
+//!
+//! `specs/Lib.antt` has the rules for adding points. Code holds a point as x / z^2 and y / z^3, so that it
+//! divides only once, at the end. Nothing here panics, and everything ends. It doesn't run in constant time, so
+//! don't sign with it.
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[cfg(test)]
+mod tests;
+
+use field::{Field, Limbs};
+use std::marker::Model;
+use word::U256;
+
+ghost { from Rattle.field.specs use IsPrime, times, value };
+ghost { from Rattle.weierstrass.specs.Lemmas.Formulas use chord_x, chord_y };
+
+/// A curve, with a and b in Montgomery's form
+#[derive(Clone, Copy)]
+pub struct Curve {
+    field: Field,
+    a: Limbs,
+    b: Limbs,
+    ghost is_prime: { IsPrime field },
+    ghost a_below: { a < field },
+    ghost b_below: { b < field },
+}
+
+impl Model for Curve {
+    ghost Value = { specs.Curve };
+    ghost Curve = { λ field a b. record { p = field; a = value field a; b = value field b } };
+}
+
+/// A point other than infinity
+#[derive(Clone, Copy)]
+pub struct Affine {
+    x: Limbs,
+    y: Limbs,
+}
+
+impl Model for Affine {
+    ghost Value = { specs.Pair };
+    ghost Affine = { λ x y. record { x = x; y = y } };
+}
+
+impl Affine {
+    #[inline]
+    pub const fn new(x: Limbs, y: Limbs) -> Affine
+        ensures { result.x ≡ x × result.y ≡ y }
+    {
+        Affine { x, y }
+    }
+
+    #[inline]
+    pub fn x(&self) -> Limbs
+        ensures { result ≡ self.now.x }
+    {
+        self.x
+    }
+
+    #[inline]
+    pub fn y(&self) -> Limbs
+        ensures { result ≡ self.now.y }
+    {
+        self.y
+    }
+}
+
+/// Any point: x / z^2 and y / z^3, or infinity if z is 0
+#[derive(Clone, Copy)]
+pub struct Jacobian {
+    x: Limbs,
+    y: Limbs,
+    z: Limbs,
+}
+
+impl Model for Jacobian {
+    ghost Value = { specs.Triple };
+    ghost Jacobian = { λ x y z. record { x = x; y = y; z = z } };
+}
+
+impl Curve {
+    /// The curve over this field with these a and b
+    #[inline]
+    pub fn new(field: Field, a: Limbs, b: Limbs) -> Curve
+        requires { IsPrime field × a < field × b < field }
+        ensures { result.p ≡ field × result.a ≡ value field a × result.b ≡ value field b }
+    {
+        Curve { field, a, b }
+    }
+
+    /// The field of the coordinates
+    #[inline]
+    pub fn field(&self) -> &Field
+        ensures { result.now ≡ self.now.p }
+    {
+        &self.field
+    }
+
+    /// x^3 + a x + b
+    #[inline]
+    pub fn right_side(&self, x: Limbs) -> Limbs
+        requires { x < self.now.p }
+        ensures { value self.now.p result ≡ specs.right_side self.now (value self.now.p x) }
+        ensures below { result < self.now.p }
+    {
+        let f = &self.field;
+        f.add(f.mul(f.add(f.square(x), self.a), x), self.b)
+    }
+
+    /// Whether these are the coordinates of a point on the curve
+    pub fn contains(&self, q: Affine) -> bool
+        requires { specs.IsPair self.now q }
+        ensures { result ≡ specs.is_on self.now (value self.now.p q.x) (value self.now.p q.y) }
+    {
+        let f = &self.field;
+        f.bounded();
+        f.is_same(f.square(q.y), self.right_side(q.x))
+    }
+
+    /// Twice a point
+    pub fn double(&self, t: Jacobian) -> Jacobian
+        requires { specs.IsTriple self.now t }
+        ensures { specs.point self.now result ≡ specs.double self.now (specs.point self.now t) }
+        ensures inside { specs.IsTriple self.now result }
+    {
+        let f = &self.field;
+        f.bounded();
+        let xx = f.square(t.x);
+        let m = f.add(f.add(xx, xx), xx);
+        let m = if f.is_zero(self.a) {
+            m
+        } else {
+            let zz = f.square(t.z);
+            f.add(m, f.mul(self.a, f.square(zz)))
+        };
+        let yy = f.square(t.y);
+        let s = f.mul(t.x, yy);
+        let s = f.add(s, s);
+        let s = f.add(s, s);
+        let c = f.square(yy);
+        let c = f.add(c, c);
+        let c = f.add(c, c);
+        let c = f.add(c, c);
+        let x = f.sub(f.square(m), f.add(s, s));
+        let y = f.sub(f.mul(m, f.sub(s, x)), c);
+        let w = f.mul(t.y, t.z);
+        Jacobian { x, y, z: f.add(w, w) }
+    }
+
+    #[inline]
+    pub fn infinity(&self) -> Jacobian
+        ensures { specs.point self.now result ≡ specs.infinity }
+        ensures inside { specs.IsTriple self.now result }
+    {
+        let f = &self.field;
+        Jacobian { x: f.one(), y: f.one(), z: f.zero() }
+    }
+
+    #[inline]
+    pub fn jacobian(&self, q: Affine) -> Jacobian
+        requires { specs.IsPair self.now q }
+        ensures { specs.point self.now result ≡ specs.finite self.now q }
+        ensures inside { specs.IsTriple self.now result }
+    {
+        self.field.bounded();
+        Jacobian { x: q.x, y: q.y, z: self.field.one() }
+    }
+
+    /// The sum of two points with different x. They are brought to the same z: one is u / z^2 and s / z^3, and
+    /// the other is h / z^2 and r / z^3 away.
+    #[inline]
+    fn chord(&self, u: Limbs, s: Limbs, h: Limbs, r: Limbs, z: Limbs) -> Jacobian
+        requires { u < self.now.p × s < self.now.p × h < self.now.p × r < self.now.p × z < self.now.p }
+        ensures x {
+            value self.now.p result.x
+              ≡ chord_x self.now.p (value self.now.p u) (value self.now.p h) (value self.now.p r)
+        }
+        ensures y {
+            value self.now.p result.y
+              ≡ chord_y self.now.p (value self.now.p u) (value self.now.p s) (value self.now.p h) (value self.now.p r)
+        }
+        ensures z { value self.now.p result.z ≡ times self.now.p (value self.now.p z) (value self.now.p h) }
+        ensures inside { specs.IsTriple self.now result }
+    {
+        let f = &self.field;
+        let hh = f.square(h);
+        let hhh = f.mul(h, hh);
+        let v = f.mul(u, hh);
+        let x = f.sub(f.sub(f.square(r), hhh), f.add(v, v));
+        let y = f.sub(f.mul(r, f.sub(v, x)), f.mul(s, hhh));
+        Jacobian { x, y, z: f.mul(z, h) }
+    }
+
+    /// The sum of any point and one other than infinity
+    pub fn add_affine(&self, t: Jacobian, q: Affine) -> Jacobian
+        requires { specs.IsTriple self.now t × specs.IsPair self.now q }
+        ensures {
+            specs.point self.now result ≡ specs.add self.now (specs.point self.now t) (specs.finite self.now q)
+        }
+        ensures inside { specs.IsTriple self.now result }
+    {
+        let f = &self.field;
+        f.bounded();
+        if f.is_zero(t.z) {
+            return self.jacobian(q);
+        }
+        let zz = f.square(t.z);
+        let h = f.sub(f.mul(q.x, zz), t.x);
+        let r = f.sub(f.mul(q.y, f.mul(t.z, zz)), t.y);
+        if f.is_zero(h) {
+            if f.is_zero(r) {
+                return self.double(t);
+            }
+            return self.infinity();
+        }
+        self.chord(t.x, t.y, h, r, t.z)
+    }
+
+    /// The sum of any two points
+    pub fn add(&self, t: Jacobian, o: Jacobian) -> Jacobian
+        requires { specs.IsTriple self.now t × specs.IsTriple self.now o }
+        ensures { specs.point self.now result ≡ specs.add self.now (specs.point self.now t) (specs.point self.now o) }
+        ensures inside { specs.IsTriple self.now result }
+    {
+        let f = &self.field;
+        f.bounded();
+        if f.is_zero(t.z) {
+            return o;
+        }
+        if f.is_zero(o.z) {
+            return t;
+        }
+        let tt = f.square(t.z);
+        let oo = f.square(o.z);
+        let u = f.mul(t.x, oo);
+        let s = f.mul(t.y, f.mul(o.z, oo));
+        let h = f.sub(f.mul(o.x, tt), u);
+        let r = f.sub(f.mul(o.y, f.mul(t.z, tt)), s);
+        if f.is_zero(h) {
+            if f.is_zero(r) {
+                return self.double(t);
+            }
+            return self.infinity();
+        }
+        self.chord(u, s, h, r, f.mul(t.z, o.z))
+    }
+
+    /// k times a point
+    pub fn mul(&self, k: U256, q: Affine) -> Jacobian
+        requires { specs.IsPair self.now q }
+        ensures { specs.point self.now result ≡ specs.multiple self.now 256 k (specs.finite self.now q) }
+        ensures inside { specs.IsTriple self.now result }
+    {
+        let mut sum = self.infinity();
+        let mut left = 256;
+        while left > 0 {
+            left -= 1;
+            let twice = self.double(sum);
+            let odd = k.shift_right(left).low_byte() % 2 == 1;
+            sum = if odd { self.add_affine(twice, q) } else { twice };
+        }
+        sum
+    }
+
+    /// k times one point and m times another
+    pub fn combine(&self, k: U256, q: Affine, m: U256, o: Affine) -> Jacobian
+        requires { specs.IsPair self.now q × specs.IsPair self.now o }
+        ensures {
+            specs.point self.now result
+              ≡ specs.add self.now (specs.multiple self.now 256 k (specs.finite self.now q))
+                (specs.multiple self.now 256 m (specs.finite self.now o))
+        }
+        ensures inside { specs.IsTriple self.now result }
+    {
+        self.add(self.mul(k, q), self.mul(m, o))
+    }
+
+    /// The coordinates, unless it is infinity
+    pub fn to_affine(&self, t: Jacobian) -> Option<Affine>
+        requires { specs.IsTriple self.now t }
+        ensures some {
+            (q : _) → result ≡ Some q
+                → (specs.point self.now t ≡ specs.finite self.now q) × specs.IsPair self.now q
+        }
+        ensures none { result ≡ None → specs.point self.now t ≡ specs.infinity }
+    {
+        let f = &self.field;
+        f.bounded();
+        if f.is_zero(t.z) {
+            return None;
+        }
+        let i = f.invert(t.z);
+        let ii = f.square(i);
+        Some(Affine { x: f.mul(t.x, ii), y: f.mul(t.y, f.mul(i, ii)) })
+    }
+}

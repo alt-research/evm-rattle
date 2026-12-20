@@ -1,0 +1,91 @@
+-- Elliptic curves y^2 = x^3 + a x + b over the numbers modulo a prime p, as in SEC 1: Elliptic Curve Cryptography,
+-- version 2.0, section 2.2.1
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.field.specs use minus, over, plus, times, value
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, ◌&&◌
+from std.Path use ◌≡◌
+
+pub record Curve : Type 0 where
+  pub p : ℕ
+  pub a : ℕ
+  pub b : ℕ
+
+-- The point at infinity, which the standard writes O, or one with two coordinates
+pub data Point : Type 0 where
+  infinity : Point
+  affine : (x y : ℕ) → Point
+
+-- x^3 + a x + b
+abbrev pub right_side : Curve → ℕ → ℕ
+right_side C x = plus C.p (times C.p (plus C.p (times C.p x x) C.a) x) C.b
+
+-- The equation of the curve
+abbrev pub IsOn : Curve → Point → Type 0
+IsOn _ infinity = Unit
+IsOn C (affine x y) = (x < C.p) × (y < C.p) × (times C.p y y ≡ right_side C x)
+
+-- The same as a test
+abbrev pub is_on : Curve → (x y : ℕ) → Bool
+is_on C x y = ltb x C.p && ltb y C.p && eqb (times C.p y y) (right_side C x)
+
+-- The line through (x1, y1) with this slope meets the curve again at x1, at x2 and at a third point. This is that
+-- one's mirror image.
+abbrev pub third : (p slope x1 y1 x2 : ℕ) → Point
+third p slope x1 y1 x2 =
+  let x = minus p (minus p (times p slope slope) x1) x2 in affine x (minus p (times p slope (minus p x1 x)) y1)
+
+-- Rule 5, with the tangent. A point with y = 0 is its own negative, so there rule 3 holds.
+abbrev pub double : Curve → Point → Point
+double _ infinity = infinity
+double C (affine x y) =
+  cond (eqb y 0) infinity (third C.p (over C.p (plus C.p (times C.p 3 (times C.p x x)) C.a) (times C.p 2 y)) x y x)
+
+-- Rules 1 and 2, and for two points with coordinates: the same point twice, rule 3, and rule 4 with the line
+-- through both
+abbrev pub add : Curve → Point → Point → Point
+add _ infinity Q = Q
+add _ (affine x y) infinity = affine x y
+add C (affine x1 y1) (affine x2 y2) =
+  cond (eqb x1 x2) (cond (eqb y1 y2) (double C (affine x1 y1)) infinity)
+    (third C.p (over C.p (minus C.p y2 y1) (minus C.p x2 x1)) x1 y1 x2)
+
+-- The point that code holds as x / z^2 and y / z^3, or infinity if z is 0
+abbrev pub jacobian : (p x y z : ℕ) → Point
+jacobian p x y z =
+  cond (eqb z 0) infinity (affine (over p x (times p z z)) (over p y (times p z (times p z z))))
+
+-- k P: 2 m P is m P twice, and (2 m + 1) P is P more. That takes a step for each binary digit of k, and more steps
+-- change nothing. SEC 1 says P + .. + P, k times. The two agree as `add` is associative on the points of a curve, which
+-- is well known but not proved here, so this spec says in which order the points are added.
+unfoldable pub multiple : Curve → (digits k : ℕ) → Point → Point
+multiple _ zero _ _ = infinity
+multiple C (suc digits) k P =
+  let Q = double C (multiple C digits (k / 2) P) in cond (eqb (k % 2) 0) Q (add C Q P)
+
+-- ---- How code holds points: the coordinates are in Montgomery's form.
+
+pub record Pair : Type 0 where
+  pub x : ℕ
+  pub y : ℕ
+
+pub record Triple : Type 0 where
+  pub x : ℕ
+  pub y : ℕ
+  pub z : ℕ
+
+abbrev pub finite : Curve → Pair → Point
+finite C q = affine (value C.p q.x) (value C.p q.y)
+
+abbrev pub point : Curve → Triple → Point
+point C t = jacobian C.p (value C.p t.x) (value C.p t.y) (value C.p t.z)
+
+abbrev pub IsPair : Curve → Pair → Type 0
+IsPair C q = (q.x < C.p) × (q.y < C.p)
+
+abbrev pub IsTriple : Curve → Triple → Type 0
+IsTriple C t = (t.x < C.p) × (t.y < C.p) × (t.z < C.p)

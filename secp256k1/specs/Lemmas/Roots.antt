@@ -1,0 +1,61 @@
+-- That `decompress` finds each point of the curve
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.field.specs use minus, times
+from Rattle.field.specs.Lemmas.Primes use prime-secp256k1-p
+from Rattle.field.specs.Lemmas.Roots use root-found, same-square
+from Rattle.secp256k1.specs use curve, decompress, p
+from Rattle.weierstrass.specs use IsOn, affine, right_side
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Bool use cond
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The choice between the two square roots
+pub choice : (y root : ℕ) → y < p → root < p → times p root root ≡ times p y y
+    → cond (eqb (root % 2) (y % 2)) root (minus p 0 root) ≡ y
+unfolding minus
+choice y root small-y small-root same =
+    elim (same-square p root y prime-secp256k1-p small-root small-y same) [
+      | inl is ↦ ap (λ it. cond it root (minus p 0 root))
+          ((eqb-eq-true_iff (root % 2) (y % 2)).1 (ap (λ it. it % 2) is)) ∙ is
+      | inr whole ↦
+        ap (λ it. cond it root (minus p 0 root))
+          ((eqb-eq-false_iff (root % 2) (y % 2)).1 (λ even. absurd (omega only (even, whole))))
+        ∙ ap (λ it. (0 + (p - it)) % p) (mod-eq_of_lt small-root)
+        ∙ ap (λ it. it % p) {x = 0 + (p - root)} {y = y} (omega only whole)
+        ∙ mod-eq_of_lt small-y
+    ]
+
+pub decompress-finds : (x y : ℕ) → IsOn curve (affine x y) → decompress x (y % 2) ≡ some (affine x y)
+unfolding decompress
+decompress-finds x y (_, small-y, on) =
+    let c = right_side curve x in
+    let root = c ^ ((p + 1) / 4) % p in
+    let square : times p root root ≡ c = root-found p c y prime-secp256k1-p refl on in
+    ap (λ it. cond it (some (affine x (cond (eqb (root % 2) (y % 2)) root (minus p 0 root)))) none)
+      ((eqb-eq-true_iff (times p root root) c).1 square)
+    ∙ ap (λ it. some (affine x it)) (choice y root small-y (mod-lt (c ^ ((p + 1) / 4)) (omega only)) (square ∙ sym on))
+
+-- ---- What `decompress` is, with the square root named
+
+abbrev pub root : ℕ → ℕ
+root x = right_side curve x ^ ((p + 1) / 4) % p
+
+pub root-below : (x : ℕ) → root x < p
+root-below x = mod-lt (right_side curve x ^ ((p + 1) / 4)) (omega only)
+
+pub no-root : (x parity : ℕ) → times p (root x) (root x) ≢ right_side curve x → decompress x parity ≡ none
+unfolding decompress
+no-root x parity other =
+    ap (λ it. cond it (some (affine x (cond (eqb (root x % 2) parity) (root x) (minus p 0 (root x))))) none)
+      ((eqb-eq-false_iff (times p (root x) (root x)) (right_side curve x)).1 other)
+
+pub with-root : (x parity : ℕ) → times p (root x) (root x) ≡ right_side curve x
+    → decompress x parity ≡ some (affine x (cond (eqb (root x % 2) parity) (root x) (minus p 0 (root x))))
+unfolding decompress
+with-root x parity is =
+    ap (λ it. cond it (some (affine x (cond (eqb (root x % 2) parity) (root x) (minus p 0 (root x))))) none)
+      ((eqb-eq-true_iff (times p (root x) (root x)) (right_side curve x)).1 is)

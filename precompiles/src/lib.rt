@@ -2,8 +2,10 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod points;
 mod powers;
 mod prices;
 mod run;
+mod signatures;
 
 pub use run::{answer, complete};

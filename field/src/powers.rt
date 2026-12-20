@@ -1,0 +1,56 @@
+//! Powers, and the inverse as one of them
+
+use crate::{Field, Limbs};
+use word::U256;
+
+ghost { from Rattle.field.specs use value };
+
+impl Field {
+    /// The powers of `a` from 0 to 15
+    fn table(&self, a: Limbs) -> [Limbs; 16]
+        requires { a < self.now }
+        ensures { specs.ArePowers self.now (value self.now a) 16 result }
+    {
+        self.bounded();
+        let mut powers = [self.one(); 16];
+        let mut i = 1;
+        while i < 16 {
+            powers[i] = self.mul(powers[i - 1], a);
+            i += 1;
+        }
+        powers
+    }
+
+    /// `a` to the power of a number, four of its bits at a time
+    pub fn pow(&self, a: Limbs, exponent: U256) -> Limbs
+        requires { a < self.now }
+        ensures { value self.now result ≡ value self.now a ^ exponent % self.now }
+        ensures below { result < self.now }
+    {
+        self.bounded();
+        exponent.bounded();
+        let powers = self.table(a);
+        let mut result = self.one();
+        let mut left = 256;
+        while left > 0 {
+            left -= 4;
+            let digit = exponent.shift_right(left).low_byte() % 16;
+            let fourth = self.square(self.square(result));
+            result = self.mul(self.square(self.square(fourth)), powers[digit as usize]);
+        }
+        result
+    }
+
+    /// The inverse, by Fermat's little theorem, if p is a prime. For 0 it is 0.
+    pub fn invert(&self, a: Limbs) -> Limbs
+        requires { a < self.now }
+        ensures { value self.now result ≡ value self.now a ^ (self.now - 2) % self.now }
+        ensures inverse {
+            specs.IsPrime self.now → value self.now a ≢ 0 → value self.now a * value self.now result % self.now ≡ 1
+        }
+        ensures below { result < self.now }
+    {
+        self.bounded();
+        self.pow(a, self.modulus.word().sub(U256::from_u64(2)))
+    }
+}

@@ -1,0 +1,275 @@
+-- Adding and doubling, as the code does it
+from RattleGenerated.Prelude use ThisTarget
+mod Points ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.weierstrass.crate.needs as needs
+from Rattle.field.specs use IsModulus, minus, plus, times, value
+from Rattle.field.specs.Lemmas.Montgomery use value-below
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from Rattle.weierstrass.specs use Curve, add, affine, double, finite, multiple, point, right_side
+from Rattle.weierstrass.specs.Lemmas.Formulas use
+    as-jacobian, divided, double-point, double_x, double_y, double_z, jacobian-none, mixed-chord,
+    mixed-opposite, mixed-tangent, multiple-even, multiple-none, multiple-odd, sum-chord, sum-opposite,
+    sum-tangent, top, top-flat
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-true_iff
+from native.Nat use div-div-eq-div-mul, pow-add
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use some_inj
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub impl-Curve-double-returns {𝓁} : needs.impl-Curve-double-returns-goal {𝓁}
+impl-Curve-double-returns known =
+    let p = known.fields_of-self.field in
+    let t = known.fields_of-t in
+    let odd : IsModulus p = known.bounded.ensures.value.0 in
+    let inside = λ (n : ℕ). value-below p n odd in
+    let x = value p t.x in
+    let y = value p t.y in
+    let z = value p t.z in
+    let a = value p known.fields_of-self.a in
+    let three : value p known.add-m.result ≡ plus p (plus p (times p x x) (times p x x)) (times p x x) =
+      cc only (known.add-m.ensures.value, known.add.ensures.value, known.square-xx.ensures.value) in
+    let of_m : value p known.if-is_zero.m ≡ top p a x z =
+      elim known.if-is_zero.branch [
+        | inl way ↦
+          let none : a ≡ 0 = grind_qf only (way.if-is_zero.is, known.is_zero.ensures.value) in
+          ap (value p) way.m-is ∙ three ∙ sym (ap (λ it. top p it x z) none ∙ top-flat p x z odd.0)
+        | inr way ↦
+          cc only (way.m-is, way.add-m-else-is_zero.ensures.value, way.mul.ensures.value, way.square.ensures.value,
+            way.square-zz.ensures.value, three)
+      ] in
+    rw (known.fields_of-self.is, t.is)
+      (double-point (record { p = p; a = a; b = value p known.fields_of-self.b }) x y z
+        (value p known.sub-x.result) (value p known.sub-y.result) (value p known.add-3.result)
+        known.invariant_of-self.is_prime odd (inside known.fields_of-self.a)
+        (inside t.x, inside t.y, inside t.z)
+        (inside known.sub-x.result, inside known.sub-y.result, inside known.add-3.result)
+        cc cc cc)
+
+pub impl-Curve-jacobian-returns {𝓁} : needs.impl-Curve-jacobian-returns-goal {𝓁}
+impl-Curve-jacobian-returns known =
+    let p = known.fields_of-self.field in
+    let q = known.fields_of-q in
+    let odd : IsModulus p = known.bounded.ensures.value.0 in
+    rw (known.fields_of-self.is, q.is)
+      (as-jacobian p (value p q.x) (value p q.y) (value p known.one.result) known.invariant_of-self.is_prime
+        (value-below p q.x odd) (value-below p q.y odd) known.one.ensures.value)
+
+-- What `times` is
+as-times : (p a b : ℕ) → a * b % p ≡ 1 → times p a b ≡ 1
+unfolding times
+as-times p a b is = is
+
+-- A test for 0
+none-zero : (n : ℕ) (b : Bool) → b ≡ eqb n 0 → b ≡ true → n ≡ 0
+none-zero n b is yes' = (eqb-eq-true_iff n 0).0 (sym is ∙ yes')
+
+some-zero : (n : ℕ) (b : Bool) → b ≡ eqb n 0 → b ≡ false → n ≢ 0
+some-zero n b is no' = (eqb-eq-false_iff n 0).0 (sym is ∙ no')
+
+pub impl-Curve-add_affine-returns-then-is_zero {𝓁} : needs.impl-Curve-add_affine-returns-then-is_zero-goal {𝓁}
+impl-Curve-add_affine-returns-then-is_zero known =
+    let C = known.args.self.now in
+    let t = known.fields_of-t in
+    let none : value C.p known.args.t.z ≡ 0 =
+      rw (known.fields_of-self.is, t.is) (none-zero _ _ known.is_zero.ensures.value known.if-is_zero.is) in
+    known.jacobian.ensures.value
+    ∙ sym (ap (λ it. add C it (finite C known.args.q))
+      (jacobian-none C.p (value C.p known.args.t.x) (value C.p known.args.t.y) (value C.p known.args.t.z) none))
+
+pub impl-Curve-add_affine-returns-then-is_zero-2 {𝓁} : needs.impl-Curve-add_affine-returns-then-is_zero-2-goal {𝓁}
+impl-Curve-add_affine-returns-then-is_zero-2 known =
+    let C = known.args.self.now in
+    let p = known.fields_of-self.field in
+    let t = known.fields_of-t in
+    let q = known.fields_of-q in
+    let odd : IsModulus p = known.bounded.ensures.value.0 in
+    let v = λ (n : ℕ). value p n in
+    let inside = λ (n : ℕ). value-below p n odd in
+    known.double.ensures.value
+    ∙ sym (rw (known.fields_of-self.is, t.is, q.is)
+      (mixed-tangent (record { p = p; a = v known.fields_of-self.a; b = v known.fields_of-self.b })
+        (v t.x) (v t.y) (v t.z) (v q.x) (v q.y) (v known.sub-h.result) (v known.sub-r.result)
+        known.invariant_of-self.is_prime (inside t.x, inside t.y, inside t.z)
+        (some-zero _ _ known.is_zero.ensures.value known.if-is_zero.is) (inside q.x) (inside q.y) cc cc
+        (none-zero _ _ known.is_zero-2.ensures.value known.if-is_zero-2.is)
+        (none-zero _ _ known.is_zero-then-is_zero.ensures.value known.if-is_zero-then-is_zero.is)))
+
+pub impl-Curve-add_affine-returns-then-is_zero-3 {𝓁} : needs.impl-Curve-add_affine-returns-then-is_zero-3-goal {𝓁}
+impl-Curve-add_affine-returns-then-is_zero-3 known =
+    let p = known.fields_of-self.field in
+    let t = known.fields_of-t in
+    let q = known.fields_of-q in
+    let odd : IsModulus p = known.bounded.ensures.value.0 in
+    let v = λ (n : ℕ). value p n in
+    let inside = λ (n : ℕ). value-below p n odd in
+    known.infinity.ensures.value
+    ∙ sym (rw (known.fields_of-self.is, t.is, q.is)
+      (mixed-opposite (record { p = p; a = v known.fields_of-self.a; b = v known.fields_of-self.b })
+        (v t.x) (v t.y) (v t.z) (v q.x) (v q.y) (v known.sub-h.result) (v known.sub-r.result)
+        known.invariant_of-self.is_prime (inside t.x, inside t.y, inside t.z)
+        (some-zero _ _ known.is_zero.ensures.value known.if-is_zero.is) (inside q.x) (inside q.y) cc cc
+        (none-zero _ _ known.is_zero-2.ensures.value known.if-is_zero-2.is)
+        (some-zero _ _ known.is_zero-then-is_zero.ensures.value known.if-is_zero-then-is_zero.is)))
+
+pub impl-Curve-add_affine-returns {𝓁} : needs.impl-Curve-add_affine-returns-goal {𝓁}
+impl-Curve-add_affine-returns known =
+    let p = known.fields_of-self.field in
+    let t = known.fields_of-t in
+    let q = known.fields_of-q in
+    let u = known.chord.result in
+    let odd : IsModulus p = known.bounded.ensures.value.0 in
+    let v = λ (n : ℕ). value p n in
+    let inside = λ (n : ℕ). value-below p n odd in
+    rw (known.fields_of-self.is, t.is, q.is)
+      (mixed-chord (record { p = p; a = v known.fields_of-self.a; b = v known.fields_of-self.b })
+        (v t.x) (v t.y) (v t.z) (v q.x) (v q.y) (v known.sub-h.result) (v known.sub-r.result)
+        known.invariant_of-self.is_prime (inside t.x, inside t.y, inside t.z)
+        (some-zero _ _ known.is_zero.ensures.value known.if-is_zero.is) (inside q.x) (inside q.y) cc cc
+        (v u.x) (v u.y) (v u.z)
+        (some-zero _ _ known.is_zero-2.ensures.value known.if-is_zero-2.is)
+        (inside u.x, inside u.y, inside u.z)
+        (rw known.fields_of-self.is at known.chord.ensures.x) (rw known.fields_of-self.is at known.chord.ensures.y)
+        (rw known.fields_of-self.is at known.chord.ensures.z))
+
+pub impl-Curve-contains-returns {𝓁} : needs.impl-Curve-contains-returns-goal {𝓁}
+impl-Curve-contains-returns known =
+    let p = known.fields_of-self.field in
+    let q = known.fields_of-q in
+    let odd : IsModulus p = known.bounded.ensures.value.0 in
+    let C : Curve = record { p = p; a = value p known.fields_of-self.a; b = value p known.fields_of-self.b } in
+    let is = known.is_same.ensures.value
+      ∙ ap₂ eqb known.square.ensures.value (rw known.fields_of-self.is at known.right_side.ensures.value) in
+    rw (known.fields_of-self.is, q.is)
+      (is ∙ sym (ap₂ (λ s t. s && t && eqb (times p (value p q.y) (value p q.y)) 
+          (right_side C (value p q.x)))
+        ((ltb-eq-true_iff _ _).1 (value-below p q.x odd)) ((ltb-eq-true_iff _ _).1 (value-below p q.y odd))))
+
+pub impl-Curve-add-returns-then-is_zero-3 {𝓁} : needs.impl-Curve-add-returns-then-is_zero-3-goal {𝓁}
+impl-Curve-add-returns-then-is_zero-3 known =
+    let p = known.fields_of-self.field in
+    let t = known.fields_of-t in
+    let o = known.fields_of-o in
+    let odd : IsModulus p = known.bounded.ensures.value.0 in
+    let v = λ (n : ℕ). value p n in
+    let inside = λ (n : ℕ). value-below p n odd in
+    known.double.ensures.value
+    ∙ sym (rw (known.fields_of-self.is, t.is, o.is)
+      (sum-tangent (record { p = p; a = v known.fields_of-self.a; b = v known.fields_of-self.b })
+        (v t.x) (v t.y) (v t.z) (v o.x) (v o.y) (v o.z)
+        (v known.mul-u.result) (v known.mul-s.result) (v known.sub-h.result) (v known.sub-r.result)
+        known.invariant_of-self.is_prime (inside t.x, inside t.y, inside t.z)
+        (some-zero _ _ known.is_zero.ensures.value known.if-is_zero.is) (inside o.x, inside o.y, inside o.z)
+        (some-zero _ _ known.is_zero-2.ensures.value known.if-is_zero-2.is) cc cc cc cc
+        (none-zero _ _ known.is_zero-3.ensures.value known.if-is_zero-3.is)
+        (none-zero _ _ known.is_zero-then-is_zero.ensures.value known.if-is_zero-then-is_zero.is)))
+
+pub impl-Curve-add-returns-then-is_zero-4 {𝓁} : needs.impl-Curve-add-returns-then-is_zero-4-goal {𝓁}
+impl-Curve-add-returns-then-is_zero-4 known =
+    let p = known.fields_of-self.field in
+    let t = known.fields_of-t in
+    let o = known.fields_of-o in
+    let odd : IsModulus p = known.bounded.ensures.value.0 in
+    let v = λ (n : ℕ). value p n in
+    let inside = λ (n : ℕ). value-below p n odd in
+    known.infinity.ensures.value
+    ∙ sym (rw (known.fields_of-self.is, t.is, o.is)
+      (sum-opposite (record { p = p; a = v known.fields_of-self.a; b = v known.fields_of-self.b })
+        (v t.x) (v t.y) (v t.z) (v o.x) (v o.y) (v o.z)
+        (v known.mul-u.result) (v known.mul-s.result) (v known.sub-h.result) (v known.sub-r.result)
+        known.invariant_of-self.is_prime (inside t.x, inside t.y, inside t.z)
+        (some-zero _ _ known.is_zero.ensures.value known.if-is_zero.is) (inside o.x, inside o.y, inside o.z)
+        (some-zero _ _ known.is_zero-2.ensures.value known.if-is_zero-2.is) cc cc cc cc
+        (none-zero _ _ known.is_zero-3.ensures.value known.if-is_zero-3.is)
+        (some-zero _ _ known.is_zero-then-is_zero.ensures.value known.if-is_zero-then-is_zero.is)))
+
+pub impl-Curve-add-returns {𝓁} : needs.impl-Curve-add-returns-goal {𝓁}
+impl-Curve-add-returns known =
+    let p = known.fields_of-self.field in
+    let t = known.fields_of-t in
+    let o = known.fields_of-o in
+    let u = known.chord.result in
+    let odd : IsModulus p = known.bounded.ensures.value.0 in
+    let v = λ (n : ℕ). value p n in
+    let inside = λ (n : ℕ). value-below p n odd in
+    let of_z : v u.z ≡ times p (v known.mul-5.result) (v known.sub-h.result) =
+      rw known.fields_of-self.is at known.chord.ensures.z in
+    rw (known.fields_of-self.is, t.is, o.is)
+      (sum-chord (record { p = p; a = v known.fields_of-self.a; b = v known.fields_of-self.b })
+        (v t.x) (v t.y) (v t.z) (v o.x) (v o.y) (v o.z)
+        (v known.mul-u.result) (v known.mul-s.result) (v known.sub-h.result) (v known.sub-r.result)
+        known.invariant_of-self.is_prime (inside t.x, inside t.y, inside t.z)
+        (some-zero _ _ known.is_zero.ensures.value known.if-is_zero.is) (inside o.x, inside o.y, inside o.z)
+        (some-zero _ _ known.is_zero-2.ensures.value known.if-is_zero-2.is) cc cc cc cc
+        (v u.x) (v u.y) (v u.z)
+        (some-zero _ _ known.is_zero-3.ensures.value known.if-is_zero-3.is)
+        (inside u.x, inside u.y, inside u.z)
+        (rw known.fields_of-self.is at known.chord.ensures.x) (rw known.fields_of-self.is at known.chord.ensures.y)
+        (of_z ∙ ap (λ it. times p it (v known.sub-h.result)) known.mul-5.ensures.value))
+
+pub impl-Curve-to_affine-returns-clause-some {𝓁} : needs.impl-Curve-to_affine-returns-clause-some-goal {𝓁}
+impl-Curve-to_affine-returns-clause-some known q is =
+    let p = known.fields_of-self.field in
+    let t = known.fields_of-t in
+    let odd : IsModulus p = known.bounded.ensures.value.0 in
+    let v = λ (n : ℕ). value p n in
+    let inside = λ (n : ℕ). value-below p n odd in
+    let i = v known.invert-i.result in
+    let prime = known.invariant_of-self.is_prime in
+    let inverse : times p (v t.z) i ≡ 1 =
+      as-times p (v t.z) i
+        (known.invert-i.ensures.inverse prime (some-zero _ _ known.is_zero.ensures.value known.if-is_zero.is)) in
+    let of_x : v known.mul.result ≡ times p (v t.x) (times p i i) =
+      cc only (known.mul.ensures.value, known.square-ii.ensures.value) in
+    let of_y : v known.mul-3.result ≡ times p (v t.y) (times p i (times p i i)) =
+      cc only (known.mul-3.ensures.value, known.mul-2.ensures.value, known.square-ii.ensures.value) in
+    rw (known.fields_of-self.is, t.is, ← some_inj.0 is)
+      (divided p (v t.x) (v t.y) (v t.z) i prime (inside t.x, inside t.y, inside t.z)
+          (some-zero _ _ known.is_zero.ensures.value known.if-is_zero.is) inverse
+        ∙ sym (ap₂ affine of_x of_y),
+        (known.mul.ensures.below, known.mul-3.ensures.below))
+
+pub impl-Curve-mul-loop-left-init {𝓁} : needs.impl-Curve-mul-loop-left-init-goal {𝓁}
+impl-Curve-mul-loop-left-init known =
+    (omega, known.infinity-sum.ensures.inside, known.infinity-sum.ensures.value ∙ sym (multiple-none _ _ _))
+
+-- One binary digit more
+next-digit : (k left before : ℕ) → before ≡ left + 1 → k / 2 ^ before ≡ k / 2 ^ left / 2
+next-digit k left before is =
+    ap (λ it. k / it) (ap (λ it. 2 ^ it) is ∙ pow-add 2 left 1) ∙ sym (div-div-eq-div-mul k (2 ^ left) 2)
+
+pub impl-Curve-mul-loop-left-preserved {𝓁} : needs.impl-Curve-mul-loop-left-preserved-goal {𝓁}
+impl-Curve-mul-loop-left-preserved known =
+    let C = known.args.self.now in
+    let k = known.args.k in
+    let P = finite C known.args.q in
+    let before = known.loop-left.left in
+    let left = known.left.result in
+    let (most, _, so_far) = known.loop-left.invariant in
+    let digits = 256 - before in
+    let m = k / 2 ^ left in
+    let again : before ≡ left + 1 = omega only (known.left.is, known.loop-left-test.is) in
+    let count : 256 - left ≡ suc digits = omega only (again, most) in
+    let twice : point C known.double-twice.result ≡ double C (multiple C digits (m / 2) P) =
+      known.double-twice.ensures.value
+      ∙ ap (double C) (so_far ∙ ap (λ it. multiple C digits it P) (next-digit k left before again)) in
+    let of_digit : known.low_byte.result ≡ m % 256 =
+      known.low_byte.ensures.value ∙ ap (λ it. it % 256) known.shift_right.ensures.value in
+    elim known.if-odd.branch [
+      | inl way ↦
+        let odd : m % 2 ≢ 0 =
+          let one : known.low_byte.result % 2 ≡ 1 = (eqb-eq-true_iff _ _).0 (sym known.odd.is ∙ way.if-odd.is) in
+          λ none. absurd (omega only (none, one, of_digit)) in
+        (omega only (again, most), rw way.value-is way.add_affine-sum.ensures.inside,
+          ap (point C) way.value-is ∙ way.add_affine-sum.ensures.value ∙ ap (λ it. add C it P) twice
+          ∙ sym (ap (λ it. multiple C it m P) count ∙ multiple-odd C digits m P odd))
+      | inr way ↦
+        let even : m % 2 ≡ 0 =
+          let other : known.low_byte.result % 2 ≢ 1 = (eqb-eq-false_iff _ _).0 (sym known.odd.is ∙ way.if-odd.is) in
+          omega only (other, of_digit) in
+        (omega only (again, most), rw way.value-is known.double-twice.ensures.inside,
+          ap (point C) way.value-is ∙ twice
+          ∙ sym (ap (λ it. multiple C it m P) count ∙ multiple-even C digits m P even))
+    ]

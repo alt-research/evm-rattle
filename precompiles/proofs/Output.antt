@@ -16,14 +16,20 @@ run-output-returns known is =
     let moved : (n : ℕ) → known.args.address ≡ n → output n input ≡ output known.args.address input =
       λ n it. ap (λ address. output address input) (sym it) in
     elim known.match-address.branch [
-    | inl way ↦
+    | inl way ↦ way.value-is ∙ ap some way.ecrecover.ensures.value ∙ moved 1 way.in_1.is
+    | inr (inl way) ↦
         way.value-is ∙ ap some (equal_clones _ _ way.to_vec.ensures.value ∙ way.sha256.ensures.value) ∙ moved 2 way.in_2.is
-    | inr (inl way) ↦ way.value-is ∙ ap some way.ripemd_word.ensures.value ∙ moved 3 way.in_3.is
-    | inr (inr (inl way)) ↦ way.value-is ∙ ap some (equal_clones _ _ way.to_vec-in_4.ensures.value) ∙ moved 4 way.in_4.is
-    | inr (inr (inr (inl way))) ↦ way.value-is ∙ way.output.ensures.value ∙ moved 5 way.in_5.is
-    | inr (inr (inr (inr (inl way)))) ↦
+    | inr (inr (inl way)) ↦ way.value-is ∙ ap some way.ripemd_word.ensures.value ∙ moved 3 way.in_3.is
+    | inr (inr (inr (inl way))) ↦
+        way.value-is ∙ ap some (equal_clones _ _ way.to_vec-in_4.ensures.value) ∙ moved 4 way.in_4.is
+    | inr (inr (inr (inr (inl way)))) ↦ way.value-is ∙ way.output.ensures.value ∙ moved 5 way.in_5.is
+    | inr (inr (inr (inr (inr (inl way))))) ↦ way.value-is ∙ way.add.ensures.value ∙ moved 6 way.in_6.is
+    | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ way.value-is ∙ way.mul.ensures.value ∙ moved 7 way.in_7.is
+    | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
         way.value-is ∙ ap some (equal_clones _ _ way.to_vec-in_9.ensures.value) ∙ sym way.in_ok-blake2f.is
         ∙ way.blake2f.ensures.value ∙ moved 9 way.in_9.is
-    | inr (inr (inr (inr (inr (inl way))))) ↦ absurd (grind only (is, way.in_10.is))
-    | inr (inr (inr (inr (inr (inr way))))) ↦ absurd (grind (is, way.in_default.is))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ absurd (grind only (is, way.in_10.is))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+        way.value-is ∙ ap some way.p256verify.ensures.value ∙ moved 0x100 way.in_256.is
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦ absurd (grind (is, way.in_default.is))
     ]

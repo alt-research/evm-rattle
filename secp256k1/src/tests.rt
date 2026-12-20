@@ -1,0 +1,74 @@
+//! Known results, which Python's integers gave
+
+use super::*;
+
+fn gives(hash: U256, r: U256, s: U256, is_odd: bool, x: U256, y: U256) -> bool {
+    match recover(hash, r, s, is_odd) {
+        Some(key) => U256::read(&key, 0).is(&x) && U256::read(&key, 32).is(&y),
+        None => false,
+    }
+}
+
+#[test]
+fn key_1()
+    panics_only_if { ⊤ }
+{
+    let hash = U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498);
+    let r = U256::new(0x15a0369312d1aa49, 0x56ddca7a1a906c08, 0xadc858d3ca50dab0, 0x17f53289eac961e5);
+    let s = U256::new(0xc436103e23d0e6aa, 0xf9b8a8be529a9905, 0xf72cb6f641d5ab92, 0x8e9b1fbaec3302ff);
+    let x = U256::new(0xd9787a3351a89377, 0xf8af65e58fb17909, 0x2987479140df7e71, 0xdf42306e8672b781);
+    let y = U256::new(0xe964a30ad9716555, 0xc5574e4c0f248796, 0x306901958c642356, 0x159c8cad9ad22a85);
+    assert!(gives(hash, r, s, false, x, y));
+    assert!(!gives(hash, r, s, true, x, y));
+    assert!(gives(hash, r, N.sub(s), true, x, y));
+}
+
+#[test]
+fn key_2()
+    panics_only_if { ⊤ }
+{
+    let hash = U256::new(0x68d29774ab09a548, 0xbc23b6e333c70e8b, 0xfdeb972b55143141, 0x84768ddee659efea);
+    let r = U256::new(0xaa620667d17b5278, 0xf5e3df70830a36ea, 0xeb6f21f2bcbf14e4, 0x78d7281c8d07116e);
+    let s = U256::new(0xe08512ef19b8575c, 0xf966d385a3cd1237, 0x4e28bc44acd2dd97, 0x9d3d6413a889582f);
+    let x = U256::new(0x4ca72ac3fb9d63cb, 0x09e49928b2f63202, 0x8fd96c3e812e4dc8, 0x4b0330870489ebf1);
+    let y = U256::new(0xdb077e6b91bed8e2, 0x3c55d4bbbb01029b, 0xf210adf4c980456d, 0xfd2e9dc74683fb50);
+    assert!(gives(hash, r, s, false, x, y));
+    assert!(!gives(hash, r, s, true, x, y));
+    assert!(gives(hash, r, N.sub(s), true, x, y));
+}
+
+#[test]
+fn key_3()
+    panics_only_if { ⊤ }
+{
+    let hash = U256::new(0xc08f1aff43524beb, 0xa5d1fb45149a3264, 0xb180dbd78c63a455, 0xfb29a8d5309d7c35);
+    let r = U256::new(0x66e61a172bb2b244, 0xd0bb8639230bc485, 0xec94c7f66dc96999, 0x968f6700d43d6da1);
+    let s = U256::new(0x97aa11274ed6919b, 0xf5ee75f190cfac24, 0x960c3bc482564cf1, 0x98527ed64666bb63);
+    let x = U256::new(0xa3b7a3f7004c3c39, 0x739db4d8c53a8b7b, 0xc9d5770c56171f53, 0x6563dc5530120b82);
+    let y = U256::new(0xd364ffdcc9c6dad9, 0x4b74b18181469aeb, 0x489e53f4f0c59b4c, 0x4472c23fd684c0cf);
+    assert!(gives(hash, r, s, true, x, y));
+    assert!(!gives(hash, r, s, false, x, y));
+    assert!(gives(hash, r, N.sub(s), false, x, y));
+}
+
+/// Numbers out of range, an r that is no x of a point (5), and s R = e G, where the key would be infinity
+#[test]
+fn no_key()
+    panics_only_if { ⊤ }
+{
+    let hash = U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498);
+    let r = U256::new(0x15a0369312d1aa49, 0x56ddca7a1a906c08, 0xadc858d3ca50dab0, 0x17f53289eac961e5);
+    let s = U256::new(0x12312f1a82ff7efe, 0x53276d05d6474665, 0xd182bae0e1d1385d, 0x9393d73a4b35e1de);
+    let zero = U256::from_u64(0);
+    let one = U256::from_u64(1);
+    assert!(recover(hash, r, s, false).is_none());
+    assert!(recover(hash, r, s, true).is_some());
+    assert!(recover(hash, zero, s, true).is_none());
+    assert!(recover(hash, r, zero, true).is_none());
+    assert!(recover(hash, N, s, true).is_none());
+    assert!(recover(hash, r, N, true).is_none());
+    assert!(recover(hash, one, one, true).is_some());
+    assert!(recover(hash, N.sub(one), one, true).is_some() == recover(hash, N.sub(one), one, false).is_some());
+    assert!(recover(hash, U256::from_u64(5), s, true).is_none());
+    assert!(recover(hash, U256::from_u64(5), s, false).is_none());
+}

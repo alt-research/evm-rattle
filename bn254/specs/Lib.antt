@@ -1,0 +1,39 @@
+-- Adding and multiplying points of the curve BN254, as EIP-196 says. The names are those of EELS, where the curve is
+-- alt_bn128.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.weierstrass.specs use Curve, Point, add, affine, infinity, is_on, multiple
+from native.Bool use eqb, ltb
+from std.Bool use cond, ◌&&◌
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+
+abbrev pub p : ℕ
+p = 21888242871839275222246405745257275088696311157297823662689037894645226208583
+
+-- y^2 = x^3 + 3
+abbrev pub curve : Curve
+curve = record { p = p; a = 0; b = 3 }
+
+-- ---- Encoding: two coordinates below p, where (0, 0) is infinity. Other points have to be on the curve.
+
+abbrev pub decode : (x y : ℕ) → Option Point
+decode x y =
+  cond (ltb x p && ltb y p)
+    (cond (eqb x 0 && eqb y 0) (some infinity) (cond (is_on curve x y) (some (affine x y)) none)) none
+
+abbrev pub encode : Point → List ℕ
+encode infinity = big_endian 32 0 ++ big_endian 32 0
+encode (affine x y) = big_endian 32 x ++ big_endian 32 y
+
+-- ---- The two contracts
+
+abbrev pub alt_bn128_add : (x1 y1 x2 y2 : ℕ) → Option (List ℕ)
+alt_bn128_add x1 y1 x2 y2 = elim (decode x1 y1) [
+    | none ↦ none
+    | some P ↦ elim (decode x2 y2) [ none ↦ none | some Q ↦ some (encode (add curve P Q)) ]
+  ]
+
+abbrev pub alt_bn128_mul : (x y k : ℕ) → Option (List ℕ)
+alt_bn128_mul x y k = elim (decode x y) [ none ↦ none | some P ↦ some (encode (multiple curve 256 k P)) ]

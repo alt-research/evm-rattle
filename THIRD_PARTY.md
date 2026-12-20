@@ -12,6 +12,8 @@ what they follow:
 | `sha256` | NIST, [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | public domain |
 | `ripemd160` | Hans Dobbertin, Antoon Bosselaers and Bart Preneel, *RIPEMD-160: A Strengthened Version of RIPEMD* | a published algorithm |
 | `blake2` | [RFC 7693](https://www.rfc-editor.org/rfc/rfc7693) | a published algorithm |
+| `weierstrass`, `secp256k1`, `p256` | Certicom, [SEC 1](https://www.secg.org/sec1-v2.pdf) and [SEC 2](https://www.secg.org/sec2-v2.pdf), version 2.0 | published standards |
+| `field` | Peter L. Montgomery, *Modular Multiplication Without Trial Division* | a published algorithm |
 | `curves`, but for its constants | [eth-rattle](https://github.com/jiayaoqijia/eth-rattle), by the same author | GPL-3.0 |
 | The constants of hashing to curves, in `curves/src/constants.rs` | [RFC 9380](https://www.rfc-editor.org/rfc/rfc9380), sections 8.8 and E.2 to E.3, read by `tools/gen_curve_constants.py` | The [IETF Trust's terms](https://trustee.ietf.org/license-info/) |
 | `[s]G2` in the same file | The [KZG ceremony](https://github.com/ethereum/kzg-ceremony), as in the [consensus specs](https://github.com/ethereum/consensus-specs) | CC0 1.0 |

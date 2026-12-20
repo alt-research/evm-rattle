@@ -1,0 +1,17 @@
+-- The default tactic, and the goal that it leaves
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.bn254.crate.needs use curve-new-requires-goal
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.field.specs use IsPrime
+from Rattle.field.specs.Lemmas.Primes use prime-bn254-p
+from Rattle.weierstrass.specs.Lemmas.Formulas use multiple-infinity
+from std.Path use subst, sym
+
+pub ruleset default_tactic = (auto, multiple-infinity)
+
+pub curve-new-requires {𝓁} : curve-new-requires-goal {𝓁}
+curve-new-requires known =
+    (subst IsPrime (sym known.new-f.ensures.value) prime-bn254-p, known.zero.ensures.below,
+      known.element.ensures.below)

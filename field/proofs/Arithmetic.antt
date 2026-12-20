@@ -1,0 +1,250 @@
+-- What the functions on elements do to the numbers that hold them, and so to values
+from RattleGenerated.Prelude use ThisTarget
+mod Arithmetic ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.field.crate.needs as needs
+from Rattle.field.specs use IsModulus, number, times, value
+from Rattle.field.specs.Lemmas.Montgomery use
+    cleared, divided, step-small, value-add, value-below, value-element, value-eqb, value-eqb-zero, value-form,
+      value-mod, value-mul, value-sub,
+    value-zero
+from native.Bool use eqb
+from native.Nat use mod-eq-sub-mod, mod-eq_of_lt, mod-lt, mod-mod, mod-mul-mod, mul-le-mul, mul-mod-mod
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Constants
+
+pub impl-Field-bounded-returns {𝓁} : needs.impl-Field-bounded-returns-goal {𝓁}
+impl-Field-bounded-returns known =
+    rw known.fields_of-self.is (known.invariant_of-self.is_modulus, known.bounded.ensures.value)
+
+pub impl-Field-zero-returns {𝓁} : needs.impl-Field-zero-returns-goal {𝓁}
+impl-Field-zero-returns known =
+    rw known.new.ensures.value (value-zero known.args.self.now known.bounded.ensures.value.0)
+
+pub impl-Field-one-returns {𝓁} : needs.impl-Field-one-returns-goal {𝓁}
+impl-Field-one-returns known =
+    let p = known.fields_of-self.modulus in
+    let odd = known.invariant_of-self.is_modulus in
+    rw known.fields_of-self.is (
+      ap (value p) known.invariant_of-self.are_constants.1
+      ∙ value-mod p (2 ^ 256) ∙ value-form p 1 odd ∙ mod-eq_of_lt odd.0)
+
+pub impl-Field-one-returns-clause-below {𝓁} : needs.impl-Field-one-returns-clause-below-goal {𝓁}
+impl-Field-one-returns-clause-below known =
+    let odd = known.invariant_of-self.is_modulus in
+    rw (known.fields_of-self.is, known.invariant_of-self.are_constants.1) (mod-lt (2 ^ 256) (omega only odd))
+
+-- ---- Adding and subtracting
+
+-- What `cond` gives for a carry
+carried : (c : Bool)
+    → (cond c (2 ^ 256) 0 ≡ 2 ^ 256 * cond c 1 0) × (cond c (2 ^ 64) 0 ≡ 2 ^ 64 * cond c 1 0) × (cond c 1 0 ≤ 1)
+carried false = (refl, refl, omega)
+carried true = (refl, refl, omega)
+
+once : (p n : ℕ) → p ≤ n → n < 2 * p → n % p ≡ n - p
+once p n up low = mod-eq-sub-mod up ∙ mod-eq_of_lt (omega only (up, low))
+
+-- low + high * 2^256 without p, or as it is if it was below p
+reduce : (p low less : ℕ) (high borrow : Bool)
+    → low + cond high (2 ^ 256) 0 < 2 * p
+    → p < 2 ^ 256
+    → less < 2 ^ 256
+    → less + p ≡ low + cond borrow (2 ^ 256) 0
+    → cond (borrow && not high) low less ≡ (low + cond high (2 ^ 256) 0) % p
+reduce p low less true true small few under is =
+    omega only is ∙ sym (once p (low + 2 ^ 256) (omega only (is, few)) small)
+reduce p low less true false small few under is = absurd (omega only (small, few, under, is))
+reduce p low less false true small few under is = sym (mod-eq_of_lt (omega only (is, under)))
+    ∙ ap (λ it. it % p) (omega only)
+reduce p low less false false small few under is =
+    omega only is ∙ sym (once p (low + 0) (omega only is) small)
+
+pub impl-Field-reduced-returns {𝓁} : needs.impl-Field-reduced-returns-goal {𝓁}
+impl-Field-reduced-returns known =
+    let p = known.fields_of-self.modulus in
+    let n = known.fields_of-n in
+    let same : known.after-if-borrow.value ≡ cond
+        (known.minus-less.result.1 && not n.high) n.low known.minus-less.result.0 =
+      elim known.after-if-borrow.branch [
+        | inl way ↦ way.value-is ∙ rw (way.if-borrow.is, way.if-not-high.is)
+        | inr way ↦ way.value-is ∙ elim way.not-then-borrow.branch [
+            | inl way ↦ rw way.if-borrow.is
+            | inr way ↦ rw (way.if-borrow.is, way.if-not-high.is)
+          ]
+      ] in
+    let small : n.low + cond n.high (2 ^ 256) 0 < 2 * p = rw (sym n.is, sym known.fields_of-self.is) known.requires in
+    same ∙ rw (n.is, known.fields_of-self.is)
+      (reduce p n.low known.minus-less.result.0 n.high known.minus-less.result.1 small
+      known.bounded.ensures.value known.bounded-2.ensures.value known.minus-less.ensures.value)
+
+pub impl-Field-add-returns {𝓁} : needs.impl-Field-add-returns-goal {𝓁}
+impl-Field-add-returns known =
+    let p = known.args.self.now in
+    ap (value p) (known.reduced.ensures.value ∙ ap (λ it. it % p) known.plus.ensures.value)
+    ∙ value-mod p (known.args.a + known.args.b) ∙ value-add p known.args.a known.args.b
+
+pub impl-Field-add-returns-clause-below {𝓁} : needs.impl-Field-add-returns-clause-below-goal {𝓁}
+impl-Field-add-returns-clause-below known =
+    rw known.reduced.ensures.value (mod-lt known.plus.result (omega only known.bounded.ensures.value))
+
+pub impl-Field-sub-returns-then-not-borrow {𝓁} : needs.impl-Field-sub-returns-then-not-borrow-goal {𝓁}
+impl-Field-sub-returns-then-not-borrow known =
+    let p = known.args.self.now in
+    value-sub p known.args.a known.args.b known.minus-less.result.0 0 known.bounded.ensures.value.0
+      (grind_qf only (known.minus-less.ensures.value, known.if-not-borrow.is))
+
+-- a + p - b, by way of a - b + 2^256
+borrowed : (p a b less back : ℕ) (high : Bool)
+    → a < p
+    → b < p
+    → p < 2 ^ 256
+    → less < 2 ^ 256
+    → back < 2 ^ 256
+    → less + b ≡ a + 2 ^ 256
+    → back + cond high (2 ^ 256) 0 ≡ less + p
+    → back + b ≡ a + 1 * p
+borrowed p a b less back true x y z u v is sum = omega only (is, sum)
+borrowed p a b less back false x y z u v is sum = absurd (omega only (x, y, z, u, v, is, sum))
+
+borrowed-less {𝓁} : (known : needs.impl-Field-sub-known-5 {𝓁}) → known.args.a < known.args.b
+borrowed-less known =
+    grind_qf only (known.minus-less.ensures.value, known.if-not-borrow.is, known.bounded-4.ensures.value)
+
+borrowed-back {𝓁} : (known : needs.impl-Field-sub-known-5 {𝓁})
+    → known.fields_of-value.low + known.args.b ≡ known.args.a + 1 * known.args.self.now
+borrowed-back known =
+    borrowed known.args.self.now known.args.a known.args.b known.minus-less.result.0 known.fields_of-value.low
+      known.fields_of-value.high
+      known.requires.0 known.requires.1 known.bounded.ensures.value.1
+      known.bounded-4.ensures.value known.bounded-3.ensures.value
+      (grind_qf only (known.minus-less.ensures.value, known.if-not-borrow.is))
+      (omega only (known.plus-back.ensures.value, known.fields_of-value.is, known.fields_of-self.is))
+
+pub impl-Field-sub-returns {𝓁} : needs.impl-Field-sub-returns-goal {𝓁}
+impl-Field-sub-returns known =
+    let p = known.args.self.now in
+    value-sub p known.args.a known.args.b known.fields_of-value.low 1 known.bounded.ensures.value.0
+      (borrowed-back known)
+
+pub impl-Field-sub-returns-clause-below {𝓁} : needs.impl-Field-sub-returns-clause-below-goal {𝓁}
+impl-Field-sub-returns-clause-below known =
+    let under : known.args.a < known.args.b = borrowed-less known in
+    omega only (borrowed-back known, under)
+
+-- ---- Multiplying
+
+pub impl-Field-step-returns {𝓁} : needs.impl-Field-step-returns-goal {𝓁}
+impl-Field-step-returns known =
+    let m = known.wrapping_mul-m.result in
+    let p = known.fields_of-p in
+    let t = known.fields_of-t-low in
+    let a = known.fields_of-a in
+    let zero : known.carrying_mul_add-d.result.0 ≡ 0 =
+      cleared known.fields_of-self.modulus known.fields_of-self.factor known.carrying_mul_add-w0.result.0 m p.w0
+        (p.w1 + 2 ^ 64 * p.w2 + 2 ^ 128 * p.w3) known.carrying_mul_add-d.result.0 known.carrying_mul_add-d.result.1
+        (omega only p.is) known.invariant_of-self.are_constants.0 known.wrapping_mul-m.ensures.value
+        known.carrying_mul_add-d.range-field-0 known.carrying_mul_add-d.ensures.value in
+    (m, omega only (zero, known.new.ensures.value, ap (λ it. m * it) (known.fields_of-self.is ∙ p.is),
+      ap (λ it. it * known.args.digit) a.is, t.is, known.fields_of-t.is,
+      known.carrying_mul_add-w0.ensures.value, known.carrying_mul_add-d.ensures.value,
+      known.carrying_mul_add-w1.ensures.value, known.carrying_mul_add-r0.ensures.value,
+      known.carrying_mul_add-w2.ensures.value, known.carrying_mul_add-r1.ensures.value,
+      known.carrying_mul_add-w3.ensures.value, known.carrying_mul_add-r2.ensures.value,
+      known.carrying_add-r3.ensures.value, carried known.carrying_add-r3.result.1, carried known.fields_of-t.high))
+
+pub impl-Field-step-returns-clause-small {𝓁} : needs.impl-Field-step-returns-clause-small-goal {𝓁}
+unfolding impl-Field-step-returns
+impl-Field-step-returns-clause-small known =
+    let (_, is) = impl-Field-step-returns {_} known in
+    step-small known.args.self.now _ known.args.t known.args.a known.args.digit known.wrapping_mul-m.result is
+      known.requires.0 known.requires.1 known.ranges.digit known.wrapping_mul-m.range
+
+pub impl-Field-halve-returns {𝓁} : needs.impl-Field-halve-returns-goal {𝓁}
+impl-Field-halve-returns known =
+    let p = known.args.self.now in
+    let a = known.args.a in
+    let b = known.fields_of-b in
+    let (m0, is0) = known.step-t.ensures.value in
+    let (m1, is1) = known.step-t-2.ensures.value in
+    let (m2, is2) = known.step-t-3.ensures.value in
+    let (m3, is3) = known.step-t-4.ensures.value in
+    let m = m0 + 2 ^ 64 * m1 + 2 ^ 128 * m2 + 2 ^ 192 * m3 in
+    let whole : known.step-t-4.result * 2 ^ 256 ≡ a * number b.w0 b.w1 b.w2 b.w3 + m * p =
+        omega only (known.new.ensures.value, is0, is1, is2, is3) in
+    known.reduced.ensures.value
+      ∙ divided p known.step-t-4.result a (number b.w0 b.w1 b.w2 b.w3) m known.bounded.ensures.value.0 whole
+    ∙ ap (λ it. a * value p it % p) (sym b.is)
+
+pub impl-Field-mul-returns {𝓁} : needs.impl-Field-mul-returns-goal {𝓁}
+impl-Field-mul-returns known =
+    let p = known.args.self.now in
+    let a = known.args.a in
+    ap (value p) known.halve.ensures.value ∙ value-mod p (a * value p known.args.b) ∙ value-mul p a known.args.b
+
+pub impl-Field-mul-returns-clause-below {𝓁} : needs.impl-Field-mul-returns-clause-below-goal {𝓁}
+impl-Field-mul-returns-clause-below known =
+    rw known.halve.ensures.value
+      (mod-lt (known.args.a * value known.args.self.now known.args.b) (omega only known.bounded.ensures.value))
+
+pub impl-Field-square-returns {𝓁} : needs.impl-Field-square-returns-goal {𝓁}
+impl-Field-square-returns known =
+    let p = known.args.self.now in
+    let a = known.args.a in
+    ap (value p) known.halve.ensures.value ∙ value-mod p (a * value p a) ∙ value-mul p a a
+
+pub impl-Field-square-returns-clause-below {𝓁} : needs.impl-Field-square-returns-clause-below-goal {𝓁}
+impl-Field-square-returns-clause-below known =
+    rw known.halve.ensures.value
+      (mod-lt (known.args.a * value known.args.self.now known.args.a) (omega only known.bounded.ensures.value))
+
+-- ---- In and out
+
+pub impl-Field-element-returns {𝓁} : needs.impl-Field-element-returns-goal {𝓁}
+impl-Field-element-returns known =
+    let p = known.args.self.now in
+    let n = known.args.n in
+    let square : known.fields_of-self.square ≡ 2 ^ 256 * 2 ^ 256 % p =
+      known.invariant_of-self.are_constants.2 ∙ ap (λ it. 2 ^ 256 * 2 ^ 256 % it) (sym known.fields_of-self.is) in
+    known.mul.ensures.value ∙ ap₂ (λ s t. times p (value p s) (value p t)) square known.of.ensures.value
+    ∙ value-element p n known.bounded.ensures.value.0
+
+pub impl-Field-number-returns {𝓁} : needs.impl-Field-number-returns-goal {𝓁}
+impl-Field-number-returns known =
+    let p = known.args.self.now in
+    let odd = known.bounded.ensures.value.0 in
+    known.word.ensures.value ∙ known.halve.ensures.value
+    ∙ ap (λ it. it * value p known.args.a % p) known.new.ensures.value
+    ∙ ap (λ it. it % p) {y = value p known.args.a} (omega only)
+    ∙ mod-eq_of_lt (value-below p known.args.a odd)
+
+pub impl-Field-read-returns-clause-some {𝓁} : needs.impl-Field-read-returns-clause-some-goal {𝓁}
+impl-Field-read-returns-clause-some known a found =
+    let p = known.args.self.now in
+    elim known.if-is_below.branch [
+      | inl way ↦
+        let same : way.element.result ≡ a = cc only (way.value-is, found) in
+        let below : known.read-n.result < p =
+          grind_qf only (way.if-is_below.is, known.is_below.ensures.value, known.word.ensures.value,
+            known.fields_of-self.is) in
+        (rw (sym same) way.element.ensures.below,
+          ap (value p) (sym same) ∙ way.element.ensures.value ∙ mod-eq_of_lt below ∙ known.read-n.ensures.value)
+      | inr way ↦ absurd (cc only (way.value-is, found))
+    ]
+
+-- ---- Comparing
+
+pub impl-Field-is_zero-returns {𝓁} : needs.impl-Field-is_zero-returns-goal {𝓁}
+impl-Field-is_zero-returns known =
+    let p = known.args.self.now in
+    known.is_zero.ensures.value ∙ value-eqb-zero p known.args.a known.bounded.ensures.value.0 known.requires
+
+pub impl-Field-is_same-returns {𝓁} : needs.impl-Field-is_same-returns-goal {𝓁}
+impl-Field-is_same-returns known =
+    let p = known.args.self.now in
+    known.is.ensures.value
+    ∙ value-eqb p known.args.a known.args.b known.bounded.ensures.value.0 known.requires.0 known.requires.1

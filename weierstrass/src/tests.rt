@@ -1,0 +1,137 @@
+//! Known results, which Python's integers gave
+
+use super::*;
+
+ghost { from Rattle.field.specs use IsPrime };
+
+/// The curve, a point Q on it, two numbers k and m, and k G, (n - 1) G and k G + m Q
+#[derive(Clone, Copy)]
+struct Case {
+    modulus: U256,
+    a: U256,
+    b: U256,
+    order: U256,
+    g: (U256, U256),
+    q: (U256, U256),
+    k: U256,
+    m: U256,
+    multiple: (U256, U256),
+    sum: (U256, U256),
+}
+
+fn is_point(curve: &Curve, t: Jacobian, x: U256, y: U256) -> bool
+    requires { specs.IsTriple curve.now t }
+{
+    match curve.to_affine(t) {
+        Some(q) => curve.contains(q) && curve.field().number(q.x()).is(&x) && curve.field().number(q.y()).is(&y),
+        None => false,
+    }
+}
+
+fn is_infinity(curve: &Curve, t: Jacobian) -> bool
+    requires { specs.IsTriple curve.now t }
+{
+    curve.to_affine(t).is_none()
+}
+
+fn agrees(case: &Case) -> bool
+    requires { IsPrime case.now.modulus × case.now.modulus % 2 ≡ 1 }
+{
+    let f = Field::new(case.modulus);
+    let curve = Curve::new(f, f.element(case.a), f.element(case.b));
+    let g = Affine::new(f.element(case.g.0), f.element(case.g.1));
+    let q = Affine::new(f.element(case.q.0), f.element(case.q.1));
+    let negative = Affine::new(g.x(), f.neg(g.y()));
+    let one = curve.jacobian(g);
+    let two = curve.mul(U256::from_u64(2), g);
+    let three = curve.mul(U256::from_u64(3), g);
+    let last = curve.mul(case.order.sub(U256::from_u64(1)), g);
+    let same = |t: Jacobian, o: Jacobian| match curve.to_affine(o) {
+        Some(o) => is_point(&curve, t, f.number(o.x()), f.number(o.y())),
+        None => is_infinity(&curve, t),
+    };
+    is_point(&curve, curve.mul(case.k, g), case.multiple.0, case.multiple.1)
+        && is_point(&curve, curve.combine(case.k, g, case.m, q), case.sum.0, case.sum.1)
+        && is_point(&curve, last, f.number(negative.x()), f.number(negative.y()))
+        && is_infinity(&curve, curve.mul(case.order, g))
+        && is_infinity(&curve, curve.mul(U256::from_u64(0), g))
+        // The special cases of both additions
+        && same(curve.double(one), two)
+        && same(curve.add(one, one), two)
+        && same(curve.add_affine(one, g), two)
+        && same(curve.add(two, one), three)
+        && same(curve.add_affine(two, g), three)
+        && same(curve.add(three, curve.infinity()), three)
+        && same(curve.add(curve.infinity(), three), three)
+        && same(curve.add_affine(curve.infinity(), g), one)
+        && is_infinity(&curve, curve.add(last, one))
+        && is_infinity(&curve, curve.add_affine(last, g))
+        && is_infinity(&curve, curve.add_affine(one, negative))
+        && !curve.contains(Affine::new(g.x(), f.add(g.y(), f.one())))
+}
+
+/// The curve secp256k1, where a is 0
+#[test]
+fn of_secp256k1()
+    panics_only_if { ⊤ }
+{
+    let case = Case {
+        modulus: U256::new(0xfffffffefffffc2f, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff),
+        a: U256::new(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
+        b: U256::new(0x0000000000000007, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
+        order: U256::new(0xbfd25e8cd0364141, 0xbaaedce6af48a03b, 0xfffffffffffffffe, 0xffffffffffffffff),
+        g: (
+            U256::new(0x59f2815b16f81798, 0x029bfcdb2dce28d9, 0x55a06295ce870b07, 0x79be667ef9dcbbac),
+            U256::new(0x9c47d08ffb10d4b8, 0xfd17b448a6855419, 0x5da4fbfc0e1108a8, 0x483ada7726a3c465),
+        ),
+        q: (
+            U256::new(0xdd10063fdff5004b, 0xcdd30f51fb86570a, 0x39cbbe44ff1ba113, 0xc9907497412ea460),
+            U256::new(0xe390ecd7a38599fd, 0xe9896e641175813a, 0x8c7c7cafd1da4ec2, 0x3698c3ee9f3db8c0),
+        ),
+        k: U256::new(0x14af433164480d7a, 0x2764517da5e02355, 0xd539dd376f4816ee, 0x8254c329a92850f6),
+        m: U256::new(0x2765cff4d780306e, 0xb50951a6b6941252, 0x3724089e9252cc13, 0x015f7e6bc5aeaf48),
+        multiple: (
+            U256::new(0x32a1a1b7cea65f43, 0x9cf737e4ae51a43e, 0xc2c422dd163422a1, 0xf1eec51d72d7203a),
+            U256::new(0xa2c3cfae373395a9, 0x6fbc9241ce409e5d, 0x0583f04d8217115b, 0x3cb2a00b8547908d),
+        ),
+        sum: (
+            U256::new(0xfcb10a087e824026, 0x185661f1084388cd, 0x28e2e8bee938dd7b, 0x089c3908fd74780c),
+            U256::new(0x260b036ccc9f3bd5, 0xfcf3f3b79a3664d6, 0x2d45330182ceb024, 0x16431c4ae087af48),
+        ),
+    };
+    let good = agrees(&case);
+    assert!(good);
+}
+
+/// The curve P-256, where a is -3
+#[test]
+fn of_p256()
+    panics_only_if { ⊤ }
+{
+    let case = Case {
+        modulus: U256::new(0xffffffffffffffff, 0x00000000ffffffff, 0x0000000000000000, 0xffffffff00000001),
+        a: U256::new(0xfffffffffffffffc, 0x00000000ffffffff, 0x0000000000000000, 0xffffffff00000001),
+        b: U256::new(0x3bce3c3e27d2604b, 0x651d06b0cc53b0f6, 0xb3ebbd55769886bc, 0x5ac635d8aa3a93e7),
+        order: U256::new(0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        g: (
+            U256::new(0xf4a13945d898c296, 0x77037d812deb33a0, 0xf8bce6e563a440f2, 0x6b17d1f2e12c4247),
+            U256::new(0xcbb6406837bf51f5, 0x2bce33576b315ece, 0x8ee7eb4a7c0f9e16, 0x4fe342e2fe1a7f9b),
+        ),
+        q: (
+            U256::new(0x917b0ff4b739d976, 0xbc47598dfeda3e06, 0x12abf57832773782, 0x0b334411b7778d19),
+            U256::new(0xb4e5e4c96e22051e, 0xe40b35b7a33a791e, 0xce265a228c81a65f, 0x7e78bba67b7ae136),
+        ),
+        k: U256::new(0x14af433164480d7a, 0x2764517da5e02355, 0xd539dd376f4816ee, 0x8254c329a92850f6),
+        m: U256::new(0x2765cff4d780306e, 0xb50951a6b6941252, 0x3724089e9252cc13, 0x015f7e6bc5aeaf48),
+        multiple: (
+            U256::new(0x6556b739204d2129, 0x2f6966a33e0bd13f, 0xd633b7c1edb75800, 0x7640617e32ab1669),
+            U256::new(0x641fac273788a971, 0x8183a0340cb58df9, 0x4c7ed8d5ca37c2c4, 0x2aa71bcea60fe877),
+        ),
+        sum: (
+            U256::new(0x606a62f007d0d094, 0x8e284bf11e1738e6, 0x2093903d444a2d64, 0x7d764c9f823aadbf),
+            U256::new(0x3fb0f1f4b3dc4134, 0x6dd4e42d384f55df, 0xadfa3ce5eecc5be3, 0x32cbe9d40f1190e6),
+        ),
+    };
+    let good = agrees(&case);
+    assert!(good);
+}

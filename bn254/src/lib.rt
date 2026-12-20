@@ -1,0 +1,88 @@
+//! Adding and multiplying points of the curve BN254, which is also called alt_bn128
+//!
+//! `specs/Lib.antt` says what the results are, after EIP-196. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[cfg(test)]
+mod tests;
+
+use field::Field;
+use weierstrass::{Affine, Curve, Jacobian};
+use word::U256;
+
+ghost { from Rattle.weierstrass.specs use IsPair, IsTriple, finite, infinity, point };
+
+/// The field of the coordinates
+const P: U256 = U256::new(0x3c208c16d87cfd47, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029);
+
+fn curve() -> Curve
+    ensures { result ≡ specs.curve }
+{
+    let f = Field::new(P);
+    Curve::new(f, f.zero(), f.element(U256::from_u64(3)))
+}
+
+/// The point with these coordinates, where `Some(None)` is infinity, or `None` if there is no such point
+fn decode(curve: &Curve, x: U256, y: U256) -> Option<Option<Affine>>
+    requires { curve.now ≡ specs.curve }
+    ensures none { result ≡ None → specs.decode x y ≡ None }
+    ensures zero { result ≡ Some None → specs.decode x y ≡ Some infinity }
+    ensures some {
+        (q : _) → result ≡ Some (Some q) → (specs.decode x y ≡ Some (finite specs.curve q)) × IsPair specs.curve q
+    }
+{
+    if !x.is_below(P) || !y.is_below(P) {
+        return None;
+    }
+    if x.is_zero() && y.is_zero() {
+        return Some(None);
+    }
+    let f = curve.field();
+    let q = Affine::new(f.element(x), f.element(y));
+    if curve.contains(q) { Some(Some(q)) } else { None }
+}
+
+/// The coordinates of a point in 64 bytes, which are all 0 for infinity
+fn encode(curve: &Curve, t: Jacobian) -> [u8; 64]
+    requires { IsTriple curve.now t }
+    ensures { result ≡ specs.encode (point curve.now t) }
+{
+    let mut bytes = [0; 64];
+    let (x, y) = match curve.to_affine(t) {
+        Some(q) => (curve.field().number(q.x()), curve.field().number(q.y())),
+        None => (U256::from_u64(0), U256::from_u64(0)),
+    };
+    x.write(&mut bytes, 0);
+    y.write(&mut bytes, 32);
+    bytes
+}
+
+/// The sum of two points, or `None` if one isn't a point
+pub fn add(x1: U256, y1: U256, x2: U256, y2: U256) -> Option<[u8; 64]>
+    ensures { result ≡ specs.alt_bn128_add x1 y1 x2 y2 }
+{
+    let curve = curve();
+    let left = match decode(&curve, x1, y1)? {
+        Some(q) => curve.jacobian(q),
+        None => curve.infinity(),
+    };
+    let sum = match decode(&curve, x2, y2)? {
+        Some(q) => curve.add_affine(left, q),
+        None => left,
+    };
+    Some(encode(&curve, sum))
+}
+
+/// k times a point, or `None` if it isn't a point
+pub fn mul(x: U256, y: U256, k: U256) -> Option<[u8; 64]>
+    ensures { result ≡ specs.alt_bn128_mul x y k }
+{
+    let curve = curve();
+    let product = match decode(&curve, x, y)? {
+        Some(q) => curve.mul(k, q),
+        None => curve.infinity(),
+    };
+    Some(encode(&curve, product))
+}

@@ -1,0 +1,122 @@
+-- Dividing modulo a prime
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∣◌
+from Rattle.field.specs use IsPrime, minus, over, plus, times, value
+from Rattle.field.specs.Lemmas.Fermat use inverse, prime-divides
+from Rattle.field.specs.Lemmas.Montgomery use same-mul
+from Rattle.field.specs.Lemmas.Ring use minus-add, ring, var
+from native.Nat use
+    dvd_of_mod-eq-zero, mod-eq-zero_of_dvd, mod-eq_of_lt, mod-lt, mod-mod, mod-mul-mod, mod_self, mul-mod-mod, zero-mod
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Results are below p.
+
+pub plus-below : (p a b : ℕ) → 1 < p → plus p a b < p
+unfolding plus
+plus-below p a b large = mod-lt (a + b) (omega only large)
+
+pub minus-below : (p a b : ℕ) → 1 < p → minus p a b < p
+unfolding minus
+minus-below p a b large = mod-lt (a + (p - b % p)) (omega only large)
+
+pub times-below : (p a b : ℕ) → 1 < p → times p a b < p
+unfolding times
+times-below p a b large = mod-lt (a * b) (omega only large)
+
+pub over-below : (p a b : ℕ) → 1 < p → over p a b < p
+unfolding over
+over-below p a b large = mod-lt (a * b ^ (p - 2)) (omega only large)
+
+-- ---- Products and quotients
+
+some-mod : (p a : ℕ) → a < p → a ≢ 0 → a % p ≢ 0
+some-mod p a small some_a none = some_a (sym (mod-eq_of_lt small) ∙ none)
+
+pub over-times : (p a b : ℕ) → IsPrime p → a < p → b < p → b ≢ 0 → times p (over p a b) b ≡ a
+unfolding over times
+over-times p a b prime small small-b some_b =
+    same-mul p (a * b ^ (p - 2) % p) (a * (b ^ (p - 2) % p)) b b
+      (mod-mod (a * b ^ (p - 2)) p ∙ sym (mul-mod-mod a (b ^ (p - 2)) p)) refl
+    ∙ ap (λ it. it % p) {y = a * (b * (b ^ (p - 2) % p))} (omega only)
+    ∙ sym (mul-mod-mod a (b * (b ^ (p - 2) % p)) p)
+    ∙ ap (λ it. a * it % p) (inverse p b prime (some-mod p b small-b some_b))
+    ∙ ap (λ it. it % p) (omega only) ∙ mod-eq_of_lt small
+
+-- A product is 0 only if a factor is.
+pub times-zero : (p a b : ℕ) → IsPrime p → a < p → b < p → times p a b ≡ 0 → a ≢ 0 → b ≡ 0
+unfolding times
+times-zero p a b prime small-a small-b none some_a =
+    sym (mod-eq_of_lt small-b)
+    ∙ mod-eq-zero_of_dvd p (prime-divides p a b prime (dvd_of_mod-eq-zero p none) (some-mod p a small-a some_a))
+
+pub times-some : (p a b : ℕ) → IsPrime p → a < p → b < p → a ≢ 0 → b ≢ 0 → times p a b ≢ 0
+times-some p a b prime small-a small-b some_a some_b none = some_b (times-zero p a b prime small-a small-b none some_a)
+
+pub times-nothing : (p a : ℕ) → times p a 0 ≡ 0
+unfolding times
+times-nothing p a = ap (λ it. it % p) (omega only) ∙ zero-mod p
+
+pub nothing-times : (p a : ℕ) → times p 0 a ≡ 0
+unfolding times
+nothing-times p a = ap (λ it. it % p) (omega only) ∙ zero-mod p
+
+pub times-comm : (p a b : ℕ) → times p a b ≡ times p b a
+unfolding times
+times-comm p a b = ap (λ it. it % p) (omega only)
+
+-- ---- Differences
+
+pub minus-self : (p a : ℕ) → a < p → minus p a a ≡ 0
+unfolding minus
+minus-self p a small =
+    ap (λ it. (a + (p - it)) % p) (mod-eq_of_lt small) ∙ ap (λ it. it % p) {y = p} (omega only small) ∙ mod_self p
+
+pub minus-zero : (p a b : ℕ) → a < p → b < p → minus p a b ≡ 0 → a ≡ b
+minus-zero p a b small-a small-b none =
+    sym (mod-eq_of_lt small-a) ∙ sym (minus-add p a b (omega only small-a))
+    ∙ ap (λ it. (it + b) % p) none ∙ ap (λ it. it % p) (omega only) ∙ mod-eq_of_lt small-b
+
+-- b + (a - b) is a.
+pub plus-minus : (p a b : ℕ) → a < p → b < p → plus p b (minus p a b) ≡ a
+unfolding plus
+plus-minus p a b small-a small-b =
+    ap (λ it. it % p) (omega only) ∙ minus-add p a b (omega only small-a) ∙ mod-eq_of_lt small-a
+
+pub times-cancel : (p a b c : ℕ) → IsPrime p → a < p → b < p → c < p → c ≢ 0 → times p a c ≡ times p b c → a ≡ b
+times-cancel p a b c prime small-a small-b small-c some_c same =
+    minus-zero p a b small-a small-b
+      (times-zero p c (minus p a b) prime small-c (minus-below p a b prime.0)
+        (first ∙ ap (λ it. minus p it (times p b c)) same
+          ∙ minus-self p (times p b c) (times-below p b c prime.0)) some_c)
+  where
+    first : times p c (minus p a b) ≡ minus p (times p a c) (times p b c)
+    first = ring prime.0 (reify var) refl
+
+-- a / c is the only number whose product with c is a.
+pub over-is : (p a b c : ℕ) → IsPrime p → a < p → b < p → c < p → c ≢ 0 → times p b c ≡ a → over p a c ≡ b
+over-is p a b c prime small-a small-b small-c some_c is =
+    times-cancel p (over p a c) b c prime (over-below p a c prime.0) small-b small-c some_c
+      (over-times p a c prime small-a small-c some_c ∙ sym is)
+
+-- What code multiplies by to divide
+pub times-inverse : (p a b : ℕ) → times p a (b ^ (p - 2) % p) ≡ over p a b
+unfolding over times
+times-inverse p a b = mul-mod-mod a (b ^ (p - 2)) p
+
+-- A number and its remainder are the same to subtract.
+pub minus-mod : (p a b : ℕ) → minus p a (b % p) ≡ minus p a b
+unfolding minus
+minus-mod p a b = ap (λ it. (a + (p - it)) % p) (mod-mod b p)
+
+pub over-mod : (p a b : ℕ) → over p (a % p) b ≡ over p a b
+unfolding over
+over-mod p a b = mod-mul-mod a (b ^ (p - 2)) p
+
+-- A product with an inverse, where the code holds a as ea and 1 / b as ei
+pub quotient : (m a b ea eb ei product : ℕ) → 1 < m → b < m
+    → value m ea ≡ a → value m eb ≡ b % m → value m ei ≡ value m eb ^ (m - 2) % m
+    → value m product ≡ times m (value m ea) (value m ei)
+    → value m product ≡ over m a b
+quotient m a b ea eb ei product large small of_a of_b of_i is =
+    is ∙ ap₂ (times m) of_a (of_i ∙ ap (λ it. it ^ (m - 2) % m) (of_b ∙ mod-eq_of_lt small)) ∙ times-inverse m a b

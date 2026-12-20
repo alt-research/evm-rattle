@@ -1,0 +1,58 @@
+-- Recovering a public key from a signature on the curve secp256k1, as in SEC 1: Elliptic Curve Cryptography,
+-- version 2.0, section 4.1.6
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.field.specs use minus, over, times
+from Rattle.weierstrass.specs use Curve, Point, add, affine, infinity, multiple, right_side
+from native.Bool use eqb, ltb
+from std.Bool use cond, ◌&&◌
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+
+-- ---- The curve: SEC 2, version 2.0, section 2.4.1
+
+abbrev pub p : ℕ
+p = 2 ^ 256 - 2 ^ 32 - 977
+
+-- How many points there are, infinity among them
+abbrev pub n : ℕ
+n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141
+
+-- y^2 = x^3 + 7
+abbrev pub curve : Curve
+curve = record { p = p; a = 0; b = 7 }
+
+-- Every point is a multiple of this one.
+abbrev pub G : Point
+G = affine 0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
+      0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8
+
+-- ---- Section 2.3.4, steps 2.2 to 2.4.1: the point of the curve with this x, and with the y whose last bit is
+-- `parity`. Since p % 4 is 3, a number c that has a square root modulo p has c ^ ((p + 1) / 4) as one.
+unfoldable pub decompress : (x parity : ℕ) → Option Point
+decompress x parity =
+  let c = right_side curve x in
+  let y = c ^ ((p + 1) / 4) % p in
+  cond (eqb (times p y y) c) (some (affine x (cond (eqb (y % 2) parity) y (minus p 0 y)))) none
+
+-- ---- Section 4.1.6, for a hash e and a signature (r, s)
+
+-- Step 1.6.1: the public key Q = (s R - e G) / r, as a multiple of G and one of R. R is the point with x = r, since the
+-- EVM can't name one with x = r + n. Step 1.4 tests that n R is infinity. This curve has n points and n is a prime, so
+-- that always holds (the first is not proved here).
+abbrev pub public_key : (e r s : ℕ) → Point → Point
+public_key e r s R = add curve (multiple curve 256 (over n (minus n 0 e) r) G) (multiple curve 256 (over n s r) R)
+
+-- Its two coordinates, of 32 bytes each
+abbrev pub encode : Point → Option (List ℕ)
+encode infinity = none
+encode (affine x y) = some (big_endian 32 x ++ big_endian 32 y)
+
+abbrev pub recover : (e r s parity : ℕ) → Option (List ℕ)
+recover e r s parity =
+  cond (ltb 0 r && ltb r n && (ltb 0 s && ltb s n))
+    (elim (decompress r parity) [ none ↦ none | some R ↦ encode (public_key e r s R) ]) none

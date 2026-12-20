@@ -31,11 +31,18 @@ come to the same outcome, with the same frames and the same world. `Machine::cal
 `Machine::create` start a message as the specification says.
 
 **Precompiled contracts.** `precompiles/specs` has the price of all 18, and the sizes of
-input that they accept. For the identity, SHA-256 (FIPS 180-4), RIPEMD-160, modular
-exponentiation (EIP-198, with the prices of EIP-7883) and BLAKE2 (RFC 7693, EIP-152), it
-also says what they answer, and the code gives the same for every input and every amount
-of gas. For the 13 on elliptic curves, the proof says only this: the contract fails, or it
-leaves the gas that is left after its price.
+input that they accept. For nine of them it also says what they answer, and the code gives
+the same for every input and every amount of gas: `ECRECOVER` (SEC 1), SHA-256 (FIPS
+180-4), RIPEMD-160, the identity, modular exponentiation (EIP-198, with the prices of
+EIP-7883), addition and multiplication on BN254 (EIP-196), BLAKE2 (RFC 7693, EIP-152) and
+`P256VERIFY` (EIP-7951). For the other nine, which are pairings and all of BLS12-381, the
+proof says only this: the contract fails, or it leaves the gas that is left after its price.
+
+**Points of curves.** `weierstrass/specs` adds points by the rules of SEC 1. A multiple k P
+is defined by doubling and adding, along the binary digits of k. The standard says
+P + .. + P. Both give the same because the addition of points is associative. That is well
+known, and not proved here. `secp256k1/specs` also leaves out a test of SEC 1 that always
+passes on this curve, since it has exactly n points. That count isn't proved here either.
 
 Nobody has compared our specifications of the hashes with the standards line by line yet.
 They give the known digests and the same as execution-specs in thousands of cases, and
@@ -44,7 +51,8 @@ behind them.
 
 **Whole messages.** When `precompiles::complete` returns, the specification can go from the
 start of the message to the same ending and the same world, in turns of the machine and
-answers of precompiled contracts. The answer of one on a curve is any that fits its price.
+answers of precompiled contracts. For the nine without a proof, the answer is any that fits
+the price.
 
 **Whole transactions.** `transactions/specs` says which transactions are valid in a block,
 what they cost before anything runs, what the sender pays at first, which accounts and slots
@@ -82,8 +90,8 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 |---|---|
 | Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 700,000 random transactions and 100,000 random messages gave the same result in both. Ethereum's 19,517 official state tests for Osaka pass, 14 of them with the result of today's execution-specs instead of the published one |
 | Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
-| Do `complete` and `execute` always end? | The specification does, and so does all code but the arithmetic on elliptic curves, which isn't proved |
-| Do the contracts on elliptic curves compute the right thing? | 13 contracts gave the same as execution-specs in 6,000 cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
+| Do `complete` and `execute` always end? | The specification does, and so does all code but the crate `curves`, which isn't proved |
+| Do pairings and the contracts on BLS12-381 compute the right thing? | These nine contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
 | Do several transactions in a row work? | `next_transaction` is proved. The official state tests have one transaction each, but the random blocks have up to five. Without the call of `next_transaction`, a fifth of their transactions fail |
 | Are the signatures right, and what does a block do around its transactions? | Neither is here yet |
 | Do the test programs print the right thing? | Their own code has no contracts |

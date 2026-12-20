@@ -250,8 +250,8 @@ let root: [u8; 32] = state::state_root(&world, &state::places(&world));
 
 - **The world has to hold every account,** with all of its storage, not only what a block touches. Fill it with
   `set_account` and `start_storage`.
-- **`places` lists** the accounts and storage keys of which the world knows anything. `state_root` leaves out empty
-  accounts and slots that hold 0, as Ethereum does.
+- **`places` lists** the accounts and storage keys of which the world knows anything: all of them and no other, in
+  rising order, which is proved. `state_root` leaves out empty accounts and slots that hold 0, as Ethereum does.
 - **`state::storage_root`** gives the root of one account's storage, from its keys.
 - **It builds all tries each time,** so it is slow for a large state.
 

@@ -17,7 +17,7 @@ from Rattle.requests.specs use deposits, requests_hash
 pub from Rattle.rlp.specs use fixed, number, sequence, string
 pub from Rattle.signed.specs use each
 use Rattle.signed.specs as signed
-from Rattle.state.specs use Place, state_root
+from Rattle.state.specs use Covers, Place, state_root
 from Rattle.transactions.specs use Transaction, blob_gas
 from Rattle.trie.specs use ordered
 pub from Rattle.world.specs use AccountAccess, Log, World
@@ -143,10 +143,11 @@ abbrev pub ListMatches : Fork → (hash : ℕ) → List AccountAccess → Type 0
 ListMatches osaka _ _ = ⊤
 ListMatches amsterdam hash accesses = big_endian 32 hash ≡ keccak256 (access_list accesses)
 
--- The header's root of the state is the root of this world, over some list of its accounts and their keys.
--- `SOUNDNESS.md` says what is known of that list.
+-- The header's root of the state is the root of this world, over a list of all accounts of which the world holds
+-- anything, each with all its keys. `SOUNDNESS.md` says what isn't known of that list.
 abbrev pub StateIs : Header → World → Type 0
-StateIs header after = (places : List Place) × (big_endian 32 header.state_root ≡ state_root after places)
+StateIs header after =
+    (places : List Place) × Covers after places × (big_endian 32 header.state_root ≡ state_root after places)
 
 -- The logs have deposits that are well formed, and the header names the hash of them and of what the protocol's
 -- contracts answered.

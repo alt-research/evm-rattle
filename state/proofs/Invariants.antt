@@ -1,8 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.state.crate.given use roots-slots-given, roots-state_root-given
-from Rattle.state.specs use accounts, slots
+from Rattle.state.crate.given use roots-places-given, roots-slots-given, roots-state_root-given
+from Rattle.state.specs use HasKeys, accounts, addresses, slots
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
@@ -15,4 +15,10 @@ roots-slots = record {
 abbrev pub roots-state_root {𝓁} : roots-state_root-given {𝓁, _}
 roots-state_root = record {
   loop-place = λ now. now.entries ++ accounts now.world.now now.place-iterator ≡ accounts now.world.now now.places.now;
+}
+
+abbrev pub roots-places {𝓁} : roots-places-given {𝓁, _}
+roots-places = record {
+  loop-address = λ now.
+    (addresses now.all ++ now.address-iterator ≡ now.listed) × HasKeys now.world.now now.all;
 }

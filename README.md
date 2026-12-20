@@ -106,7 +106,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ A receipt's bytes and the filter of a block's logs are what our specification says | **Proved** |
 | ✅ The bytes of a header give the one header that has these bytes, and other bytes are refused. A header's bytes and its hash, which names the block, are what our specification says | **Proved** |
 | ✅ The root of the state, from given accounts and storage keys, is what our specification says | **Proved** |
-| 🧪 The accounts and keys that it is given are all that the state has, each once | **Tested** with the state roots of all official blocks |
+| ✅ The list of accounts and keys under a block's state root is the one list that has every account and every key of which the world holds anything, and no other, in rising order | **Proved** |
 | ✅ The bytes of a block give its header, its transactions and its withdrawals, in the one way that these bytes can be read, and other bytes are refused | **Proved** |
 | ✅ The deposits in a block's logs are found, a deposit's log of another shape is refused, and the hash of a block's requests is the one that its header must name (EIP-6110 and EIP-7685) | **Proved** |
 | ✅ Whether a header may follow the one before it, with its base fee, its gas limit and its excess blob gas, is what our specification says, wherever the check gives an answer | **Proved** |
@@ -276,7 +276,9 @@ fee that changes by a quarter, extra data of 33 bytes, or a gas limit that grows
 1024th, and 15 in reading a block's parts, such as bytes after the block, ommers that are let
 through, or a legacy transaction that is said to have a type, and 23 in a block's requests, such
 as a deposit's log of 575 bytes, a log of another contract, or a kind of request that isn't
-hashed. Rattle refused each one.
+hashed, and 5 in the list of the state's accounts, such as a root over no accounts, one account
+more, every account with the keys of another, or the accounts in falling order. Rattle refused
+each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found

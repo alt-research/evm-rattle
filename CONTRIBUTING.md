@@ -172,6 +172,21 @@ bazel-bin/tests/official/official blocks/*.txt
 It works for chains with the rules of Osaka, and takes the limit of 21 blobs that mainnet has since BPO2, or another one
 with `--blobs`.
 
+### A chain from its genesis
+
+`follow.py` needs no state from a node: only the chain's genesis file and the bytes of its blocks, as
+`debug_getRawBlock` gives them, one block in a line and the genesis block first. The program applies each block to
+what the one before has left, and checks it against its own header, with the root of the whole state. So it fits a
+chain that is short enough to start from its genesis, such as a private network:
+
+```sh
+python3 tests/official/follow.py chain.txt genesis.json blocks.txt    # OUT GENESIS BLOCKS
+bazel-bin/tests/official/official chain.txt
+```
+
+After a block that is invalid, every later block of the file fails too. It builds the tries of the whole state for
+each block, which takes longer the larger the state is.
+
 ### Step by step
 
 To find the opcode where a state test goes wrong, let [`tests/statetest`](tests/statetest/README.md) compare each step

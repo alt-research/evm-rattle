@@ -51,6 +51,13 @@ or a whole block as it is sent:
     before         as above
     name
 
+or the block after the one of the line before, which is applied to what that one has left, under the same rules:
+
+    >
+    bytes          the block
+    valid          as above
+    name
+
 For blocks from a node, the output in each receipt, the field `requests` and the root of the state are `?`, which agrees
 with everything: such a line has only the accounts that the block touches.
 """

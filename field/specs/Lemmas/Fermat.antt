@@ -1,0 +1,138 @@
+-- Fermat's little theorem: a ^ p is a modulo a prime p, so that a ^ (p - 2) is the inverse of a.
+--
+-- The proof is by induction on a, with the binomial theorem: p divides all coefficients of (a + 1) ^ p but the
+-- first and the last.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌, ◌≤◌
+from Rattle.field.specs use IsPrime
+from Rattle.field.specs.Lemmas.Montgomery use same-add, same-mul
+from native.Gcd use Coprime, dvd_of_Coprime
+from native.Nat use
+    add-mul-mod_self_left, dvd-mul_right, dvd-sub, dvd_iff_mod-eq-zero, dvd_of_mod-eq-zero, le_of_dvd, mod-add-div,
+    mod-eq-zero_of_dvd, mod-eq_of_lt, mod-mod, mul-mod-mod, one-le-pow, pow-succ', pow-suc, pow-zero, zero-mod
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The binomial theorem
+
+abbrev choose : ℕ → ℕ → ℕ
+choose _ zero = 1
+choose zero (suc _) = 0
+choose (suc n) (suc k) = choose n k + choose n (suc k)
+
+too_many : (n k : ℕ) → n < k → choose n k ≡ 0
+too_many n zero less = absurd (omega only less)
+too_many zero (suc _) _ = refl
+too_many (suc n) (suc k) less =
+    omega only (too_many n k (omega only less), too_many n (suc k) (omega only less))
+
+all : (n : ℕ) → choose n n ≡ 1
+all zero = refl
+all (suc n) = omega only (all n, too_many n (suc n) omega)
+
+absorb : (n k : ℕ) → suc k * choose (suc n) (suc k) ≡ suc n * choose n k
+absorb zero zero = refl
+absorb zero (suc k) = omega only
+absorb (suc n) zero = omega only (absorb n zero)
+absorb (suc n) (suc k) = omega only (absorb n k, absorb n (suc k))
+
+-- The first m terms of (a + 1) ^ n
+abbrev terms : (a n m : ℕ) → ℕ
+terms _ _ zero = 0
+terms a n (suc m) = terms a n m + choose n m * a ^ m
+
+terms-suc : (a n m : ℕ) → terms a (suc n) (suc m) ≡ terms a n (suc m) + a * terms a n m
+terms-suc a n zero = omega only
+terms-suc a n (suc m) = omega only (terms-suc a n m, ap (λ it. (choose n m + choose n (suc m)) * it) (pow-suc a m))
+
+binomial : (a n : ℕ) → suc a ^ n ≡ terms a n (suc n)
+binomial a zero = omega only (pow-zero (suc a), pow-zero a)
+binomial a (suc n) =
+    let none : choose n (suc n) * a ^ suc n ≡ 0 = ap (λ it. it * a ^ suc n) (too_many n (suc n) omega) ∙ omega only in
+    pow-suc (suc a) n ∙ ap (λ it. it * suc a) (binomial a n)
+    ∙ omega only (terms-suc a n (suc n), none)
+
+-- ---- Modulo a prime
+
+pub prime-coprime : (p a : ℕ) → IsPrime p → a % p ≢ 0 → Coprime a p
+prime-coprime p a prime some_a d of_a of_p =
+    elim (prime.1 d of_p) [
+      | inl one ↦ one
+      | inr same ↦ absurd (some_a (mod-eq-zero_of_dvd p (subst (λ it. it ∣ a) same of_a)))
+    ]
+
+-- Euclid's lemma
+pub prime-divides : (p a b : ℕ) → IsPrime p → p ∣ a * b → a % p ≢ 0 → p ∣ b
+prime-divides p a b prime divides some_a = dvd_of_Coprime a p b (prime-coprime p a prime some_a) divides
+
+middle : (p k : ℕ) → IsPrime p → suc k < p → choose p (suc k) % p ≡ 0
+middle zero k prime _ = absurd (omega only prime.0)
+middle (suc n) k prime inside =
+    mod-eq-zero_of_dvd (suc n)
+      (prime-divides (suc n) (suc k) (choose (suc n) (suc k)) prime
+        (subst (λ it. suc n ∣ it) (sym (absorb n k)) (dvd-mul_right (suc n) (choose n k)))
+        (λ is. absurd (omega only (is, mod-eq_of_lt inside))))
+
+only-first : (p a m : ℕ) → IsPrime p → m < p → terms a p (suc m) % p ≡ 1
+only-first p a zero prime _ =
+    ap (λ it. it % p) {y = 1} (omega only (pow-zero a)) ∙ mod-eq_of_lt prime.0
+only-first p a (suc m) prime inside =
+    same-add p (terms a p (suc m)) 1 (choose p (suc m) * a ^ suc m) 0
+      (only-first p a m prime (omega only inside) ∙ sym (mod-eq_of_lt prime.0))
+      (same-mul p (choose p (suc m)) 0 (a ^ suc m) (a ^ suc m) (middle p m prime inside ∙ sym (zero-mod p)) refl
+        ∙ ap (λ it. it % p) (omega only))
+    ∙ mod-eq_of_lt prime.0
+
+freshman : (p a : ℕ) → IsPrime p → suc a ^ p % p ≡ (1 + a ^ p) % p
+freshman zero a prime = absurd (omega only prime.0)
+freshman (suc n) a prime =
+    let p = suc n in
+    ap (λ it. it % p) (binomial a p)
+    ∙ same-add p (terms a p p) 1 (choose p p * a ^ p) (a ^ p)
+      (only-first p a n prime omega ∙ sym (mod-eq_of_lt prime.0))
+      (ap (λ it. it * a ^ p % p) (all p) ∙ ap (λ it. it % p) (omega only))
+
+pub fermat : (p a : ℕ) → IsPrime p → a ^ p % p ≡ a % p
+fermat zero a prime = absurd (omega only prime.0)
+fermat (suc n) zero prime = ap (λ it. it % suc n) (pow-suc 0 n ∙ omega only)
+fermat (suc n) (suc a) prime =
+    let p = suc n in
+    freshman p a prime ∙ same-add p 1 1 (a ^ p) a refl (fermat p a prime) ∙ ap (λ it. it % p) {y = suc a} (omega only)
+
+pub divides-by : (d n : ℕ) → d ∣ n → (q : ℕ) × (n ≡ d * q)
+divides-by d n divides = (n / d, omega only (mod-add-div n d, mod-eq-zero_of_dvd d divides))
+
+pub same-divides : (p m n : ℕ) → m % p ≡ n % p → p ∣ m - n
+same-divides p m n same =
+    subst (λ it. p ∣ it) {x = p * (m / p) - p * (n / p)} (omega only (same, mod-add-div m p, mod-add-div n p))
+      (dvd-sub p (dvd-mul_right p (m / p)) (dvd-mul_right p (n / p)))
+
+pub divides-same : (p m n : ℕ) → p ∣ m - n → n ≤ m → m % p ≡ n % p
+divides-same p m n divides less =
+    let (q, is) = divides-by p (m - n) divides in
+    ap (λ it. it % p) {y = n + p * q} (omega only (is, less)) ∙ add-mul-mod_self_left n p q
+
+-- Without one a on each side
+pub little : (p a : ℕ) → IsPrime p → a % p ≢ 0 → a ^ (p - 1) % p ≡ 1
+little zero a prime _ = absurd (omega only prime.0)
+little (suc n) a prime some_a =
+    let p = suc n in
+    let some_power : 1 ≤ a ^ n = one-le-pow n a (positive a some_a) in
+    let divides : p ∣ a * (a ^ n - 1) =
+      subst (λ it. p ∣ it)
+        (omega only (pow-suc a n, ap (λ it. a * it) {x = a ^ n} {y = a ^ n - 1 + 1} (omega only some_power)))
+        (same-divides p (a ^ p) a (fermat p a prime)) in
+    ap (λ it. a ^ it % p) (omega only)
+    ∙ divides-same p (a ^ n) 1 (prime-divides p a (a ^ n - 1) prime divides some_a) some_power
+    ∙ mod-eq_of_lt prime.0
+  where
+    positive : (a : ℕ) → a % suc n ≢ 0 → 0 < a
+    positive zero some_a = absurd (some_a (zero-mod (suc n)))
+    positive (suc _) _ = omega only
+
+-- a ^ (p - 2) is the inverse of a.
+pub inverse : (p a : ℕ) → IsPrime p → a % p ≢ 0 → a * (a ^ (p - 2) % p) % p ≡ 1
+inverse p a prime some_a =
+    mul-mod-mod a (a ^ (p - 2)) p
+    ∙ ap (λ it. it % p) (sym (pow-succ' a (p - 2)) ∙ ap (λ it. a ^ it) {x = suc (p - 2)} (omega only prime.0))
+    ∙ little p a prime some_a

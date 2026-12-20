@@ -1,0 +1,520 @@
+-- The formulas for points in Jacobian coordinates, against the rules for x and y
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.field.specs use IsModulus, IsPrime, minus, over, plus, times
+from Rattle.field.specs.Lemmas.Division use
+    minus-below, minus-self, minus-zero, nothing-times, over-below, over-is, over-times, plus-below, plus-minus,
+    times-below, times-cancel, times-nothing, times-some, times-zero
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from Rattle.weierstrass.specs use Curve, Point, add, affine, double, infinity, jacobian, multiple, third
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use mod-eq_of_lt, zero-mod
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- That x, y and z are the coordinates of a point, said without dividing
+abbrev pub Stands : (p x y z : ℕ) → Point → Type 0
+Stands p x y z infinity = z ≡ 0
+Stands p x y z (affine a b) =
+  (z ≢ 0) × (a < p) × (b < p) × (x ≡ times p a (times p z z)) × (y ≡ times p b (times p z (times p z z)))
+
+abbrev pub Inside : (p x y z : ℕ) → Type 0
+Inside p x y z = (x < p) × (y < p) × (z < p)
+
+square-some : (p z : ℕ) → IsPrime p → z < p → z ≢ 0 → times p z z ≢ 0
+square-some p z prime small some_z = times-some p z z prime small small some_z some_z
+
+cube-some : (p z : ℕ) → IsPrime p → z < p → z ≢ 0 → times p z (times p z z) ≢ 0
+cube-some p z prime small some_z =
+    times-some p z (times p z z) prime small (times-below p z z prime.0) some_z (square-some p z prime small some_z)
+
+pub jacobian-none : (p x y z : ℕ) → z ≡ 0 → jacobian p x y z ≡ infinity
+jacobian-none p x y z none = ap (jacobian p x y) none
+
+jacobian-some : (p x y z : ℕ) → z ≢ 0
+    → jacobian p x y z ≡ affine (over p x (times p z z)) (over p y (times p z (times p z z)))
+jacobian-some p x y z some_z =
+    ap (λ it. cond it infinity (affine (over p x (times p z z)) (over p y (times p z (times p z z)))))
+      ((eqb-eq-false_iff z 0).1 some_z)
+
+pub stands : (p x y z : ℕ) → IsPrime p → Inside p x y z → Stands p x y z (jacobian p x y z)
+stands p x y z prime (small-x, small-y, small-z) =
+    let cases : (z ≡ 0) ⊎ (z ≢ 0) = omega only in
+    elim cases [
+      | inl none ↦ subst (λ it. Stands p x y it (jacobian p x y it)) (sym none) refl
+      | inr some_z ↦
+        subst (Stands p x y z) (sym (jacobian-some p x y z some_z))
+          (some_z, over-below p x (times p z z) prime.0, over-below p y (times p z (times p z z)) prime.0,
+            sym (over-times p x (times p z z) prime small-x (times-below p z z prime.0)
+              (square-some p z prime small-z some_z)),
+            sym (over-times p y (times p z (times p z z)) prime small-y (times-below p z (times p z z) prime.0)
+              (cube-some p z prime small-z some_z)))
+    ]
+
+pub point-is : (p x y z : ℕ) (P : Point) → IsPrime p → Inside p x y z → Stands p x y z P → jacobian p x y z ≡ P
+point-is p x y z infinity prime _ is = ap (jacobian p x y) is
+point-is p x y z (affine a b) prime (small-x, small-y, small-z) (some_z, small-a, small-b, of_x, of_y) =
+    jacobian-some p x y z some_z
+    ∙ ap₂ affine
+      (over-is p x a (times p z z) prime small-x small-a (times-below p z z prime.0)
+        (square-some p z prime small-z some_z) (sym of_x))
+      (over-is p y b (times p z (times p z z)) prime small-y small-b (times-below p z (times p z z) prime.0)
+        (cube-some p z prime small-z some_z) (sym of_y))
+
+plus-nothing : (p : ℕ) → plus p 0 0 ≡ 0
+unfolding plus
+plus-nothing p = zero-mod p
+
+-- ---- Doubling
+
+abbrev tangent : Curve → (u v : ℕ) → Point
+tangent C u v = third C.p (over C.p (plus C.p (times C.p 3 (times C.p u u)) C.a) (times C.p 2 v)) u v u
+
+-- What the code computes, with a m for the top of the slope
+abbrev pub top : (p a x z : ℕ) → ℕ
+top p a x z =
+  let xx = times p x x in
+  let zz = times p z z in plus p (plus p (plus p xx xx) xx) (times p a (times p zz zz))
+
+abbrev pub fourfold : (p x y : ℕ) → ℕ
+fourfold p x y =
+  let s = times p x (times p y y) in
+  let t = plus p s s in plus p t t
+
+abbrev pub double_x : (p m x y : ℕ) → ℕ
+double_x p m x y = let s = fourfold p x y in minus p (times p m m) (plus p s s)
+
+abbrev pub double_y : (p m x y : ℕ) → ℕ
+double_y p m x y =
+  let s = fourfold p (times p y y) y in
+  minus p (times p m (minus p (fourfold p x y) (double_x p m x y))) (plus p s s)
+
+abbrev pub double_z : (p y z : ℕ) → ℕ
+double_z p y z = let s = times p y z in plus p s s
+
+-- The formulas at a point (u, v) with slope l
+top-is : (p a u z : ℕ) → 1 < p
+    → top p a (times p u (times p z z)) z
+      ≡ times p (plus p (times p 3 (times p u u)) a) (times p (times p z z) (times p z z))
+top-is p a u z large = ring large (reify var) refl
+
+pub top-flat : (p x z : ℕ) → 1 < p → top p 0 x z ≡ plus p (plus p (times p x x) (times p x x)) (times p x x)
+top-flat p x z large = ring large (reify var) refl
+
+double_z-is : (p v z : ℕ) → 1 < p
+    → double_z p (times p v (times p z (times p z z))) z
+      ≡ times p (times p 2 v) (times p (times p z z) (times p z z))
+double_z-is p v z large = ring large (reify var) refl
+
+double_x-is : (p l u v z : ℕ) → 1 < p →
+    let x = times p u (times p z z) in
+    let y = times p v (times p z (times p z z)) in
+    let m = times p (times p l (times p 2 v)) (times p (times p z z) (times p z z)) in
+    let w = double_z p y z in
+    double_x p m x y ≡ times p (minus p (minus p (times p l l) u) u) (times p w w)
+double_x-is p l u v z large = ring large (reify var) refl
+
+double_y-is : (p l u v z : ℕ) → 1 < p →
+    let x = times p u (times p z z) in
+    let y = times p v (times p z (times p z z)) in
+    let m = times p (times p l (times p 2 v)) (times p (times p z z) (times p z z)) in
+    let w = double_z p y z in
+    let t = minus p (minus p (times p l l) u) u in
+    double_y p m x y ≡ times p (minus p (times p l (minus p u t)) v) (times p w (times p w w))
+double_y-is p l u v z large = ring large (reify var) refl
+
+-- The shape of a third point
+third-stands : (p l u v t x y z : ℕ) → 1 < p → z ≢ 0 →
+    let w = minus p (minus p (times p l l) u) t in
+    x ≡ times p w (times p z z)
+    → y ≡ times p (minus p (times p l (minus p u w)) v) (times p z (times p z z))
+    → Stands p x y z (third p l u v t)
+third-stands p l u v t x y z large some_z of_x of_y =
+    (some_z, minus-below p _ _ large, minus-below p _ _ large, of_x, of_y)
+
+pub doubled : (C : Curve) (x y z : ℕ) (P : Point) → IsPrime C.p → IsModulus C.p → C.a < C.p → z < C.p
+    → Stands C.p x y z P
+    → let m = top C.p C.a x z in
+      Stands C.p (double_x C.p m x y) (double_y C.p m x y) (double_z C.p y z) (double C P)
+doubled C x y z infinity prime odd _ _ none =
+    ap (double_z C.p y) none ∙ ap (λ it. plus C.p it it) (times-nothing C.p y) ∙ plus-nothing C.p
+doubled C x y z (affine u v) prime odd small-a small-z (some_z, small-u, small-v, of_x, of_y) =
+    let p = C.p in
+    let large = prime.0 in
+    let zz = times p z z in
+    let xs = times p u zz in
+    let ys = times p v (times p z zz) in
+    let cases : (v ≡ 0) ⊎ (v ≢ 0) = omega only in
+    elim cases [
+      | inl none ↦
+        let flat : y ≡ 0 = of_y ∙ ap (λ it. times p it (times p z zz)) none ∙ nothing-times p (times p z zz) in
+        subst (λ it. Stands p (double_x p (top p C.a x z) x y) (double_y p (top p C.a x z) x y) (double_z p y z) it)
+          (sym (ap (λ it. cond it infinity (tangent C u v)) ((eqb-eq-true_iff v 0).1 none)))
+          (ap (λ it. double_z p it z) flat ∙ ap (λ it. plus p it it) (nothing-times p z) ∙ plus-nothing p)
+      | inr some_v ↦
+        let zzzz = times p zz zz in
+        let n = plus p (times p 3 (times p u u)) C.a in
+        let l = over p n (times p 2 v) in
+        let some-two : times p 2 v ≢ 0 =
+          times-some p 2 v prime (omega only odd) small-v (omega only) some_v in
+        let slope : times p l (times p 2 v) ≡ n =
+          over-times p n (times p 2 v) prime (plus-below p _ _ large) (times-below p 2 v large) some-two in
+        let m = times p (times p l (times p 2 v)) zzzz in
+        let top-m : top p C.a xs z ≡ m = top-is p C.a u z large ∙ ap (λ it. times p it zzzz) (sym slope) in
+        let some-zz = square-some p z prime small-z some_z in
+        let some_w : double_z p ys z ≢ 0 = λ none.
+          times-some p (times p 2 v) zzzz prime (times-below p 2 v large) (times-below p zz zz large) some-two
+            (times-some p zz zz prime (times-below p z z large) (times-below p z z large) some-zz some-zz)
+            (sym (double_z-is p v z large) ∙ none) in
+        let whole : Stands p (double_x p m xs ys) (double_y p m xs ys) (double_z p ys z) (tangent C u v) =
+          third-stands p l u v u _ _ _ large some_w (double_x-is p l u v z large) (double_y-is p l u v z large) in
+        subst (λ it. Stands p (double_x p (top p C.a x z) x y) (double_y p (top p C.a x z) x y) (double_z p y z) it)
+          (sym (ap (λ it. cond it infinity (tangent C u v)) ((eqb-eq-false_iff v 0).1 some_v)))
+          (subst (λ it. Stands p (double_x p (top p C.a it z) it y) (double_y p (top p C.a it z) it y) (double_z p y z)
+                (tangent C u v)) (sym of_x)
+            (subst (λ it. Stands p (double_x p (top p C.a xs z) xs it) (double_y p (top p C.a xs z) xs it)
+                  (double_z p it z) (tangent C u v)) (sym of_y)
+              (subst (λ it. Stands p (double_x p it xs ys) (double_y p it xs ys) (double_z p ys z) (tangent C u v))
+                (sym top-m) whole)))
+    ]
+
+-- ---- Adding points with different x. Both are brought to the same z, and h and r are what their x and y differ by.
+
+abbrev pub chord_x : (p u h r : ℕ) → ℕ
+chord_x p u h r =
+  let hh = times p h h in
+  let v = times p u hh in minus p (minus p (times p r r) (times p h hh)) (plus p v v)
+
+abbrev pub chord_y : (p u s h r : ℕ) → ℕ
+chord_y p u s h r =
+  let hh = times p h h in
+  minus p (times p r (minus p (times p u hh) (chord_x p u h r))) (times p s (times p h hh))
+
+-- At points (a, b) and (c, d), where d is b + l (c - a) and l the slope
+chord_x-is : (p a b c l z : ℕ) → 1 < p →
+    let d = plus p b (times p l (minus p c a)) in
+    let zz = times p z z in
+    let u = times p a zz in
+    let h = minus p (times p c zz) u in
+    let r = minus p (times p d (times p z zz)) (times p b (times p z zz)) in
+    let w = times p z h in
+    chord_x p u h r ≡ times p (minus p (minus p (times p l l) a) c) (times p w w)
+chord_x-is p a b c l z large = ring large (reify var) refl
+
+chord_y-is : (p a b c l z : ℕ) → 1 < p →
+    let d = plus p b (times p l (minus p c a)) in
+    let zz = times p z z in
+    let u = times p a zz in
+    let s = times p b (times p z zz) in
+    let h = minus p (times p c zz) u in
+    let r = minus p (times p d (times p z zz)) s in
+    let w = times p z h in
+    let t = minus p (minus p (times p l l) a) c in
+    chord_y p u s h r ≡ times p (minus p (times p l (minus p a t)) b) (times p w (times p w w))
+chord_y-is p a b c l z large = ring large (reify var) refl
+
+-- What the differences h and r are
+pub differ : (p a b k : ℕ) → 1 < p → minus p (times p b k) (times p a k) ≡ times p k (minus p b a)
+differ p a b k large = ring large (reify var) refl
+
+pub differ-zero : (p a b k : ℕ) → IsPrime p → a < p → b < p → k < p → k ≢ 0
+    → minus p (times p b k) (times p a k) ≡ 0
+    → b ≡ a
+differ-zero p a b k prime small-a small-b small-k some_k none =
+    minus-zero p b a small-b small-a
+      (times-zero p k (minus p b a) prime small-k (minus-below p b a prime.0)
+        (sym (differ p a b k prime.0) ∙ none) some_k)
+
+pub differ-some : (p a b k : ℕ) → IsPrime p → a < p → b < p → k < p → k ≢ 0 → b ≢ a
+    → minus p (times p b k) (times p a k) ≢ 0
+differ-some p a b k prime small-a small-b small-k some_k not none =
+    not (differ-zero p a b k prime small-a small-b small-k some_k none)
+
+abbrev chord : Curve → (a b c d : ℕ) → Point
+chord C a b c d = third C.p (over C.p (minus C.p d b) (minus C.p c a)) a b c
+
+pub add-tangent : (C : Curve) (a b c d : ℕ) → a ≡ c → b ≡ d → add C (affine a b) (affine c d) ≡ double C (affine a b)
+add-tangent C a b c d x y =
+    ap₂ (λ s t. cond s (cond t (double C (affine a b)) infinity) (chord C a b c d)) ((eqb-eq-true_iff a c).1 x)
+      ((eqb-eq-true_iff b d).1 y)
+
+pub add-opposite : (C : Curve) (a b c d : ℕ) → a ≡ c → b ≢ d → add C (affine a b) (affine c d) ≡ infinity
+add-opposite C a b c d x y =
+    ap₂ (λ s t. cond s (cond t (double C (affine a b)) infinity) (chord C a b c d)) ((eqb-eq-true_iff a c).1 x)
+      ((eqb-eq-false_iff b d).1 y)
+
+add-chord : (C : Curve) (a b c d : ℕ) → a ≢ c → add C (affine a b) (affine c d) ≡ chord C a b c d
+add-chord C a b c d x =
+    ap (λ it. cond it (cond (eqb b d) (double C (affine a b)) infinity) (chord C a b c d)) ((eqb-eq-false_iff a c).1 x)
+
+pub added : (C : Curve) (a b c d z : ℕ) → IsPrime C.p → z < C.p → z ≢ 0
+    → a < C.p → b < C.p → c < C.p → d < C.p → a ≢ c →
+    let p = C.p in
+    let zz = times p z z in
+    let u = times p a zz in
+    let s = times p b (times p z zz) in
+    let h = minus p (times p c zz) u in
+    let r = minus p (times p d (times p z zz)) s in
+    Stands p (chord_x p u h r) (chord_y p u s h r) (times p z h) (add C (affine a b) (affine c d))
+added C a b c d z prime small-z some_z small-a small-b small-c small-d apart =
+    let p = C.p in
+    let large = prime.0 in
+    let zz = times p z z in
+    let zzz = times p z zz in
+    let u = times p a zz in
+    let s = times p b zzz in
+    let h = minus p (times p c zz) u in
+    let run = minus p c a in
+    let l = over p (minus p d b) run in
+    let some_run : run ≢ 0 = λ none. apart (sym (minus-zero p c a small-c small-a none)) in
+    let slope : plus p b (times p l run) ≡ d =
+      ap (plus p b) (over-times p (minus p d b) run prime (minus-below p d b large) (minus-below p c a large) some_run)
+      ∙ plus-minus p d b small-d small-b in
+    let some_h : h ≢ 0 =
+      differ-some p a c zz prime small-a small-c (times-below p z z large) (square-some p z prime small-z some_z)
+        (λ same. apart (sym same)) in
+    let some_w : times p z h ≢ 0 = times-some p z h prime small-z (minus-below p _ _ large) some_z some_h in
+    subst
+      (Stands p (chord_x p u h (minus p (times p d zzz) s)) (chord_y p u s h (minus p (times p d zzz) s)) (times p z h))
+      (sym (add-chord C a b c d apart))
+      (subst (λ it. Stands p (chord_x p u h (minus p (times p it zzz) s)) (chord_y p u s h (minus p (times p it zzz) s))
+            (times p z h) (chord C a b c d)) slope
+        (third-stands p l a b c _ _ _ large some_w (chord_x-is p a b c l z large) (chord_y-is p a b c l z large)))
+
+-- ---- The same for points that code holds
+
+pub double-point : (C : Curve) (x y z u v w : ℕ) → IsPrime C.p → IsModulus C.p → C.a < C.p
+    → Inside C.p x y z → Inside C.p u v w
+    → let m = top C.p C.a x z in
+      u ≡ double_x C.p m x y
+    → v ≡ double_y C.p m x y
+    → w ≡ double_z C.p y z
+    → jacobian C.p u v w ≡ double C (jacobian C.p x y z)
+double-point C x y z u v w prime odd small-a inside result of_u of_v of_w =
+    point-is C.p u v w _ prime result
+      (rw (of_u, of_v, of_w)
+        (doubled C x y z (jacobian C.p x y z) prime odd small-a inside.2 (stands C.p x y z prime inside)))
+
+-- Where x, y and z stand for a point other than infinity
+pub coordinates : (p x y z : ℕ) → IsPrime p → Inside p x y z → z ≢ 0
+    → (a : ℕ) × (b : ℕ) × (a < p) × (b < p) × (x ≡ times p a (times p z z))
+      × (y ≡ times p b (times p z (times p z z))) × (jacobian p x y z ≡ affine a b)
+coordinates p x y z prime inside some_z =
+    let (_, small-a, small-b, of_x, of_y) =
+      subst (Stands p x y z) (jacobian-some p x y z some_z) (stands p x y z prime inside) in
+    (over p x (times p z z), over p y (times p z (times p z z)), small-a, small-b, of_x, of_y,
+      jacobian-some p x y z some_z)
+
+once : (p n : ℕ) → n < p → n ≡ times p n 1
+unfolding times
+once p n small = sym (mod-eq_of_lt small) ∙ ap (λ it. it % p) (omega only)
+
+pub as-jacobian : (p x y z : ℕ) → IsPrime p → x < p → y < p → z ≡ 1 → jacobian p x y z ≡ affine x y
+as-jacobian p x y z prime small-x small-y one =
+    ap (jacobian p x y) one
+    ∙ point-is p x y 1 (affine x y) prime (small-x, small-y, prime.0)
+      (omega only, small-x, small-y, once p x small-x ∙ ap (times p x) (sym one-one),
+        once p y small-y ∙ ap (times p y) (sym (ap (times p 1) one-one ∙ one-one)))
+  where
+    one-one : times p 1 1 ≡ 1
+    one-one = sym (once p 1 prime.0)
+
+-- The three outcomes of adding (a, b) and (c, d), brought to one z. Here u and s are x and y of the first.
+mod _ (C : Curve) (a b c d z u s h r : ℕ) (prime : IsPrime C.p) (small-z : z < C.p) (some_z : z ≢ 0)
+    (small-a : a < C.p) (small-b : b < C.p) (small-c : c < C.p) (small-d : d < C.p)
+    (of_u : u ≡ times C.p a (times C.p z z)) (of_s : s ≡ times C.p b (times C.p z (times C.p z z)))
+    (of_h : h ≡ minus C.p (times C.p c (times C.p z z)) u)
+    (of_r : r ≡ minus C.p (times C.p d (times C.p z (times C.p z z))) s)
+  where
+  same-x : h ≡ 0 → a ≡ c
+  same-x none =
+      sym (differ-zero C.p a c (times C.p z z) prime small-a small-c (times-below C.p z z prime.0)
+        (square-some C.p z prime small-z some_z)
+        (ap (λ it. minus C.p (times C.p c (times C.p z z)) it) (sym of_u) ∙ sym of_h ∙ none))
+
+  same-y : r ≡ 0 → b ≡ d
+  same-y none =
+      sym (differ-zero C.p b d (times C.p z (times C.p z z)) prime small-b small-d (times-below C.p z _ prime.0)
+        (cube-some C.p z prime small-z some_z)
+        (ap (λ it. minus C.p (times C.p d (times C.p z (times C.p z z))) it) (sym of_s) ∙ sym of_r ∙ none))
+
+  pub meets-tangent : h ≡ 0 → r ≡ 0 → add C (affine a b) (affine c d) ≡ double C (affine a b)
+  meets-tangent no_h no_r = add-tangent C a b c d (same-x no_h) (same-y no_r)
+
+  pub meets-opposite : h ≡ 0 → r ≢ 0 → add C (affine a b) (affine c d) ≡ infinity
+  meets-opposite no_h some_r =
+      add-opposite C a b c d (same-x no_h) λ same. some_r (
+        of_r ∙ ap (λ it. minus C.p (times C.p d (times C.p z (times C.p z z))) it) of_s
+        ∙ ap (λ it. minus C.p (times C.p it (times C.p z (times C.p z z))) (times C.p b (times C.p z (times C.p z z))))
+          (sym same)
+        ∙ minus-self C.p _ (times-below C.p b _ prime.0))
+
+  pub meets-chord : (x y w : ℕ) → h ≢ 0 → Inside C.p x y w
+      → x ≡ chord_x C.p u h r → y ≡ chord_y C.p u s h r → w ≡ times C.p z h
+      → jacobian C.p x y w ≡ add C (affine a b) (affine c d)
+  meets-chord x y w some_h inside of_x of_y of_w =
+      let apart : a ≢ c = λ same. some_h (
+        of_h ∙ ap (λ it. minus C.p (times C.p c (times C.p z z)) it) of_u
+        ∙ ap (λ it. minus C.p (times C.p it (times C.p z z)) (times C.p a (times C.p z z))) (sym same)
+        ∙ minus-self C.p _ (times-below C.p a _ prime.0)) in
+      point-is C.p x y w _ prime inside
+        (rw (of_x, of_y, of_w, of_r, of_h, of_s, of_u)
+          (added C a b c d z prime small-z some_z small-a small-b small-c small-d apart))
+
+-- The same for (x, y, z) and an affine point (c, d)
+mod _ (C : Curve) (x y z c d h r : ℕ) (prime : IsPrime C.p) (inside : Inside C.p x y z) (some_z : z ≢ 0)
+    (small-c : c < C.p) (small-d : d < C.p)
+    (of_h : h ≡ minus C.p (times C.p c (times C.p z z)) x)
+    (of_r : r ≡ minus C.p (times C.p d (times C.p z (times C.p z z))) y)
+  where
+  pub mixed-tangent : h ≡ 0 → r ≡ 0 → add C (jacobian C.p x y z) (affine c d) ≡ double C (jacobian C.p x y z)
+  mixed-tangent no_h no_r =
+      let (a, b, small-a, small-b, of_x, of_y, is) = coordinates C.p x y z prime inside some_z in
+      rw is (meets-tangent C a b c d z x y h r prime inside.2 some_z small-a small-b small-c small-d of_x of_y of_h of_r
+        no_h no_r)
+
+  pub mixed-opposite : h ≡ 0 → r ≢ 0 → add C (jacobian C.p x y z) (affine c d) ≡ infinity
+  mixed-opposite no_h some_r =
+      let (a, b, small-a, small-b, of_x, of_y, is) = coordinates C.p x y z prime inside some_z in
+      rw is (meets-opposite C a b c d z x y h r prime inside.2 some_z small-a small-b small-c small-d
+        of_x of_y of_h of_r no_h some_r)
+
+  pub mixed-chord : (u v w : ℕ) → h ≢ 0 → Inside C.p u v w
+      → u ≡ chord_x C.p x h r → v ≡ chord_y C.p x y h r → w ≡ times C.p z h
+      → jacobian C.p u v w ≡ add C (jacobian C.p x y z) (affine c d)
+  mixed-chord u v w some_h result of_u of_v of_w =
+      let (a, b, small-a, small-b, of_x, of_y, is) = coordinates C.p x y z prime inside some_z in
+      rw is (meets-chord C a b c d z x y h r prime inside.2 some_z small-a small-b small-c small-d of_x of_y of_h of_r
+        u v w some_h result of_u of_v of_w)
+
+-- Scales with two factors
+scale-two : (p a z z' : ℕ) → 1 < p →
+    times p (times p a (times p z z)) (times p z' z') ≡ times p a (times p (times p z z') (times p z z'))
+scale-two p a z z' large = ring large (reify var) refl
+
+scale-two' : (p a z z' : ℕ) → 1 < p →
+    times p (times p a (times p z' z')) (times p z z) ≡ times p a (times p (times p z z') (times p z z'))
+scale-two' p a z z' large = ring large (reify var) refl
+
+scale-three : (p a z z' : ℕ) → 1 < p →
+    times p (times p a (times p z (times p z z))) (times p z' (times p z' z'))
+      ≡ times p a (times p (times p z z') (times p (times p z z') (times p z z')))
+scale-three p a z z' large = ring large (reify var) refl
+
+scale-three' : (p a z z' : ℕ) → 1 < p →
+    times p (times p a (times p z' (times p z' z'))) (times p z (times p z z))
+      ≡ times p a (times p (times p z z') (times p (times p z z') (times p z z')))
+scale-three' p a z z' large = ring large (reify var) refl
+
+pair-up : (p x z i : ℕ) → 1 < p →
+    times p x (times p (times p z i) (times p z i)) ≡ times p (times p x (times p i i)) (times p z z)
+pair-up p x z i large = ring large (reify var) refl
+
+triple-up : (p x z i : ℕ) → 1 < p →
+    times p x (times p (times p z i) (times p (times p z i) (times p z i)))
+      ≡ times p (times p x (times p i (times p i i))) (times p z (times p z z))
+triple-up p x z i large = ring large (reify var) refl
+
+-- The same for (x, y, z) and (x', y', z')
+mod _ (C : Curve) (x y z x' y' z' u s h r : ℕ) (prime : IsPrime C.p)
+    (inside : Inside C.p x y z) (some_z : z ≢ 0) (inside' : Inside C.p x' y' z') (some_z' : z' ≢ 0)
+    (of_u : u ≡ times C.p x (times C.p z' z')) (of_s : s ≡ times C.p y (times C.p z' (times C.p z' z')))
+    (of_h : h ≡ minus C.p (times C.p x' (times C.p z z)) u)
+    (of_r : r ≡ minus C.p (times C.p y' (times C.p z (times C.p z z))) s)
+  where
+  some-both : times C.p z z' ≢ 0
+  some-both = times-some C.p z z' prime inside.2 inside'.2 some_z some_z'
+
+  both-below : times C.p z z' < C.p
+  both-below = times-below C.p z z' prime.0
+
+  -- What holds at the two points (a, b) and (c, d) that these stand for
+  pub sum-tangent : h ≡ 0 → r ≡ 0 → add C (jacobian C.p x y z) (jacobian C.p x' y' z') ≡ double C (jacobian C.p x y z)
+  sum-tangent no_h no_r =
+      let (a, b, small-a, small-b, of_x, of_y, is) = coordinates C.p x y z prime inside some_z in
+      let (c, d, small-c, small-d, of_x', of_y', is') = coordinates C.p x' y' z' prime inside' some_z' in
+      rw (is, is') (meets-tangent C a b c d (times C.p z z') u s h r prime both-below some-both
+        small-a small-b small-c small-d
+        (of_u ∙ ap (λ it. times C.p it (times C.p z' z')) of_x ∙ scale-two C.p a z z' prime.0)
+        (of_s ∙ ap (λ it. times C.p it (times C.p z' (times C.p z' z'))) of_y ∙ scale-three C.p b z z' prime.0)
+        (of_h ∙ ap (λ it. minus C.p it u)
+          (ap (λ it. times C.p it (times C.p z z)) of_x' ∙ scale-two' C.p c z z' prime.0))
+        (of_r ∙ ap (λ it. minus C.p it s)
+          (ap (λ it. times C.p it (times C.p z (times C.p z z))) of_y' ∙ scale-three' C.p d z z' prime.0))
+        no_h no_r)
+
+  pub sum-opposite : h ≡ 0 → r ≢ 0 → add C (jacobian C.p x y z) (jacobian C.p x' y' z') ≡ infinity
+  sum-opposite no_h some_r =
+      let (a, b, small-a, small-b, of_x, of_y, is) = coordinates C.p x y z prime inside some_z in
+      let (c, d, small-c, small-d, of_x', of_y', is') = coordinates C.p x' y' z' prime inside' some_z' in
+      rw (is, is') (meets-opposite C a b c d (times C.p z z') u s h r prime both-below some-both
+        small-a small-b small-c small-d
+        (of_u ∙ ap (λ it. times C.p it (times C.p z' z')) of_x ∙ scale-two C.p a z z' prime.0)
+        (of_s ∙ ap (λ it. times C.p it (times C.p z' (times C.p z' z'))) of_y ∙ scale-three C.p b z z' prime.0)
+        (of_h ∙ ap (λ it. minus C.p it u)
+          (ap (λ it. times C.p it (times C.p z z)) of_x' ∙ scale-two' C.p c z z' prime.0))
+        (of_r ∙ ap (λ it. minus C.p it s)
+          (ap (λ it. times C.p it (times C.p z (times C.p z z))) of_y' ∙ scale-three' C.p d z z' prime.0))
+        no_h some_r)
+
+  pub sum-chord : (i j k : ℕ) → h ≢ 0 → Inside C.p i j k
+      → i ≡ chord_x C.p u h r → j ≡ chord_y C.p u s h r → k ≡ times C.p (times C.p z z') h
+      → jacobian C.p i j k ≡ add C (jacobian C.p x y z) (jacobian C.p x' y' z')
+  sum-chord i j k some_h result of_i of_j of_k =
+      let (a, b, small-a, small-b, of_x, of_y, is) = coordinates C.p x y z prime inside some_z in
+      let (c, d, small-c, small-d, of_x', of_y', is') = coordinates C.p x' y' z' prime inside' some_z' in
+      rw (is, is') (meets-chord C a b c d (times C.p z z') u s h r prime both-below some-both
+        small-a small-b small-c small-d
+        (of_u ∙ ap (λ it. times C.p it (times C.p z' z')) of_x ∙ scale-two C.p a z z' prime.0)
+        (of_s ∙ ap (λ it. times C.p it (times C.p z' (times C.p z' z'))) of_y ∙ scale-three C.p b z z' prime.0)
+        (of_h ∙ ap (λ it. minus C.p it u)
+          (ap (λ it. times C.p it (times C.p z z)) of_x' ∙ scale-two' C.p c z z' prime.0))
+        (of_r ∙ ap (λ it. minus C.p it s)
+          (ap (λ it. times C.p it (times C.p z (times C.p z z))) of_y' ∙ scale-three' C.p d z z' prime.0))
+        i j k some_h result of_i of_j of_k)
+
+-- ---- Back to two coordinates, with the inverse i of z
+
+pub divided : (p x y z i : ℕ) → IsPrime p → Inside p x y z → z ≢ 0 → times p z i ≡ 1
+    → jacobian p x y z ≡ affine (times p x (times p i i)) (times p y (times p i (times p i i)))
+divided p x y z i prime (small-x, small-y, small-z) some_z one =
+    point-is p x y z _ prime (small-x, small-y, small-z)
+      (some_z, times-below p _ _ prime.0, times-below p _ _ prime.0,
+        once p x small-x ∙ ap (times p x) (sym (ap₂ (times p) one one ∙ one-one)) ∙ pair-up p x z i prime.0,
+        once p y small-y ∙ ap (times p y) (sym (ap₂ (times p) one (ap₂ (times p) one one ∙ one-one) ∙ one-one))
+        ∙ triple-up p y z i prime.0)
+  where
+    one-one : times p 1 1 ≡ 1
+    one-one = sym (once p 1 prime.0)
+
+-- ---- Multiples
+
+pub multiple-even : (C : Curve) (digits k : ℕ) (P : Point) → k % 2 ≡ 0
+    → multiple C (suc digits) k P ≡ double C (multiple C digits (k / 2) P)
+unfolding multiple
+multiple-even C digits k P even =
+    ap (λ it. cond it (double C (multiple C digits (k / 2) P)) (add C (double C (multiple C digits (k / 2) P)) P))
+      ((eqb-eq-true_iff (k % 2) 0).1 even)
+
+pub multiple-odd : (C : Curve) (digits k : ℕ) (P : Point) → k % 2 ≢ 0
+    → multiple C (suc digits) k P ≡ add C (double C (multiple C digits (k / 2) P)) P
+unfolding multiple
+multiple-odd C digits k P odd =
+    ap (λ it. cond it (double C (multiple C digits (k / 2) P)) (add C (double C (multiple C digits (k / 2) P)) P))
+      ((eqb-eq-false_iff (k % 2) 0).1 odd)
+
+pub multiple-none : (C : Curve) (k : ℕ) (P : Point) → multiple C 0 k P ≡ infinity
+unfolding multiple
+multiple-none C k P = refl
+
+pub multiple-infinity : (C : Curve) (digits k : ℕ) → multiple C digits k infinity ≡ infinity
+unfolding multiple
+multiple-infinity _ zero _ = refl
+multiple-infinity C (suc digits) k =
+    ap (λ it. let Q = double C it in cond (eqb (k % 2) 0) Q (add C Q infinity)) (multiple-infinity C digits (k / 2))
+    ∙ same (eqb (k % 2) 0)
+  where
+    same : (b : Bool) → cond {A = Point} b infinity infinity ≡ infinity
+    same true = refl
+    same false = refl

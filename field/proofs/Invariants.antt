@@ -1,0 +1,26 @@
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.field.crate.given use powers-impl-Field-pow-given, powers-impl-Field-table-given
+from Rattle.field.specs use ArePowers, value
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub powers-impl-Field-table {𝓁} : powers-impl-Field-table-given {𝓁, _}
+powers-impl-Field-table = record {
+  loop-i = λ now.
+    (1 ≤ now.i) × (now.i ≤ 16) × (length now.powers ≡ 16)
+    × ArePowers now.self.now (value now.self.now now.a) now.i now.powers;
+  loop-i-measure = λ now. 16 - now.i;
+}
+
+abbrev pub powers-impl-Field-pow {𝓁} : powers-impl-Field-pow-given {𝓁, _}
+powers-impl-Field-pow = record {
+  loop-left = λ now.
+    (now.left % 4 ≡ 0) × (now.left ≤ 256) × (now.result < now.self.now)
+    × (value now.self.now now.result ≡ value now.self.now now.a ^ (now.exponent / 2 ^ now.left) % now.self.now);
+  loop-left-measure = λ now. now.left;
+}

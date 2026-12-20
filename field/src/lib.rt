@@ -1,0 +1,232 @@
+//! Arithmetic modulo an odd number of up to 256 bits, proved to compute what `specs/Lib.antt` says
+//!
+//! A clause sees a `Field` as its modulus p, and `Limbs` as the number that they spell. Those that stand for
+//! an element are below p, and `specs.value p` says for which. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod limbs;
+mod powers;
+mod setup;
+#[cfg(test)]
+mod tests;
+
+pub use limbs::Limbs;
+
+use limbs::Wide;
+use std::marker::Model;
+use word::U256;
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian };
+
+/// The numbers modulo p, with what Montgomery's multiplication needs to know of it
+#[derive(Clone, Copy)]
+pub struct Field {
+    modulus: Limbs,
+    /// Minus the inverse of p, modulo 2^64
+    factor: u64,
+    /// 2^256 % p, which stands for 1
+    one: Limbs,
+    /// 2^512 % p, which stands for 2^256
+    square: Limbs,
+    ghost is_modulus: { specs.IsModulus modulus },
+    ghost are_constants: { specs.AreConstants modulus factor one square },
+}
+
+impl Model for Field {
+    ghost Value = { ℕ };
+    ghost Field = { λ modulus factor one square. modulus };
+}
+
+impl Field {
+    /// What every field's modulus is
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { specs.IsModulus self.now × self.now < 2 ^ 256 }
+    {
+        self.modulus.bounded();
+    }
+
+    // ---- Numbers in and out
+
+    #[inline]
+    pub fn zero(&self) -> Limbs
+        ensures { specs.value self.now result ≡ 0 }
+        ensures below { result < self.now }
+    {
+        self.bounded();
+        Limbs::new(0, 0, 0, 0)
+    }
+
+    #[inline]
+    pub fn one(&self) -> Limbs
+        ensures { specs.value self.now result ≡ 1 }
+        ensures below { result < self.now }
+    {
+        self.one
+    }
+
+    /// The element that a number is modulo p
+    pub fn element(&self, n: U256) -> Limbs
+        ensures { specs.value self.now result ≡ n % self.now }
+        ensures below { result < self.now }
+    {
+        self.bounded();
+        self.mul(self.square, Limbs::of(n))
+    }
+
+    /// The number below p that an element is
+    pub fn number(&self, a: Limbs) -> U256
+        ensures { result ≡ specs.value self.now a }
+    {
+        self.bounded();
+        self.halve(Limbs::new(1, 0, 0, 0), a).word()
+    }
+
+    /// Reads 32 bytes, the highest first, if they spell a number below p.
+    pub fn read(&self, bytes: &[u8], at: usize) -> Option<Limbs>
+        requires { at + 32 ≤ length bytes.now }
+        ensures some {
+            (a : _) → result ≡ Some a
+              → (a < self.now) × (specs.value self.now a ≡ of_big_endian (take 32 (drop at bytes.now)))
+        }
+        ensures none { result ≡ None → self.now ≤ of_big_endian (take 32 (drop at bytes.now)) }
+    {
+        let n = U256::read(bytes, at);
+        if n.is_below(self.modulus.word()) { Some(self.element(n)) } else { None }
+    }
+
+    /// Writes the number that an element is, the highest byte first.
+    pub fn to_be_bytes(&self, a: Limbs) -> [u8; 32]
+        ensures { result ≡ big_endian 32 (specs.value self.now a) }
+    {
+        self.number(a).to_be_bytes()
+    }
+
+    // ---- Arithmetic
+
+    #[inline]
+    pub fn is_zero(&self, a: Limbs) -> bool
+        requires { a < self.now }
+        ensures { result ≡ eqb (specs.value self.now a) 0 }
+    {
+        self.bounded();
+        a.is_zero()
+    }
+
+    #[inline]
+    pub fn is_same(&self, a: Limbs, b: Limbs) -> bool
+        requires { a < self.now × b < self.now }
+        ensures { result ≡ eqb (specs.value self.now a) (specs.value self.now b) }
+    {
+        self.bounded();
+        a.is(b)
+    }
+
+    /// Subtracts p if that can be done.
+    #[inline]
+    fn reduced(&self, n: Wide) -> Limbs
+        requires { n < 2 * self.now }
+        ensures { result ≡ n % self.now }
+    {
+        let (less, borrow) = n.low.minus(self.modulus);
+        self.modulus.bounded();
+        less.bounded();
+        if borrow && !n.high { n.low } else { less }
+    }
+
+    #[inline]
+    pub fn add(&self, a: Limbs, b: Limbs) -> Limbs
+        requires { a < self.now × b < self.now }
+        ensures { specs.value self.now result ≡ specs.plus self.now (specs.value self.now a) (specs.value self.now b) }
+        ensures below { result < self.now }
+    {
+        self.bounded();
+        self.reduced(a.plus(b))
+    }
+
+    #[inline]
+    pub fn sub(&self, a: Limbs, b: Limbs) -> Limbs
+        requires { a < self.now × b < self.now }
+        ensures { specs.value self.now result ≡ specs.minus self.now (specs.value self.now a) (specs.value self.now b) }
+        ensures below { result < self.now }
+    {
+        self.bounded();
+        let (less, borrow) = a.minus(b);
+        if !borrow {
+            return less;
+        }
+        let back = less.plus(self.modulus).low;
+        self.modulus.bounded();
+        back.bounded();
+        less.bounded();
+        back
+    }
+
+    #[inline]
+    pub fn neg(&self, a: Limbs) -> Limbs
+        requires { a < self.now }
+        ensures { specs.value self.now result ≡ specs.minus self.now 0 (specs.value self.now a) }
+        ensures below { result < self.now }
+    {
+        self.sub(self.zero(), a)
+    }
+
+    /// One digit of a product: (t + a * digit) / 2^64 modulo p. What is added is a multiple of p that makes
+    /// the lowest digit 0.
+    #[inline(always)]
+    fn step(&self, t: Wide, a: Limbs, digit: u64) -> Wide
+        requires { t < 2 * self.now × a < self.now }
+        ensures { (m : ℕ) × (result * 2 ^ 64 ≡ t + a * digit + m * self.now) }
+        ensures small { result < 2 * self.now }
+    {
+        let p = self.modulus;
+        let (w0, c) = a.w0.carrying_mul_add(digit, t.low.w0, 0);
+        let m = w0.wrapping_mul(self.factor);
+        let (_, d) = p.w0.carrying_mul_add(m, w0, 0);
+        let (w1, c) = a.w1.carrying_mul_add(digit, t.low.w1, c);
+        let (r0, d) = p.w1.carrying_mul_add(m, w1, d);
+        let (w2, c) = a.w2.carrying_mul_add(digit, t.low.w2, c);
+        let (r1, d) = p.w2.carrying_mul_add(m, w2, d);
+        let (w3, c) = a.w3.carrying_mul_add(digit, t.low.w3, c);
+        let (r2, d) = p.w3.carrying_mul_add(m, w3, d);
+        let (r3, high) = c.carrying_add(d, t.high);
+        Wide { low: Limbs::new(r0, r1, r2, r3), high }
+    }
+
+    /// Montgomery's multiplication: a * b / 2^256 modulo p
+    fn halve(&self, a: Limbs, b: Limbs) -> Limbs
+        requires { a < self.now }
+        ensures { result ≡ a * specs.value self.now b % self.now }
+    {
+        self.bounded();
+        let t = Wide { low: Limbs::new(0, 0, 0, 0), high: false };
+        let t = self.step(t, a, b.w0);
+        let t = self.step(t, a, b.w1);
+        let t = self.step(t, a, b.w2);
+        let t = self.step(t, a, b.w3);
+        self.reduced(t)
+    }
+
+    /// Only `a` has to be below p.
+    #[inline]
+    pub fn mul(&self, a: Limbs, b: Limbs) -> Limbs
+        requires { a < self.now }
+        ensures { specs.value self.now result ≡ specs.times self.now (specs.value self.now a) (specs.value self.now b) }
+        ensures below { result < self.now }
+    {
+        self.bounded();
+        self.halve(a, b)
+    }
+
+    #[inline]
+    pub fn square(&self, a: Limbs) -> Limbs
+        requires { a < self.now }
+        ensures { specs.value self.now result ≡ specs.times self.now (specs.value self.now a) (specs.value self.now a) }
+        ensures below { result < self.now }
+    {
+        self.bounded();
+        self.halve(a, a)
+    }
+}

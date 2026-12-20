@@ -143,31 +143,4 @@ impl<'a, F: Arithmetic> Curve<'a, F> {
         }
         result
     }
-
-    /// `p * a + q * b`, for numbers of 256 bits.
-    pub fn mul_two(
-        &self,
-        p: &Jacobian<F::Element>,
-        a: &[u64],
-        q: &Jacobian<F::Element>,
-        b: &[u64],
-    ) -> Jacobian<F::Element> {
-        let both = self.add(p, q);
-        let mut result = self.infinity();
-        let mut i = 256;
-        while i > 0 {
-            i -= 1;
-            result = self.double(&result);
-            let use_p = (a[i / 64] >> (i % 64)) & 1 == 1;
-            let use_q = (b[i / 64] >> (i % 64)) & 1 == 1;
-            if use_p && use_q {
-                result = self.add(&result, &both);
-            } else if use_p {
-                result = self.add(&result, p);
-            } else if use_q {
-                result = self.add(&result, q);
-            }
-        }
-        result
-    }
 }

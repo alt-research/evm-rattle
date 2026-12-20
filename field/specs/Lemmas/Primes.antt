@@ -1,0 +1,488 @@
+-- The primes behind the curves secp256k1, P-256 and BN254, each with the primes that its own proof needs
+--
+-- `pocklington` takes a number a, and primes whose product divides n - 1 and has a square above n.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.field.specs use IsPrime
+from Rattle.field.specs.Lemmas.Pocklington use with_prime, no_primes, pocklington, power, small-prime
+from native.Gcd use gcd
+from std.List use [], ◌∷◌
+from std.Path use refl
+
+-- ---- Small ones
+
+prime-3 : IsPrime 3
+prime-3 = small-prime 3 refl
+
+prime-5 : IsPrime 5
+prime-5 = small-prime 5 refl
+
+prime-7 : IsPrime 7
+prime-7 = small-prime 7 refl
+
+prime-11 : IsPrime 11
+prime-11 = small-prime 11 refl
+
+prime-13 : IsPrime 13
+prime-13 = small-prime 13 refl
+
+prime-17 : IsPrime 17
+prime-17 = small-prime 17 refl
+
+prime-19 : IsPrime 19
+prime-19 = small-prime 19 refl
+
+prime-23 : IsPrime 23
+prime-23 = small-prime 23 refl
+
+prime-29 : IsPrime 29
+prime-29 = small-prime 29 refl
+
+prime-31 : IsPrime 31
+prime-31 = small-prime 31 refl
+
+prime-37 : IsPrime 37
+prime-37 = small-prime 37 refl
+
+prime-41 : IsPrime 41
+prime-41 = small-prime 41 refl
+
+prime-43 : IsPrime 43
+prime-43 = small-prime 43 refl
+
+prime-59 : IsPrime 59
+prime-59 = small-prime 59 refl
+
+prime-67 : IsPrime 67
+prime-67 = small-prime 67 refl
+
+prime-83 : IsPrime 83
+prime-83 = small-prime 83 refl
+
+prime-101 : IsPrime 101
+prime-101 = small-prime 101 refl
+
+prime-103 : IsPrime 103
+prime-103 = small-prime 103 refl
+
+prime-107 : IsPrime 107
+prime-107 = small-prime 107 refl
+
+prime-109 : IsPrime 109
+prime-109 = small-prime 109 refl
+
+prime-113 : IsPrime 113
+prime-113 = small-prime 113 refl
+
+prime-131 : IsPrime 131
+prime-131 = small-prime 131 refl
+
+prime-157 : IsPrime 157
+prime-157 = small-prime 157 refl
+
+prime-197 : IsPrime 197
+prime-197 = small-prime 197 refl
+
+prime-229 : IsPrime 229
+prime-229 = small-prime 229 refl
+
+prime-239 : IsPrime 239
+prime-239 = small-prime 239 refl
+
+prime-271 : IsPrime 271
+prime-271 = small-prime 271 refl
+
+prime-311 : IsPrime 311
+prime-311 = small-prime 311 refl
+
+prime-337 : IsPrime 337
+prime-337 = small-prime 337 refl
+
+prime-449 : IsPrime 449
+prime-449 = small-prime 449 refl
+
+prime-491 : IsPrime 491
+prime-491 = small-prime 491 refl
+
+-- ---- Large ones
+
+prime-1627 : IsPrime 1627
+unfolding gcd power
+prime-1627 =
+    pocklington _ 2 (271 ∷ [])
+      (with_prime prime-271 no_primes) refl
+
+prime-2657 : IsPrime 2657
+unfolding gcd power
+prime-2657 =
+    pocklington _ 2 (83 ∷ [])
+      (with_prime prime-83 no_primes) refl
+
+prime-4423 : IsPrime 4423
+unfolding gcd power
+prime-4423 =
+    pocklington _ 2 (67 ∷ [])
+      (with_prime prime-67 no_primes) refl
+
+prime-41201 : IsPrime 41201
+unfolding gcd power
+prime-41201 =
+    pocklington _ 3 (103 ∷ 5 ∷ [])
+      (with_prime prime-103 (with_prime prime-5 no_primes)) refl
+
+prime-96557 : IsPrime 96557
+unfolding gcd power
+prime-96557 =
+    pocklington _ 2 (239 ∷ 101 ∷ [])
+      (with_prime prime-239 (with_prime prime-101 no_primes)) refl
+
+prime-255515944373312847190720520512484175977 : IsPrime 255515944373312847190720520512484175977
+unfolding gcd power
+prime-255515944373312847190720520512484175977 =
+    pocklington _ 2 (96557 ∷ 41201 ∷ 4423 ∷ 2657 ∷ 1627 ∷ [])
+      (with_prime prime-96557
+        (with_prime prime-41201 (with_prime prime-4423 (with_prime prime-2657 (with_prime prime-1627 no_primes))))) refl
+
+prime-205115282021455665897114700593932402728804164701536103180137503955397371 : IsPrime
+    205115282021455665897114700593932402728804164701536103180137503955397371
+unfolding gcd power
+prime-205115282021455665897114700593932402728804164701536103180137503955397371 =
+    pocklington _ 2 (255515944373312847190720520512484175977 ∷ [])
+      (with_prime prime-255515944373312847190720520512484175977 no_primes) refl
+
+pub prime-secp256k1-p : IsPrime 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f
+unfolding gcd power
+prime-secp256k1-p =
+    pocklington _ 2 (205115282021455665897114700593932402728804164701536103180137503955397371 ∷ [])
+      (with_prime prime-205115282021455665897114700593932402728804164701536103180137503955397371 no_primes) refl
+
+prime-631 : IsPrime 631
+unfolding gcd power
+prime-631 =
+    pocklington _ 3 (7 ∷ 5 ∷ [])
+      (with_prime prime-7 (with_prime prime-5 no_primes)) refl
+
+prime-16699 : IsPrime 16699
+unfolding gcd power
+prime-16699 =
+    pocklington _ 2 (23 ∷ 11 ∷ [])
+      (with_prime prime-23 (with_prime prime-11 no_primes)) refl
+
+prime-2861 : IsPrime 2861
+unfolding gcd power
+prime-2861 =
+    pocklington _ 2 (13 ∷ 11 ∷ [])
+      (with_prime prime-13 (with_prime prime-11 no_primes)) refl
+
+prime-85831 : IsPrime 85831
+unfolding gcd power
+prime-85831 =
+    pocklington _ 2 (2861 ∷ [])
+      (with_prime prime-2861 no_primes) refl
+
+prime-107361793816595537 : IsPrime 107361793816595537
+unfolding gcd power
+prime-107361793816595537 =
+    pocklington _ 2 (85831 ∷ 16699 ∷ [])
+      (with_prime prime-85831 (with_prime prime-16699 no_primes)) refl
+
+prime-4051 : IsPrime 4051
+unfolding gcd power
+prime-4051 =
+    pocklington _ 5 (5 ∷ 5 ∷ 3 ∷ [])
+      (with_prime prime-5 (with_prime prime-5 (with_prime prime-3 no_primes))) refl
+
+prime-120233 : IsPrime 120233
+unfolding gcd power
+prime-120233 =
+    pocklington _ 2 (113 ∷ 19 ∷ [])
+      (with_prime prime-113 (with_prime prime-19 no_primes)) refl
+
+prime-174723607534414371449 : IsPrime 174723607534414371449
+unfolding gcd power
+prime-174723607534414371449 =
+    pocklington _ 2 (120233 ∷ 4051 ∷ 59 ∷ [])
+      (with_prime prime-120233 (with_prime prime-4051 (with_prime prime-59 no_primes))) refl
+
+pub prime-secp256k1-n : IsPrime 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141
+unfolding gcd power
+prime-secp256k1-n =
+    pocklington _ 2 (174723607534414371449 ∷ 107361793816595537 ∷ 631 ∷ [])
+      (with_prime prime-174723607534414371449 (with_prime prime-107361793816595537 (with_prime prime-631 no_primes)))
+        refl
+
+prime-3769 : IsPrime 3769
+unfolding gcd power
+prime-3769 =
+    pocklington _ 2 (157 ∷ [])
+      (with_prime prime-157 no_primes) refl
+
+prime-204061199 : IsPrime 204061199
+unfolding gcd power
+prime-204061199 =
+    pocklington _ 2 (3769 ∷ 107 ∷ [])
+      (with_prime prime-3769 (with_prime prime-107 no_primes)) refl
+
+prime-34282281433 : IsPrime 34282281433
+unfolding gcd power
+prime-34282281433 =
+    pocklington _ 2 (204061199 ∷ [])
+      (with_prime prime-204061199 no_primes) refl
+
+prime-919 : IsPrime 919
+unfolding gcd power
+prime-919 =
+    pocklington _ 5 (17 ∷ 3 ∷ [])
+      (with_prime prime-17 (with_prime prime-3 no_primes)) refl
+
+prime-3677 : IsPrime 3677
+unfolding gcd power
+prime-3677 =
+    pocklington _ 2 (919 ∷ [])
+      (with_prime prime-919 no_primes) refl
+
+prime-66417393611 : IsPrime 66417393611
+unfolding gcd power
+prime-66417393611 =
+    pocklington _ 2 (3677 ∷ 197 ∷ [])
+      (with_prime prime-3677 (with_prime prime-197 no_primes)) refl
+
+prime-11290956913871 : IsPrime 11290956913871
+unfolding gcd power
+prime-11290956913871 =
+    pocklington _ 2 (66417393611 ∷ [])
+      (with_prime prime-66417393611 no_primes) refl
+
+prime-774023187263532362759620327192479577272145303 : IsPrime 774023187263532362759620327192479577272145303
+unfolding gcd power
+prime-774023187263532362759620327192479577272145303 =
+    pocklington _ 2 (11290956913871 ∷ 34282281433 ∷ [])
+      (with_prime prime-11290956913871 (with_prime prime-34282281433 no_primes)) refl
+
+prime-835945042244614951780389953367877943453916927241 : IsPrime 835945042244614951780389953367877943453916927241
+unfolding gcd power
+prime-835945042244614951780389953367877943453916927241 =
+    pocklington _ 2 (774023187263532362759620327192479577272145303 ∷ [])
+      (with_prime prime-774023187263532362759620327192479577272145303 no_primes) refl
+
+pub prime-p256-p : IsPrime 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
+unfolding gcd power
+prime-p256-p =
+    pocklington _ 2 (835945042244614951780389953367877943453916927241 ∷ [])
+      (with_prime prime-835945042244614951780389953367877943453916927241 no_primes) refl
+
+prime-3407 : IsPrime 3407
+unfolding gcd power
+prime-3407 =
+    pocklington _ 2 (131 ∷ [])
+      (with_prime prime-131 no_primes) refl
+
+prime-727 : IsPrime 727
+unfolding gcd power
+prime-727 =
+    pocklington _ 2 (11 ∷ 11 ∷ [])
+      (with_prime prime-11 (with_prime prime-11 no_primes)) refl
+
+prime-17449 : IsPrime 17449
+unfolding gcd power
+prime-17449 =
+    pocklington _ 2 (727 ∷ [])
+      (with_prime prime-727 no_primes) refl
+
+prime-9547 : IsPrime 9547
+unfolding gcd power
+prime-9547 =
+    pocklington _ 2 (43 ∷ 37 ∷ [])
+      (with_prime prime-43 (with_prime prime-37 no_primes)) refl
+
+prime-38189 : IsPrime 38189
+unfolding gcd power
+prime-38189 =
+    pocklington _ 2 (9547 ∷ [])
+      (with_prime prime-9547 no_primes) refl
+
+prime-1201 : IsPrime 1201
+unfolding gcd power
+prime-1201 =
+    pocklington _ 2 (5 ∷ 5 ∷ 3 ∷ [])
+      (with_prime prime-5 (with_prime prime-5 (with_prime prime-3 no_primes))) refl
+
+prime-9350987 : IsPrime 9350987
+unfolding gcd power
+prime-9350987 =
+    pocklington _ 2 (1201 ∷ 229 ∷ [])
+      (with_prime prime-1201 (with_prime prime-229 no_primes)) refl
+
+prime-187019741 : IsPrime 187019741
+unfolding gcd power
+prime-187019741 =
+    pocklington _ 2 (9350987 ∷ [])
+      (with_prime prime-9350987 no_primes) refl
+
+prime-311245691 : IsPrime 311245691
+unfolding gcd power
+prime-311245691 =
+    pocklington _ 2 (311 ∷ 29 ∷ 29 ∷ [])
+      (with_prime prime-311 (with_prime prime-29 (with_prime prime-29 no_primes))) refl
+
+prime-622491383 : IsPrime 622491383
+unfolding gcd power
+prime-622491383 =
+    pocklington _ 2 (311245691 ∷ [])
+      (with_prime prime-311245691 no_primes) refl
+
+prime-104471 : IsPrime 104471
+unfolding gcd power
+prime-104471 =
+    pocklington _ 2 (337 ∷ [])
+      (with_prime prime-337 no_primes) refl
+
+prime-3969899 : IsPrime 3969899
+unfolding gcd power
+prime-3969899 =
+    pocklington _ 2 (104471 ∷ [])
+      (with_prime prime-104471 no_primes) refl
+
+prime-1002328039319 : IsPrime 1002328039319
+unfolding gcd power
+prime-1002328039319 =
+    pocklington _ 2 (3969899 ∷ [])
+      (with_prime prime-3969899 no_primes) refl
+
+pub prime-p256-n : IsPrime 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
+unfolding gcd power
+prime-p256-n =
+    pocklington _ 2 (1002328039319 ∷ 622491383 ∷ 187019741 ∷ 38189 ∷ 17449 ∷ 3407 ∷ [])
+      (with_prime prime-1002328039319
+        (with_prime prime-622491383
+        (with_prime prime-187019741
+        (with_prime prime-38189 (with_prime prime-17449 (with_prime prime-3407 no_primes)))))) refl
+
+prime-1853641 : IsPrime 1853641
+unfolding gcd power
+prime-1853641 =
+    pocklington _ 2 (271 ∷ 19 ∷ [])
+      (with_prime prime-271 (with_prime prime-19 no_primes)) refl
+
+prime-1231 : IsPrime 1231
+unfolding gcd power
+prime-1231 =
+    pocklington _ 2 (41 ∷ [])
+      (with_prime prime-41 no_primes) refl
+
+prime-4562087 : IsPrime 4562087
+unfolding gcd power
+prime-4562087 =
+    pocklington _ 2 (1231 ∷ 109 ∷ [])
+      (with_prime prime-1231 (with_prime prime-109 no_primes)) refl
+
+prime-2221 : IsPrime 2221
+unfolding gcd power
+prime-2221 =
+    pocklington _ 2 (37 ∷ 5 ∷ [])
+      (with_prime prime-37 (with_prime prime-5 no_primes)) refl
+
+prime-13327 : IsPrime 13327
+unfolding gcd power
+prime-13327 =
+    pocklington _ 2 (2221 ∷ [])
+      (with_prime prime-2221 no_primes) refl
+
+prime-173171039 : IsPrime 173171039
+unfolding gcd power
+prime-173171039 =
+    pocklington _ 2 (13327 ∷ [])
+      (with_prime prime-13327 no_primes) refl
+
+prime-13427688667394608761327070753331941386769 : IsPrime 13427688667394608761327070753331941386769
+unfolding gcd power
+prime-13427688667394608761327070753331941386769 =
+    pocklington _ 2 (173171039 ∷ 4562087 ∷ 1853641 ∷ [])
+      (with_prime prime-173171039 (with_prime prime-4562087 (with_prime prime-1853641 no_primes))) refl
+
+pub prime-bn254-p : IsPrime 0x30644e72e131a029b85045b68181585d97816a916871ca8d3c208c16d87cfd47
+unfolding gcd power
+prime-bn254-p =
+    pocklington _ 2 (13427688667394608761327070753331941386769 ∷ [])
+      (with_prime prime-13427688667394608761327070753331941386769 no_primes) refl
+
+prime-983 : IsPrime 983
+unfolding gcd power
+prime-983 =
+    pocklington _ 2 (491 ∷ [])
+      (with_prime prime-491 no_primes) refl
+
+prime-5501 : IsPrime 5501
+unfolding gcd power
+prime-5501 =
+    pocklington _ 2 (11 ∷ 5 ∷ 5 ∷ [])
+      (with_prime prime-11 (with_prime prime-5 (with_prime prime-5 no_primes))) refl
+
+prime-11003 : IsPrime 11003
+unfolding gcd power
+prime-11003 =
+    pocklington _ 2 (5501 ∷ [])
+      (with_prime prime-5501 no_primes) refl
+
+prime-237073 : IsPrime 237073
+unfolding gcd power
+prime-237073 =
+    pocklington _ 2 (449 ∷ 11 ∷ [])
+      (with_prime prime-449 (with_prime prime-11 no_primes)) refl
+
+prime-3691 : IsPrime 3691
+unfolding gcd power
+prime-3691 =
+    pocklington _ 2 (41 ∷ 5 ∷ [])
+      (with_prime prime-41 (with_prime prime-5 no_primes)) refl
+
+prime-4999 : IsPrime 4999
+unfolding gcd power
+prime-4999 =
+    pocklington _ 3 (17 ∷ 7 ∷ [])
+      (with_prime prime-17 (with_prime prime-7 no_primes)) refl
+
+prime-405928799 : IsPrime 405928799
+unfolding gcd power
+prime-405928799 =
+    pocklington _ 2 (4999 ∷ 3691 ∷ [])
+      (with_prime prime-4999 (with_prime prime-3691 no_primes)) refl
+
+prime-661 : IsPrime 661
+unfolding gcd power
+prime-661 =
+    pocklington _ 2 (11 ∷ 5 ∷ [])
+      (with_prime prime-11 (with_prime prime-5 no_primes)) refl
+
+prime-93001 : IsPrime 93001
+unfolding gcd power
+prime-93001 =
+    pocklington _ 2 (31 ∷ 5 ∷ 5 ∷ [])
+      (with_prime prime-31 (with_prime prime-5 (with_prime prime-5 no_primes))) refl
+
+prime-12048837557 : IsPrime 12048837557
+unfolding gcd power
+prime-12048837557 =
+    pocklington _ 2 (93001 ∷ 661 ∷ [])
+      (with_prime prime-93001 (with_prime prime-661 no_primes)) refl
+
+prime-5156902474397 : IsPrime 5156902474397
+unfolding gcd power
+prime-5156902474397 =
+    pocklington _ 2 (12048837557 ∷ [])
+      (with_prime prime-12048837557 no_primes) refl
+
+prime-1670836401704629 : IsPrime 1670836401704629
+unfolding gcd power
+prime-1670836401704629 =
+    pocklington _ 2 (5156902474397 ∷ [])
+      (with_prime prime-5156902474397 no_primes) refl
+
+pub prime-bn254-n : IsPrime 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+unfolding gcd power
+prime-bn254-n =
+    pocklington _ 5 (1670836401704629 ∷ 405928799 ∷ 237073 ∷ 11003 ∷ 983 ∷ 29 ∷ 13 ∷ [])
+      (with_prime prime-1670836401704629
+        (with_prime prime-405928799
+        (with_prime prime-237073
+        (with_prime prime-11003 (with_prime prime-983 (with_prime prime-29 (with_prime prime-13 no_primes))))))) refl

@@ -1,0 +1,319 @@
+-- Equations between polynomials modulo p, proved by computing their normal forms
+--
+-- `ring odd (reify var) refl` proves s ≡ t for numbers made by `plus`, `minus` and `times`. A polynomial is a sorted
+-- list of terms. A term has the exponents of the variables, and a coefficient c - d, held as two numbers.
+
+from Prim.Native.Nat use Ordering, compare, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.field.specs use minus, plus, times
+from Rattle.field.specs.Lemmas.Montgomery use same-add, same-mul
+from native.Bool use eqb, eqb-eq-true_iff, is_eq
+from native.Nat use
+    add-mod, add-mul-mod_self_left, add-mul-mod_self_right, mod-add-div, mod-add-mod, mod-lt, mod-mod, mul-mod,
+    mul-mod-mod, pow-add, pow-suc, pow-zero, zero-mod
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+infixl 65 ◌⊕◌ ◌⊖◌
+infixl 70 ◌⊗◌
+
+pub data Expr : Type 0 where
+  var : ℕ → Expr
+  con : ℕ → Expr
+  ◌⊕◌ : Expr → Expr → Expr
+  ◌⊖◌ : Expr → Expr → Expr
+  ◌⊗◌ : Expr → Expr → Expr
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at [] _ = 0
+at (x ∷ _) zero = x
+at (_ ∷ env) (suc i) = at env i
+
+abbrev pub run : ℕ → List ℕ → Expr → ℕ
+run p env (var i) = at env i
+run p env (con c) = c
+run p env (a ⊕ b) = plus p (run p env a) (run p env b)
+run p env (a ⊖ b) = minus p (run p env a) (run p env b)
+run p env (a ⊗ b) = times p (run p env a) (run p env b)
+
+-- ---- Polynomials
+
+-- (gives - takes) x ^ exponents + rest, where the exponents are those of all variables, in order
+pub data Poly : Type 0 where
+  nil : Poly
+  term : (gives takes : ℕ) → (exponents : List ℕ) → (rest : Poly) → Poly
+
+abbrev pub unit : ℕ → List ℕ
+unit zero = 1 ∷ []
+unit (suc i) = 0 ∷ unit i
+
+abbrev pub joined : List ℕ → List ℕ → List ℕ
+joined [] n = n
+joined (a ∷ m) [] = a ∷ m
+joined (a ∷ m) (b ∷ n) = (a + b) ∷ joined m n
+
+abbrev pub by_order : {A : Type 0} → Ordering → A → A → A → A
+by_order Ordering.lt l e g = l
+by_order Ordering.eq l e g = e
+by_order Ordering.gt l e g = g
+
+abbrev pub order : List ℕ → List ℕ → Ordering
+order [] [] = Ordering.eq
+order [] (_ ∷ _) = Ordering.lt
+order (_ ∷ _) [] = Ordering.gt
+order (a ∷ m) (b ∷ n) = by_order (compare a b) Ordering.lt (order m n) Ordering.gt
+
+-- The term, what k adds, and q
+abbrev pub merge : ℕ → ℕ → List ℕ → (Poly → Poly) → Poly → Poly
+merge c d m k nil = term c d m (k nil)
+merge c d m k (term e f n q) =
+  by_order (order m n) (term e f n (merge c d m k q)) (term (c + e) (d + f) m (k q)) (term c d m (k (term e f n q)))
+
+abbrev pub add : Poly → Poly → Poly
+add nil = λ q. q
+add (term c d m p) = merge c d m (add p)
+
+-- (c - d) (e - f) is (c e + d f) - (c f + d e).
+abbrev pub scale : ℕ → ℕ → List ℕ → Poly → Poly
+scale c d m nil = nil
+scale c d m (term e f n q) = term (c * e + d * f) (c * f + d * e) (joined m n) (scale c d m q)
+
+abbrev pub mul : Poly → Poly → Poly
+mul nil q = nil
+mul (term c d m p) q = add (scale c d m q) (mul p q)
+
+abbrev pub negated : Poly → Poly
+negated nil = nil
+negated (term c d m p) = term d c m (negated p)
+
+abbrev pub norm : Expr → Poly
+norm (var i) = term 1 0 (unit i) nil
+norm (con c) = term c 0 [] nil
+norm (a ⊕ b) = add (norm a) (norm b)
+norm (a ⊖ b) = add (norm a) (negated (norm b))
+norm (a ⊗ b) = mul (norm a) (norm b)
+
+abbrev pub vanishes : Poly → Bool
+vanishes nil = true
+vanishes (term c d _ p) = eqb c d && vanishes p
+
+abbrev pub compound : Expr → Bool
+compound (var _) = false
+compound (con _) = false
+compound _ = true
+
+abbrev pub same : Expr → Expr → Bool
+same a b = vanishes (norm (a ⊖ b)) && (compound a && compound b)
+
+-- ---- What they stand for. Minus 1 is p - 1 here.
+
+abbrev pub head : List ℕ → ℕ
+head [] = 0
+head (x ∷ _) = x
+
+abbrev pub tail : List ℕ → List ℕ
+tail [] = []
+tail (_ ∷ env) = env
+
+abbrev pub monomial : List ℕ → List ℕ → ℕ
+monomial _ [] = 1
+monomial env (a ∷ m) = head env ^ a * monomial (tail env) m
+
+abbrev pub value : ℕ → List ℕ → Poly → ℕ
+value _ _ nil = 0
+value o env (term c d m q) = (c + d * o) * monomial env m + value o env q
+
+unit-is : (env : List ℕ) (i : ℕ) → monomial env (unit i) ≡ at env i
+unit-is [] zero = refl
+unit-is [] (suc i) = omega only (pow-zero 0, ap (λ it. it * monomial [] (unit i)) (pow-zero 0), unit-is [] i)
+unit-is (x ∷ env) zero = omega only (pow-suc x 0, ap (λ it. it * x) (pow-zero x))
+unit-is (x ∷ env) (suc i) = omega only (ap (λ it. it * monomial env (unit i)) (pow-zero x), unit-is env i)
+
+joined-is : (env m n : List ℕ) → monomial env (joined m n) ≡ monomial env m * monomial env n
+joined-is env [] n = omega only
+joined-is env (a ∷ m) [] = omega only
+joined-is env (a ∷ m) (b ∷ n) =
+    ap₂ ◌*◌ (pow-add (head env) a b) (joined-is (tail env) m n)
+    ∙ regroup (head env ^ a) (head env ^ b) (monomial (tail env) m) (monomial (tail env) n)
+  where
+    regroup : (x y z w : ℕ) → x * y * (z * w) ≡ x * z * (y * w)
+    regroup x y z w = omega only
+
+by_order-ind : {A : Type 0} (P : A → Type 0) (o : Ordering) (l e g : A)
+    → P l
+    → (o ≡ Ordering.eq → P e)
+    → P g
+    → P (by_order o l e g)
+by_order-ind P Ordering.lt l e g x y z = x
+by_order-ind P Ordering.eq l e g x y z = y refl
+by_order-ind P Ordering.gt l e g x y z = z
+
+order-eq : (m n : List ℕ) → order m n ≡ Ordering.eq → m ≡ n
+order-eq [] [] _ = refl
+order-eq [] (_ ∷ _) is = absurd (cc only is)
+order-eq (_ ∷ _) [] is = absurd (cc only is)
+order-eq (a ∷ m) (b ∷ n) is =
+    by_order-ind (λ o. o ≡ Ordering.eq → a ∷ m ≡ b ∷ n) (compare a b) Ordering.lt (order m n) Ordering.gt
+      (λ no. absurd (cc only no)) (λ first rest. ap₂ ◌∷◌ ((eqb-eq-true_iff a b).0 (ap is_eq first)) (order-eq m n rest))
+      (λ no. absurd (cc only no)) is
+
+value-merge : (o : ℕ) (env : List ℕ) (c d : ℕ) (m : List ℕ) (k : Poly → Poly) (v : ℕ)
+    → ((q : Poly) → value o env (k q) ≡ v + value o env q)
+    → (q : Poly) → value o env (merge c d m k q) ≡ (c + d * o) * monomial env m + v + value o env q
+value-merge o env c d m k v adds nil = omega only (adds nil)
+value-merge o env c d m k v adds (term e f n q) =
+    by_order-ind
+      (λ it. value o env it ≡ (c + d * o) * monomial env m + v + value o env (term e f n q)) (order m n)
+      (term e f n (merge c d m k q)) (term (c + e) (d + f) m (k q)) (term c d m (k (term e f n q)))
+      (omega only (value-merge o env c d m k v adds q))
+      (λ same. omega only (adds q, ap (λ it. (e + f * o) * monomial env it) (order-eq m n same)))
+      (omega only (adds (term e f n q)))
+
+value-add : (o : ℕ) (env : List ℕ) (a b : Poly) → value o env (add a b) ≡ value o env a + value o env b
+value-add o env nil = λ b. omega only
+value-add o env (term c d m a) = value-merge o env c d m (add a) (value o env a) (value-add o env a)
+
+-- (p - 1) squared is 1 modulo p, which is r + 2 here.
+signs : (r c d e f x y rest : ℕ)
+    → (c + d * suc r) * x * ((e + f * suc r) * y + rest)
+      ≡ (c * e + d * f + (c * f + d * e) * suc r) * (x * y) + (c + d * suc r) * x * rest
+        + suc (suc r) * (d * f * (x * y) * r)
+signs r c d e f x y rest = omega only
+
+value-scale : (r : ℕ) (env : List ℕ) (c d : ℕ) (m : List ℕ) (q : Poly)
+    → value (suc r) env (scale c d m q) % suc (suc r)
+      ≡ (c + d * suc r) * monomial env m * value (suc r) env q % suc (suc r)
+value-scale r env c d m nil = ap (λ it. it % suc (suc r)) (omega only)
+value-scale r env c d m (term e f n q) =
+    let p = suc (suc r) in
+    let x = monomial env m in
+    let y = monomial env n in
+    let first = (c * e + d * f + (c * f + d * e) * suc r) * (x * y) in
+    let rest = (c + d * suc r) * x * value (suc r) env q in
+    same-add p ((c * e + d * f + (c * f + d * e) * suc r) * monomial env (joined m n)) first
+      (value (suc r) env (scale c d m q)) rest
+      (ap (λ z. (c * e + d * f + (c * f + d * e) * suc r) * z % p) (joined-is env m n)) (value-scale r env c d m q)
+    ∙ sym (add-mul-mod_self_left (first + rest) p (d * f * (x * y) * r))
+    ∙ ap (λ it. it % p) (sym (signs r c d e f x y (value (suc r) env q)))
+
+value-mul : (r : ℕ) (env : List ℕ) (a b : Poly)
+    → value (suc r) env (mul a b) % suc (suc r) ≡ value (suc r) env a * value (suc r) env b % suc (suc r)
+value-mul r env nil b = ap (λ it. it % suc (suc r)) (omega only)
+value-mul r env (term c d m a) b =
+    let p = suc (suc r) in
+    ap (λ it. it % p) (value-add (suc r) env (scale c d m b) (mul a b))
+    ∙ same-add p (value (suc r) env (scale c d m b)) ((c + d * suc r) * monomial env m * value (suc r) env b)
+      (value (suc r) env (mul a b)) (value (suc r) env a * value (suc r) env b)
+      (value-scale r env c d m b) (value-mul r env a b)
+    ∙ ap (λ it. it % p) (omega only)
+
+value-negated : (r : ℕ) (env : List ℕ) (a : Poly)
+    → (value (suc r) env (negated a) + value (suc r) env a) % suc (suc r) ≡ 0
+value-negated r env nil = zero-mod (suc (suc r))
+value-negated r env (term c d m a) =
+    let p = suc (suc r) in
+    ap (λ it. it % p)
+      {y = value (suc r) env (negated a) + value (suc r) env a + p * ((c + d) * monomial env m)} (omega only)
+    ∙ add-mul-mod_self_left (value (suc r) env (negated a) + value (suc r) env a) p ((c + d) * monomial env m)
+    ∙ value-negated r env a
+
+pub minus-add : (p a b : ℕ) → 0 < p → (minus p a b + b) % p ≡ a % p
+unfolding minus
+minus-add p a b some_p =
+    mod-add-mod (a + (p - b % p)) p b
+    ∙ ap (λ it. it % p) {y = a + p * (1 + b / p)} (omega only (mod-add-div b p, mod-lt b some_p))
+    ∙ add-mul-mod_self_left a p (1 + b / p)
+
+value-norm : (r : ℕ) (env : List ℕ) (e : Expr)
+    → value (suc r) env (norm e) % suc (suc r) ≡ run (suc (suc r)) env e % suc (suc r)
+unfolding plus times
+value-norm r env (var i) = ap (λ it. it % suc (suc r)) (omega only (unit-is env i))
+value-norm r env (con c) = ap (λ it. it % suc (suc r)) (omega only)
+value-norm r env (a ⊕ b) =
+    let p = suc (suc r) in
+    ap (λ it. it % p) (value-add (suc r) env (norm a) (norm b))
+    ∙ same-add p (value (suc r) env (norm a)) (run p env a) (value (suc r) env (norm b)) (run p env b)
+      (value-norm r env a) (value-norm r env b)
+    ∙ sym (mod-mod (run p env a + run p env b) p)
+value-norm r env (a ⊗ b) =
+    let p = suc (suc r) in
+    value-mul r env (norm a) (norm b)
+    ∙ same-mul p (value (suc r) env (norm a)) (run p env a) (value (suc r) env (norm b)) (run p env b)
+      (value-norm r env a) (value-norm r env b)
+    ∙ sym (mod-mod (run p env a * run p env b) p)
+value-norm r env (a ⊖ b) =
+    let p = suc (suc r) in
+    let x = value (suc r) env (norm a) in
+    let y = value (suc r) env (norm b) in
+    let z = value (suc r) env (negated (norm b)) in
+    -- Both sides and b make a.
+    let left : (x + z + y) % p ≡ run p env a % p =
+      ap (λ it. it % p) {y = x + (z + y)} (omega only)
+      ∙ same-add p x x (z + y) 0 refl (value-negated r env (norm b) ∙ sym (zero-mod p))
+      ∙ ap (λ it. it % p) (omega only) ∙ value-norm r env a in
+    let right : (run p env (a ⊖ b) + y) % p ≡ run p env a % p =
+      same-add p (run p env (a ⊖ b)) (run p env (a ⊖ b)) y (run p env b) refl (value-norm r env b)
+      ∙ minus-add p (run p env a) (run p env b) (omega only) in
+    ap (λ it. it % p) (value-add (suc r) env (norm a) (negated (norm b)))
+    ∙ cancelled p (x + z) (run p env (a ⊖ b)) y (left ∙ sym right)
+  where
+    cancelled : (p x y b : ℕ) → (x + b) % p ≡ (y + b) % p → x % p ≡ y % p
+    cancelled p x y b same =
+        sym (add-mul-mod_self_left x p ((y + b) / p))
+        ∙ ap (λ it. it % p) {y = y + p * ((x + b) / p)}
+          (omega only (mod-add-div (x + b) p, mod-add-div (y + b) p, same))
+        ∙ add-mul-mod_self_left y p ((x + b) / p)
+
+-- ---- The solver
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true b is = (refl, is)
+both false b is = absurd (grind only is)
+
+value-vanishes : (r : ℕ) (env : List ℕ) (a : Poly) → vanishes a ≡ true → value (suc r) env a % suc (suc r) ≡ 0
+value-vanishes r env nil _ = zero-mod (suc (suc r))
+value-vanishes r env (term c d m a) zeros =
+    let p = suc (suc r) in
+    let (first, rest) = both (eqb c d) (vanishes a) zeros in
+    let same : c ≡ d = (eqb-eq-true_iff c d).0 first in
+    ap (λ it. it % p) {y = value (suc r) env a + p * (c * monomial env m)}
+      (omega only (ap (λ it. it * suc r * monomial env m) same))
+    ∙ add-mul-mod_self_left (value (suc r) env a) p (c * monomial env m)
+    ∙ value-vanishes r env a rest
+
+run-reduced : (p : ℕ) (env : List ℕ) (e : Expr) → compound e ≡ true → run p env e % p ≡ run p env e
+unfolding plus minus times
+run-reduced p env (var _) is = absurd (grind only is)
+run-reduced p env (con _) is = absurd (grind only is)
+run-reduced p env (a ⊕ b) _ = mod-mod (run p env a + run p env b) p
+run-reduced p env (a ⊖ b) _ = mod-mod (run p env a + (p - run p env b % p)) p
+run-reduced p env (a ⊗ b) _ = mod-mod (run p env a * run p env b) p
+
+-- Two numbers as expressions
+pub record Read (p s t : ℕ) : Type 0 where
+  pub env : List ℕ
+  pub left : Expr
+  pub right : Expr
+  pub left-is : run p env left ≡ s
+  pub right-is : run p env right ≡ t
+
+pub ring : {p s t : ℕ} → 1 < p → (q : Read p s t) → same q.left q.right ≡ true → s ≡ t
+ring {p = zero} large _ _ = absurd (omega only large)
+ring {p = suc zero} large _ _ = absurd (omega only large)
+ring {p = suc (suc r)} {s} {t} _ q checked =
+    let p = suc (suc r) in
+    let a = q.left in
+    let b = q.right in
+    let x = run p q.env a in
+    let y = run p q.env b in
+    let (zeros, parts) = both (vanishes (norm (a ⊖ b))) (compound a && compound b) checked in
+    let (compound-a, compound-b) = both (compound a) (compound b) parts in
+    let none : minus p x y % p ≡ 0 = sym (value-norm r q.env (a ⊖ b)) ∙ value-vanishes r q.env (norm (a ⊖ b)) zeros in
+    let equal : x % p ≡ y % p =
+      sym (minus-add p x y (omega only))
+      ∙ same-add p (minus p x y) 0 y y (none ∙ sym (zero-mod p)) refl ∙ ap (λ it. it % p) (omega only) in
+    sym q.left-is ∙ sym (run-reduced p q.env a compound-a) ∙ equal ∙ run-reduced p q.env b compound-b ∙ q.right-is
+
+-- What `ring` is asked for: (x + y) (x - y) ≡ x x - y y
+example : (p x y : ℕ) → 1 < p → times p (plus p x y) (minus p x y) ≡ minus p (times p x x) (times p y y)
+example p x y large = ring large (reify var) refl

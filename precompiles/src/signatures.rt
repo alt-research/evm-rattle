@@ -1,0 +1,50 @@
+//! The contracts for signatures: ECRECOVER, and P256VERIFY of EIP-7951
+
+use crate::powers::word_at;
+use keccak::keccak256;
+use secp256k1::recover;
+use word::U256;
+
+/// The address of a public key, after 12 zeros
+fn address_word(key: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.address_word key.now }
+{
+    let mut word = vec![0u8; 12];
+    word.extend_from_slice(&keccak256(key)[12..]);
+    word
+}
+
+/// ECRECOVER: the signer's address, or nothing at all if the signature isn't one
+pub fn ecrecover(input: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.ecrecover_output input.now }
+{
+    let v = word_at(input, 32);
+    let is_odd = v.is(&U256::from_u64(28));
+    if !is_odd && !v.is(&U256::from_u64(27)) {
+        return Vec::new();
+    }
+    match recover(word_at(input, 0), word_at(input, 64), word_at(input, 96), is_odd) {
+        Some(key) => address_word(&key),
+        None => Vec::new(),
+    }
+}
+
+/// P256VERIFY: the word 1 if the signature is right, and else nothing at all
+pub fn p256verify(input: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.p256verify_output input.now }
+{
+    let is_right = input.len() == 160
+        && p256::verify(
+            word_at(input, 0),
+            word_at(input, 32),
+            word_at(input, 64),
+            word_at(input, 96),
+            word_at(input, 128),
+        );
+    if !is_right {
+        return Vec::new();
+    }
+    let mut word = vec![0u8; 31];
+    word.push(1);
+    word
+}

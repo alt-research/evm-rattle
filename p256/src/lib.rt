@@ -1,0 +1,78 @@
+//! Verifying a signature on the curve P-256, which is also called secp256r1
+//!
+//! `specs/Lib.antt` says which signatures are valid, after EIP-7951 and the standard SEC 1. Nothing here panics, and
+//! everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[cfg(test)]
+mod tests;
+
+use field::Field;
+use weierstrass::{Affine, Curve, Jacobian};
+use word::U256;
+
+ghost { from Rattle.weierstrass.specs use IsPair, IsTriple, finite, point };
+
+/// The field of the coordinates
+const P: U256 = U256::new(0xffffffffffffffff, 0x00000000ffffffff, 0x0000000000000000, 0xffffffff00000001);
+/// P - 3
+const A: U256 = U256::new(0xfffffffffffffffc, 0x00000000ffffffff, 0x0000000000000000, 0xffffffff00000001);
+const B: U256 = U256::new(0x3bce3c3e27d2604b, 0x651d06b0cc53b0f6, 0xb3ebbd55769886bc, 0x5ac635d8aa3a93e7);
+/// The number of points
+const N: U256 = U256::new(0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000);
+const G_X: U256 = U256::new(0xf4a13945d898c296, 0x77037d812deb33a0, 0xf8bce6e563a440f2, 0x6b17d1f2e12c4247);
+const G_Y: U256 = U256::new(0xcbb6406837bf51f5, 0x2bce33576b315ece, 0x8ee7eb4a7c0f9e16, 0x4fe342e2fe1a7f9b);
+
+fn curve() -> Curve
+    ensures { result ≡ specs.curve }
+{
+    let f = Field::new(P);
+    Curve::new(f, f.element(A), f.element(B))
+}
+
+/// (e / s) G + (r / s) Q, for the hash e and Q = q
+fn signed_point(curve: &Curve, hash: U256, r: U256, s: U256, q: Affine) -> Jacobian
+    requires { curve.now ≡ specs.curve × r < specs.n × s < specs.n × IsPair specs.curve q }
+    ensures { point specs.curve result ≡ specs.signed_point hash r s (finite specs.curve q) }
+    ensures inside { IsTriple specs.curve result }
+{
+    let f = curve.field();
+    let n = Field::new(N);
+    let inverse = n.invert(n.element(s));
+    let of_g = n.number(n.mul(n.element(hash), inverse));
+    let of_q = n.number(n.mul(n.element(r), inverse));
+    let g = Affine::new(f.element(G_X), f.element(G_Y));
+    curve.combine(of_g, g, of_q, q)
+}
+
+/// Whether the x of this point is r modulo N
+fn has_x(curve: &Curve, t: Jacobian, r: U256) -> bool
+    requires { curve.now ≡ specs.curve × IsTriple curve.now t }
+    ensures { result ≡ specs.has_x (point curve.now t) r }
+{
+    match curve.to_affine(t) {
+        Some(found) => {
+            let n = Field::new(N);
+            n.number(n.element(curve.field().number(found.x()))).is(&r)
+        }
+        None => false,
+    }
+}
+
+/// Whether (r, s) is a signature for this hash by the public key (x, y)
+pub fn verify(hash: U256, r: U256, s: U256, x: U256, y: U256) -> bool
+    ensures { result ≡ specs.verify hash r s x y }
+{
+    if r.is_zero() || !r.is_below(N) || s.is_zero() || !s.is_below(N) {
+        return false;
+    }
+    if !x.is_below(P) || !y.is_below(P) || x.is_zero() && y.is_zero() {
+        return false;
+    }
+    let curve = curve();
+    let f = curve.field();
+    let q = Affine::new(f.element(x), f.element(y));
+    curve.contains(q) && has_x(&curve, signed_point(&curve, hash, r, s, q), r)
+}

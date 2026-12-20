@@ -1,0 +1,18 @@
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.weierstrass.crate.given use impl-Curve-mul-given
+from Rattle.weierstrass.specs use IsTriple, finite, multiple, point
+from std.Path use ◌≡◌
+
+abbrev pub impl-Curve-mul {𝓁} : impl-Curve-mul-given {𝓁, _}
+impl-Curve-mul = record {
+  loop-left = λ now.
+    (now.left ≤ 256) × IsTriple now.self.now now.sum
+    × (point now.self.now now.sum
+      ≡ multiple now.self.now (256 - now.left) (now.k / 2 ^ now.left) (finite now.self.now now.q));
+  loop-left-measure = λ now. now.left;
+}

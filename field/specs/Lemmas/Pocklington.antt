@@ -1,0 +1,310 @@
+-- Proofs that a large number is a prime, by computing (Pocklington's criterion)
+--
+-- Let f divide n - 1, where f * f > n and f is a product of known primes q. If some a has a ^ (n - 1) ≡ 1 modulo n,
+-- and no a ^ ((n - 1) / q) - 1 has a divisor in common with n, then n is a prime: each prime divisor r of n is 1
+-- modulo f, so that two of them are too large for n.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌, ◌≤◌
+from Rattle.field.specs use IsPrime
+from Rattle.field.specs.Lemmas.Fermat use divides-by, divides-same, little, prime-coprime, prime-divides, same-divides
+from Rattle.field.specs.Lemmas.Montgomery use same-mul
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
+from native.Gcd use Coprime, dvd-gcd, dvd_of_Coprime, euclid, gcd, gcd-dvd_left, gcd-dvd_right
+from native.Nat use
+    div-le_self, dvd-mod_iff, dvd-mul_left, dvd-mul_right, dvd_of_mod-eq-zero, dvd_refl, dvd_trans, eq-one_of_dvd-one,
+      le_of_dvd,
+    mod-add-div,
+    mod-eq-zero_of_dvd, mod-eq_of_lt, mod-lt, mod-mod, mod-mod_of_dvd, mod-mul-mod, mul-div_cancel, mul-le-mul,
+      mul-mod-mod,
+    pos_of_dvd_of_pos, pow-add,
+    pow-suc, pow-zero, zero-mod
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Computing a power modulo n
+
+-- a ^ e * x modulo n, for an e below 2 ^ k
+unfoldable pub power : (k a e x n : ℕ) → ℕ
+power zero _ _ x _ = x
+power (suc k) a e x n = power k (a * a % n) (e / 2) (cond (eqb (e % 2) 0) x (x * a % n)) n
+
+pub same-pow : (n a b m : ℕ) → a % n ≡ b % n → a ^ m % n ≡ b ^ m % n
+same-pow n a b zero _ = ap (λ it. it % n) (pow-zero a ∙ sym (pow-zero b))
+same-pow n a b (suc m) same =
+    ap (λ it. it % n) (pow-suc a m) ∙ same-mul n (a ^ m) (b ^ m) a b (same-pow n a b m same) same
+    ∙ ap (λ it. it % n) (sym (pow-suc b m))
+
+pub square-pow : (a m : ℕ) → (a * a) ^ m ≡ a ^ (m + m)
+square-pow a zero = pow-zero (a * a) ∙ sym (pow-zero a) ∙ ap (λ it. a ^ it) (omega only)
+square-pow a (suc m) =
+    pow-suc (a * a) m ∙ ap (λ it. it * (a * a)) (square-pow a m)
+    ∙ omega only (pow-suc a (m + m), pow-suc a (suc (m + m)))
+    ∙ ap (λ it. a ^ it) {x = suc (suc (m + m))} (omega only)
+
+power-is : (k a e x n : ℕ) → e < 2 ^ k → power k a e x n % n ≡ a ^ e * x % n
+unfolding power
+power-is zero a e x n small =
+    let none : e ≡ 0 = omega only small in
+    ap (λ it. it % n) {y = a ^ e * x} (omega only (ap (λ it. a ^ it) none
+      ∙ pow-zero a, ap (λ it. it * x) (ap (λ it. a ^ it) none ∙ pow-zero a)))
+power-is (suc k) a e x n small =
+    let half = e / 2 in
+    let next = cond (eqb (e % 2) 0) x (x * a % n) in
+    let digit : next % n ≡ a ^ (e % 2) * x % n = last (e % 2) (mod-lt e omega) in
+    power-is k (a * a % n) half next n (omega only (small, pow-suc 2 k))
+    ∙ same-mul n ((a * a % n) ^ half) (a ^ (half + half)) next (a ^ (e % 2) * x)
+      (same-pow n (a * a % n) (a * a) half (mod-mod (a * a) n) ∙ ap (λ it. it % n) (square-pow a half)) digit
+    ∙ ap (λ it. it % n) (
+        omega only (ap (λ it. it * x) (pow-add a (half + half) (e % 2)))
+        ∙ ap (λ it. a ^ it * x) {x = half + half + e % 2} (omega only))
+  where
+    last : (b : ℕ) → b < 2 → cond (eqb b 0) x (x * a % n) % n ≡ a ^ b * x % n
+    last zero _ = ap (λ it. it % n) (omega only (ap (λ it. it * x) (pow-zero a)))
+    last (suc zero) _ =
+        mod-mod (x * a) n
+        ∙ ap (λ it. it % n) (omega only (ap (λ it. it * x) (pow-suc a 0), ap (λ it. it * a * x) (pow-zero a)))
+    last (suc (suc _)) less = absurd (omega only less)
+
+-- ---- Exponents that give 1
+
+ones-times : (r x b q : ℕ) → 1 < r → x ^ b % r ≡ 1 → x ^ (b * q) % r ≡ 1
+ones-times r x b zero more one =
+    ap (λ it. it % r) (ap (λ it. x ^ it) {y = 0} (omega only) ∙ pow-zero x) ∙ mod-eq_of_lt more
+ones-times r x b (suc q) more one =
+    ap (λ it. it % r) (ap (λ it. x ^ it) {y = b * q + b} (omega only) ∙ pow-add x (b * q) b)
+    ∙ same-mul r (x ^ (b * q)) 1 (x ^ b) 1 (ones-times r x b q more one ∙ sym (mod-eq_of_lt more))
+      (one ∙ sym (mod-eq_of_lt more))
+    ∙ mod-eq_of_lt more
+
+ones-mod : (r x a b : ℕ) → 1 < r → x ^ a % r ≡ 1 → x ^ b % r ≡ 1 → x ^ (a % b) % r ≡ 1
+ones-mod r x a b more of_a of_b =
+    ap (λ it. it % r) {y = 1 * x ^ (a % b)} (omega only)
+    ∙ same-mul r 1 (x ^ (b * (a / b))) (x ^ (a % b)) (x ^ (a % b))
+      (mod-eq_of_lt more ∙ sym (ones-times r x b (a / b) more of_b)) refl
+    ∙ ap (λ it. it % r) (sym (pow-add x (b * (a / b)) (a % b))
+      ∙ ap (λ it. x ^ it) {y = a} (omega only (mod-add-div a b)))
+    ∙ of_a
+
+gcd-is : (a b : ℕ) → gcd a b ≡ euclid b a b
+unfolding gcd
+gcd-is _ _ = refl
+
+ones-gcd : (k r x a b : ℕ) → 1 < r → x ^ a % r ≡ 1 → x ^ b % r ≡ 1 → x ^ euclid k a b % r ≡ 1
+ones-gcd zero r x a b more of_a of_b = of_a
+ones-gcd (suc k) r x a zero more of_a of_b = of_a
+ones-gcd (suc k) r x a (suc b) more of_a of_b =
+    ones-gcd k r x (suc b) (a % suc b) more of_b (ones-mod r x a (suc b) more of_a of_b)
+
+-- ---- Every number has a prime divisor.
+
+search : (n k : ℕ) → ((d : ℕ) × (1 < d) × (d < k) × (d ∣ n)) ⊎ ((d : ℕ) → 1 < d → d < k → ¬ (d ∣ n))
+search n zero = inr λ d _ less _. absurd (omega only less)
+search n (suc k) =
+    elim (search n k) [
+      | inl (d, more, less, divides) ↦ inl (d, more, omega only less, divides)
+      | inr none ↦
+        let cases : ((1 < k) × (n % k ≡ 0)) ⊎ ((1 < k) → n % k ≢ 0) = grind in
+        elim cases [
+          | inl (more, is) ↦ inl (k, more, omega only, dvd_of_mod-eq-zero k is)
+          | inr not ↦ inr λ d more less divides.
+            let which : (d < k) ⊎ (d ≡ k) = omega only less in
+            elim which [
+              | inl below ↦ none d more below divides
+              | inr same ↦ not (omega only (more, same)) (ap (λ it. n % it) (sym same) ∙ mod-eq-zero_of_dvd d divides)
+            ]
+        ]
+    ]
+
+only_divisors : (n : ℕ) → 1 < n → ((d : ℕ) → 1 < d → d < n → ¬ (d ∣ n)) → (d : ℕ) → d ∣ n → (d ≡ 1) ⊎ (d ≡ n)
+only_divisors n more none d divides =
+    let most : d ≤ n = le_of_dvd (omega only more) divides in
+    let least : 0 < d = pos_of_dvd_of_pos divides (omega only more) in
+    let cases : (d ≡ 1) ⊎ (d ≡ n) ⊎ ((1 < d) × (d < n)) = omega only (most, least) in
+    elim cases [
+      | inl one ↦ inl one
+      | inr (inl same) ↦ inr same
+      | inr (inr (large, less)) ↦ absurd (none d large less divides)
+    ]
+
+prime-factor : (fuel n : ℕ) → n ≤ fuel → 1 < n → (r : ℕ) × IsPrime r × (r ∣ n)
+prime-factor zero n few more = absurd (omega only (few, more))
+prime-factor (suc fuel) n few more =
+    elim (search n n) [
+      | inl (d, large, less, divides) ↦
+        let (r, prime, of_d) = prime-factor fuel d (omega only (less, few)) large in
+        (r, prime, dvd_trans r of_d divides)
+      | inr none ↦ (n, (more, only_divisors n more none), dvd_refl n)
+    ]
+
+-- ---- Pocklington's criterion
+
+abbrev pub product : List ℕ → ℕ
+product [] = 1
+product (q ∷ qs) = q * product qs
+
+pub data Primes : List ℕ → Type 0 where
+  no_primes : Primes []
+  with_prime : {q : ℕ} {qs : List ℕ} → IsPrime q → Primes qs → Primes (q ∷ qs)
+
+-- What is to be computed
+abbrev pub apart : (n a : ℕ) → List ℕ → Bool
+apart _ _ [] = true
+apart n a (q ∷ qs) = eqb (gcd n (power 256 a ((n - 1) / q) 1 n - 1)) 1 && apart n a qs
+
+abbrev pub certified : (n a : ℕ) → List ℕ → Bool
+certified n a qs =
+  ltb 1 n && ltb n (2 ^ 256) && eqb (power 256 a (n - 1) 1 n % n) 1 && eqb ((n - 1) % product qs) 0
+  && ltb n (product qs * product qs) && apart n a qs
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true b is = (refl, is)
+both false b is = absurd (grind only is)
+
+-- A prime divisor r of n is 1 modulo the product.
+divisor-large : (n a r : ℕ) (qs : List ℕ)
+    → 1 < n
+    → n < 2 ^ 256
+    → power 256 a (n - 1) 1 n % n ≡ 1
+    → (n - 1) % product qs ≡ 0
+    → apart n a qs ≡ true
+    → Primes qs
+    → IsPrime r
+    → r ∣ n
+    → product qs < r
+divisor-large n a r qs large small one whole are_apart primes prime divides =
+    let g = gcd (r - 1) (n - 1) in
+    let (h, split) = divides-by g (n - 1) (gcd-dvd_right (r - 1) (n - 1)) in
+    let ones : a ^ (n - 1) % r ≡ 1 = reduced (n - 1) (omega only small) one in
+    let ones-r : a ^ (r - 1) % r ≡ 1 = little r a prime (some_a ones) in
+    let ones-g : a ^ g % r ≡ 1 = to_gcd ones-r ones in
+    let apart-h : Coprime h (product qs) = all-apart g h split ones-g qs are_apart primes in
+    let of_g : product qs ∣ g =
+      dvd_of_Coprime h (product qs) g apart-h
+        (subst (λ it. product qs ∣ it) (omega only split) (dvd_of_mod-eq-zero (product qs) whole)) in
+    omega only (prime.0, le_of_dvd (omega only prime.0) (dvd_trans (product qs) of_g (gcd-dvd_left (r - 1) (n - 1))))
+  where
+    below-r : 1 % r ≡ 1
+    below-r = mod-eq_of_lt prime.0
+    reduced : (e : ℕ) → e < 2 ^ 256 → power 256 a e 1 n % n ≡ 1 → a ^ e % r ≡ 1
+    reduced e few is =
+        ap (λ it. it % r) {y = a ^ e * 1} (omega only)
+        ∙ sym (mod-mod_of_dvd r (a ^ e * 1) divides)
+        ∙ ap (λ it. it % r) (sym (power-is 256 a e 1 n few) ∙ is) ∙ below-r
+    some_a : a ^ (n - 1) % r ≡ 1 → a % r ≢ 0
+    some_a ones none =
+        let nothing : a ^ (n - 1) % r ≡ 0 =
+          ap (λ it. a ^ it % r) {y = suc (n - 1 - 1)} (omega only large)
+          ∙ ap (λ it. it % r) (pow-suc a (n - 1 - 1))
+          ∙ same-mul r (a ^ (n - 1 - 1)) (a ^ (n - 1 - 1)) a 0 refl (none ∙ sym (zero-mod r))
+          ∙ ap (λ it. it % r) {y = 0} (omega only) ∙ zero-mod r in
+        absurd (omega only (ones, nothing))
+    to_gcd : {x y : ℕ} → a ^ x % r ≡ 1 → a ^ y % r ≡ 1 → a ^ gcd x y % r ≡ 1
+    to_gcd {x} {y} of_x of_y = ap (λ it. a ^ it % r) (gcd-is x y) ∙ ones-gcd y r a x y prime.0 of_x of_y
+    -- If q divided h, then a ^ ((n - 1) / q) would be 1 modulo r.
+    one-apart : (g h q : ℕ) → n - 1 ≡ g * h → a ^ g % r ≡ 1 → IsPrime q
+        → gcd n (power 256 a ((n - 1) / q) 1 n - 1) ≡ 1
+        → Coprime h q
+    one-apart g h q split ones prime-q common d of_h of_q =
+        elim (prime-q.1 d of_q) [
+          | inl is ↦ is
+          | inr same ↦
+            let (c, of_c) = divides-by q h (subst (λ it. it ∣ h) same of_h) in
+            let quotient : (n - 1) / q ≡ g * c =
+              ap (λ it. it / q) {y = g * c * q} (omega only (split, ap (λ it. g * it) of_c))
+              ∙ mul-div_cancel (g * c) (omega only prime-q.0) in
+            let x = power 256 a ((n - 1) / q) 1 n in
+            let few : (n - 1) / q < 2 ^ 256 = omega only (small, div-le_self (n - 1) q) in
+            let one-x : x % r ≡ 1 =
+              sym (mod-mod_of_dvd r x divides) ∙ ap (λ it. it % r) (power-is 256 a ((n - 1) / q) 1 n few)
+              ∙ mod-mod_of_dvd r (a ^ ((n - 1) / q) * 1) divides
+              ∙ ap (λ it. it % r) {y = a ^ ((n - 1) / q)} (omega only)
+              ∙ ap (λ it. a ^ it % r) quotient ∙ ones-times r a g c prime.0 ones in
+            let in-both : r ∣ 1 =
+              subst (λ it. r ∣ it) common
+                (dvd-gcd r n (x - 1) divides (same-divides r x 1 (one-x ∙ sym below-r))) in
+            absurd (omega only (prime.0, eq-one_of_dvd-one in-both))
+        ]
+    all-apart : (g h : ℕ) → n - 1 ≡ g * h → a ^ g % r ≡ 1 → (qs : List ℕ) → apart n a qs ≡ true → Primes qs
+        → Coprime h (product qs)
+    all-apart g h split ones [] _ _ d _ of_one = eq-one_of_dvd-one of_one
+    all-apart g h split ones (q ∷ qs) are_apart (with_prime prime-q primes) d of_h of_both =
+        let (first, rest) = both (eqb (gcd n (power 256 a ((n - 1) / q) 1 n - 1)) 1) (apart n a qs) are_apart in
+        let no_q : Coprime q d = λ e of_q of_d.
+          one-apart g h q split ones prime-q ((eqb-eq-true_iff _ 1).0 first) e (dvd_trans e of_d of_h) of_q in
+        all-apart g h split ones qs rest primes d of_h (dvd_of_Coprime q d (product qs) no_q of_both)
+
+pub pocklington : (n a : ℕ) (qs : List ℕ) → Primes qs → certified n a qs ≡ true → IsPrime n
+pocklington n a qs primes checked =
+    let square = ltb n (product qs * product qs) in
+    let whole = eqb ((n - 1) % product qs) 0 in
+    let one = eqb (power 256 a (n - 1) 1 n % n) 1 in
+    let sizes = ltb 1 n && ltb n (2 ^ 256) in
+    let (r3, c5) = both (sizes && one && whole && square) (apart n a qs) checked in
+    let (r2, c4) = both (sizes && one && whole) square r3 in
+    let (r1, c3) = both (sizes && one) whole r2 in
+    let (r0, c2) = both sizes one r1 in
+    let (c0, c1) = both (ltb 1 n) (ltb n (2 ^ 256)) r0 in
+    let large : 1 < n = grind only c0 in
+    let long : n < product qs * product qs = grind only c4 in
+    let each : (r : ℕ) → IsPrime r → r ∣ n → product qs < r =
+      λ r prime divides. divisor-large n a r qs large (grind only c1) ((eqb-eq-true_iff _ 1).0 c2)
+        ((eqb-eq-true_iff _ 0).0 c3)
+        c5 primes prime divides in
+    (large, only large long each)
+  where
+    -- d or n / d would be below the product.
+    only : 1 < n → n < product qs * product qs → ((r : ℕ) → IsPrime r → r ∣ n → product qs < r)
+        → (d : ℕ) → d ∣ n → (d ≡ 1) ⊎ (d ≡ n)
+    only large long each d divides =
+        let (e, is) = divides-by d n divides in
+        let cases : (d ≡ 1) ⊎ (d ≢ 1) = omega only in
+        let cases-e : (e ≡ 1) ⊎ (e ≢ 1) = omega only in
+        elim cases [
+          | inl one ↦ inl one
+          | inr some_d ↦ elim cases-e [
+              | inl one ↦ inr (omega only (is, ap (λ it. d * it) one))
+              | inr some_e ↦
+                let (r, prime-r, of_d) = prime-factor d d (omega only) (positive d e is large some_d) in
+                let (s, prime-s, of_e) = prime-factor e e (omega only) (positive e d (omega only is) large some_e) in
+                let r-large = each r prime-r (dvd_trans r of_d divides) in
+                let s-large = each s prime-s (dvd_trans s of_e (subst (λ it. e ∣ it) (sym is) (dvd-mul_left e d))) in
+                let d-large = le_of_dvd (omega only (positive d e is large some_d)) of_d in
+                let e-large = le_of_dvd (omega only (positive e d (omega only is) large some_e)) of_e in
+                let both-large : product qs * product qs ≤ d * e =
+                  mul-le-mul (omega only (r-large, d-large)) (omega only (s-large, e-large)) in
+                absurd (omega only (both-large, long, is))
+            ]
+        ]
+      where
+        positive : (d e : ℕ) → n ≡ d * e → 1 < n → d ≢ 1 → 1 < d
+        positive zero e is large _ = absurd (omega only (is, large))
+        positive (suc zero) e _ _ some_d = absurd (some_d refl)
+        positive (suc (suc _)) _ _ _ _ = omega only
+
+-- ---- Small primes, by trying all divisors
+
+abbrev pub trial : (n k : ℕ) → Bool
+trial _ zero = true
+trial n (suc k) = cond (leb k 1) true (ltb 0 (n % k) && trial n k)
+
+tried : (n k d : ℕ) → trial n k ≡ true → 1 < d → d < k → ¬ (d ∣ n)
+tried n zero d _ _ less _ = absurd (omega only less)
+tried n (suc k) d is more less divides =
+    let above : leb k 1 ≡ false = grind only (more, less) in
+    let (first, rest) = both (ltb 0 (n % k)) (trial n k)
+        (ap (λ it. cond it true (ltb 0 (n % k) && trial n k)) (sym above) ∙ is) in
+    let cases : (d < k) ⊎ (d ≡ k) = omega only less in
+    elim cases [
+      | inl below ↦ tried n k d rest more below divides
+      | inr same ↦
+        let none : n % k ≡ 0 = ap (λ it. n % it) (sym same) ∙ mod-eq-zero_of_dvd d divides in
+        absurd (grind only (none, first))
+    ]
+
+pub small-prime : (n : ℕ) → (ltb 1 n && trial n n) ≡ true → IsPrime n
+small-prime n checked =
+    let (c0, c1) = both (ltb 1 n) (trial n n) checked in
+    let large : 1 < n = grind only c0 in
+    (large, only_divisors n large λ d more less. tried n n d c1 more less)

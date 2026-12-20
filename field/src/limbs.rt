@@ -1,0 +1,106 @@
+//! Numbers of 256 bits in four limbs, the lowest first
+
+use std::marker::Model;
+use word::U256;
+
+/// A number below 2^256
+#[derive(Clone, Copy)]
+pub struct Limbs {
+    pub(crate) w0: u64,
+    pub(crate) w1: u64,
+    pub(crate) w2: u64,
+    pub(crate) w3: u64,
+}
+
+impl Model for Limbs {
+    ghost Value = { ℕ };
+    ghost Limbs = { λ w0 w1 w2 w3. specs.number w0 w1 w2 w3 };
+}
+
+/// One bit more
+#[derive(Clone, Copy)]
+pub(crate) struct Wide {
+    pub(crate) low: Limbs,
+    pub(crate) high: bool,
+}
+
+impl Model for Wide {
+    ghost Value = { ℕ };
+    ghost Wide = { λ low high. low + cond high (2 ^ 256) 0 };
+}
+
+/// The limb that starts at bit `by`
+fn limb(n: U256, by: u32) -> u64
+    requires { by < 256 }
+    ensures { result ≡ n / 2 ^ by % 2 ^ 64 }
+{
+    n.shift_right(by).and(U256::from_u64(u64::MAX)).saturating_u64()
+}
+
+impl Limbs {
+    #[inline(always)]
+    pub(crate) const fn new(w0: u64, w1: u64, w2: u64, w3: u64) -> Limbs
+        ensures { result ≡ specs.number w0 w1 w2 w3 }
+    {
+        Limbs { w0, w1, w2, w3 }
+    }
+
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now < 2 ^ 256 }
+    {
+        let _w0 = self.w0;
+    }
+
+    /// The limbs of a word
+    pub fn of(n: U256) -> Limbs
+        ensures { result ≡ n }
+    {
+        n.bounded();
+        Limbs::new(limb(n, 0), limb(n, 64), limb(n, 128), limb(n, 192))
+    }
+
+    #[inline]
+    pub fn word(self) -> U256
+        ensures { result ≡ self }
+    {
+        U256::new(self.w0, self.w1, self.w2, self.w3)
+    }
+
+    #[inline]
+    pub(crate) fn is_zero(self) -> bool
+        ensures { result ≡ eqb self 0 }
+    {
+        self.w0 | self.w1 | self.w2 | self.w3 == 0
+    }
+
+    #[inline]
+    pub(crate) fn is(self, other: Limbs) -> bool
+        ensures { result ≡ eqb self other }
+    {
+        self.w0 == other.w0 && self.w1 == other.w1 && self.w2 == other.w2 && self.w3 == other.w3
+    }
+
+    #[inline(always)]
+    pub(crate) fn plus(self, other: Limbs) -> Wide
+        ensures { result ≡ self + other }
+    {
+        let (w0, c) = self.w0.carrying_add(other.w0, false);
+        let (w1, c) = self.w1.carrying_add(other.w1, c);
+        let (w2, c) = self.w2.carrying_add(other.w2, c);
+        let (w3, c) = self.w3.carrying_add(other.w3, c);
+        Wide { low: Limbs { w0, w1, w2, w3 }, high: c }
+    }
+
+    /// The difference, and whether it went below 0
+    #[inline(always)]
+    pub(crate) fn minus(self, other: Limbs) -> (Limbs, bool)
+        ensures { result.0 + other ≡ self + cond result.1 (2 ^ 256) 0 }
+    {
+        let (w0, b) = self.w0.borrowing_sub(other.w0, false);
+        let (w1, b) = self.w1.borrowing_sub(other.w1, b);
+        let (w2, b) = self.w2.borrowing_sub(other.w2, b);
+        let (w3, b) = self.w3.borrowing_sub(other.w3, b);
+        (Limbs { w0, w1, w2, w3 }, b)
+    }
+}

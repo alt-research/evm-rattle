@@ -1,0 +1,46 @@
+//! What a field has to know of its modulus
+
+use crate::{Field, Limbs};
+use word::U256;
+
+/// A step of Newton's iteration for 1 / w modulo 2^64. It doubles how many of the lowest bits are right.
+#[inline]
+fn refined(w: u64, x: u64) -> u64
+    ensures {
+        (k : ℕ) → k ≤ 32 → w * x % 2 ^ k ≡ 1 % 2 ^ k → w * result % (2 ^ k * 2 ^ k) ≡ 1 % (2 ^ k * 2 ^ k)
+    }
+{
+    x.wrapping_mul(2u64.wrapping_sub(w.wrapping_mul(x)))
+}
+
+/// -1 / w modulo 2^64
+fn negated_inverse(w: u64) -> u64
+    requires { w % 2 ≡ 1 }
+    ensures { (w * result + 1) % 2 ^ 64 ≡ 0 }
+{
+    let x = refined(w, 1);
+    let x = refined(w, x);
+    let x = refined(w, x);
+    let x = refined(w, x);
+    let x = refined(w, x);
+    let x = refined(w, x);
+    x.wrapping_neg()
+}
+
+impl Field {
+    /// The field with this modulus, which needn't be a prime
+    pub fn new(modulus: U256) -> Field
+        requires { specs.IsModulus modulus }
+        ensures { result ≡ modulus }
+    {
+        modulus.bounded();
+        let p = Limbs::of(modulus);
+        let one = modulus.negate().rem(modulus);
+        Field {
+            modulus: p,
+            factor: negated_inverse(p.w0),
+            one: Limbs::of(one),
+            square: Limbs::of(one.mul_mod(one, modulus)),
+        }
+    }
+}

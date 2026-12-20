@@ -1,0 +1,34 @@
+-- Numbers of four limbs
+from RattleGenerated.Prelude use ThisTarget
+mod Limbs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.field.crate.needs as needs
+from Rattle.field.specs use number
+from native.Bits use bit_and-two-pow-sub-one, bit_or-eq-zero_iff
+from native.Nat use mod-lt
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub number-below : (a b c d : ℕ) → a < 2 ^ 64 → b < 2 ^ 64 → c < 2 ^ 64 → d < 2 ^ 64 → number a b c d < 2 ^ 256
+number-below a b c d p q r s = omega only (p, q, r, s)
+
+pub limbs-impl-Limbs-is_zero-returns {𝓁} : needs.limbs-impl-Limbs-is_zero-returns-goal {𝓁}
+limbs-impl-Limbs-is_zero-returns known =
+    let it = known.fields_of-self in
+    grind_qf (bit_or-eq-zero_iff (bit_or (bit_or it.w0 it.w1) it.w2) it.w3,
+      bit_or-eq-zero_iff (bit_or it.w0 it.w1) it.w2,
+      bit_or-eq-zero_iff it.w0 it.w1)
+
+pub limbs-limb-returns {𝓁} : needs.limbs-limb-returns-goal {𝓁}
+limbs-limb-returns known =
+    let n = known.args.n / 2 ^ known.args.by in
+    let masked : known.and.result ≡ n % 2 ^ 64 =
+      known.and.ensures.value ∙ ap₂ bit_and known.shift_right.ensures.value known.from_u64.ensures.value
+      ∙ bit_and-two-pow-sub-one 64 n in
+    grind_qf only (masked, known.saturating_u64.ensures.value, mod-lt n {m = 2 ^ 64} omega)
+
+pub limbs-impl-Limbs-of-returns {𝓁} : needs.limbs-impl-Limbs-of-returns-goal {𝓁}
+limbs-impl-Limbs-of-returns known =
+    omega only (known.new.ensures.value, known.limb.ensures.value, known.limb-2.ensures.value,
+      known.limb-3.ensures.value,
+      known.limb-4.ensures.value, known.bounded.ensures.value)

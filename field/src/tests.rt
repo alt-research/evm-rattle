@@ -1,0 +1,142 @@
+//! Known results, which Python's integers gave, in the fields of three curves and modulo the order of one
+
+use super::*;
+
+/// The largest word, less a small number
+fn near_the_top(less: u64) -> U256 {
+    U256::from_u64(less).not()
+}
+
+/// Numbers, and what the operations give for them
+#[derive(Clone, Copy)]
+struct Case {
+    modulus: U256,
+    a: U256,
+    b: U256,
+    sum: U256,
+    difference: U256,
+    product: U256,
+    inverse: U256,
+    power: U256,
+}
+
+fn agrees(case: &Case) -> bool
+    requires { specs.IsModulus case.now.modulus }
+{
+    let field = Field::new(case.modulus);
+    let a = field.element(case.a);
+    let b = field.element(case.b);
+    let is = |x: Limbs, y: U256| field.number(x).is(&y);
+    is(field.add(a, b), case.sum)
+        && is(field.sub(a, b), case.difference)
+        && is(field.sub(b, a), field.number(field.neg(field.element(case.difference))))
+        && is(field.mul(a, b), case.product)
+        && is(field.square(a), field.number(field.pow(a, U256::from_u64(2))))
+        && is(field.invert(a), case.inverse)
+        && is(field.mul(a, field.invert(a)), U256::from_u64(1))
+        && is(field.pow(a, case.b), case.power)
+        && is(field.pow(a, U256::from_u64(0)), U256::from_u64(1))
+}
+
+/// The field of secp256k1
+#[test]
+fn of_secp256k1()
+    panics_only_if { ⊤ }
+{
+    let case = Case {
+        modulus: U256::new(0xfffffffefffffc2f, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff),
+        a: U256::new(0x4164d8399f767c45, 0x5bc8fbbcbde5c099, 0xb0c11fdecb91ce37, 0xd76d4330f1446bea),
+        b: U256::new(0xa6eb8c9ebd69fe29, 0x87b0b125ec1d7da0, 0xd7210dff076ce2ef, 0xc6a5387777330bdb),
+        sum: U256::new(0xe85064d95ce07e3f, 0xe379ace2aa033e39, 0x87e22dddd2feb126, 0x9e127ba8687777c6),
+        difference: U256::new(0x9a794b9ae20c7e1c, 0xd4184a96d1c842f8, 0xd9a011dfc424eb47, 0x10c80ab97a11600e),
+        product: U256::new(0xd49b7556e0bcd060, 0x3821a5f10790ebef, 0x182918ca6bbac73b, 0x2f55c407778066ae),
+        inverse: U256::new(0x786d48696f8d2a56, 0x1a19a62d3149a09b, 0x8444ab88adfa6673, 0x0f71d6ca9045abee),
+        power: U256::new(0x7c5cd97a2fb2c650, 0xa46fbd56ea869b6b, 0xc5c20b0e6c41ab45, 0xce1faba1e861c092),
+    };
+    assert!(agrees(&case));
+}
+
+/// The order of secp256k1's group
+#[test]
+fn of_secp256k1_order()
+    panics_only_if { ⊤ }
+{
+    let case = Case {
+        modulus: U256::new(0xbfd25e8cd0364141, 0xbaaedce6af48a03b, 0xfffffffffffffffe, 0xffffffffffffffff),
+        a: U256::new(0x3fc1ea36f17fd374, 0x0d464138a6233255, 0x2827688de6a16a3b, 0x5f2dd97f1cfb10f6),
+        b: U256::new(0xde5271007814e8a2, 0x617959ce3f1f65a8, 0x1a1afe878b33e968, 0x3fd4235992edcf45),
+        sum: U256::new(0x1e145b376994bc16, 0x6ebf9b06e54297fe, 0x4242671571d553a3, 0x9f01fcd8afe8e03b),
+        difference: U256::new(0x616f7936796aead2, 0xabcce76a6703ccac, 0x0e0c6a065b6d80d2, 0x1f59b6258a0d41b1),
+        product: U256::new(0xda3a04426c68ad31, 0x963f8010171e7638, 0x5e7ed9de6e4e76e6, 0x6249fdd70081a145),
+        inverse: U256::new(0x2fab9e66b3dd861d, 0xe286c7fab3f0bdd1, 0xf5207b974d932faa, 0x548cba68921605b1),
+        power: U256::new(0xd1ba8a3aec9f4486, 0xcd03b55f60c70edf, 0xbb3842e797559326, 0x9010fa7c7ea1da44),
+    };
+    assert!(agrees(&case));
+}
+
+/// The field of P-256
+#[test]
+fn of_p256()
+    panics_only_if { ⊤ }
+{
+    let case = Case {
+        modulus: U256::new(0xffffffffffffffff, 0x00000000ffffffff, 0x0000000000000000, 0xffffffff00000001),
+        a: U256::new(0xbb2edb20035b7399, 0x687c966c377b9aa2, 0x2e9c82b1478c281d, 0xde11cc9dea959c21),
+        b: U256::new(0x63b229f1c4069545, 0xc30d8b7628dbd25e, 0x126a1e48cc11d357, 0x9e30691c238642ea),
+        sum: U256::new(0x1ee10511c76208df, 0x2b8a21e160576d01, 0x4106a0fa139dfb75, 0x7c4235bb0e1bdf0a),
+        difference: U256::new(0x577cb12e3f54de54, 0xa56f0af60e9fc844, 0x1c3264687b7a54c5, 0x3fe16381c70f5937),
+        product: U256::new(0xee24b5c86bd89cd2, 0x1850d0c387fecf86, 0x7b3a4e62cad87f7b, 0x8225b27286878e06),
+        inverse: U256::new(0xb911b9f467b01fdd, 0x716ce6f284416049, 0xc899f89c9619bb34, 0xfb39e574e90d03d9),
+        power: U256::new(0xc350af426a0bfcd4, 0xf26cee3ac4e47366, 0x9f4561c6979f118b, 0xe23d54c0577b7648),
+    };
+    assert!(agrees(&case));
+}
+
+/// The field of BN254
+#[test]
+fn of_bn254()
+    panics_only_if { ⊤ }
+{
+    let case = Case {
+        modulus: U256::new(0x3c208c16d87cfd47, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029),
+        a: U256::new(0x71e0c07e9e115e4b, 0x21da8978206f5c66, 0xf8eb18b900745130, 0x00570cecdf1461aa),
+        b: U256::new(0xc60a3cab359eeefb, 0xf5cae3bf3729c619, 0x2a759159fb7ff337, 0x0aa7ae83df561d80),
+        sum: U256::new(0x37eafd29d3b04d46, 0x17a56d3757992280, 0x2360aa12fbf44468, 0x0afebb70be6a7f2b),
+        difference: U256::new(0xe7f70fea40ef6c97, 0xc391104a51b760d9, 0x86c5cd158675b655, 0x2613acdbe0efe454),
+        product: U256::new(0xc4e449d1d05409c9, 0x79c11fb0f78aa343, 0xfba2dffdc8c144b9, 0x0882ddb2a176ac15),
+        inverse: U256::new(0xba348679550d545a, 0xd32f2514600cd237, 0xf33fee1217b0818e, 0x2317ae669b80a321),
+        power: U256::new(0xeeef772b6edca50a, 0x2aa4c463a10e9e1d, 0x396be79781545419, 0x0925dad7866cd92f),
+    };
+    assert!(agrees(&case));
+}
+
+/// Not a prime: 2^256 - 1, with the largest number below it
+#[test]
+fn of_the_largest_modulus()
+    panics_only_if { ⊤ }
+{
+    let field = Field::new(U256::new(0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff));
+    let a = field.element(near_the_top(1));
+    assert!(field.number(field.square(a)).is(&U256::from_u64(1)));
+    assert!(field.number(field.add(a, a)).is(&near_the_top(2)));
+    assert!(field.is_zero(field.add(a, field.one())));
+    assert!(field.is_zero(field.element(near_the_top(0))));
+}
+
+#[test]
+fn of_bytes()
+    panics_only_if { ⊤ }
+{
+    let p = U256::new(0xfffffffefffffc2f, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let field = Field::new(p);
+    let mut bytes = p.to_be_bytes();
+    assert!(field.read(&bytes, 0).is_none());
+    bytes[31] -= 1;
+    match field.read(&bytes, 0) {
+        Some(a) => {
+            assert!(field.is_same(a, field.neg(field.one())));
+            assert!(field.to_be_bytes(a) == bytes);
+        }
+        None => assert!(false),
+    }
+}

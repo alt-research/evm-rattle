@@ -1,0 +1,164 @@
+-- What `value` does to sums and products. Nothing here mentions the code.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.field.specs use IsModulus, half, minus, plus, times, value
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use
+    add-mod, add-mod-mod, add-mul-mod_self_right, mod-add-mod, mod-eq_of_lt, mod-lt, mod-mod, mod-mul-mod, mul-le-mul,
+      mul-mod,
+    mul-mod-mod, pow-suc, pow-zero
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub same-mul : (p a b c d : ℕ) → a % p ≡ b % p → c % p ≡ d % p → a * c % p ≡ b * d % p
+same-mul p a b c d x y = mul-mod a c p ∙ ap₂ (λ s t. s * t % p) x y ∙ sym (mul-mod b d p)
+
+pub same-add : (p a b c d : ℕ) → a % p ≡ b % p → c % p ≡ d % p → (a + c) % p ≡ (b + d) % p
+same-add p a b c d x y = add-mod a c p ∙ ap₂ (λ s t. (s + t) % p) x y ∙ sym (add-mod b d p)
+
+pub one-small : (p : ℕ) → IsModulus p → 1 % p ≡ 1
+one-small p odd = mod-eq_of_lt odd.0
+
+-- half p ^ n undoes 2 ^ n.
+pub halves : (p n : ℕ) → IsModulus p → 2 ^ n * half p ^ n % p ≡ 1
+halves p zero odd = ap₂ (λ a b. a * b % p) (pow-zero 2) (pow-zero (half p)) ∙ one-small p odd
+halves p (suc n) odd =
+    let two : half p * 2 ≡ p + 1 = omega only odd in
+    ap₂ (λ a b. a * b % p) (pow-suc 2 n) (pow-suc (half p) n)
+    ∙ ap (λ it. it % p) {y = 2 ^ n * half p ^ n + 2 ^ n * half p ^ n * p}
+      (omega only (ap (λ it. 2 ^ n * half p ^ n * it) two))
+    ∙ add-mul-mod_self_right (2 ^ n * half p ^ n) (2 ^ n * half p ^ n) p
+    ∙ halves p n odd
+
+pub value-is : (p n : ℕ) → value p n ≡ n * half p ^ 256 % p
+unfolding value
+value-is _ _ = refl
+
+pub value-below : (p n : ℕ) → IsModulus p → value p n < p
+unfolding value
+value-below p n odd = mod-lt (n * half p ^ 256) (omega only odd)
+
+pub value-mod : (p n : ℕ) → value p (n % p) ≡ value p n
+unfolding value
+value-mod p n = mod-mul-mod n (half p ^ 256) p
+
+pub value-zero : (p : ℕ) → IsModulus p → value p 0 ≡ 0
+unfolding value
+value-zero p odd = ap (λ it. it % p) (omega only) ∙ mod-eq_of_lt (omega only odd)
+
+-- The form of an element, n * 2^256, has its value back.
+pub value-form : (p n : ℕ) → IsModulus p → value p (n * 2 ^ 256) ≡ n % p
+unfolding value
+value-form p n odd =
+    ap (λ it. it % p) {y = n * (2 ^ 256 * half p ^ 256)} (omega only)
+    ∙ same-mul p n n (2 ^ 256 * half p ^ 256) 1 refl (halves p 256 odd ∙ sym (one-small p odd))
+    ∙ ap (λ it. it % p) (omega only)
+
+pub value-add : (p a b : ℕ) → value p (a + b) ≡ plus p (value p a) (value p b)
+unfolding plus value
+value-add p a b =
+    ap (λ it. it % p) {y = a * half p ^ 256 + b * half p ^ 256} (omega only)
+    ∙ add-mod (a * half p ^ 256) (b * half p ^ 256) p
+
+pub value-mul : (p a b : ℕ) → value p (a * value p b) ≡ times p (value p a) (value p b)
+unfolding times value
+value-mul p a b =
+    let h = half p ^ 256 in
+    ap (λ it. it % p) {y = a * h * (b * h % p)} (omega only)
+    ∙ sym (mod-mul-mod (a * h) (b * h % p) p)
+
+-- What was divided by 2^256, up to a multiple of p
+pub divided : (p r a b m : ℕ)
+    → IsModulus p
+    → r * 2 ^ 256 ≡ a * b + m * p
+    → r % p ≡ a * value p b % p
+divided p r a b m odd is =
+    let h = half p ^ 256 in
+    sym (value-form p r odd) ∙ ap (value p) is
+    ∙ value-is p (a * b + m * p)
+    ∙ ap (λ it. it % p) {y = a * (b * h) + m * h * p} (omega only)
+    ∙ add-mul-mod_self_right (a * (b * h)) (m * h) p
+    ∙ sym (mul-mod-mod a (b * h) p)
+    ∙ ap (λ it. a * it % p) (sym (value-is p b))
+
+pub value-injective : (p a b : ℕ) → IsModulus p → a < p → b < p → value p a ≡ value p b → a ≡ b
+value-injective p a b odd in_a in_b same =
+    let back : (n : ℕ) → n < p → n ≡ value p n * 2 ^ 256 % p = λ n inside.
+      sym (mod-eq_of_lt inside) ∙ sym (value-form p n odd) ∙ value-is p (n * 2 ^ 256)
+      ∙ ap (λ it. it % p) {y = n * half p ^ 256 * 2 ^ 256} (omega only)
+      ∙ sym (mod-mul-mod (n * half p ^ 256) (2 ^ 256) p) ∙ ap (λ it. it * 2 ^ 256 % p) (sym (value-is p n)) in
+    back a in_a ∙ ap (λ it. it * 2 ^ 256 % p) same ∙ sym (back b in_b)
+
+-- Reading n, by a multiplication with the form of 2^256
+pub value-element : (p n : ℕ) → IsModulus p → times p (value p (2 ^ 256 * 2 ^ 256 % p)) (value p n) ≡ n % p
+unfolding times
+value-element p n odd =
+    let h = half p ^ 256 in
+    ap₂ (λ a b. a * b % p) (value-mod p (2 ^ 256 * 2 ^ 256) ∙ value-form p (2 ^ 256) odd) (value-is p n)
+    ∙ mod-mul-mod (2 ^ 256) (n * h % p) p ∙ mul-mod-mod (2 ^ 256) (n * h) p
+    ∙ ap (λ it. it % p) {y = n * 2 ^ 256 * h} (omega only)
+    ∙ sym (value-is p (n * 2 ^ 256)) ∙ value-form p n odd
+
+-- r is a - b, or that and p.
+pub value-sub : (p a b r k : ℕ)
+    → IsModulus p
+    → r + b ≡ a + k * p
+    → value p r ≡ minus p (value p a) (value p b)
+unfolding minus plus
+value-sub p a b r k odd is =
+    let of_a : value p a ≡ (value p r + value p b) % p =
+      sym (value-mod p a) ∙ ap (value p) (sym (add-mul-mod_self_right a k p)) ∙ value-mod p (a + k * p)
+      ∙ ap (value p) (sym is) ∙ value-add p r b in
+    sym (
+      ap₂ (λ s t. (s + (p - t)) % p) of_a (mod-eq_of_lt (value-below p b odd))
+      ∙ mod-add-mod (value p r + value p b) p (p - value p b)
+      ∙ ap (λ it. it % p) {y = value p r + 1 * p} (omega only (value-below p b odd))
+      ∙ add-mul-mod_self_right (value p r) 1 p
+      ∙ mod-eq_of_lt (value-below p r odd))
+
+-- One step of the multiplication: the multiple of p that it adds makes the lowest digit 0.
+pub cleared : (p factor w m p0 rest low high : ℕ)
+    → p ≡ p0 + 2 ^ 64 * rest
+    → (p * factor + 1) % 2 ^ 64 ≡ 0
+    → m ≡ w * factor % 2 ^ 64
+    → low < 2 ^ 64
+    → low + high * 2 ^ 64 ≡ p0 * m + w + 0
+    → low ≡ 0
+cleared p factor w m p0 rest low high split inverse is small sum =
+    sym (mod-eq_of_lt small)
+    ∙ sym (add-mul-mod_self_right low high (2 ^ 64))
+    ∙ ap (λ it. it % 2 ^ 64) {y = p0 * (w * factor % 2 ^ 64) + w} (omega only (sum, ap (λ it. p0 * it) is))
+    ∙ sym (mod-add-mod (p0 * (w * factor % 2 ^ 64)) (2 ^ 64) w)
+    ∙ ap (λ it. (it + w) % 2 ^ 64) (mul-mod-mod p0 (w * factor) (2 ^ 64))
+    ∙ mod-add-mod (p0 * (w * factor)) (2 ^ 64) w
+    ∙ sym (add-mul-mod_self_right (p0 * (w * factor) + w) (rest * w * factor) (2 ^ 64))
+    ∙ ap (λ it. it % 2 ^ 64) {y = w * (p * factor + 1)} (omega only (ap (λ it. w * factor * it) split))
+    ∙ sym (mul-mod-mod w (p * factor + 1) (2 ^ 64))
+    ∙ ap (λ it. w * it % 2 ^ 64) inverse
+    ∙ ap (λ it. it % 2 ^ 64) {y = 0} (omega only)
+
+-- And it stays below 2 p.
+pub step-small : (p r t a digit m : ℕ)
+    → r * 2 ^ 64 ≡ t + a * digit + m * p
+    → t < 2 * p
+    → a < p
+    → digit < 2 ^ 64
+    → m < 2 ^ 64
+    → r < 2 * p
+step-small p r t a digit m is x y z w =
+    let first : a * digit ≤ p * (2 ^ 64 - 1) = mul-le-mul (omega only y) (omega only z) in
+    let second : m * p ≤ (2 ^ 64 - 1) * p = mul-le-mul (omega only w) (omega only) in
+    omega only (is, x, first, second)
+
+-- Elements are the same if their values are.
+pub value-eqb : (p a b : ℕ) → IsModulus p → a < p → b < p → eqb a b ≡ eqb (value p a) (value p b)
+value-eqb p a b odd in_a in_b =
+    let same = value-injective p a b odd in_a in_b in
+    let cases : (a ≡ b) ⊎ (a ≢ b) = omega only in
+    elim cases [
+      | inl is ↦ (eqb-eq-true_iff a b).1 is ∙ sym ((eqb-eq-true_iff _ _).1 (ap (value p) is))
+      | inr not ↦ (eqb-eq-false_iff a b).1 not ∙ sym ((eqb-eq-false_iff _ _).1 λ is. not (same is))
+    ]
+
+pub value-eqb-zero : (p a : ℕ) → IsModulus p → a < p → eqb a 0 ≡ eqb (value p a) 0
+value-eqb-zero p a odd in_a = value-eqb p a 0 odd in_a (omega only odd) ∙ ap (eqb (value p a)) (value-zero p odd)

@@ -1,0 +1,44 @@
+-- The curve, and the point that a signature stands for
+from RattleGenerated.Prelude use ThisTarget
+mod Signature ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌
+use Rattle.p256.crate.needs as needs
+from Rattle.field.specs use IsPrime, over, value
+from Rattle.field.specs.Lemmas.Division use over-mod, quotient
+from Rattle.field.specs.Lemmas.Primes use prime-p256-p
+from Rattle.p256.specs use G, curve, n, p
+from Rattle.weierstrass.specs use add, affine, finite, multiple
+from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+pub curve-new-requires {𝓁} : needs.curve-new-requires-goal {𝓁}
+curve-new-requires known =
+    (subst IsPrime (sym known.new-f.ensures.value) prime-p256-p, known.element.ensures.below,
+      known.element-2.ensures.below)
+
+pub signed_point-returns {𝓁} : needs.signed_point-returns-goal {𝓁}
+signed_point-returns known =
+    let e = known.args.hash in
+    let r = known.args.r in
+    let s = known.args.s in
+    let Q = known.args.q in
+    let (is_curve, _, small-s, _) = known.requires in
+    let N = known.new-n.ensures.value in
+    let same_field : known.field-f.result.now ≡ p = known.field-f.ensures.value ∙ ap (λ it. it.p) is_curve in
+    let of_g : known.number-of_g.result ≡ over n e s =
+      (rw N at known.number-of_g.ensures.value)
+      ∙ quotient n (e % n) s _ known.element.result known.invert-inverse.result _ (omega only) small-s
+        (rw N at known.element-2.ensures.value) (rw N at known.element.ensures.value)
+        (rw N at known.invert-inverse.ensures.value) (rw N at known.mul.ensures.value)
+      ∙ over-mod n e s in
+    let of_q : known.number-of_q.result ≡ over n r s =
+      (rw N at known.number-of_q.ensures.value)
+      ∙ quotient n (r % n) s _ known.element.result known.invert-inverse.result _ (omega only) small-s
+        (rw N at known.element-3.ensures.value) (rw N at known.element.ensures.value)
+        (rw N at known.invert-inverse.ensures.value) (rw N at known.mul-2.ensures.value)
+      ∙ over-mod n r s in
+    let is_g : finite curve known.new-g.result ≡ G =
+      ap₂ affine (ap (value p) known.new-g.ensures.value.0 ∙ (rw same_field at known.element-4.ensures.value))
+        (ap (value p) known.new-g.ensures.value.1 ∙ (rw same_field at known.element-5.ensures.value)) in
+    (rw is_curve at known.combine.ensures.value)
+    ∙ ap₂ (add curve) (ap₂ (multiple curve 256) of_g is_g) (ap (λ it. multiple curve 256 it (finite curve Q)) of_q)

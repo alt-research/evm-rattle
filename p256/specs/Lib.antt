@@ -1,0 +1,49 @@
+-- Verifying a signature on the curve P-256, as EIP-7951 and SEC 1: Elliptic Curve Cryptography, version 2.0, section
+-- 4.1.4, say
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.field.specs use over
+from Rattle.weierstrass.specs use Curve, Point, add, affine, infinity, is_on, multiple
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, ◌&&◌
+
+-- ---- The curve: SEC 2, version 2.0, section 2.4.2, where it is secp256r1
+
+abbrev pub p : ℕ
+p = 2 ^ 256 - 2 ^ 224 + 2 ^ 192 + 2 ^ 96 - 1
+
+-- How many points there are, infinity among them
+abbrev pub n : ℕ
+n = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
+
+-- y^2 = x^3 - 3 x + b
+abbrev pub curve : Curve
+curve = record {
+  p = p;
+  a = p - 3;
+  b = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b;
+}
+
+-- Every point is a multiple of this one.
+abbrev pub G : Point
+G = affine 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296
+      0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5
+
+-- ---- The checks of EIP-7951 on the signature (r, s) and the public key (x, y). Two zeros would mean infinity.
+abbrev pub is_allowed : (r s x y : ℕ) → Bool
+is_allowed r s x y =
+  ltb 0 r && ltb r n && (ltb 0 s && ltb s n) && (ltb x p && ltb y p) && not (eqb x 0 && eqb y 0) && is_on curve x y
+
+-- ---- SEC 1, section 4.1.4
+
+-- Steps 4 and 5, for a hash e and a public key Q: R = (e / s) G + (r / s) Q
+abbrev pub signed_point : (e r s : ℕ) → Point → Point
+signed_point e r s Q = add curve (multiple curve 256 (over n e s) G) (multiple curve 256 (over n r s) Q)
+
+-- Steps 5 to 8: R isn't infinity, and its x is r modulo n.
+abbrev pub has_x : Point → ℕ → Bool
+has_x infinity _ = false
+has_x (affine x _) r = eqb (x % n) r
+
+abbrev pub verify : (e r s x y : ℕ) → Bool
+verify e r s x y = is_allowed r s x y && has_x (signed_point e r s (affine x y)) r

@@ -1,0 +1,205 @@
+//! Known results. The signatures of `keys` were made by Python's integers.
+
+use super::*;
+
+#[test]
+fn keys()
+    panics_only_if { ⊤ }
+{
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x15ebe300472c59f9, 0xc49d4b8e45da2095, 0xa1e7befbe3cce8bf, 0x03b163f70c355463),
+        U256::new(0xa3e695747201a7d4, 0xf817f0850fc79108, 0x71cfb89200931087, 0xd638ea9d49787984),
+        U256::new(0x7917a22f4fb66d74, 0x2a4bdede50fe230b, 0x2a9c2fe307216c83, 0x26abe153a1c57db4),
+        U256::new(0x28d2c7d5e79db29b, 0xed7979e7448d03ba, 0xa0e395432e1116b9, 0xfad850bbf9e99fa1),
+    );
+    assert!(valid);
+    let valid = verify(
+        U256::new(0x68d29774ab09a548, 0xbc23b6e333c70e8b, 0xfdeb972b55143141, 0x84768ddee659efea),
+        U256::new(0x3ba1e046c72f4a45, 0xec7726e402a7161c, 0xf472796a8c742e72, 0xc4bc9d287ef485d5),
+        U256::new(0xcf708a1c3ce1bb7d, 0x9b0b695a0442bbe0, 0x3178492944687954, 0xe67f14b159e7c08f),
+        U256::new(0x69b9ffd7391dbc07, 0x388f3cc7897ad060, 0xb02f24d47ef0138f, 0x7db025c5c8e46a8f),
+        U256::new(0xc6592cb153eddbde, 0x13aa11b5ebfa8f36, 0x8d2bc74e89d855d9, 0x605b8bb1740cf6f1),
+    );
+    assert!(valid);
+    // The other s
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x15ebe300472c59f9, 0xc49d4b8e45da2095, 0xa1e7befbe3cce8bf, 0x03b163f70c355463),
+        U256::new(0x4fd3354e8a617d7d, 0xc4cf0a2897500d7c, 0x8e30476dff6cef77, 0x29c71561b687867c),
+        U256::new(0x7917a22f4fb66d74, 0x2a4bdede50fe230b, 0x2a9c2fe307216c83, 0x26abe153a1c57db4),
+        U256::new(0x28d2c7d5e79db29b, 0xed7979e7448d03ba, 0xa0e395432e1116b9, 0xfad850bbf9e99fa1),
+    );
+    assert!(valid);
+    // Another message
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1e, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x15ebe300472c59f9, 0xc49d4b8e45da2095, 0xa1e7befbe3cce8bf, 0x03b163f70c355463),
+        U256::new(0xa3e695747201a7d4, 0xf817f0850fc79108, 0x71cfb89200931087, 0xd638ea9d49787984),
+        U256::new(0x7917a22f4fb66d74, 0x2a4bdede50fe230b, 0x2a9c2fe307216c83, 0x26abe153a1c57db4),
+        U256::new(0x28d2c7d5e79db29b, 0xed7979e7448d03ba, 0xa0e395432e1116b9, 0xfad850bbf9e99fa1),
+    );
+    assert!(!valid);
+    // Another key
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x15ebe300472c59f9, 0xc49d4b8e45da2095, 0xa1e7befbe3cce8bf, 0x03b163f70c355463),
+        U256::new(0xa3e695747201a7d4, 0xf817f0850fc79108, 0x71cfb89200931087, 0xd638ea9d49787984),
+        U256::new(0x7917a22f4fb66d74, 0x2a4bdede50fe230b, 0x2a9c2fe307216c83, 0x26abe153a1c57db4),
+        U256::new(0xd72d382a18624d64, 0x12868619bb72fc45, 0x5f1c6abcd1eee946, 0x0527af430616605f),
+    );
+    assert!(!valid);
+    // No point of the curve
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x15ebe300472c59f9, 0xc49d4b8e45da2095, 0xa1e7befbe3cce8bf, 0x03b163f70c355463),
+        U256::new(0xa3e695747201a7d4, 0xf817f0850fc79108, 0x71cfb89200931087, 0xd638ea9d49787984),
+        U256::new(0x7917a22f4fb66d74, 0x2a4bdede50fe230b, 0x2a9c2fe307216c83, 0x26abe153a1c57db4),
+        U256::new(0x28d2c7d5e79db29c, 0xed7979e7448d03ba, 0xa0e395432e1116b9, 0xfad850bbf9e99fa1),
+    );
+    assert!(!valid);
+    // Infinity
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x15ebe300472c59f9, 0xc49d4b8e45da2095, 0xa1e7befbe3cce8bf, 0x03b163f70c355463),
+        U256::new(0xa3e695747201a7d4, 0xf817f0850fc79108, 0x71cfb89200931087, 0xd638ea9d49787984),
+        U256::new(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
+        U256::new(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
+    );
+    assert!(!valid);
+    // Numbers out of range
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
+        U256::new(0xa3e695747201a7d4, 0xf817f0850fc79108, 0x71cfb89200931087, 0xd638ea9d49787984),
+        U256::new(0x7917a22f4fb66d74, 0x2a4bdede50fe230b, 0x2a9c2fe307216c83, 0x26abe153a1c57db4),
+        U256::new(0x28d2c7d5e79db29b, 0xed7979e7448d03ba, 0xa0e395432e1116b9, 0xfad850bbf9e99fa1),
+    );
+    assert!(!valid);
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x15ebe300472c59f9, 0xc49d4b8e45da2095, 0xa1e7befbe3cce8bf, 0x03b163f70c355463),
+        U256::new(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
+        U256::new(0x7917a22f4fb66d74, 0x2a4bdede50fe230b, 0x2a9c2fe307216c83, 0x26abe153a1c57db4),
+        U256::new(0x28d2c7d5e79db29b, 0xed7979e7448d03ba, 0xa0e395432e1116b9, 0xfad850bbf9e99fa1),
+    );
+    assert!(!valid);
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0xa3e695747201a7d4, 0xf817f0850fc79108, 0x71cfb89200931087, 0xd638ea9d49787984),
+        U256::new(0x7917a22f4fb66d74, 0x2a4bdede50fe230b, 0x2a9c2fe307216c83, 0x26abe153a1c57db4),
+        U256::new(0x28d2c7d5e79db29b, 0xed7979e7448d03ba, 0xa0e395432e1116b9, 0xfad850bbf9e99fa1),
+    );
+    assert!(!valid);
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x15ebe300472c59f9, 0xc49d4b8e45da2095, 0xa1e7befbe3cce8bf, 0x03b163f70c355463),
+        U256::new(0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0x7917a22f4fb66d74, 0x2a4bdede50fe230b, 0x2a9c2fe307216c83, 0x26abe153a1c57db4),
+        U256::new(0x28d2c7d5e79db29b, 0xed7979e7448d03ba, 0xa0e395432e1116b9, 0xfad850bbf9e99fa1),
+    );
+    assert!(!valid);
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x15ebe300472c59f9, 0xc49d4b8e45da2095, 0xa1e7befbe3cce8bf, 0x03b163f70c355463),
+        U256::new(0xa3e695747201a7d4, 0xf817f0850fc79108, 0x71cfb89200931087, 0xd638ea9d49787984),
+        U256::new(0x7917a22f4fb66d74, 0x2a4bdede50fe230b, 0x2a9c2fe307216c83, 0x26abe153a1c57db4),
+        U256::new(0xffffffffffffffff, 0x00000000ffffffff, 0x0000000000000000, 0xffffffff00000001),
+    );
+    assert!(!valid);
+}
+
+/// The numbers 475 to 482 of Wycheproof's ecdsa_secp256r1_sha256_test.json, where the point's x is near 0 or past N
+#[test]
+fn x_past_n()
+    panics_only_if { ⊤ }
+{
+    // r = 5, x = 5 is valid
+    let valid = verify(
+        U256::new(0xbc4c8a2e08360d5b, 0x83644d07dfba7cbf, 0xc7d2611671291848, 0x09ca7e4eaa6e8ae9),
+        U256::new(0x0000000000000005, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
+        U256::new(0xf3b9cac2fc63254e, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0xc8f1e8a6850bb6c9, 0x1c7b73e53944bc96, 0x6d34eea6fe297dde, 0x264d796a0dab9b37),
+        U256::new(0xf4f18876d12a5e64, 0x79958113f106befa, 0x649ddae61d4ef8bb, 0xcf5308020eed460c),
+    );
+    assert!(valid);
+    // r = 6, x = 5 is invalid
+    let valid = verify(
+        U256::new(0xbc4c8a2e08360d5b, 0x83644d07dfba7cbf, 0xc7d2611671291848, 0x09ca7e4eaa6e8ae9),
+        U256::new(0x0000000000000006, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
+        U256::new(0xf3b9cac2fc63254e, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0x018a587290a7fc73, 0x38273ec4b39295e4, 0x9bbee36a70e17548, 0xadd76677e54a92e7),
+        U256::new(0xa0b7902755e1ae79, 0xa12760a624ba3b90, 0x610d80d953c5c6b8, 0xf240d625642c943e),
+    );
+    assert!(!valid);
+    // r = 5 + n, x = 5 is invalid; r was not reduced mod n
+    let valid = verify(
+        U256::new(0xbc4c8a2e08360d5b, 0x83644d07dfba7cbf, 0xc7d2611671291848, 0x09ca7e4eaa6e8ae9),
+        U256::new(0xf3b9cac2fc632556, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0xf3b9cac2fc63254e, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0xc8f1e8a6850bb6c9, 0x1c7b73e53944bc96, 0x6d34eea6fe297dde, 0x264d796a0dab9b37),
+        U256::new(0xf4f18876d12a5e64, 0x79958113f106befa, 0x649ddae61d4ef8bb, 0xcf5308020eed460c),
+    );
+    assert!(!valid);
+    // r = n - 3, x = n - 2 is invalid
+    let valid = verify(
+        U256::new(0xbc4c8a2e08360d5b, 0x83644d07dfba7cbf, 0xc7d2611671291848, 0x09ca7e4eaa6e8ae9),
+        U256::new(0xf3b9cac2fc63254e, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0xf3b9cac2fc63254e, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0x50b4ca0354743a32, 0x3214ad1b85c02b26, 0x44fefe723f7f6966, 0xe7e49dd828124327),
+        U256::new(0xea6c27c2f0d8146a, 0x585b38f8b79c39df, 0xec69cb019bbe3d27, 0x5223c51c415f457a),
+    );
+    assert!(!valid);
+    // r = 3, x = n + 3 is the smallest possible x with a reduction
+    let valid = verify(
+        U256::new(0xbc4c8a2e08360d5b, 0x83644d07dfba7cbf, 0xc7d2611671291848, 0x09ca7e4eaa6e8ae9),
+        U256::new(0x0000000000000003, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
+        U256::new(0xf3b9cac2fc63254e, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0x8c83136d7dcce90e, 0x41e51a281fd45780, 0xead23c0ae3ec68ef, 0xce24c99032d52ac6),
+        U256::new(0x883fc72936c057e0, 0xa62bdebc2bb78613, 0xc59279357aa491b2, 0x8f7a154b551e9f39),
+    );
+    assert!(valid);
+    // r = 4, x = n + 3 is invalid
+    let valid = verify(
+        U256::new(0xbc4c8a2e08360d5b, 0x83644d07dfba7cbf, 0xc7d2611671291848, 0x09ca7e4eaa6e8ae9),
+        U256::new(0x0000000000000004, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
+        U256::new(0xf3b9cac2fc63254e, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0xd514b6ad5b6baa6d, 0xc43aaaa34c681cd6, 0x87eb147098fe5658, 0xc981c75ddfd39103),
+        U256::new(0xbe76f4eeccf12c18, 0x6d625765f7f2cca4, 0x8e90602bc60f2e73, 0x14fbddb53a6e6db1),
+    );
+    assert!(!valid);
+    // r = p - n + 5, x = 5 is invalid; r is too large to compare r + n with x
+    let valid = verify(
+        U256::new(0xbc4c8a2e08360d5b, 0x83644d07dfba7cbf, 0xc7d2611671291848, 0x09ca7e4eaa6e8ae9),
+        U256::new(0x0c46353d039cdab3, 0x4319055358e8617b, 0x0000000000000000, 0x0000000000000000),
+        U256::new(0xf3b9cac2fc63254e, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0xda91859a0650f324, 0xd3e871a2e19b68a4, 0xe05678cccf07a443, 0x0ec505bc19b14a43),
+        U256::new(0x389d2d495f68b987, 0x7cc9be66117cae9c, 0x94dff5d294428bb3, 0x77300e4f64e9982d),
+    );
+    assert!(!valid);
+    // r = 2^256 - n + 5, x = 5 is invalid; r + n is too large to compare r + n with x, and overflows 2^256 bits
+    let valid = verify(
+        U256::new(0xbc4c8a2e08360d5b, 0x83644d07dfba7cbf, 0xc7d2611671291848, 0x09ca7e4eaa6e8ae9),
+        U256::new(0x0c46353d039cdab4, 0x4319055258e8617b, 0x0000000000000000, 0x00000000ffffffff),
+        U256::new(0xf3b9cac2fc63254e, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000),
+        U256::new(0xf34fba03028ee3ed, 0xeeb77d4f89556735, 0x84e949828574b4dc, 0xd42ce21e730f3d2a),
+        U256::new(0x4f4f450696f4fb52, 0x56722386b35d9bdd, 0x821170840f4e0320, 0x32daf8bfd3f0a7a0),
+    );
+    assert!(!valid);
+}
+
+/// e G + r Q is infinity.
+#[test]
+fn infinity()
+    panics_only_if { ⊤ }
+{
+    let valid = verify(
+        U256::new(0x1afbf02b460c6d1d, 0xcfd1f3fb22f71cea, 0x2b79f9b7e3fba994, 0xab530a13e4591498),
+        U256::new(0x64b82fb213f593a1, 0x20e5abef52055e49, 0x191ead13e21d3db5, 0x454349e422f05297),
+        U256::new(0xa3e695747201a7d4, 0xf817f0850fc79108, 0x71cfb89200931087, 0xd638ea9d49787984),
+        U256::new(0x03e215959c8b3ea3, 0x7574a0375a6dad80, 0x1506c90b12828710, 0x4460910b9fd159b4),
+        U256::new(0x096a4803b7516740, 0x456ac56428d3cd1c, 0xc1fd61e6a8ebe1fd, 0x84c0f7d2599d9fcc),
+    );
+    assert!(!valid);
+}

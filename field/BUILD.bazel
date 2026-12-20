@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "field",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//word",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "field_test",
+    size = "small",
+    crate = ":field",
+)

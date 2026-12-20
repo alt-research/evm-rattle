@@ -1,27 +1,32 @@
 -- The precompiled contracts of the Osaka fork. EELS: `vm/precompiled_contracts`
 --
--- Five are defined here completely: SHA-256, RIPEMD-160, identity, modular exponentiation and BLAKE2. For the others,
--- which compute on elliptic curves, this file has only the price and the sizes of input that they accept.
+-- Nine are defined here completely: ECRECOVER, SHA-256, RIPEMD-160, identity, modular exponentiation, addition and
+-- multiplication on the curve BN254, BLAKE2 and P256VERIFY. For the others, which are pairings and all of the curve
+-- BLS12-381, this file has only the price and the sizes of input that they accept.
 --
 -- A reviewer can skip `Lemmas`.
 
 from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use of_big_endian
 from Rattle.evm.specs.Calls use Ending, failed
+from Rattle.keccak.specs use keccak256
 from Rattle.memory.specs use words
 from Rattle.word.specs use bit_length
 from Rattle.word.specs.Reading use padded
 from native.Bool use eqb, leb, ltb
-from native.List use length, replicate, take
+from native.List use drop, length, replicate, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌++◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 from std.Logic use ◌⊎◌
 
 use Rattle.blake2.specs as blake2
+use Rattle.bn254.specs as bn254
 use Rattle.modexp.specs as modexp
+use Rattle.p256.specs as p256
 pub use Rattle.ripemd160.specs as ripemd160
+use Rattle.secp256k1.specs as secp256k1
 use Rattle.sha256.specs as sha256
 
 pub mod Lemmas
@@ -30,11 +35,24 @@ pub use Rattle.precompiles.specs.Curves as curves
 pub mod Runs
 pub use Rattle.precompiles.specs.Runs as runs
 
--- ---- 0x05: modular exponentiation. EIP-198, with the prices of EIP-7883 and the limit of EIP-7823
-
 -- EELS: buffer_read, as a number
 abbrev pub number_at : List ℕ → (start size : ℕ) → ℕ
 number_at input start size = of_big_endian (padded input start size)
+
+-- ---- 0x01: ECRECOVER. EELS: `ecrecover.py`
+
+-- The address of a public key is the end of its digest. Zeros fill the word.
+abbrev pub address_word : (key : List ℕ) → List ℕ
+address_word key = replicate 12 0 ++ drop 12 (keccak256 key)
+
+-- The input is a hash, v, r and s. A signature that isn't one gives no bytes, and that is no failure.
+abbrev pub ecrecover_output : List ℕ → List ℕ
+ecrecover_output input =
+    let v = number_at input 32 32 in
+    let key = secp256k1.recover (number_at input 0 32) (number_at input 64 32) (number_at input 96 32) (v - 27) in
+    cond (eqb v 27 || eqb v 28) (elim key [ none ↦ [] | some key ↦ address_word key ]) []
+
+-- ---- 0x05: modular exponentiation. EIP-198, with the prices of EIP-7883 and the limit of EIP-7823
 
 abbrev pub base_length : List ℕ → ℕ
 base_length input = number_at input 0 32
@@ -65,6 +83,25 @@ modexp_price input =
     let head = number_at input (96 + base) (min exponent 32) in
     cond (is_too_long input) none
       (some (max (complexity (max base (modulus_length input)) * iterations exponent head) 500))
+
+-- ---- 0x06 and 0x07: addition and multiplication on BN254. EIP-196. EELS: `alt_bn128.py`
+
+-- The input is two points.
+abbrev pub add_output : List ℕ → Option (List ℕ)
+add_output input =
+    bn254.alt_bn128_add (number_at input 0 32) (number_at input 32 32) (number_at input 64 32) (number_at input 96 32)
+
+-- The input is a point and a number.
+abbrev pub mul_output : List ℕ → Option (List ℕ)
+mul_output input = bn254.alt_bn128_mul (number_at input 0 32) (number_at input 32 32) (number_at input 64 32)
+
+-- ---- 0x100: P256VERIFY. EIP-7951. EELS: `p256verify.py`
+
+-- The input is a hash, r, s, and the public key's x and y.
+abbrev pub p256verify_output : List ℕ → List ℕ
+p256verify_output input =
+    let at : ℕ → ℕ = λ start. number_at input start 32 in
+    cond (eqb (length input) 160 && p256.verify (at 0) (at 32) (at 64) (at 96) (at 128)) (replicate 31 0 ++ [ 1 ]) []
 
 -- ---- Prices
 
@@ -98,16 +135,26 @@ modexp_output input =
 
 -- The contracts that are defined here completely
 abbrev pub is_defined : (address : ℕ) → Bool
-is_defined address = eqb address 0x02 || (eqb address 0x03 || (eqb address 0x04 || (eqb address 0x05 || eqb address 0x09)))
+is_defined address =
+    eqb address 0x01
+    || (eqb address 0x02
+    || (eqb address 0x03
+    || (eqb address 0x04
+    || (eqb address 0x05
+    || (eqb address 0x06 || (eqb address 0x07 || (eqb address 0x09 || eqb address 0x100)))))))
 
 -- What such a contract answers once its price is paid, or nothing if it refuses the input
 abbrev pub output : (address : ℕ) → (input : List ℕ) → Option (List ℕ)
 output address input =
-    cond (eqb address 0x02) (some (sha256.sha256 input))
+    cond (eqb address 0x01) (some (ecrecover_output input))
+    (cond (eqb address 0x02) (some (sha256.sha256 input))
     (cond (eqb address 0x03) (some (replicate 12 0 ++ ripemd160.ripemd160 input))
     (cond (eqb address 0x04) (some input)
     (cond (eqb address 0x05) (some (modexp_output input))
-    (blake2.blake2f input))))
+    (cond (eqb address 0x06) (add_output input)
+    (cond (eqb address 0x07) (mul_output input)
+    (cond (eqb address 0x09) (blake2.blake2f input)
+    (some (p256verify_output input)))))))))
 
 abbrev pub paid : (gas cost : ℕ) → Option (List ℕ) → Ending
 paid _ _ none = failed

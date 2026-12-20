@@ -1,0 +1,55 @@
+-- Square roots modulo a prime p
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌, ◌-◌
+from Rattle.field.specs use IsPrime, minus, plus, times
+from Rattle.field.specs.Lemmas.Division use minus-below, minus-self, minus-zero, plus-below, times-below, times-zero
+from Rattle.field.specs.Lemmas.Fermat use fermat
+from Rattle.field.specs.Lemmas.Pocklington use same-pow, square-pow
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from native.Nat use mod-eq-sub-mod, mod-eq_of_lt, mod-mod, mod-mul-mod, mul-mod, pow-add, pow-suc
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- If p % 4 is 3 and c has a square root, then c ^ ((p + 1) / 4) is one.
+pub root-found : (p c w : ℕ) → IsPrime p → p % 4 ≡ 3 → times p w w ≡ c
+    → let y = c ^ ((p + 1) / 4) % p in times p y y ≡ c
+unfolding times
+root-found p c w prime three is =
+    let e = (p + 1) / 4 in
+    let power : c ^ e % p ≡ w ^ (e + e) % p =
+      ap (λ it. it ^ e % p) (sym is) ∙ same-pow p (w * w % p) (w * w) e (mod-mod (w * w) p)
+      ∙ ap (λ it. it % p) (square-pow w e) in
+    let whole : e + e + (e + e) ≡ suc p = omega only three in
+    ap (λ it. it * it % p) power
+    ∙ sym (mul-mod (w ^ (e + e)) (w ^ (e + e)) p)
+    ∙ ap (λ it. it % p) (sym (pow-add w (e + e) (e + e)) ∙ ap (λ it. w ^ it) whole ∙ pow-suc w p)
+    ∙ sym (mod-mul-mod (w ^ p) w p)
+    ∙ ap (λ it. it * w % p) (fermat p w prime)
+    ∙ mod-mul-mod w w p
+    ∙ is
+
+difference : (p a b : ℕ) → 1 < p → times p (minus p a b) (plus p a b) ≡ minus p (times p a a) (times p b b)
+difference p a b large = ring large (reify var) refl
+
+-- A number has at most two square roots, a and p - a.
+pub same-square : (p a b : ℕ) → IsPrime p → a < p → b < p → times p a a ≡ times p b b → (a ≡ b) ⊎ (a + b ≡ p)
+unfolding plus
+same-square p a b prime small-a small-b same =
+    let cases : (minus p a b ≡ 0) ⊎ (minus p a b ≢ 0) = omega only in
+    elim cases [
+      | inl none ↦ inl (minus-zero p a b small-a small-b none)
+      | inr some ↦
+        let sum : (a + b) % p ≡ 0 =
+          times-zero p (minus p a b) (plus p a b) prime (minus-below p a b prime.0) (plus-below p a b prime.0)
+            (difference p a b prime.0 ∙ ap (λ it. minus p it (times p b b)) same
+              ∙ minus-self p (times p b b) (times-below p b b prime.0)) some in
+        let ways : (a + b < p) ⊎ (p ≤ a + b) = omega only in
+        elim ways [
+          | inl less ↦ inl (omega only (sym (mod-eq_of_lt less) ∙ sum))
+          | inr enough ↦
+            let rest : a + b - p ≡ 0 =
+              sym (mod-eq_of_lt {n = a + b - p} (omega only (small-a, small-b)))
+              ∙ sym (mod-eq-sub-mod enough) ∙ sum in
+            inr (omega only (rest, enough))
+        ]
+    ]

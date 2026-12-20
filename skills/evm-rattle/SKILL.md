@@ -223,6 +223,20 @@ match signed::transaction(&bytes) {
   checks.
 - **To write RLP,** `@evm_rattle//rlp` has `put_number`, `put_fixed`, `put_string` and `put_list`.
 
+## A root
+
+Add `"@evm_rattle//trie"` to the `deps`. A block's header names its transactions and its withdrawals by the root of a
+trie. `ordered_root` gives it, from each item's bytes in order:
+
+```rust
+let root: [u8; 32] = trie::ordered_root(&transactions);    // transactions: Vec<Vec<u8>>
+```
+
+- **A transaction's bytes** are as it is signed, with its type in front. A withdrawal's are its RLP.
+- **For other keys,** `trie::root` takes entries. Each is `Entry { path: trie::nibbles(&key), value }`, the keys have to
+  differ, and no value may be empty. For the state, the key is the Keccak-256 hash of the address or of the storage key.
+- **It builds the whole trie each time.** Nothing here keeps a trie that changes.
+
 ## A whole block
 
 Add `"@evm_rattle//blocks"` to the `deps`. `env` is as above, and `world` is what the block before has left:

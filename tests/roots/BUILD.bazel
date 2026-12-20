@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "roots",
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//tests/lines",
+        "//trie",
+        "@rattle//library/std",
+    ],
+)

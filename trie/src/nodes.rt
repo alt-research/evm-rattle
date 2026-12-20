@@ -1,0 +1,151 @@
+//! The nodes of a trie, from all of its entries at once
+
+use keccak::keccak256;
+use rlp::{put_list, put_number, put_string};
+use std::marker::Model;
+use word::U256;
+
+use crate::paths::{compact, nibbles, shared};
+
+/// A key as nibbles, and its value
+#[derive(Drop)]
+pub struct Entry {
+    pub path: Vec<u8>,
+    pub value: Vec<u8>,
+}
+
+impl Model for Entry {
+    ghost Value = { specs.Entry };
+    ghost Entry = { λ path value. record { path = path; value = value } };
+}
+
+/// How many nibbles all the keys have in common from `level` on
+fn prefix(entries: &[Entry], level: usize) -> usize
+    ensures { result ≡ specs.prefix entries.now level }
+{
+    if entries.len() == 0 {
+        return 0;
+    }
+    let first = &entries[0].path;
+    let mut least = first.len().saturating_sub(level);
+    for entry in entries {
+        let same = shared(first, &entry.path, level);
+        if same < least {
+            least = same;
+        }
+    }
+    least
+}
+
+/// The entries whose keys go on with this nibble at `level`
+fn under(entries: &[Entry], level: usize, nibble: u8) -> Vec<Entry>
+    ensures { result ≡ specs.under level nibble entries.now }
+{
+    let mut kept = Vec::new();
+    for entry in entries {
+        if level < entry.path.len() {
+            if entry.path[level] == nibble {
+                kept.push(Entry { path: entry.path.clone(), value: entry.value.clone() });
+            }
+        }
+    }
+    kept
+}
+
+/// The value of the key that ends at `level`
+fn ended(entries: &[Entry], level: usize) -> Vec<u8>
+    ensures { result ≡ specs.ended level entries.now [] }
+{
+    let mut value = Vec::new();
+    for entry in entries {
+        if entry.path.len() == level {
+            value = entry.value.clone();
+        }
+    }
+    value
+}
+
+/// A node inside another one: itself if it is short, and else its hash. EELS: encode_internal_node
+fn put_child(out: &mut Vec<u8>, encoded: &[u8])
+    ensures { out.new ≡ out.old ++ specs.child encoded.now }
+{
+    if encoded.len() < 32 {
+        out.extend_from_slice(encoded);
+    } else {
+        put_string(out, &keccak256(encoded));
+    }
+}
+
+/// The encoding of the node for these entries, whose keys are the same up to `level`. EELS: patricialize
+fn node(entries: &[Entry], level: usize, fuel: usize) -> Vec<u8>
+    ensures { result ≡ specs.node fuel entries.now level }
+{
+    let mut out = Vec::new();
+    if entries.len() == 0 {
+        put_string(&mut out, &[]);
+        return out;
+    }
+    let first = &entries[0];
+    let size = first.path.len();
+    let mut inside = Vec::new();
+    if entries.len() == 1 {
+        let from = if level < size { level } else { size };
+        put_string(&mut inside, &compact(&first.path[from..], true));
+        put_string(&mut inside, &first.value);
+        put_list(&mut out, &inside);
+        return out;
+    }
+    if fuel == 0 {
+        return out;
+    }
+    let same = prefix(entries, level);
+    if same > 0 {
+        put_string(&mut inside, &compact(&first.path[level..level + same], false));
+        put_child(&mut inside, &node(entries, level + same, fuel - 1));
+    } else {
+        let mut nibble = 0u8;
+        while nibble < 16 {
+            let part = under(entries, level, nibble);
+            if part.len() == 0 {
+                inside.push(0x80);
+            } else {
+                let reach = part[0].path.len();
+                prove! { level < reach };
+                put_child(&mut inside, &node(&part, level + 1, fuel - 1));
+            }
+            nibble += 1;
+        }
+        put_string(&mut inside, &ended(entries, level));
+    }
+    put_list(&mut out, &inside);
+    out
+}
+
+/// The root of the trie with these entries. Their keys have to differ. EELS: root
+pub fn root(entries: &[Entry]) -> [u8; 32]
+    ensures { result ≡ specs.root entries.now }
+{
+    let mut longest = 0;
+    for entry in entries {
+        if entry.path.len() > longest {
+            longest = entry.path.len();
+        }
+    }
+    keccak256(&node(entries, 0, longest))
+}
+
+/// The root of the trie whose keys are the encodings of 0, 1, 2 and so on, as for a block's transactions,
+/// receipts and withdrawals
+pub fn ordered_root(values: &[Vec<u8>]) -> [u8; 32]
+    ensures { result ≡ specs.ordered values.now }
+{
+    let mut entries = Vec::new();
+    let mut index = 0usize;
+    for value in values {
+        let mut key = Vec::new();
+        put_number(&mut key, U256::from_u64(index as u64));
+        entries.push(Entry { path: nibbles(&key), value: value.clone() });
+        index += 1;
+    }
+    root(&entries)
+}

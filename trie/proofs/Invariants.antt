@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from RattleOwnership.References use RefValue
+from Rattle.trie.crate.given use
+    nodes-ended-given, nodes-node-given, nodes-ordered_root-given, nodes-prefix-given, nodes-root-given,
+    nodes-under-given, paths-compact-given, paths-nibbles-given, paths-shared-given
+from Rattle.trie.specs use
+    Entry, child, compact, each, ended, indexed, least, longest, nibbles, node, pairs, shared, under
+from native.List use drop, length
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub paths-nibbles {𝓁} : paths-nibbles-given {𝓁, _}
+paths-nibbles = record {
+  loop-byte = λ now. now.out ++ nibbles now.byte-iterator ≡ nibbles now.bytes.now;
+}
+
+abbrev pub paths-compact {𝓁} : paths-compact-given {𝓁, _}
+paths-compact = record {
+  loop-i = λ now.
+    (now.out ++ pairs (drop now.i now.path.now) ≡ compact now.path.now now.args.is_leaf)
+    × (now.i ≤ length now.path.now);
+  loop-i-measure = λ now. length now.path - now.i;
+}
+
+abbrev pub paths-shared {𝓁} : paths-shared-given {𝓁, _}
+paths-shared = record {
+  loop-i = λ now.
+    (now.from ≤ now.i)
+    × (now.i - now.from + shared (drop now.i now.a.now) (drop now.i now.b.now)
+      ≡ shared (drop now.from now.a.now) (drop now.from now.b.now));
+  loop-i-measure = λ now. now.limit - now.i;
+}
+
+abbrev pub nodes-prefix {𝓁} : nodes-prefix-given {𝓁, _}
+nodes-prefix = record {
+  loop-entry = λ now.
+    least now.first.now now.level now.entry-iterator now.least
+    ≡ least now.first.now now.level now.entries.now (length now.first.now - now.level);
+}
+
+abbrev pub nodes-under {𝓁} : nodes-under-given {𝓁, _}
+nodes-under = record {
+  loop-entry = λ now.
+    now.kept ++ under now.level now.nibble now.entry-iterator ≡ under now.level now.nibble now.entries.now;
+}
+
+abbrev pub nodes-ended {𝓁} : nodes-ended-given {𝓁, _}
+nodes-ended = record {
+  loop-entry = λ now. ended now.level now.entry-iterator now.value ≡ ended now.level now.entries.now [];
+}
+
+abbrev pub nodes-node-size : RefValue (List Entry) → (level fuel : ℕ) → ℕ
+nodes-node-size _ _ fuel = fuel
+
+abbrev pub nodes-node {𝓁} : nodes-node-given {𝓁, _}
+nodes-node = record {
+  loop-nibble = λ now.
+    (now.inside
+      ≡ each (λ (k : ℕ). child (node (now.fuel - 1) (under now.level k now.entries.now) (suc now.level))) now.nibble)
+    × (now.nibble ≤ 16);
+  loop-nibble-measure = λ now. 16 - now.nibble;
+}
+
+abbrev pub nodes-root {𝓁} : nodes-root-given {𝓁, _}
+nodes-root = record {
+  loop-entry = λ now. longest now.entry-iterator now.longest ≡ longest now.entries.now 0;
+}
+
+abbrev pub nodes-ordered_root {𝓁} : nodes-ordered_root-given {𝓁, _}
+nodes-ordered_root = record {
+  loop-value = λ now.
+    (now.entries ++ indexed now.index now.value-iterator ≡ indexed 0 now.values.now)
+    × (now.index + length now.value-iterator ≡ length now.values.now);
+}

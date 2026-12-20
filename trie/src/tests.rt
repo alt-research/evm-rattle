@@ -1,0 +1,40 @@
+//! Known roots. The first is the root of no entries, which every empty block names. The second is from Ethereum's
+//! test `trieanyorder`, and the third is what execution-specs gives.
+
+use super::*;
+
+fn entry(key: &[u8], value: &[u8]) -> Entry {
+    Entry { path: nibbles(key), value: value.to_vec() }
+}
+
+#[test]
+fn of_nothing()
+    panics_only_if { ⊤ }
+{
+    let wanted = [
+        0x56, 0xe8, 0x1f, 0x17, 0x1b, 0xcc, 0x55, 0xa6, 0xff, 0x83, 0x45, 0xe6, 0x92, 0xc0, 0xf8, 0x6e,
+        0x5b, 0x48, 0xe0, 0x1b, 0x99, 0x6c, 0xad, 0xc0, 0x01, 0x62, 0x2f, 0xb5, 0xe3, 0x63, 0xb4, 0x21,
+    ];
+    assert!(root(&[]) == wanted);
+    assert!(ordered_root(&[]) == wanted);
+}
+
+/// Keys that end inside other keys
+#[test]
+fn of_dogs()
+    panics_only_if { ⊤ }
+{
+    let wanted = [
+        0x59, 0x91, 0xbb, 0x8c, 0x65, 0x14, 0x14, 0x8a, 0x29, 0xdb, 0x67, 0x6a, 0x14, 0xac, 0x50, 0x6c,
+        0xd2, 0xcd, 0x57, 0x75, 0xac, 0xe6, 0x3c, 0x30, 0xa4, 0xfe, 0x45, 0x77, 0x15, 0xe9, 0xac, 0x84,
+    ];
+    let entries =
+        [entry(b"do", b"verb"), entry(b"horse", b"stallion"), entry(b"doge", b"coin"), entry(b"dog", b"puppy")];
+    assert!(root(&entries) == wanted);
+    let other =
+        [entry(b"dog", b"puppy"), entry(b"doge", b"coin"), entry(b"do", b"verb"), entry(b"horse", b"stallion")];
+    assert!(root(&other) == wanted);
+    let changed =
+        [entry(b"dog", b"puppy"), entry(b"doge", b"coin"), entry(b"do", b"verb"), entry(b"horse", b"stallio")];
+    assert!(root(&changed) != wanted);
+}

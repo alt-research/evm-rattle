@@ -77,6 +77,16 @@ bazel-bin/tests/decoding/decoding signed.txt
 
 That should end with `0 differ`.
 
+The roots of the transactions and withdrawals of every valid block in these tests, and of 20,000 random tries of each
+kind:
+
+```sh
+python3 tests/roots/make.py roots.txt 20000 7 fixtures    # OUT COUNT SEED FIXTURES
+bazel-bin/tests/roots/roots roots.txt
+```
+
+That should end with `0 differ`, too.
+
 The program for the official tests also runs random blocks:
 
 ```sh

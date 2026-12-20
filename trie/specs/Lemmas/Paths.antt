@@ -1,0 +1,56 @@
+-- Steps of `pairs` and `shared` along a list
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.trie.specs use pairs, shared
+from native.List use drop, drop_of_length-le, get_elem?, length, lengths
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub pairs_short : (xs : List ℕ) → length xs ≤ 1 → pairs xs ≡ []
+pairs_short [] _ = refl
+pairs_short (_ ∷ []) _ = refl
+pairs_short (_ ∷ _ ∷ _) short = absurd (grind (lengths, short))
+
+pub pairs_next : (xs : List ℕ) (i : ℕ) {a b : ℕ} → get_elem? xs i ≡ some a → get_elem? xs (suc i) ≡ some b
+  → pairs (drop i xs) ≡ ((a * 16 + b) % 256) ∷ pairs (drop (suc (suc i)) xs)
+pairs_next xs i {a} {b} at_a at_b =
+  let one : drop i xs ≡ a ∷ drop (suc i) xs = drop_at xs i at_a in
+  let two : drop (suc i) xs ≡ b ∷ drop (suc (suc i)) xs = drop_at xs (suc i) at_b in
+  ap pairs (one ∙ ap (λ it. a ∷ it) two)
+
+pub pairs_step : (xs : List ℕ) (i : ℕ) {a b : ℕ} → get_elem? xs i ≡ some a → get_elem? xs (i + 1) ≡ some b
+  → pairs (drop i xs) ≡ ((a * 16 + b) % 256) ∷ pairs (drop (i + 2) xs)
+pairs_step xs i {a} {b} at_a at_b =
+  let next : i + 1 ≡ suc i = omega in
+  let after : suc (suc i) ≡ i + 2 = omega in
+  pairs_next xs i at_a (subst (λ n. get_elem? xs n ≡ some b) next at_b)
+  ∙ ap (λ n. ((a * 16 + b) % 256) ∷ pairs (drop n xs)) after
+
+pub shared_nil : (a : List ℕ) → shared a [] ≡ 0
+shared_nil [] = refl
+shared_nil (_ ∷ _) = refl
+
+pub shared_end : (a b : List ℕ) (i : ℕ) → (length a ≤ i) ⊎ (length b ≤ i) → shared (drop i a) (drop i b) ≡ 0
+shared_end a b i (inl short) = ap (λ it. shared it (drop i b)) (drop_of_length-le a short)
+shared_end a b i (inr short) = ap (λ it. shared (drop i a) it) (drop_of_length-le b short) ∙ shared_nil (drop i a)
+
+pub shared_differ : (a b : List ℕ) (i : ℕ) {x y : ℕ} → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+  → ¬ (x ≡ y) → shared (drop i a) (drop i b) ≡ 0
+shared_differ a b i {x} {y} at_a at_b differ =
+  let one : shared (drop i a) (drop i b) ≡ shared (x ∷ drop (suc i) a) (y ∷ drop (suc i) b) =
+    ap₂ shared (drop_at a i at_a) (drop_at b i at_b) in
+  let two : shared (x ∷ drop (suc i) a) (y ∷ drop (suc i) b) ≡ 0 = grind (differ) in
+  one ∙ two
+
+pub shared_same : (a b : List ℕ) (i : ℕ) {x y : ℕ} → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+  → x ≡ y → shared (drop i a) (drop i b) ≡ suc (shared (drop (i + 1) a) (drop (i + 1) b))
+shared_same a b i {x} {y} at_a at_b same =
+  let next : suc i ≡ i + 1 = omega in
+  let one : shared (drop i a) (drop i b) ≡ shared (x ∷ drop (suc i) a) (y ∷ drop (suc i) b) =
+    ap₂ shared (drop_at a i at_a) (drop_at b i at_b) in
+  let two : shared (x ∷ drop (suc i) a) (y ∷ drop (suc i) b) ≡ suc (shared (drop (suc i) a) (drop (suc i) b)) =
+    grind (same) in
+  one ∙ two ∙ ap (λ n. suc (shared (drop n a) (drop n b))) next

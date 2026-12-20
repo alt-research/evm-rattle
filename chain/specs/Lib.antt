@@ -1,0 +1,104 @@
+-- Checking a block's header against the one before it. EIP-1559, EIP-4844, EIP-7918.
+-- EELS: `fork.py` (validate_header, calculate_base_fee_per_gas, check_gas_limit), `vm/gas.py`
+-- (calculate_excess_blob_gas, calculate_blob_gas_price), `utils/numeric.py` (taylor_exponential)
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+pub from Rattle.headers.specs use Header, hash
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from Prim.Native.Nat use max
+from std.Bool use Bool, cond, ◌&&◌
+pub from std.Option use Option, none, some
+
+-- How many blobs a block should have and may have, and how fast their price follows. Each fork has its own.
+pub record Schedule : Type 0 where
+  pub target : ℕ
+  pub most : ℕ
+  pub fraction : ℕ
+
+abbrev pub osaka : Schedule
+osaka = record { target = 6; most = 9; fraction = 5007716 }
+
+abbrev pub bpo1 : Schedule
+bpo1 = record { target = 10; most = 15; fraction = 8346193 }
+
+-- Also that of Amsterdam
+abbrev pub bpo2 : Schedule
+bpo2 = record { target = 14; most = 21; fraction = 11684671 }
+
+-- ---- The price of blob gas
+
+-- The terms of e ^ (numerator / denominator), each from the one before, until one is 0. `fuel` is how many terms
+-- there may be: with more, there is no answer. EELS: taylor_exponential, whose loop has no such limit
+unfoldable pub terms : (fuel i accumulated output numerator denominator : ℕ) → Option ℕ
+terms zero _ _ _ _ _ = none
+terms (suc fuel) i accumulated output numerator denominator =
+    cond (eqb accumulated 0) (some (output / denominator))
+      (terms fuel (suc i) (accumulated * numerator / (denominator * i)) (output + accumulated) numerator denominator)
+
+-- EELS: calculate_blob_gas_price. The least price is 1.
+abbrev pub blob_price : Schedule → (excess : ℕ) → Option ℕ
+blob_price s excess = terms 4096 1 s.fraction 0 excess s.fraction
+
+-- ---- What a header has to say
+
+-- With a price: the excess grows by what the parent used above the target, or, where a blob costs less than the gas
+-- that its transaction needs, by a share of what it used. EIP-7918
+abbrev pub excess_at : Schedule → (parent : Header) → (price : ℕ) → ℕ
+excess_at s parent price =
+    cond (ltb (2 ^ 17 * price) (2 ^ 13 * parent.base_fee))
+      (parent.excess_blob_gas + parent.blob_gas_used * (s.most - s.target) / s.most)
+      (parent.excess_blob_gas + parent.blob_gas_used - s.target * 2 ^ 17)
+
+abbrev pub with_price : Schedule → (parent : Header) → Option ℕ → Option ℕ
+with_price _ _ none = none
+with_price s parent (some price) = some (excess_at s parent price)
+
+-- EELS: calculate_excess_blob_gas
+abbrev pub excess : Schedule → (parent : Header) → Option ℕ
+excess s parent =
+    cond (ltb (parent.excess_blob_gas + parent.blob_gas_used) (s.target * 2 ^ 17)) (some 0)
+      (with_price s parent (blob_price s parent.excess_blob_gas))
+
+-- EELS: check_gas_limit
+abbrev pub fits_limit : (gas_limit parent_limit : ℕ) → Bool
+fits_limit gas_limit parent_limit =
+    ltb gas_limit (parent_limit + parent_limit / 1024)
+    && (ltb (parent_limit - parent_limit / 1024) gas_limit && leb 5000 gas_limit)
+
+-- EELS: calculate_base_fee_per_gas, after its check of the gas limit
+abbrev pub base_fee : (parent_limit parent_used parent_fee : ℕ) → ℕ
+base_fee parent_limit parent_used parent_fee =
+    cond (eqb parent_used (parent_limit / 2)) parent_fee
+      (cond (ltb (parent_limit / 2) parent_used)
+        (parent_fee + max (parent_fee * (parent_used - parent_limit / 2) / (parent_limit / 2) / 8) 1)
+        (parent_fee - parent_fee * (parent_limit / 2 - parent_used) / (parent_limit / 2) / 8))
+
+-- The hash of an empty list of ommers: keccak256(rlp.encode([])), which is 0x1dcc4de8...40d49347
+abbrev pub no_ommers : ℕ
+no_ommers = 13478047122767188135818125966132228187941283477090363246179690878162135454535
+
+-- All checks, with the excess that the header should name. The parent may be of the fork before.
+abbrev pub follows : (wanted : ℕ) (parent_is_amsterdam : Bool) (parent header : Header) → Bool
+follows wanted parent_is_amsterdam parent header =
+    leb 1 header.number
+    && (eqb header.excess_blob_gas wanted
+    && (leb header.gas_used header.gas_limit
+    && (fits_limit header.gas_limit parent.gas_limit
+    && (eqb header.base_fee (base_fee parent.gas_limit parent.gas_used parent.base_fee)
+    && (ltb parent.timestamp header.timestamp
+    && (eqb header.number (parent.number + 1)
+    && (leb (length header.extra) 32
+    && (eqb header.difficulty 0
+    && (eqb header.nonce 0
+    && (eqb header.ommers_hash no_ommers
+    && eqb header.parent_hash (of_big_endian (hash parent_is_amsterdam parent))))))))))))
+
+abbrev pub with_excess : (parent_is_amsterdam : Bool) (parent header : Header) → Option ℕ → Option Bool
+with_excess _ _ _ none = none
+with_excess parent_is_amsterdam parent header (some wanted) = some (follows wanted parent_is_amsterdam parent header)
+
+-- Whether a header may follow its parent, where the price of blob gas has an answer. EELS: validate_header
+abbrev pub valid : Schedule → (parent_is_amsterdam : Bool) (parent header : Header) → Option Bool
+valid s parent_is_amsterdam parent header = with_excess parent_is_amsterdam parent header (excess s parent)

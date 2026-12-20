@@ -1,0 +1,151 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Fees ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.chain.crate.needs as needs
+from Rattle.chain.specs use Option, base_fee, blob_price, none, some, terms
+from native.Bool use eqb, ltb
+from native.Nat use div-div-eq-div-mul, div-eq_of_lt, mul-add-div_right
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr
+from std.Option use some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers
+
+-- What is left after a division is below the divisor, so the quotient is the one of the specification
+pub quotient : (a q d r : ℕ) → a ≡ q * d + r → r < d → a / d ≡ q
+quotient a q d r same small =
+    let some : zero < d = omega only small in
+    let none : r / d ≡ 0 = div-eq_of_lt small in
+    ap (λ it. it / d) same ∙ mul-add-div_right some q r ∙ omega only none
+
+-- ---- The terms
+
+pub stop : (fuel i a o n d : ℕ) → a ≡ 0 → terms (suc fuel) i a o n d ≡ some (o / d)
+unfolding terms
+stop fuel i a o n d is = ap (λ it. terms (suc fuel) i it o n d) is
+
+pub go : (fuel i a o n d : ℕ) → eqb a 0 ≡ false →
+    terms (suc fuel) i a o n d ≡ terms fuel (suc i) (a * n / (d * i)) (o + a) n d
+unfolding terms
+go fuel i a o n d goes =
+    ap (λ (it : Bool). cond it (some (o / d)) (terms fuel (suc i) (a * n / (d * i)) (o + a) n d)) goes
+
+-- ---- The price of blob gas
+
+pub fees-blob_price-returns-then-is_zero {𝓁} : needs.fees-blob_price-returns-then-is_zero-goal {𝓁}
+fees-blob_price-returns-then-is_zero known price made =
+    let i = known.loop-i.i in
+    let acc = known.loop-i.accumulated in
+    let out = known.loop-i.output in
+    let num = known.from_u64-numerator.result in
+    let den = known.from_u64-denominator.result in
+    let inv = known.loop-i.invariant in
+    let fuel : 4097 - i ≡ suc (4096 - i) = omega only known.loop-i-test.is in
+    let ended : acc ≡ 0 = grind only (known.is_zero.ensures.value, known.if-is_zero.is) in
+    let found : out / den ≡ known.divide.result.0 =
+      quotient out known.divide.result.0 den known.divide.result.1 known.divide.ensures.value
+        known.divide.ensures.small in
+    let last : terms (4097 - i) i acc out num den ≡ some (out / den) =
+      ap (λ it. terms it i acc out num den) fuel ∙ stop (4096 - i) i acc out num den ended in
+    let same : known.divide.result.0 ≡ price = some-injective known.divide.result.0 price made in
+    grind only (inv.3, inv.4, inv.5, last, found, same)
+
+pub fees-blob_price-loop-i-preserved {𝓁} : needs.fees-blob_price-loop-i-preserved-goal {𝓁}
+fees-blob_price-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let acc = known.loop-i.accumulated in
+    let out = known.loop-i.output in
+    let num = known.from_u64-numerator.result in
+    let den = known.from_u64-denominator.result in
+    let inv = known.loop-i.invariant in
+    let by = known.mul_digit-by.result.0 in
+    let next = known.divide_wide-accumulated.result in
+    let fuel : 4097 - i ≡ suc (4096 - i) = omega only known.loop-i-test.is in
+    let goes : eqb acc 0 ≡ false = grind only (known.is_zero.ensures.value, known.if-is_zero.is) in
+    let step : terms (4097 - i) i acc out num den
+        ≡ terms (4096 - i) (suc i) (acc * num / (den * i)) (out + acc) num den =
+      ap (λ it. terms it i acc out num den) fuel ∙ go (4096 - i) i acc out num den goes in
+    let divisor : by ≡ den * i =
+      omega only (known.mul_digit-by.ensures.value, known.if-above-ne0.is, known.from_u64.ensures.value) in
+    let whole : acc * num ≡ next.0 * by + next.1 =
+      omega only (known.widening_mul-low.ensures.value, known.divide_wide-accumulated.ensures.value) in
+    let divided : acc * num / (den * i) ≡ next.0 =
+      sym (ap (λ it. acc * num / it) divisor)
+      ∙ quotient (acc * num) next.0 by next.1 whole known.divide_wide-accumulated.ensures.small in
+    let sum : known.overflowing_add-sum.result.0 ≡ out + acc =
+      grind only (known.overflowing_add-sum.ensures.value, known.if-is_over.is) in
+    let after : known.i.result ≡ suc i = omega only known.i.is in
+    let left : 4097 - known.i.result ≡ 4096 - i = omega only known.i.is in
+    let all : terms (4097 - known.i.result) known.i.result next.0 known.overflowing_add-sum.result.0 num den
+        ≡ terms 4096 1 den 0 num den =
+      grind only (step, divided, sum, after, left, inv.5) in
+    ( omega only known.i.is , omega only (known.i.is, known.loop-i-test.is) , inv.2 , inv.3 , inv.4 , all )
+
+-- ---- The base fee
+
+-- The quotient that the code finds in one division is the one that the specification finds in two
+pub step_is : (fee delta half by q r low high : ℕ) → by ≡ half * 8 → low + 2 ^ 256 * high ≡ fee * delta →
+    high * 2 ^ 256 + low ≡ q * by + r → r < by → fee * delta / half / 8 ≡ q
+step_is fee delta half by q r low high divisor product divided small =
+    let whole : fee * delta ≡ q * by + r = omega only (product, divided) in
+    div-div-eq-div-mul (fee * delta) half 8
+    ∙ sym (ap (λ it. fee * delta / it) divisor)
+    ∙ quotient (fee * delta) q by r whole small
+
+pub fees-base_fee-returns-then-parent_used-half-2 {𝓁} : needs.fees-base_fee-returns-then-parent_used-half-2-goal {𝓁}
+fees-base_fee-returns-then-parent_used-half-2 known fee made =
+    let limit = known.args.parent_limit in
+    let used = known.args.parent_used in
+    let was = known.args.parent_fee in
+    let half = known.half.result in
+    let q = known.divide_wide-found.result in
+    let product = known.widening_mul-low.result in
+    let divisor : known.mul_digit-by.result.0 ≡ half * 8 =
+      omega only (known.mul_digit-by.ensures.value, known.if-above-ne0.is, known.from_u64.ensures.value,
+        known.from_u64-2.ensures.value) in
+    let whole : product.0 + 2 ^ 256 * product.1 ≡ was * (used - half) =
+      known.widening_mul-low.ensures.value
+      ∙ ap (λ it. was * it) known.from_u64-then-parent_used-half.ensures.value in
+    let found : was * (used - half) / half / 8 ≡ q.0 =
+      step_is was (used - half) half known.mul_digit-by.result.0 q.0 q.1 product.0 product.1 divisor whole
+        known.divide_wide-found.ensures.value known.divide_wide-found.ensures.small in
+    let step : known.if-is_zero.step ≡ max q.0 1 =
+      elim known.if-is_zero.branch [
+        inl way ↦
+          grind only (way.step-is, way.from_u64-step.ensures.value, known.is_zero.ensures.value, way.if-is_zero.is)
+      | inr way ↦ grind only (way.step-is, known.is_zero.ensures.value, way.if-is_zero.is)
+      ] in
+    let sum : known.overflowing_add-sum.result.0 ≡ was + known.if-is_zero.step =
+      grind only (known.overflowing_add-sum.ensures.value, known.if-is_over.is) in
+    let same : known.overflowing_add-sum.result.0 ≡ fee =
+      some-injective known.overflowing_add-sum.result.0 fee made in
+    let above : ltb (limit / 2) used ≡ true = grind only (known.half.is, known.if-parent_used-half-2.is) in
+    let other : eqb used (limit / 2) ≡ false = grind only (known.half.is, known.if-parent_used-half-2.is) in
+    grind only (known.half.is, above, other, found, step, sum, same)
+
+pub fees-base_fee-returns {𝓁} : needs.fees-base_fee-returns-goal {𝓁}
+fees-base_fee-returns known fee made =
+    let limit = known.args.parent_limit in
+    let used = known.args.parent_used in
+    let was = known.args.parent_fee in
+    let half = known.half.result in
+    let q = known.divide_wide-step.result in
+    let product = known.widening_mul-low-2.result in
+    let divisor : known.mul_digit-by.result.0 ≡ half * 8 =
+      omega only (known.mul_digit-by.ensures.value, known.if-above-ne0.is, known.from_u64.ensures.value,
+        known.from_u64-2.ensures.value) in
+    let whole : product.0 + 2 ^ 256 * product.1 ≡ was * (half - used) =
+      known.widening_mul-low-2.ensures.value ∙ ap (λ it. was * it) known.from_u64-3.ensures.value in
+    let found : was * (half - used) / half / 8 ≡ q.0 =
+      step_is was (half - used) half known.mul_digit-by.result.0 q.0 q.1 product.0 product.1 divisor whole
+        known.divide_wide-step.ensures.value known.divide_wide-step.ensures.small in
+    let less : known.overflowing_sub.result.0 ≡ was - q.0 =
+      grind only (known.overflowing_sub.ensures.value, known.overflowing_sub.ensures.small,
+        known.overflowing_sub.ensures.bounds, known.is_below-3.ensures.value, known.if-is_below.is) in
+    let same : known.overflowing_sub.result.0 ≡ fee = some-injective known.overflowing_sub.result.0 fee made in
+    let above : ltb (limit / 2) used ≡ false = grind only (known.half.is, known.if-parent_used-half-2.is) in
+    let other : eqb used (limit / 2) ≡ false =
+      grind only (known.half.is, known.if-parent_used-half-2.is, known.if-parent_used-half.is) in
+    grind only (known.half.is, above, other, found, less, same)

@@ -1,0 +1,10 @@
+//! Checking a block's header against the one before it
+#![targets("x86_64-linux")]
+#![total]
+
+mod fees;
+mod following;
+mod tests;
+
+pub use fees::{Schedule, base_fee, blob_price, excess};
+pub use following::valid;

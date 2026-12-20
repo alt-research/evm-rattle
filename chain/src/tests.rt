@@ -1,0 +1,133 @@
+//! Known prices, fees and answers. execution-specs gives the numbers.
+
+use headers::{Header, hash};
+use word::U256;
+
+use super::*;
+
+fn small(n: u64) -> U256 {
+    U256::from_u64(n)
+}
+
+fn is(found: Option<U256>, wanted: U256) -> bool {
+    match found {
+        Some(it) => it.is(&wanted),
+        None => false,
+    }
+}
+
+fn says(found: Option<bool>, wanted: bool) -> bool {
+    match found {
+        Some(it) => it == wanted,
+        None => false,
+    }
+}
+
+/// A header of Osaka with these numbers
+fn header(number: u64, gas_used: u64, timestamp: u64, base_fee: u64, blob_gas_used: u64, excess: u64) -> Header {
+    Header {
+        parent_hash: small(0),
+        // The hash of an empty list
+        ommers_hash: U256::new(0xf0a142fd40d49347, 0xd312451b948a7413, 0xab85b567b6ccd41a, 0x1dcc4de8dec75d7a),
+        coinbase: small(0),
+        state_root: small(1),
+        transactions_root: small(2),
+        receipts_root: small(3),
+        bloom: vec![0; 256],
+        difficulty: small(0),
+        number: small(number),
+        gas_limit: small(30_000_000),
+        gas_used: small(gas_used),
+        timestamp: small(timestamp),
+        extra: Vec::new(),
+        prev_randao: small(4),
+        nonce: small(0),
+        base_fee: small(base_fee),
+        withdrawals_root: small(5),
+        blob_gas_used: small(blob_gas_used),
+        excess_blob_gas: small(excess),
+        beacon_root: small(6),
+        requests_hash: small(7),
+        access_list_hash: small(0),
+        slot_number: small(0),
+    }
+}
+
+#[test]
+fn prices()
+    panics_only_if { ⊤ }
+{
+    let osaka = Schedule::osaka();
+    assert!(is(blob_price(&osaka, 0), small(1)));
+    assert!(is(blob_price(&osaka, 1), small(1)));
+    assert!(is(blob_price(&osaka, 5007716), small(2)));
+    assert!(is(blob_price(&osaka, 100_000_000), small(470442149)));
+    assert!(is(blob_price(&Schedule::bpo1(), 100_000_000), small(159773)));
+    assert!(is(blob_price(&Schedule::bpo2(), 100_000_000), small(5209)));
+    // 5099687747684599199080768942963198450766943507138432787267386
+    let large = U256::new(0xe9b0e158a857bf3a, 0x97b38e49eeaa610a, 0x6d5864803e41a16e, 0x32c);
+    assert!(is(blob_price(&osaka, 700_000_000), large));
+    // This price doesn't fit in 256 bits.
+    assert!(blob_price(&osaka, 1 << 33).is_none());
+}
+
+#[test]
+fn fees()
+    panics_only_if { ⊤ }
+{
+    let limit = 30_000_000;
+    assert!(is(base_fee(limit, 15_000_000, small(1_000_000_000)), small(1_000_000_000)));
+    assert!(is(base_fee(limit, 30_000_000, small(1_000_000_000)), small(1_125_000_000)));
+    assert!(is(base_fee(limit, 0, small(1_000_000_000)), small(875_000_000)));
+    // It goes up by 1 at least, and down by nothing
+    assert!(is(base_fee(limit, 15_000_001, small(1)), small(2)));
+    assert!(is(base_fee(limit, 14_999_999, small(7)), small(7)));
+    assert!(is(base_fee(36_000_000, 20_000_000, small(123_456_789_012)), small(125_171_466_637)));
+    // The next fee would be 2^256 or more.
+    let most = U256::new(u64::MAX, u64::MAX, u64::MAX, u64::MAX);
+    assert!(base_fee(limit, 30_000_000, most).is_none());
+}
+
+#[test]
+fn excesses()
+    panics_only_if { ⊤ }
+{
+    let osaka = Schedule::osaka();
+    // Blobs are cheap beside the base fee, so the excess grows by a third of what the parent used. EIP-7918
+    assert!(is(excess(&osaka, &header(5, 0, 1000, 1_000_000_000, 917504, 1_000_000)), small(1305834)));
+    assert!(is(excess(&osaka, &header(5, 0, 1000, 7, 917504, 1_000_000)), small(1131072)));
+    assert!(is(excess(&osaka, &header(5, 0, 1000, 1_000_000_000, 0, 0)), small(0)));
+    assert!(is(excess(&osaka, &header(5, 0, 1000, 1_000_000_000, 917504, 700_000_000)), small(700131072)));
+}
+
+#[test]
+fn following()
+    panics_only_if { ⊤ }
+{
+    let osaka = Schedule::osaka();
+    let parent = header(5, 30_000_000, 1000, 1_000_000_000, 917504, 1_000_000);
+    let mut next = header(6, 21000, 1012, 1_125_000_000, 0, 1305834);
+    next.parent_hash = U256::read(&hash(&parent, false), 0);
+    assert!(says(valid(&osaka, false, &parent, &next), true));
+    // The parent's hash is another one if it is read as a header of Amsterdam.
+    assert!(says(valid(&osaka, true, &parent, &next), false));
+    next.timestamp = small(1000);
+    assert!(says(valid(&osaka, false, &parent, &next), false));
+    next.timestamp = small(1001);
+    assert!(says(valid(&osaka, false, &parent, &next), true));
+    next.base_fee = small(1_125_000_001);
+    assert!(says(valid(&osaka, false, &parent, &next), false));
+    next.base_fee = small(1_125_000_000);
+    next.number = small(7);
+    assert!(says(valid(&osaka, false, &parent, &next), false));
+    next.number = small(6);
+    next.extra = vec![0; 33];
+    assert!(says(valid(&osaka, false, &parent, &next), false));
+    next.extra = vec![0; 32];
+    assert!(says(valid(&osaka, false, &parent, &next), true));
+    // 30,000,000 / 1024 is 29,296, and the limit may change by less than that.
+    next.gas_limit = small(30_029_296);
+    assert!(says(valid(&osaka, false, &parent, &next), false));
+    next.gas_limit = small(30_029_295);
+    assert!(says(valid(&osaka, false, &parent, &next), true));
+}

@@ -19,13 +19,14 @@ what they follow:
 | `receipts` | [Yellow Paper](https://github.com/ethereum/yellowpaper), section 4.4.1, and `make_receipt` and `bloom.py` of execution-specs | CC BY-SA 4.0, and CC0 1.0 |
 | `headers` | [Yellow Paper](https://github.com/ethereum/yellowpaper), section 4.4.3, and `Header` in `blocks.py` of execution-specs. The fields and their order are also as in [eth-rattle](https://github.com/jiayaoqijia/eth-rattle) | CC BY-SA 4.0, CC0 1.0, and GPL-3.0 |
 | `state` | [Yellow Paper](https://github.com/ethereum/yellowpaper), section 4.1, and `state_root` and `encode_account` of execution-specs | CC BY-SA 4.0 and CC0 1.0 |
+| `chain` | `validate_header`, `calculate_base_fee_per_gas`, `check_gas_limit`, `calculate_excess_blob_gas`, `calculate_blob_gas_price` and `taylor_exponential` of execution-specs, and [EIP-1559](https://eips.ethereum.org/EIPS/eip-1559), [EIP-4844](https://eips.ethereum.org/EIPS/eip-4844), [EIP-7918](https://eips.ethereum.org/EIPS/eip-7918) | CC0 1.0 |
 | The way that `rlp` and `signed` go through the bytes | [eth-rattle](https://github.com/jiayaoqijia/eth-rattle), by the same author | GPL-3.0 |
 | `curves`, but for its constants | [eth-rattle](https://github.com/jiayaoqijia/eth-rattle), by the same author | GPL-3.0 |
 | The constants of hashing to curves, in `curves/src/constants.rs` | [RFC 9380](https://www.rfc-editor.org/rfc/rfc9380), sections 8.8 and E.2 to E.3, read by `tools/gen_curve_constants.py` | The [IETF Trust's terms](https://trustee.ietf.org/license-info/) |
 | `[s]G2` in the same file | The [KZG ceremony](https://github.com/ethereum/kzg-ceremony), as in the [consensus specs](https://github.com/ethereum/consensus-specs) | CC0 1.0 |
 | `word/src/division.rt` | Niels Möller and Torbjörn Granlund, *Improved division by invariant integers* | a published algorithm |
 
-The `make.py` in `tests/frames`, `tests/contracts`, `tests/decoding`, `tests/heads`, `tests/roots` and `tests/official` run
+The `make.py` in `tests/frames`, `tests/contracts`, `tests/decoding`, `tests/follows`, `tests/heads`, `tests/roots` and `tests/official` run
 execution-specs, and the last three read Ethereum's official tests. You fetch both yourself. Building needs
 [Rattle](https://github.com/anthropics/rattle), which is not part of this repository and has
 its own licence.

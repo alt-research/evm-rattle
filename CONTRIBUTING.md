@@ -98,6 +98,16 @@ bazel-bin/tests/heads/heads heads.txt
 That should end with `0 differ` as well. `make.py` also says for how many headers execution-specs gives another hash
 than the test names, which should be 0.
 
+Whether a header may follow its parent, for every block in these tests and 50,000 random pairs for each of four forks:
+
+```sh
+python3 tests/follows/make.py follows.txt 50000 7 fixtures    # OUT COUNT SEED FIXTURES
+bazel-bin/tests/follows/follows follows.txt
+```
+
+That should end with `0 differ`, and with 0 official pairs without an answer. `make.py` also says how many blocks that
+a test takes for valid execution-specs refuses by their header, which should be 0.
+
 The program for the official tests also runs random blocks:
 
 ```sh

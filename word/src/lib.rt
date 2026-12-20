@@ -12,6 +12,8 @@ mod keys;
 mod powers;
 mod signed;
 
+pub use division::divide_wide;
+
 use std::marker::Model;
 
 /// Four digits of 64 bits, the lowest first

@@ -1,0 +1,171 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Following ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+use Rattle.chain.crate.needs as needs
+from Rattle.chain.specs use Header, base_fee, excess, fits_limit, follows, hash, no_ommers, some, valid
+from Rattle.word.specs use number
+from native.Bool use eqb, leb, ltb
+from native.List use drop, elements, length, lengths, take, take_of_length-le
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List
+from std.Option use some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The four digits in the code are the hash of an empty list of ommers.
+ommers_are : number 17339213695834952519 15209294876342121491 12359484209441330202 2147176784914242938 ≡ no_ommers
+ommers_are = refl
+
+-- All 32 bytes of a hash
+whole : (bytes : List ℕ) → length bytes ≡ 32 → take 32 (drop 0 bytes) ≡ bytes
+whole bytes count = take_of_length-le bytes {i = 32} (omega only (count))
+
+-- One of the other checks fails, so the header is invalid whatever the base fee is.
+pub following-valid-returns-then-not-others {𝓁} : needs.following-valid-returns-then-not-others-goal {𝓁}
+following-valid-returns-then-not-others known is_valid made =
+    let s = known.args.schedule.now in
+    let old = known.args.parent_is_amsterdam in
+    let parent = known.args.parent.now in
+    let header = known.args.header.now in
+    let p = known.fields_of-parent in
+    let h = known.fields_of-header in
+    let wanted = known.in_ok-wanted.field-0 in
+    let asked : excess s parent ≡ some wanted = known.excess-wanted.ensures.value wanted known.in_ok-wanted.is in
+    let parent_limit : known.in_ok-parent_limit.field-0 ≡ parent.gas_limit =
+      grind only (known.to_u64-parent_limit.ensures.value, known.in_ok-parent_limit.is,
+        ap (λ (it : Header). it.gas_limit) p.is) in
+    let parent_used : known.in_ok-parent_used.field-0 ≡ parent.gas_used =
+      grind only (known.to_u64-parent_used.ensures.value, known.in_ok-parent_used.is,
+        ap (λ (it : Header). it.gas_used) p.is) in
+    let gas_limit : known.in_ok-gas_limit.field-0 ≡ header.gas_limit =
+      grind only (known.to_u64-gas_limit.ensures.value, known.in_ok-gas_limit.is,
+        ap (λ (it : Header). it.gas_limit) h.is) in
+    let c1 : known.has_number.result ≡ leb 1 header.number =
+      grind only (known.has_number.is, known.is_zero.ensures.value, ap (λ (it : Header). it.number) h.is) in
+    let c2 : known.is-has_excess.result ≡ eqb header.excess_blob_gas wanted =
+      grind only (known.is-has_excess.ensures.value, ap (λ (it : Header). it.excess_blob_gas) h.is) in
+    let c3 : known.has_room.result ≡ leb header.gas_used header.gas_limit =
+      grind only (known.has_room.is, known.is_below.ensures.value, ap (λ (it : Header). it.gas_limit) h.is,
+        ap (λ (it : Header). it.gas_used) h.is) in
+    let c4 : known.fits_limit-has_limit.result ≡ fits_limit header.gas_limit parent.gas_limit =
+      grind only (known.fits_limit-has_limit.ensures.value, gas_limit, parent_limit) in
+    let c6 : known.is_below-is_later.result ≡ ltb parent.timestamp header.timestamp =
+      grind only (known.is_below-is_later.ensures.value, ap (λ (it : Header). it.timestamp) h.is,
+        ap (λ (it : Header). it.timestamp) p.is) in
+    let c7 : known.is-is_next.result ≡ eqb header.number (parent.number + 1) =
+      grind only (known.is-is_next.ensures.value, known.overflowing_add-next.ensures.value, known.if-is_over.is,
+        known.from_u64.ensures.value, ap (λ (it : Header). it.number) h.is, ap (λ (it : Header). it.number) p.is) in
+    let c8 : known.is_short.result ≡ leb (length header.extra) 32 =
+      grind only (known.is_short.is, known.len.ensures.value, ap (λ (it : Header). it.extra) h.is) in
+    let c9 : known.is_zero-is_easy.result ≡ eqb header.difficulty 0 =
+      grind only (known.is_zero-is_easy.ensures.value, ap (λ (it : Header). it.difficulty) h.is) in
+    let c10 : known.is_zero-has_nonce.result ≡ eqb header.nonce 0 =
+      grind only (known.is_zero-has_nonce.ensures.value, ap (λ (it : Header). it.nonce) h.is) in
+    let c11 : known.is-has_ommers.result ≡ eqb header.ommers_hash no_ommers =
+      grind only (known.is-has_ommers.ensures.value, known.new-ommers.ensures.value, ommers_are,
+        ap (λ (it : Header). it.ommers_hash) h.is) in
+    let named : known.read-named.result ≡ of_big_endian (hash old parent) =
+      known.read-named.ensures.value
+      ∙ ap of_big_endian (whole known.hash.result known.hash.range-length)
+      ∙ ap of_big_endian known.hash.ensures.value in
+    let c12 : known.is-has_parent.result ≡ eqb header.parent_hash (of_big_endian (hash old parent)) =
+      grind only (known.is-has_parent.ensures.value, named, ap (λ (it : Header). it.parent_hash) h.is) in
+    -- All checks but that of the base fee
+    let others : known.both-others.result
+        ≡ (leb 1 header.number
+          && (eqb header.excess_blob_gas wanted
+          && (leb header.gas_used header.gas_limit
+          && (fits_limit header.gas_limit parent.gas_limit
+          && (ltb parent.timestamp header.timestamp
+          && (eqb header.number (parent.number + 1)
+          && (leb (length header.extra) 32
+          && (eqb header.difficulty 0
+          && (eqb header.nonce 0
+          && (eqb header.ommers_hash no_ommers
+          && eqb header.parent_hash (of_big_endian (hash old parent)))))))))))) =
+      grind only (c1, c2, c3, c4, c6, c7, c8, c9, c10, c11, c12, known.both.ensures.value,
+        known.both-2.ensures.value, known.both-3.ensures.value, known.both-last.ensures.value,
+        known.both-4.ensures.value, known.both-5.ensures.value, known.both-later.ensures.value,
+        known.both-6.ensures.value, known.both-7.ensures.value, known.both-others.ensures.value) in
+    let all : follows wanted old parent header ≡ false = grind only (others, known.if-not-others.is) in
+    let same : false ≡ is_valid = some-injective false is_valid made in
+    grind only (asked, all, same)
+
+-- All other checks hold, so the header is valid if it names the right base fee.
+pub following-valid-returns {𝓁} : needs.following-valid-returns-goal {𝓁}
+following-valid-returns known is_valid made =
+    let s = known.args.schedule.now in
+    let old = known.args.parent_is_amsterdam in
+    let parent = known.args.parent.now in
+    let header = known.args.header.now in
+    let p = known.fields_of-parent in
+    let h = known.fields_of-header in
+    let wanted = known.in_ok-wanted.field-0 in
+    let asked : excess s parent ≡ some wanted = known.excess-wanted.ensures.value wanted known.in_ok-wanted.is in
+    let parent_limit : known.in_ok-parent_limit.field-0 ≡ parent.gas_limit =
+      grind only (known.to_u64-parent_limit.ensures.value, known.in_ok-parent_limit.is,
+        ap (λ (it : Header). it.gas_limit) p.is) in
+    let parent_used : known.in_ok-parent_used.field-0 ≡ parent.gas_used =
+      grind only (known.to_u64-parent_used.ensures.value, known.in_ok-parent_used.is,
+        ap (λ (it : Header). it.gas_used) p.is) in
+    let gas_limit : known.in_ok-gas_limit.field-0 ≡ header.gas_limit =
+      grind only (known.to_u64-gas_limit.ensures.value, known.in_ok-gas_limit.is,
+        ap (λ (it : Header). it.gas_limit) h.is) in
+    let c1 : known.has_number.result ≡ leb 1 header.number =
+      grind only (known.has_number.is, known.is_zero.ensures.value, ap (λ (it : Header). it.number) h.is) in
+    let c2 : known.is-has_excess.result ≡ eqb header.excess_blob_gas wanted =
+      grind only (known.is-has_excess.ensures.value, ap (λ (it : Header). it.excess_blob_gas) h.is) in
+    let c3 : known.has_room.result ≡ leb header.gas_used header.gas_limit =
+      grind only (known.has_room.is, known.is_below.ensures.value, ap (λ (it : Header). it.gas_limit) h.is,
+        ap (λ (it : Header). it.gas_used) h.is) in
+    let c4 : known.fits_limit-has_limit.result ≡ fits_limit header.gas_limit parent.gas_limit =
+      grind only (known.fits_limit-has_limit.ensures.value, gas_limit, parent_limit) in
+    let c6 : known.is_below-is_later.result ≡ ltb parent.timestamp header.timestamp =
+      grind only (known.is_below-is_later.ensures.value, ap (λ (it : Header). it.timestamp) h.is,
+        ap (λ (it : Header). it.timestamp) p.is) in
+    let c7 : known.is-is_next.result ≡ eqb header.number (parent.number + 1) =
+      grind only (known.is-is_next.ensures.value, known.overflowing_add-next.ensures.value, known.if-is_over.is,
+        known.from_u64.ensures.value, ap (λ (it : Header). it.number) h.is, ap (λ (it : Header). it.number) p.is) in
+    let c8 : known.is_short.result ≡ leb (length header.extra) 32 =
+      grind only (known.is_short.is, known.len.ensures.value, ap (λ (it : Header). it.extra) h.is) in
+    let c9 : known.is_zero-is_easy.result ≡ eqb header.difficulty 0 =
+      grind only (known.is_zero-is_easy.ensures.value, ap (λ (it : Header). it.difficulty) h.is) in
+    let c10 : known.is_zero-has_nonce.result ≡ eqb header.nonce 0 =
+      grind only (known.is_zero-has_nonce.ensures.value, ap (λ (it : Header). it.nonce) h.is) in
+    let c11 : known.is-has_ommers.result ≡ eqb header.ommers_hash no_ommers =
+      grind only (known.is-has_ommers.ensures.value, known.new-ommers.ensures.value, ommers_are,
+        ap (λ (it : Header). it.ommers_hash) h.is) in
+    let named : known.read-named.result ≡ of_big_endian (hash old parent) =
+      known.read-named.ensures.value
+      ∙ ap of_big_endian (whole known.hash.result known.hash.range-length)
+      ∙ ap of_big_endian known.hash.ensures.value in
+    let c12 : known.is-has_parent.result ≡ eqb header.parent_hash (of_big_endian (hash old parent)) =
+      grind only (known.is-has_parent.ensures.value, named, ap (λ (it : Header). it.parent_hash) h.is) in
+    -- All checks but that of the base fee
+    let others : known.both-others.result
+        ≡ (leb 1 header.number
+          && (eqb header.excess_blob_gas wanted
+          && (leb header.gas_used header.gas_limit
+          && (fits_limit header.gas_limit parent.gas_limit
+          && (ltb parent.timestamp header.timestamp
+          && (eqb header.number (parent.number + 1)
+          && (leb (length header.extra) 32
+          && (eqb header.difficulty 0
+          && (eqb header.nonce 0
+          && (eqb header.ommers_hash no_ommers
+          && eqb header.parent_hash (of_big_endian (hash old parent)))))))))))) =
+      grind only (c1, c2, c3, c4, c6, c7, c8, c9, c10, c11, c12, known.both.ensures.value,
+        known.both-2.ensures.value, known.both-3.ensures.value, known.both-last.ensures.value,
+        known.both-4.ensures.value, known.both-5.ensures.value, known.both-later.ensures.value,
+        known.both-6.ensures.value, known.both-7.ensures.value, known.both-others.ensures.value) in
+    let fee = known.in_ok-fee.field-0 in
+    let priced : base_fee known.in_ok-parent_limit.field-0 known.in_ok-parent_used.field-0 p.base_fee ≡ fee =
+      known.base_fee-fee.ensures.value fee known.in_ok-fee.is in
+    let c5 : known.is.result ≡ eqb header.base_fee (base_fee parent.gas_limit parent.gas_used parent.base_fee) =
+      grind only (known.is.ensures.value, priced, parent_limit, parent_used,
+        ap (λ (it : Header). it.base_fee) h.is, ap (λ (it : Header). it.base_fee) p.is) in
+    let all : known.is.result ≡ follows wanted old parent header = grind only (others, known.if-not-others.is, c5) in
+    let same : known.is.result ≡ is_valid = some-injective known.is.result is_valid made in
+    grind only (asked, all, same)

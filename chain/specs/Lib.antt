@@ -2,7 +2,7 @@
 -- EELS: `fork.py` (validate_header, calculate_base_fee_per_gas, check_gas_limit), `vm/gas.py`
 -- (calculate_excess_blob_gas, calculate_blob_gas_price), `utils/numeric.py` (taylor_exponential)
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use of_big_endian
 pub from Rattle.headers.specs use Header, hash
 from native.Bool use eqb, leb, ltb
@@ -10,6 +10,7 @@ from native.List use length
 from Prim.Native.Nat use max
 from std.Bool use Bool, cond, ◌&&◌
 pub from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 -- How many blobs a block should have and may have, and how fast their price follows. Each fork has its own.
 pub record Schedule : Type 0 where
@@ -40,6 +41,10 @@ terms (suc fuel) i accumulated output numerator denominator =
 -- EELS: calculate_blob_gas_price. The least price is 1.
 abbrev pub blob_price : Schedule → (excess : ℕ) → Option ℕ
 blob_price s excess = terms 4096 1 s.fraction 0 excess s.fraction
+
+-- The price is more than the code can work with. A header that needs it is not checked.
+abbrev pub Is_huge : Schedule → (excess : ℕ) → Type 0
+Is_huge s excess = (price : ℕ) × (blob_price s excess ≡ some price) × 2 ^ 192 ≤ price
 
 -- ---- What a header has to say
 
@@ -98,6 +103,12 @@ follows wanted parent_is_amsterdam parent header =
 abbrev pub with_excess : (parent_is_amsterdam : Bool) (parent header : Header) → Option ℕ → Option Bool
 with_excess _ _ _ none = none
 with_excess parent_is_amsterdam parent header (some wanted) = some (follows wanted parent_is_amsterdam parent header)
+
+-- What the bytes of a header have room for
+abbrev pub Fits_words : Header → Type 0
+Fits_words it =
+    (it.number < 2 ^ 64) × (it.gas_limit < 2 ^ 64) × (it.gas_used < 2 ^ 64) × (it.blob_gas_used < 2 ^ 64)
+    × (it.excess_blob_gas < 2 ^ 64) × (it.base_fee < 2 ^ 256)
 
 -- Whether a header may follow its parent, where the price of blob gas has an answer. EELS: validate_header
 abbrev pub valid : Schedule → (parent_is_amsterdam : Bool) (parent header : Header) → Option Bool

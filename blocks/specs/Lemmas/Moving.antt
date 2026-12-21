@@ -17,9 +17,10 @@ from Rattle.memory.specs use Gas
 from Rattle.world.specs use World, has_no_code
 from native.Bool use leb, ltb
 from native.List use length
-from std.Bool use Bool, not, true, ◌&&◌
+from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
+from std.Logic use ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌≡◌
 
 -- ---- Only the block's part matters
@@ -49,8 +50,9 @@ moved_call env env' to input w {ending} {after} same it =
 pub moved_ask : {env env' : Env} {to : ℕ} {w after : World} {answer : Option (List ℕ)}
               → block_part env ≡ block_part env' → Asks env to w answer after → Asks env' to w answer after
 moved_ask _ (is_missing is) = is_missing is
-moved_ask {env} {env'} {to} {w} same (fails calls is) = fails (moved_call env env' to [] w same calls) is
-moved_ask {env} {env'} {to} {w} same (answers calls is) = answers (moved_call env env' to [] w same calls) is
+moved_ask {env} {env'} {to} {w} same (fails has calls is) = fails has (moved_call env env' to [] w same calls) is
+moved_ask {env} {env'} {to} {w} same (answers has calls is) =
+    answers has (moved_call env env' to [] w same calls) is
 
 pub moved_runs : {env env' : Env} {index : ℕ} {used : Used} {txs : List Transaction} {w after : World}
                  {results : Option (List Executed)}
@@ -170,3 +172,7 @@ one_more before it (some rest) = ap some (sym (append_assoc before [ it ] rest))
 pub without_code : (code : List ℕ) → length code ≡ 0 → has_no_code code ≡ true
 without_code [] _ = refl
 without_code (x ∷ code) is = grind
+
+pub with_code : (code : List ℕ) → length code ≢ 0 → has_no_code code ≡ false
+with_code [] isn't = absurd (isn't refl)
+with_code (x ∷ code) _ = refl

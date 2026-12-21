@@ -5,7 +5,9 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 use Rattle.chain.crate.needs as needs
 from Rattle.chain.specs use Option, base_fee, blob_price, none, some, terms
 from native.Bool use eqb, ltb
-from native.Nat use div-div-eq-div-mul, div-eq_of_lt, mul-add-div_right
+from native.Nat use
+    div-div-eq-div-mul, div-eq_of_lt, div-le_of_le-mul, div-mul-le_self, le-div_iff_mul-le, mul-add-div_right,
+    mul-le-mul, mul-le-mul_left, mul_comm
 from std.Bool use Bool, cond, false, true
 from std.Logic use inl, inr
 from std.Option use some-injective
@@ -83,6 +85,115 @@ fees-blob_price-loop-i-preserved known =
       grind only (step, divided, sum, after, left, inv.5) in
     ( omega only known.i.is , omega only (known.i.is, known.loop-i-test.is) , inv.2 , inv.3 , inv.4 , all )
 
+-- ---- Where the price has no answer in 256 bits
+
+pub no_answer : {A : Type 0} {B : Type 0} {it : A} → none ≡ some it → B
+no_answer {A} {B} {it} is = absurd (grind only (is))
+
+pub least_quotient : (x y d : ℕ) → 0 < d → x * d ≤ y → x ≤ y / d
+least_quotient x y d some_d less = (le-div_iff_mul-le some_d).1 less
+
+divides_more : (x y d : ℕ) → 0 < d → x ≤ y → x / d ≤ y / d
+divides_more x y d some_d more = least_quotient (x / d) y d some_d (omega only (div-mul-le_self x d, more))
+
+-- The price is at least what the terms so far come to, with the next one.
+least : (fuel i a o n d price : ℕ) → 0 < d → terms fuel i a o n d ≡ some price → (o + a) / d ≤ price
+unfolding terms
+least zero _ _ _ _ _ _ _ is = no_answer is
+least (suc fuel) i a o n d price some_d is =
+    known (eqb a 0) refl
+      (λ goes. least fuel (suc i) (a * n / (d * i)) (o + a) n d price some_d (sym (go fuel i a o n d goes) ∙ is))
+  where
+    known : (ends : Bool) → eqb a 0 ≡ ends
+        → (eqb a 0 ≡ false → (o + a + a * n / (d * i)) / d ≤ price)
+        → (o + a) / d ≤ price
+    known true ends _ =
+      let none_left : a ≡ 0 = grind only (ends) in
+      let same : o / d ≡ price =
+        some-injective (o / d) price (sym (stop fuel i a o n d none_left) ∙ is) in
+      let sum : o + a ≡ o = omega only none_left in
+      let all : (o + a) / d ≡ price = ap (λ it. it / d) sum ∙ same in
+      omega only all
+    known false goes more =
+      omega only (more goes, divides_more (o + a) (o + a + a * n / (d * i)) d some_d (omega))
+
+huge : (sum d price : ℕ) → 0 < d → d < 2 ^ 64 → 2 ^ 256 ≤ sum → sum / d ≤ price → 2 ^ 192 ≤ price
+huge sum d price some_d small large less =
+    omega only (less, least_quotient (2 ^ 192) sum d some_d (omega only (small, large)))
+
+pub fees-blob_price-returns-then-is_over-clause-missing {𝓁}
+    : needs.fees-blob_price-returns-then-is_over-clause-missing-goal {𝓁}
+fees-blob_price-returns-then-is_over-clause-missing known _ _ price is =
+    let i = known.loop-i.i in
+    let acc = known.loop-i.accumulated in
+    let out = known.loop-i.output in
+    let num = known.from_u64-numerator.result in
+    let den = known.from_u64-denominator.result in
+    let inv = known.loop-i.invariant in
+    let price_is : terms (4097 - i) i acc out num den ≡ some price =
+      inv.5 ∙ (λ j. terms 4096 1 (inv.3 j) 0 (inv.4 j) (inv.3 j)) ∙ is in
+    let small : den < 2 ^ 64 = grind only (inv.3, known.fields_of-schedule.is, known.ranges-fields_of-schedule) in
+    let sum : 2 ^ 256 ≤ out + acc =
+      grind only (known.overflowing_add-sum.ensures.value, known.if-is_over.is) in
+    huge (out + acc) den price inv.2 small sum (least (4097 - i) i acc out num den price inv.2 price_is)
+
+pub fees-blob_price-returns-then-not-is_below-clause-missing {𝓁}
+    : needs.fees-blob_price-returns-then-not-is_below-clause-missing-goal {𝓁}
+fees-blob_price-returns-then-not-is_below-clause-missing known _ _ price is =
+    let i = known.loop-i.i in
+    let acc = known.loop-i.accumulated in
+    let out = known.loop-i.output in
+    let num = known.from_u64-numerator.result in
+    let den = known.from_u64-denominator.result in
+    let inv = known.loop-i.invariant in
+    let price_is : terms (4097 - i) i acc out num den ≡ some price =
+      inv.5 ∙ (λ j. terms 4096 1 (inv.3 j) 0 (inv.4 j) (inv.3 j)) ∙ is in
+    let small : den < 2 ^ 64 = grind only (inv.3, known.fields_of-schedule.is, known.ranges-fields_of-schedule) in
+    let fuel : 4097 - i ≡ suc (4096 - i) = omega only known.loop-i-test.is in
+    let goes : eqb acc 0 ≡ false = grind only (known.is_zero.ensures.value, known.if-is_zero.is) in
+    let some_by : 0 < den * i = positive den i inv.2 inv.0 in
+    let few : den * i < 2 ^ 256 = small_product den i small known.loop-i-test.is in
+    let large : 2 ^ 256 * (den * i) ≤ acc * num =
+      elim known.after-if-above-ne0-2.branch [
+      | inl way ↦
+          absurd
+            (way.if-above-ne0.is (omega only (known.mul_digit-by.ensures.value, few, known.from_u64.ensures.value)))
+      | inr way ↦
+          let by : known.mul_digit-by.result.0 ≡ den * i =
+            omega only (known.mul_digit-by.ensures.value, way.if-above-ne0.is, known.from_u64.ensures.value) in
+          let above : known.mul_digit-by.result.0 ≤ known.widening_mul-low.result.1 =
+            grind only (way.is_below.ensures.value, way.if-not-is_below.is) in
+          omega only (by, above, known.widening_mul-low.ensures.value)
+      ] in
+    let next : 2 ^ 256 ≤ acc * num / (den * i) = least_quotient (2 ^ 256) (acc * num) (den * i) some_by large in
+    let after : terms (4096 - i) (suc i) (acc * num / (den * i)) (out + acc) num den ≡ some price =
+      sym (go (4096 - i) i acc out num den goes) ∙ sym (ap (λ it. terms it i acc out num den) fuel) ∙ price_is in
+    huge (out + acc + acc * num / (den * i)) den price inv.2 small (omega only next)
+      (least (4096 - i) (suc i) (acc * num / (den * i)) (out + acc) num den price inv.2 after)
+  where
+    positive : (d i : ℕ) → 0 < d → 1 ≤ i → 0 < d * i
+    positive zero _ none_d _ = absurd (omega only none_d)
+    positive (suc _) zero _ none_i = absurd (omega only none_i)
+    positive (suc d) (suc i) _ _ = omega
+    small_product : (d i : ℕ) → d < 2 ^ 64 → i ≤ 4096 → d * i < 2 ^ 256
+    small_product d i few most =
+      let few_less : d ≤ 2 ^ 64 = omega only few in
+      omega only (mul-le-mul few_less most)
+
+pub fees-blob_price-returns-clause-missing {𝓁} : needs.fees-blob_price-returns-clause-missing-goal {𝓁}
+unfolding terms
+fees-blob_price-returns-clause-missing known _ _ price is =
+    let i = known.loop-i.i in
+    let acc = known.loop-i.accumulated in
+    let out = known.loop-i.output in
+    let num = known.from_u64-numerator.result in
+    let den = known.from_u64-denominator.result in
+    let inv = known.loop-i.invariant in
+    let price_is : terms (4097 - i) i acc out num den ≡ some price =
+      inv.5 ∙ (λ j. terms 4096 1 (inv.3 j) 0 (inv.4 j) (inv.3 j)) ∙ is in
+    let over : 4097 - i ≡ 0 = omega only known.loop-i-test.is in
+    no_answer (ap (λ it. terms it i acc out num den) (sym over) ∙ price_is)
+
 -- ---- The base fee
 
 -- The quotient that the code finds in one division is the one that the specification finds in two
@@ -149,3 +260,99 @@ fees-base_fee-returns known fee made =
     let other : eqb used (limit / 2) ≡ false =
       grind only (known.half.is, known.if-parent_used-half-2.is, known.if-parent_used-half.is) in
     grind only (known.half.is, above, other, found, less, same)
+
+-- ---- Where the base fee doesn't fit in 256 bits
+
+-- The quotient of the code's one division is 2^256 or more.
+large_step : (fee delta half by low high : ℕ) → 0 < half → by ≡ half * 8 → low + 2 ^ 256 * high ≡ fee * delta
+    → by ≤ high → 2 ^ 256 ≤ fee * delta / half / 8
+large_step fee delta half by low high some_half divisor product above =
+    let less : 2 ^ 256 * (half * 8) ≤ fee * delta = omega only (divisor, product, above) in
+    let found : 2 ^ 256 ≤ fee * delta / (half * 8) =
+      least_quotient (2 ^ 256) (fee * delta) (half * 8) (omega only some_half) less in
+    subst (λ it. 2 ^ 256 ≤ it) (sym (div-div-eq-div-mul (fee * delta) half 8)) found
+
+pub fees-base_fee-returns-then-not-is_below-clause-missing {𝓁}
+    : needs.fees-base_fee-returns-then-not-is_below-clause-missing-goal {𝓁}
+fees-base_fee-returns-then-not-is_below-clause-missing known _ _ =
+    let limit = known.args.parent_limit in
+    let used = known.args.parent_used in
+    let was = known.args.parent_fee in
+    let half = known.half.result in
+    let product = known.widening_mul-low.result in
+    let divisor : known.mul_digit-by.result.0 ≡ half * 8 =
+      omega only (known.mul_digit-by.ensures.value, known.if-above-ne0.is, known.from_u64.ensures.value,
+        known.from_u64-2.ensures.value) in
+    let whole : product.0 + 2 ^ 256 * product.1 ≡ was * (used - half) =
+      known.widening_mul-low.ensures.value
+      ∙ ap (λ it. was * it) known.from_u64-then-parent_used-half.ensures.value in
+    let over : known.mul_digit-by.result.0 ≤ product.1 =
+      grind only (known.is_below.ensures.value, known.if-not-is_below.is) in
+    let step : 2 ^ 256 ≤ was * (used - half) / half / 8 =
+      large_step was (used - half) half known.mul_digit-by.result.0 product.0 product.1
+        (omega only known.if-half-eq0.is) divisor whole over in
+    let above : ltb (limit / 2) used ≡ true = grind only (known.half.is, known.if-parent_used-half-2.is) in
+    let other : eqb used (limit / 2) ≡ false = grind only (known.half.is, known.if-parent_used-half-2.is) in
+    let fee : base_fee limit used was ≡ was + max (was * (used - half) / half / 8) 1 =
+      grind only (known.half.is, above, other) in
+    omega only (fee, step)
+
+pub fees-base_fee-returns-then-is_over-clause-missing {𝓁}
+    : needs.fees-base_fee-returns-then-is_over-clause-missing-goal {𝓁}
+fees-base_fee-returns-then-is_over-clause-missing known _ _ =
+    let limit = known.args.parent_limit in
+    let used = known.args.parent_used in
+    let was = known.args.parent_fee in
+    let half = known.half.result in
+    let q = known.divide_wide-found.result in
+    let product = known.widening_mul-low.result in
+    let divisor : known.mul_digit-by.result.0 ≡ half * 8 =
+      omega only (known.mul_digit-by.ensures.value, known.if-above-ne0.is, known.from_u64.ensures.value,
+        known.from_u64-2.ensures.value) in
+    let whole : product.0 + 2 ^ 256 * product.1 ≡ was * (used - half) =
+      known.widening_mul-low.ensures.value
+      ∙ ap (λ it. was * it) known.from_u64-then-parent_used-half.ensures.value in
+    let found : was * (used - half) / half / 8 ≡ q.0 =
+      step_is was (used - half) half known.mul_digit-by.result.0 q.0 q.1 product.0 product.1 divisor whole
+        known.divide_wide-found.ensures.value known.divide_wide-found.ensures.small in
+    let step : known.if-is_zero.step ≡ max q.0 1 =
+      elim known.if-is_zero.branch [
+        inl way ↦
+          grind only (way.step-is, way.from_u64-step.ensures.value, known.is_zero.ensures.value, way.if-is_zero.is)
+      | inr way ↦ grind only (way.step-is, known.is_zero.ensures.value, way.if-is_zero.is)
+      ] in
+    let sum : 2 ^ 256 ≤ was + known.if-is_zero.step =
+      grind only (known.overflowing_add-sum.ensures.value, known.if-is_over.is) in
+    let above : ltb (limit / 2) used ≡ true = grind only (known.half.is, known.if-parent_used-half-2.is) in
+    let other : eqb used (limit / 2) ≡ false = grind only (known.half.is, known.if-parent_used-half-2.is) in
+    let fee : base_fee limit used was ≡ was + max (was * (used - half) / half / 8) 1 =
+      grind only (known.half.is, above, other) in
+    omega only (fee, found, step, sum)
+
+-- A fee that goes down can't have too large a step: a step is at most an eighth of the fee.
+pub fees-base_fee-returns-then-not-is_below-2-clause-missing {𝓁}
+    : needs.fees-base_fee-returns-then-not-is_below-2-clause-missing-goal {𝓁}
+fees-base_fee-returns-then-not-is_below-2-clause-missing known _ _ =
+    let used = known.args.parent_used in
+    let was = known.args.parent_fee in
+    let half = known.half.result in
+    let product = known.widening_mul-low-2.result in
+    let whole : product.0 + 2 ^ 256 * product.1 ≡ was * (half - used) =
+      known.widening_mul-low-2.ensures.value ∙ ap (λ it. was * it) known.from_u64-3.ensures.value in
+    let divisor : known.mul_digit-by.result.0 ≡ half * 8 =
+      omega only (known.mul_digit-by.ensures.value, known.if-above-ne0.is, known.from_u64.ensures.value,
+        known.from_u64-2.ensures.value) in
+    let over : known.mul_digit-by.result.0 ≤ product.1 =
+      grind only (known.is_below-2.ensures.value, known.if-not-is_below-2.is) in
+    let step : 2 ^ 256 ≤ was * (half - used) / half / 8 =
+      large_step was (half - used) half known.mul_digit-by.result.0 product.0 product.1
+        (omega only known.if-half-eq0.is) divisor whole over in
+    let few : was * (half - used) / half ≤ was =
+      div-le_of_le-mul half (at_most was half used) in
+    absurd (omega only (step, few, known.bounded.ensures.value))
+  where
+    at_most : (was half used : ℕ) → was * (half - used) ≤ half * was
+    at_most was half used =
+      let smaller : half - used ≤ half = omega in
+      subst (λ it. was * (half - used) ≤ it) (mul_comm was half)
+        (mul-le-mul_left was smaller)

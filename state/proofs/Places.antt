@@ -1,14 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Places ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Lemmas.Auto use with_elements
 use Rattle.state.crate.needs as needs
 from Rattle.state.specs use Covers, HasKeys, Place, World, addresses
-from Rattle.tables.specs use Rising, RisingFrom, has, is_held
+from Rattle.tables.specs use Rising, has, is_held
+from Rattle.tables.specs.Lemmas use rising-unique
 from native.List use elements, lengths
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Bool use true
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub addresses-append : (xs ys : List Place) → addresses (xs ++ ys) ≡ addresses xs ++ addresses ys
@@ -38,50 +38,3 @@ roots-places-loop-address-preserved known =
         (λ key. known.in_order-keys.ensures.members key ∙ known.keys.ensures.value key)
         known.in_order-keys.ensures.order in
     (listed, subst (λ it. HasKeys known.args.world.now it) (sym pushed) keys)
-
--- ---- Only one list covers a world
-
--- A word of a list that rises from a bound is above the bound.
-above : (low : ℕ) (list : List ℕ) (word : ℕ) → RisingFrom low list → has word list ≡ true → low < word
-above _ [] _ _ is = grind (is)
-above low (first ∷ rest) word rising is = grind (rising.0, is, above first rest word rising.1)
-
-from_bound : (low : ℕ) (list : List ℕ) → RisingFrom low list → Rising list
-from_bound _ [] _ = tt
-from_bound _ (_ ∷ _) rising = rising.1
-
--- Two rising lists that have the same words are the same list.
-pub rising-unique : (xs ys : List ℕ)
-    → Rising xs → Rising ys → ((word : ℕ) → has word xs ≡ has word ys) → xs ≡ ys
-rising-unique [] [] _ _ _ = refl
-rising-unique [] (y ∷ _) _ _ same = grind (same y)
-rising-unique (x ∷ _) [] _ _ same = grind (same x)
-rising-unique (x ∷ xs) (y ∷ ys) rising_x rising_y same =
-    let heads : x ≡ y = grind (same x, same y, above x xs y rising_x, above y ys x rising_y) in
-    let tails : xs ≡ ys =
-      rising-unique xs ys (from_bound x xs rising_x) (from_bound y ys rising_y)
-        (λ word. grind (same word, heads, above x xs word rising_x, above y ys word rising_y)) in
-    λ i. heads i ∷ tails i
-
--- Places with the same addresses, each with all the keys of its account in rising order, are the same places.
-same_places : (w : World) (xs ys : List Place)
-    → addresses xs ≡ addresses ys → HasKeys w xs → HasKeys w ys → xs ≡ ys
-same_places _ [] [] _ _ _ = refl
-same_places _ [] (_ ∷ _) same _ _ = grind (same)
-same_places _ (_ ∷ _) [] same _ _ = grind (same)
-same_places w (x ∷ xs) (y ∷ ys) same keys_x keys_y =
-    let heads : x.address ≡ y.address = grind (same) in
-    let tails : addresses xs ≡ addresses ys = grind (same) in
-    let keys : x.keys ≡ y.keys =
-      rising-unique x.keys y.keys keys_x.1 keys_y.1
-        (λ key. keys_x.0 key ∙ ap (λ address. is_held (w.slots.now address key)) heads ∙ sym (keys_y.0 key)) in
-    let rest : xs ≡ ys = same_places w xs ys tails keys_x.2 keys_y.2 in
-    λ i. record { address = heads i; keys = keys i } ∷ rest i
-
--- Only one list covers a world. So the root over such a list is the root of the world, and of nothing else.
-pub only_one : (w : World) (xs ys : List Place) → Covers w xs → Covers w ys → xs ≡ ys
-only_one w xs ys covers_x covers_y =
-    same_places w xs ys
-      (rising-unique (addresses xs) (addresses ys) covers_x.1 covers_y.1
-        (λ address. covers_x.0 address ∙ sym (covers_y.0 address)))
-      covers_x.2 covers_y.2

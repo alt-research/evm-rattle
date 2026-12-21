@@ -7,6 +7,7 @@ use transactions::{Transaction, Used, execute, touch_builtins};
 use word::U256;
 use world::{AccountAccess, World};
 
+ghost { from Rattle.blocks.specs.Openings use Leaves_open_block };
 ghost { from Rattle.transactions.specs use block_part };
 ghost { from Rattle.world.specs use items };
 
@@ -172,10 +173,8 @@ fn items(list: &[AccountAccess]) -> u64
     count
 }
 
-/// Applies a block to the world that the block before has left. An invalid block gives nothing, and then the world is
-/// of no use. `env` is the block's, and this changes only its `origin`, `gas_price` and `blobs`.
 #[partial]
-pub fn execute_block(world: &mut World, env: &mut Env, block: Block) -> Option<Outcome>
+fn applied(world: &mut World, env: &mut Env, block: Block) -> Option<Outcome>
     ensures { specs.Applies env.old block world.old result world.new }
 {
     let Some(gas_limit) = env.gas_limit.to_u64() else {
@@ -193,4 +192,17 @@ pub fn execute_block(world: &mut World, env: &mut Env, block: Block) -> Option<O
         return None;
     }
     Some(Outcome { results, requests, accesses })
+}
+
+/// Applies a block to the world that the block before has left. An invalid block gives nothing, and then the world is
+/// of no use. `env` is the block's, and this changes only its `origin`, `gas_price` and `blobs`.
+#[partial]
+pub fn execute_block(world: &mut World, env: &mut Env, block: Block) -> Option<Outcome>
+    ensures { specs.Applies env.old block world.old result world.new }
+    ensures only {
+        (it : _) (after : _) → specs.Applies env.old block world.old it after →
+        (result ≡ it) × (world.new ≡ after) ⊎ Leaves_open_block env.old block world.old
+    }
+{
+    applied(world, env, block)
 }

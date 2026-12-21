@@ -1,0 +1,22 @@
+-- Where a message can have more than one end by this specification
+
+from Prim.Native.Nat use ℕ
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Machines use Machine, Turn, asks, goes_on, reply, turns
+from Rattle.precompiles.specs use Answers, is_defined
+from Rattle.precompiles.specs.Runs use Reply
+from Rattle.world.specs use World
+from std.Bool use false
+from std.Path use ◌≡◌
+
+-- `Leaves_open env turn`: from this turn on, the message asks one of the contracts on curves that are not defined here,
+-- and so more than one end is allowed.
+pub data Leaves_open (env : Env) : Turn → Type 0 where
+  asks_it : (address : ℕ) (m : Machine) (w : World)
+      → is_defined address ≡ false → Leaves_open env (asks address m w)
+  in_time : (n : ℕ) (m : Machine) (w : World)
+      → Leaves_open env (turns n env m w) → Leaves_open env (goes_on m w)
+  once_answered : (address : ℕ) (m : Machine) (w : World) (it : Reply)
+      → Answers address m.frame.input m.frame.meter.gas.left it
+      → Leaves_open env (reply it.is_ok it.gas it.output m w)
+      → Leaves_open env (asks address m w)

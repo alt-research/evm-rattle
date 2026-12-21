@@ -1,0 +1,85 @@
+-- A message has one end only, unless it asks a contract whose answers `Answers` leaves open.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Machines use Machine, Turn, asks, done, goes_on, reply, then_turn, turns
+from Rattle.precompiles.specs use Answers, is_defined
+from Rattle.precompiles.specs.Openings use Leaves_open, asks_it, in_time, once_answered
+from Rattle.precompiles.specs.Runs use Comes, Reply, answered, later, over
+from Rattle.world.specs use World
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub more : (n : ℕ) → Env → Turn → Turn
+more zero _ turn = turn
+more (suc n) env turn = then_turn env (more n env turn)
+
+is_more : (n : ℕ) (env : Env) (m : Machine) (w : World) → turns n env m w ≡ more n env (goes_on m w)
+is_more zero _ _ _ = refl
+is_more (suc n) env m w = ap (then_turn env) (is_more n env m w)
+
+-- The first turn can also be taken first.
+first_of : (n : ℕ) (env : Env) (turn : Turn) → more (suc n) env turn ≡ more n env (then_turn env turn)
+first_of zero _ _ = refl
+first_of (suc n) env turn = ap (then_turn env) (first_of n env turn)
+
+done_stays : (n : ℕ) (env : Env) (ending : Ending) (w : World) → more n env (done ending w) ≡ done ending w
+done_stays zero _ _ _ = refl
+done_stays (suc n) env ending w = ap (then_turn env) (done_stays n env ending w)
+
+asks_stays : (n : ℕ) (env : Env) (address : ℕ) (m : Machine) (w : World)
+    → more n env (asks address m w) ≡ asks address m w
+asks_stays zero _ _ _ _ = refl
+asks_stays (suc n) env address m w = ap (then_turn env) (asks_stays n env address m w)
+
+-- What comes after some more turns comes from here too.
+back : (n : ℕ) (env : Env) (turn : Turn) {ending : Ending} {after : World}
+    → Comes Answers env (more n env turn) ending after → Comes Answers env turn ending after
+back n env (goes_on m w) {ending} {after} it =
+    later n m w (subst (λ turn. Comes Answers env turn ending after) (sym (is_more n env m w)) it)
+back n env (asks address m w) {ending} {after} it =
+    subst (λ turn. Comes Answers env turn ending after) (asks_stays n env address m w) it
+back n env (done end w) {ending} {after} it =
+    subst (λ turn. Comes Answers env turn ending after) (done_stays n env end w) it
+
+ahead_one : {env : Env} {turn : Turn} {ending : Ending} {after : World}
+    → Comes Answers env turn ending after → Comes Answers env (then_turn env turn) ending after
+ahead_one (over ending w) = over ending w
+ahead_one (later zero m w it) = ahead_one it
+ahead_one {env} {ending = ending} {after = after} (later (suc n) m w it) =
+    back n env (then_turn env (goes_on m w))
+      (subst (λ turn. Comes Answers env turn ending after)
+        (is_more (suc n) env m w ∙ first_of n env (goes_on m w)) it)
+ahead_one (answered address m w it is rest) = answered address m w it is rest
+
+ahead : (n : ℕ) {env : Env} {m : Machine} {w : World} {ending : Ending} {after : World}
+    → Comes Answers env (goes_on m w) ending after → Comes Answers env (turns n env m w) ending after
+ahead zero it = it
+ahead (suc n) it = ahead_one (ahead n it)
+
+abbrev pub Same : Ending → World → Ending → World → Type 0
+Same ending after ending' after' = (ending ≡ ending') × (after ≡ after')
+
+pub once : {env : Env} {turn : Turn} {ending ending' : Ending} {after after' : World}
+    → Comes Answers env turn ending after → Comes Answers env turn ending' after'
+    → Same ending after ending' after' ⊎ Leaves_open env turn
+once (over ending w) (over _ _) = inl (refl, refl)
+once (later n m w it) other =
+    elim (once it (ahead n other)) [ inl same ↦ inl same | inr is ↦ inr (in_time n m w is) ]
+once {env} {ending = ending} {ending' = ending'} {after = after} {after' = after'} (answered address m w it is rest)
+    (answered _ _ _ it' is' rest') =
+    known (is_defined address) refl (once rest)
+  where
+    known : (defined : Bool) → is_defined address ≡ defined
+        → (Comes Answers env (reply it.is_ok it.gas it.output m w) ending' after'
+          → Same ending after ending' after' ⊎ Leaves_open env (reply it.is_ok it.gas it.output m w))
+        → Same ending after ending' after' ⊎ Leaves_open env (asks address m w)
+    known false isn't _ = inr (asks_it address m w isn't)
+    known true is_so again =
+      let same : it' ≡ it = is'.0 is_so ∙ sym (is.0 is_so) in
+      elim
+        (again
+          (subst (λ (it : Reply). Comes Answers env (reply it.is_ok it.gas it.output m w) ending' after') same rest'))
+        [ inl same ↦ inl same | inr leaves ↦ inr (once_answered address m w it is leaves) ]

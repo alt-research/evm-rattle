@@ -8,7 +8,8 @@ from Rattle.blocks.specs use
     fails, followed, history, is_missing, is_refused, is_too_large, no_answer, nothing, one_answer,
     Withdrawal, close, has_no_answer, pay_each, queues
 from Rattle.blocks.specs.Lemmas.Moving use
-    moved_ask, moved_call, moved_each, moved_runs, one_more, preceded, without_code
+    moved_ask, moved_call, moved_each, moved_runs, one_more, preceded, with_code, without_code
+from Rattle.blocks.specs.Lemmas.Once use applies-once
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.evm.specs.Calls use Ending
@@ -45,14 +46,18 @@ applying-ask-returns known =
     let calls : Calls env to [] w ending after =
       subst (λ input. Calls env to input w ending after) known.new.ensures.value known.call-ending.ensures.value in
     let parts = known.fields_of-ending in
+    let code : (account w to).code ≡ known.deref-code.result.now = grind in
+    let has : has_no_code (account w to).code ≡ false =
+      with_code (account w to).code
+        (λ is. known.if-len-eq0.is (known.len.ensures.value ∙ ap length (sym code) ∙ is)) in
     elim known.if-is_ok.branch [
     | inl way ↦
         subst (λ answer. Asks env to w answer after)
           (ap (λ (it : Ending). some it.output) parts.is ∙ sym way.value-is)
-          (answers calls (ap (λ (it : Ending). it.is_ok) parts.is ∙ way.if-is_ok.is))
+          (answers has calls (ap (λ (it : Ending). it.is_ok) parts.is ∙ way.if-is_ok.is))
     | inr way ↦
         subst (λ answer. Asks env to w answer after) (sym way.value-is)
-          (fails calls (ap (λ (it : Ending). it.is_ok) parts.is ∙ way.if-is_ok.is))
+          (fails has calls (ap (λ (it : Ending). it.is_ok) parts.is ∙ way.if-is_ok.is))
     ]
 
 pub applying-begin-returns {𝓁} : needs.applying-begin-returns-goal {𝓁}
@@ -139,8 +144,8 @@ not_too_large : (limit small : ℕ) → cond (ltb limit (2 ^ 64)) (some limit) n
     → (leb (2 ^ 64) limit ≡ false) × (small ≡ limit)
 not_too_large limit small is = (grind, grind)
 
-pub applying-execute_block-returns-else-to_u64 {𝓁} : needs.applying-execute_block-returns-else-to_u64-goal {𝓁}
-applying-execute_block-returns-else-to_u64 known =
+pub applying-applied-returns-else-to_u64 {𝓁} : needs.applying-applied-returns-else-to_u64-goal {𝓁}
+applying-applied-returns-else-to_u64 known =
     let env = known.args.env.old in
     let w = known.args.world.old in
     let limit : known.fields_of-env.gas_limit ≡ env.gas_limit =
@@ -152,8 +157,8 @@ applying-execute_block-returns-else-to_u64 known =
     subst (λ after. Applies env known.args.block w none after) (sym known.end-world) (is_too_large is)
 
 -- A block that isn't too large, up to its transactions
-pub applying-execute_block-returns-in_err-results {𝓁} : needs.applying-execute_block-returns-in_err-results-goal {𝓁}
-applying-execute_block-returns-in_err-results known =
+pub applying-applied-returns-in_err-results {𝓁} : needs.applying-applied-returns-in_err-results-goal {𝓁}
+applying-applied-returns-in_err-results known =
     let env = known.args.env.old in
     let block = known.args.block in
     let w = known.args.world.old in
@@ -214,8 +219,8 @@ small_enough env limit small it limit_is it_is is =
     not_too_large env.gas_limit small
       (subst (λ limit. cond (ltb limit (2 ^ 64)) (some limit) none ≡ some small) limit_is (sym it_is ∙ is))
 
-pub applying-execute_block-returns-in_err-requests {𝓁} : needs.applying-execute_block-returns-in_err-requests-goal {𝓁}
-applying-execute_block-returns-in_err-requests known =
+pub applying-applied-returns-in_err-requests {𝓁} : needs.applying-applied-returns-in_err-requests-goal {𝓁}
+applying-applied-returns-in_err-requests known =
     let env = known.args.env.old in
     let list : known.deref.result.now ≡ known.fields_of-block.withdrawals = grind in
     let parts : Parts env known.args.block known.args.world.old known.in_ok-results.field-0 none
@@ -253,9 +258,9 @@ few_enough : (n count small limit : ℕ) → leb (2 ^ 64) limit ≡ false → sm
     → count ≤ small / 2000 → leb n (limit / 2000) ≡ true
 few_enough n count small limit few same is most = grind only (few, same, is, most)
 
-pub applying-execute_block-returns-then-items-gas_limit {𝓁}
-    : needs.applying-execute_block-returns-then-items-gas_limit-goal {𝓁}
-applying-execute_block-returns-then-items-gas_limit known =
+pub applying-applied-returns-then-items-gas_limit {𝓁}
+    : needs.applying-applied-returns-then-items-gas_limit-goal {𝓁}
+applying-applied-returns-then-items-gas_limit known =
     let env = known.args.env.old in
     let block = known.args.block in
     let list : known.deref.result.now ≡ known.fields_of-block.withdrawals = grind in
@@ -293,8 +298,8 @@ applying-execute_block-returns-then-items-gas_limit known =
     subst (λ after. Applies env block known.args.world.old none after) (sym known.end-world)
       (finishes env none parts closes lists (ap (λ it. cond it (some outcome) none) fitting))
 
-pub applying-execute_block-returns {𝓁} : needs.applying-execute_block-returns-goal {𝓁}
-applying-execute_block-returns known =
+pub applying-applied-returns {𝓁} : needs.applying-applied-returns-goal {𝓁}
+applying-applied-returns known =
     let env = known.args.env.old in
     let block = known.args.block in
     let list : known.deref.result.now ≡ known.fields_of-block.withdrawals = grind in
@@ -331,3 +336,6 @@ applying-execute_block-returns known =
     } in
     subst (λ after. Applies env block known.args.world.old (some outcome) after) (sym known.end-world)
       (finishes env (some outcome) parts closes lists (ap (λ it. cond it (some outcome) none) fitting))
+
+pub applying-execute_block-returns-clause-only {𝓁} : needs.applying-execute_block-returns-clause-only-goal {𝓁}
+applying-execute_block-returns-clause-only known _ _ other = applies-once known.applied.ensures.value other

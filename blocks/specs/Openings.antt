@@ -1,0 +1,57 @@
+-- Where a block can come to more than one outcome by this specification: only where it asks one of the contracts on
+-- curves whose answers are left open
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.blocks.specs use
+    Asks, Begins, Block, Calls, Executed, Runs, beacon_roots, close, history, nothing, pay_each, queues, system,
+    system_env, system_gas, system_warmed, use_more
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Looks use see_code
+from Rattle.evm.specs.Machines use message_system
+from Rattle.precompiles.specs.Openings use Leaves_open
+from Rattle.transactions.specs use Executes, Receipt, Transaction, Used
+from Rattle.transactions.specs.Openings use Leaves_open_tx
+from Rattle.world.specs use World, next_block
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+
+abbrev pub Leaves_open_call : Env → (to : ℕ) → (input : List ℕ) → World → Type 0
+Leaves_open_call env to input w =
+    let v = system_warmed env to w in
+    Leaves_open (system_env env) (message_system env.fork system to input (system_gas env.fork to v) (see_code to v))
+
+abbrev pub Leaves_open_begin : Env → Block → World → Type 0
+Leaves_open_begin env block w =
+    Leaves_open_call env beacon_roots (big_endian 32 block.beacon_root) (next_block w)
+    ⊎ ((first : Ending) × (middle : World)
+      × Calls env beacon_roots (big_endian 32 block.beacon_root) (next_block w) first middle
+      × Leaves_open_call env history (big_endian 32 block.parent_hash) middle)
+
+pub data Leaves_open_runs (env : Env) : (index : ℕ) → Used → List Transaction → World → Type 0 where
+  in_first : {index : ℕ} {used : Used} {tx : Transaction} {rest : List Transaction} {w : World}
+      → Leaves_open_tx env used tx w → Leaves_open_runs env index used (tx ∷ rest) w
+  in_rest : {index : ℕ} {used : Used} {tx : Transaction} {rest : List Transaction} {w after : World}
+            {receipt : Receipt}
+      → Executes env used tx w (some receipt) after
+      → Leaves_open_runs env (index + 1) (use_more used tx receipt) rest (close env.fork index after)
+      → Leaves_open_runs env index used (tx ∷ rest) w
+
+pub data Leaves_open_each (env : Env) : List ℕ → World → Type 0 where
+  in_this : {to : ℕ} {rest : List ℕ} {w : World} → Leaves_open_call env to [] w → Leaves_open_each env (to ∷ rest) w
+  in_others : {to : ℕ} {rest : List ℕ} {w middle : World} {answer : List ℕ}
+      → Asks env to w (some answer) middle → Leaves_open_each env rest middle → Leaves_open_each env (to ∷ rest) w
+
+-- Somewhere in the block, the protocol's own calls or a transaction ask one of the contracts on curves that are not
+-- defined here.
+pub data Leaves_open_block (env : Env) (block : Block) (w : World) : Type 0 where
+  in_beginning : Leaves_open_begin env block w → Leaves_open_block env block w
+  in_transactions : {begin : World}
+      → Begins env block w begin → Leaves_open_runs env 1 nothing block.transactions begin
+      → Leaves_open_block env block w
+  in_queues : {begin middle : World} {results : List Executed}
+      → Begins env block w begin → Runs env 1 nothing block.transactions begin (some results) middle
+      → Leaves_open_each env (queues env.fork) (pay_each block.withdrawals middle)
+      → Leaves_open_block env block w

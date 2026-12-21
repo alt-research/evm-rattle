@@ -31,6 +31,7 @@ from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 pub mod Lemmas
+pub mod Openings
 
 -- Ether that comes back from the beacon chain, in units of 10^9 wei. EIP-4895
 pub record Withdrawal : Type 0 where
@@ -110,8 +111,10 @@ Calls env to input w ending after =
 pub data Asks (env : Env) (to : ℕ) (w : World) : Option (List ℕ) → World → Type 0 where
   is_missing : has_no_code (account w to).code ≡ true → Asks env to w none w
   fails : {ending : Ending} {after : World}
+      → has_no_code (account w to).code ≡ false
       → Calls env to [] w ending after → ending.is_ok ≡ false → Asks env to w none after
   answers : {ending : Ending} {after : World}
+      → has_no_code (account w to).code ≡ false
       → Calls env to [] w ending after → ending.is_ok ≡ true → Asks env to w (some ending.output) after
 
 -- ---- The beginning

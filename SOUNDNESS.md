@@ -139,12 +139,22 @@ give, put together in order, is what one thread gives of the whole list. Rattle'
 for running two closures at once is what that rests on. The block itself runs on one thread, and
 so does the trie over all accounts.
 
-Two things about `apply` are not proved. The other direction: that it gives a header for
-every block of which `Accepted` holds. It gives none, for one, where a sum of gas doesn't fit in
-64 bits or the protocol's contracts give 255 answers or more, which no real block does. And that
-`Accepted` says what `state_transition` of execution-specs does, which is tested as all of our
-specification is: with every block of the official tests from its bytes, valid or not, and with
-one bit changed.
+The other direction is proved too. Where `Accepted` holds of a header and a world after, and
+`apply` returns, it gives that header and leaves that world, but for two exceptions, which
+`Is_left_out` in `whole/specs` names:
+
+- Running the block asks one of the nine contracts whose answers are left open. `Accepted` then
+  holds if any answers that fit the price lead to what the header says, so it can hold of a block
+  that Ethereum refuses. What `apply` does then rests on `curves`, which is tested.
+- A unit of blob gas costs 2^192 wei or more, in this block or by the header before. The code
+  computes that price in 256 bits. No amount of ether comes near it.
+
+It also asks that the header before fits its bytes, as every header does that `headers::decode`
+gives, and that the schedule of blobs has no zeros, as none of the three here has.
+
+What isn't proved is that `Accepted` says what `state_transition` of execution-specs does. That
+is tested as all of our specification is: with every block of the official tests from its bytes,
+valid or not, and with one bit changed.
 
 The root of the state in `Accepted` is the root over a list that has every account and key of
 which the world after holds anything, and no other, in rising order. There is only one such
@@ -155,7 +165,8 @@ list.
 less than a 1024th, the base fee and the excess blob gas are the ones that the parent leads to,
 the extra data has at most 32 bytes, and the parent's hash is the hash of the parent. `valid`
 gives an answer or none. What is proved: an answer is the one of the specification. So is what
-`base_fee`, `excess` and `blob_price` give. Where they give nothing, nothing is proved.
+`base_fee`, `excess` and `blob_price` give. And `valid` gives none for a header that may follow
+only if the price of blob gas is 2^192 or more.
 
 **The root of the state.** `state/specs` says what the root of a world is for a list of accounts,
 each with a list of its storage keys. An account that isn't empty is in the trie under the hash of
@@ -177,6 +188,14 @@ block's gas and blobs. Then come the withdrawals (EIP-4895), and the calls of tw
 that ask something of the beacon chain (EIP-7002, EIP-7251), and in Amsterdam of two more
 (EIP-8282). When `execute_block` returns, it has refused the block or come to the outcome and
 the world that the specification gives. A single invalid transaction makes the block invalid.
+
+By this specification a block has one outcome and one world only, unless it asks one of the nine
+contracts whose answers are left open. `execute_block` promises that too: whatever else the
+specification allows for the block is what it gave, or the block asks one of the nine.
+`Leaves_open_block` in `blocks/specs/Openings.antt` says what asking one means: in the protocol's
+own calls, or in a transaction after others that ran as the specification says. So a block that
+asks none of them and is valid by the specification is never refused by `execute_block`, when that
+returns.
 
 **The block's access list** (EIP-7928). The world remembers every account and slot that
 something looked at, also in frames that failed. `evm/specs/Looks.antt` says what each opcode
@@ -221,7 +240,7 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 | Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
 | Do pairings and the contracts on BLS12-381 compute the right thing? | These nine contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. `curves` has no functional contracts, and may panic as far as its proofs go |
 | Do several transactions in a row work? | `next_transaction` is proved. The official blocks and the random ones have several. Without the call of `next_transaction`, a fifth of the transactions in random blocks fail |
-| Does the block fit its header, with its roots, hashes and limits? | `whole::apply` checks all of that, and it is proved that a block which it accepts fits its header as `whole/specs` says: `chain` checks a header against its parent, `trie`, `receipts` and `state` give the roots and the filter that a header names, and `requests` the hash of the requests. That it accepts every valid block, and that `whole/specs` says what execution-specs does, is tested: all 54,705 official blocks from their bytes, of which 7,672 are invalid, and 109,410 with one bit changed, are judged as execution-specs judges them. |
+| Does the block fit its header, with its roots, hashes and limits? | `whole::apply` checks all of that, and it is proved that a block which it accepts fits its header as `whole/specs` says: `chain` checks a header against its parent, `trie`, `receipts` and `state` give the roots and the filter that a header names, and `requests` the hash of the requests. It is also proved that it refuses no valid block, but for the two exceptions named above. That `whole/specs` says what execution-specs does is tested: all 54,705 official blocks from their bytes, of which 7,672 are invalid, and 109,410 with one bit changed, are judged as execution-specs judges them. |
 | Does whoever runs a block read its transactions with `signed`? | That is theirs to do. The official tests give the fields to `execute`, and `tests/decoding` compares the same transactions from their bytes |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |

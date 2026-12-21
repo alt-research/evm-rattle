@@ -1,0 +1,13 @@
+-- Where a transaction can come to more than one receipt by this specification
+
+from Rattle.evm.specs.Frames use Env
+from Rattle.precompiles.specs.Openings use Leaves_open
+from Rattle.transactions.specs use Transaction, Used, env_for, is_valid, launched, prepared
+from Rattle.world.specs use World
+from std.Bool use true
+from std.Path use ◌≡◌
+
+-- The transaction is valid, and asks one of the contracts on curves that are not defined here.
+abbrev pub Leaves_open_tx : Env → Used → Transaction → World → Type 0
+Leaves_open_tx env used tx w =
+    (is_valid env used tx w ≡ true) × Leaves_open (env_for env tx) (launched env tx (prepared env tx w)).1

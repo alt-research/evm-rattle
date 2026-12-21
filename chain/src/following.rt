@@ -23,12 +23,19 @@ fn fits_limit(gas_limit: u64, parent_limit: u64) -> bool
 }
 
 /// Whether a header may follow its parent, which may be of the fork before. Nothing where the gas of one of them
-/// doesn't fit in 64 bits, or the price of blob gas or the base fee has no answer.
+/// doesn't fit in 64 bits, or the price of blob gas or the base fee has no answer. No header that fits may follow
+/// then, unless the price of blob gas is 2^192 or more.
 /// EELS: validate_header
 pub fn valid(schedule: &Schedule, parent_is_amsterdam: bool, parent: &Header, header: &Header) -> Option<bool>
     ensures {
         (is_valid : Bool) → result ≡ Some is_valid →
         specs.valid schedule.now parent_is_amsterdam parent.now header.now ≡ specs.some is_valid
+    }
+    ensures missing {
+        result ≡ None → 0 < schedule.now.fraction → 0 < schedule.now.most →
+        specs.Fits_words parent.now → specs.Fits_words header.now →
+        specs.valid schedule.now parent_is_amsterdam parent.now header.now ≡ specs.some true →
+        specs.Is_huge schedule.now parent.now.excess_blob_gas
     }
 {
     let wanted = excess(schedule, parent)?;

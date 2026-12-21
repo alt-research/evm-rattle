@@ -1,11 +1,13 @@
 -- A whole block from its bytes. EELS: `fork.py` (state_transition and execute_block)
 
-from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌≤◌
+from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.blocks.specs use Applies, Executed, Outcome
+from Rattle.blocks.specs.Openings use Leaves_open_block
 use Rattle.blocks.specs as blocks
 from Rattle.bodies.specs use Body, Entry, Withdrawal, sent
 use Rattle.bodies.specs as bodies
 use Rattle.chain.specs as chain
+pub from Rattle.chain.specs use Fits_words
 from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
 from Rattle.evm.specs.Frames use Env
@@ -25,6 +27,7 @@ from RattleGenerated.Prelude use ⊤
 from native.List use length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use Option, some
 from std.Path use ◌≡◌
 
@@ -101,6 +104,10 @@ paid it = record { address = it.address; amount = it.amount }
 abbrev pub all_paid : List Withdrawal → List blocks.Withdrawal
 all_paid [] = []
 all_paid (it ∷ rest) = paid it ∷ all_paid rest
+
+-- The amounts fit in 64 bits, as those that are read from bytes do.
+abbrev pub All_fit : List Withdrawal → Type 0
+All_fit withdrawals = bodies.Each bodies.FitsWithdrawal withdrawals
 
 -- The bytes of each, as the trie of the withdrawals holds them
 abbrev pub all_returned : List Withdrawal → List (List ℕ)
@@ -230,3 +237,40 @@ Accepted rules parent hashes bytes before header after =
     × (outcome : Outcome)
     × Applies (env rules header price hashes) (block header txs body.withdrawals) before (some outcome) after
     × Matches rules.fork header body (all_blob_gas txs) outcome after
+
+-- ---- The steps to `Accepted`, one function of the code each
+
+-- These bytes are a block with this header, whatever the header says.
+abbrev pub Is_read : Fork → (bytes : List ℕ) → Body → Header → Type 0
+Is_read fork bytes body header =
+    (length bytes ≤ most_bytes) × (bytes ≡ bodies.encode body) × bodies.Fits body
+    × (sequence body.header ≡ headers.encode (is_amsterdam fork) header) × headers.Fits (is_amsterdam fork) header
+
+-- The header may follow its parent, and the EVM runs this block in these surroundings.
+abbrev pub Is_ready :
+    Rules → (parent : Header) → (hashes : ℕ → Option ℕ) → Body → Header → Env → blocks.Block → (blobs : ℕ) → Type 0
+Is_ready rules parent hashes body header around made blobs =
+    (chain.valid rules.schedule rules.parent_is_amsterdam parent header ≡ some true)
+    × (txs : List Transaction) × AllOpened body.transactions txs
+    × (price : ℕ) × (chain.blob_price rules.schedule header.excess_blob_gas ≡ some price)
+    × (around ≡ env rules header price hashes) × (made ≡ block header txs body.withdrawals)
+    × (blobs ≡ all_blob_gas txs)
+
+-- ---- The valid blocks that the code may refuse
+
+abbrev pub Has_prices : chain.Schedule → Type 0
+Has_prices s = (0 < s.fraction) × (0 < s.most)
+
+-- A unit of blob gas costs 2^192 wei or more, in the parent or in the block.
+abbrev pub Is_dear : chain.Schedule → (parent header : Header) → Type 0
+Is_dear s parent header = chain.Is_huge s parent.excess_blob_gas ⊎ chain.Is_huge s header.excess_blob_gas
+
+-- That, or running the block asks one of the nine contracts whose answers are left open.
+abbrev pub Is_left_out :
+    Rules → (parent : Header) → (hashes : ℕ → Option ℕ) → (bytes : List ℕ) → World → Header → Type 0
+Is_left_out rules parent hashes bytes before header =
+    Is_dear rules.schedule parent header
+    ⊎ ((body : Body) × (around : Env) × (made : blocks.Block) × (blobs : ℕ)
+      × Is_read rules.fork bytes body header × Is_ready rules parent hashes body header around made blobs
+      × Leaves_open_block around made before)
+

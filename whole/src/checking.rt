@@ -48,6 +48,7 @@ const MOST_BYTES: usize = 8_388_608;
 #[total]
 fn same(a: &[u8], b: &[u8]) -> bool
     ensures { result ≡ true → a.now ≡ b.now }
+    ensures other { result ≡ false → a.now ≢ b.now }
 {
     a == b
 }
@@ -56,6 +57,7 @@ fn same(a: &[u8], b: &[u8]) -> bool
 #[total]
 fn is_word(word: U256, bytes: &[u8; 32]) -> bool
     ensures { result ≡ true → big_endian 32 word ≡ bytes.now }
+    ensures other { result ≡ false → big_endian 32 word ≢ bytes.now }
 {
     same(&word.to_be_bytes(), bytes)
 }
@@ -101,6 +103,7 @@ fn all_sent(entries: &[Entry]) -> Vec<Vec<u8>>
 #[total]
 fn opened(entries: &[Entry]) -> Option<Vec<Transaction>>
     ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
+    ensures only { (txs : _) → specs.AllOpened entries.now txs → result ≡ Some txs }
 {
     let mut all = Vec::new();
     for entry in entries {
@@ -113,6 +116,7 @@ fn opened(entries: &[Entry]) -> Option<Vec<Transaction>>
 #[partial]
 fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
     ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
+    ensures only { (txs : _) → specs.AllOpened entries.now txs → result ≡ Some txs }
 {
     if depth == 0 || entries.len() < 8 {
         return opened(entries);
@@ -122,10 +126,12 @@ fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
         ||
             requires { 0 < depth.now }
             ensures { (txs : _) → result ≡ Some txs → specs.AllOpened left.now txs }
+            ensures only { (txs : _) → specs.AllOpened left.now txs → result ≡ Some txs }
         { opened_by(left, depth - 1) },
         ||
             requires { 0 < depth.now }
             ensures { (txs : _) → result ≡ Some txs → specs.AllOpened right.now txs }
+            ensures only { (txs : _) → specs.AllOpened right.now txs → result ≡ Some txs }
         { opened_by(right, depth - 1) },
     );
     let mut all = first?;
@@ -138,6 +144,7 @@ fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
 #[total]
 fn blob_gas(txs: &[Transaction]) -> Option<u64>
     ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.all_blob_gas txs.now }
+    ensures missing { result ≡ None → 2 ^ 64 ≤ specs.all_blob_gas txs.now }
 {
     let mut all = 0u64;
     for tx in txs {
@@ -154,6 +161,7 @@ fn blob_gas(txs: &[Transaction]) -> Option<u64>
 #[total]
 fn paid_out(withdrawals: &[bodies::Withdrawal]) -> Option<Vec<Withdrawal>>
     ensures { (all : _) → result ≡ Some all → all ≡ specs.all_paid withdrawals.now }
+    ensures missing { result ≡ None → specs.All_fit withdrawals.now → ⊥ }
 {
     let mut all = Vec::new();
     for it in withdrawals {
@@ -174,34 +182,60 @@ fn all_returned(withdrawals: &[bodies::Withdrawal]) -> Vec<Vec<u8>>
     all
 }
 
+/// The gas of all transactions that counts as work, if it fits in 64 bits
+#[total]
+fn work_of(results: &[Executed]) -> Option<u64>
+    ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.block_gas results.now }
+    ensures missing { result ≡ None → 2 ^ 64 ≤ specs.block_gas results.now }
+{
+    let mut all = 0u64;
+    for it in results {
+        all = all.checked_add(it.receipt.block_gas)?;
+    }
+    Some(all)
+}
+
+/// The gas of all transactions that went into new state, if it fits in 64 bits
+#[total]
+fn state_of(results: &[Executed]) -> Option<u64>
+    ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.state_gas results.now }
+    ensures missing { result ≡ None → 2 ^ 64 ≤ specs.state_gas results.now }
+{
+    let mut all = 0u64;
+    for it in results {
+        all = all.checked_add(it.receipt.state_gas)?;
+    }
+    Some(all)
+}
+
 /// The gas that the block has used, if it fits in 64 bits
 #[total]
 fn gas_used(fork: Fork, results: &[Executed]) -> Option<u64>
     ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.gas_used fork results.now }
+    ensures missing { result ≡ None → 2 ^ 64 ≤ specs.gas_used fork results.now }
 {
-    let (mut work, mut state) = (0u64, 0u64);
-    for it in results {
-        work = work.checked_add(it.receipt.block_gas)?;
-        state = state.checked_add(it.receipt.state_gas)?;
-    }
+    let work = work_of(results)?;
     match fork {
         Fork::Osaka => Some(work),
-        Fork::Amsterdam => Some(if work < state { state } else { work }),
+        Fork::Amsterdam => {
+            let state = state_of(results)?;
+            Some(if work < state { state } else { work })
+        }
     }
 }
 
-/// The receipts as the block's trie holds them. Nothing if there isn't a type for each, or the gas doesn't fit in
-/// 64 bits.
+/// The receipts as the block's trie holds them. Nothing if there isn't a type for each.
 #[total]
 fn receipts_of(kinds: &[u8], results: &[Executed]) -> Option<Vec<Vec<u8>>>
     ensures { (all : _) → result ≡ Some all → all ≡ specs.receipts 0 kinds.now results.now }
+    ensures missing { result ≡ None → length kinds.now < length results.now }
 {
-    let (mut all, mut paid, mut i) = (Vec::new(), 0u64, 0usize);
+    let (mut all, mut paid, mut i) = (Vec::new(), U256::from_u64(0), 0usize);
     for it in results {
         if i >= kinds.len() {
             return None;
         }
-        paid = paid.checked_add(it.receipt.gas_used)?;
+        paid = paid.overflowing_add(U256::from_u64(it.receipt.gas_used)).0;
         all.push(receipt(kinds[i], it.receipt.is_ok, paid, &it.logs));
         i += 1;
     }
@@ -233,6 +267,7 @@ fn logs_of(results: &[Executed]) -> Vec<Log>
 #[total]
 fn list_matches(fork: Fork, hash: U256, accesses: &[AccountAccess]) -> bool
     ensures { result ≡ true → specs.ListMatches fork hash accesses.now }
+    ensures other { result ≡ false → specs.ListMatches fork hash accesses.now → ⊥ }
 {
     match fork {
         Fork::Osaka => true,
@@ -248,6 +283,11 @@ fn matches(
 ) -> bool
     requires { specs.RootIs world.now state.now }
     ensures { result ≡ true → specs.Matches fork header.now body.now blobs outcome.now world.now }
+    ensures only {
+        specs.Matches fork header.now body.now blobs outcome.now world.now → header.now.gas_used < 2 ^ 64 →
+        length outcome.now.results ≤ length body.now.transactions → length outcome.now.requests < 255 →
+        result ≡ true
+    }
 {
     let Some(used) = gas_used(fork, &outcome.results) else {
         return false;
@@ -307,31 +347,46 @@ fn blob_limit(schedule: &Schedule) -> u32
     if schedule.most > 0xffff { 0xffff } else { schedule.most as u32 }
 }
 
-/// Applies the block with these bytes to the world that the block before has left, and gives its header. Nothing if
-/// the block is invalid, and then the world is of no use. `parent` is the header of the block before, and `hashes`
-/// has the hashes of the 256 blocks before, by their numbers. EELS: state_transition
-#[partial]
-pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U256>, bytes: &[u8]) -> Option<Header>
-    ensures {
-        (header : _) → result ≡ Some header →
-        specs.Accepted rules.now parent.now hashes bytes.now world.old header world.new
-    }
+/// A block and its header from the block's bytes
+#[total]
+fn read(fork: Fork, bytes: &[u8]) -> Option<(Body, Header)>
+    ensures { (it : _) → result ≡ Some it → specs.Is_read fork bytes.now it.0 it.1 }
+    ensures only { (it : _) → specs.Is_read fork bytes.now it.0 it.1 → result ≡ Some it }
 {
     if bytes.len() > MOST_BYTES {
         return None;
     }
-    let fork = rules.fork;
     let body = decode(bytes)?;
     let header = headers::decode(&listed(&body.header), is_amsterdam(fork))?;
-    if !valid(&rules.schedule, rules.parent_is_amsterdam, parent, &header)? {
+    Some((body, header))
+}
+
+/// What the EVM needs to run a block whose header may follow `parent`, and the blob gas of its transactions
+#[partial]
+fn prepared(
+    rules: &Rules, parent: &Header, hashes: Table<U256>, body: &Body, header: &Header,
+) -> Option<(Env, Block, u64)>
+    ensures {
+        (it : _) → result ≡ Some it →
+        specs.Is_ready rules.now parent.now hashes body.now header.now it.0 it.1 it.2
+    }
+    ensures only {
+        specs.Has_prices rules.now.schedule → specs.Fits_words parent.now → specs.Fits_words header.now →
+        specs.All_fit body.now.withdrawals →
+        (it : _) → specs.Is_ready rules.now parent.now hashes body.now header.now it.0 it.1 it.2 →
+        it.2 < 2 ^ 64 →
+        result ≡ Some it ⊎ specs.Is_dear rules.now.schedule parent.now header.now
+    }
+{
+    if !valid(&rules.schedule, rules.parent_is_amsterdam, parent, header)? {
         return None;
     }
     let transactions = opened_by(&body.transactions, 4)?;
     let blobs = blob_gas(&transactions)?;
     let withdrawals = paid_out(&body.withdrawals)?;
     let price = blob_price(&rules.schedule, header.excess_blob_gas.to_u64()?)?;
-    let mut env = Env {
-        fork,
+    let env = Env {
+        fork: rules.fork,
         origin: U256::from_u64(0),
         gas_price: U256::from_u64(0),
         blobs: Vec::new(),
@@ -348,10 +403,32 @@ pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U2
         hashes,
     };
     let block = Block { parent_hash: header.parent_hash, beacon_root: header.beacon_root, transactions, withdrawals };
+    Some((env, block, blobs))
+}
+
+/// Applies the block with these bytes to the world that the block before has left, and gives its header. Nothing if
+/// the block is invalid, and then the world is of no use. `parent` is the header of the block before, and `hashes`
+/// has the hashes of the 256 blocks before, by their numbers. EELS: state_transition
+#[partial]
+pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U256>, bytes: &[u8]) -> Option<Header>
+    ensures {
+        (header : _) → result ≡ Some header →
+        specs.Accepted rules.now parent.now hashes bytes.now world.old header world.new
+    }
+    ensures only {
+        (header : _) (after : _) →
+        specs.Accepted rules.now parent.now hashes bytes.now world.old header after →
+        specs.Has_prices rules.now.schedule → specs.Fits_words parent.now →
+        (result ≡ Some header) × (world.new ≡ after)
+        ⊎ specs.Is_left_out rules.now parent.now hashes bytes.now world.old header
+    }
+{
+    let (body, header) = read(rules.fork, bytes)?;
+    let (mut env, block, blobs) = prepared(rules, parent, hashes, &body, &header)?;
     let outcome = execute_block(world, &mut env, block)?;
     let listed = places(world);
     let state = state_root_by(world, &listed, 4);
-    if !matches(fork, &header, &body, blobs, &outcome, world, &state) {
+    if !matches(rules.fork, &header, &body, blobs, &outcome, world, &state) {
         return None;
     }
     Some(header)

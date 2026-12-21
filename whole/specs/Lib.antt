@@ -19,7 +19,7 @@ from Rattle.requests.specs use deposits, requests_hash
 pub from Rattle.rlp.specs use fixed, number, sequence, string
 pub from Rattle.signed.specs use each
 use Rattle.signed.specs as signed
-from Rattle.state.specs use Covers, Place, state_root
+pub from Rattle.state.specs use RootIs
 from Rattle.transactions.specs use Transaction, blob_gas
 from Rattle.trie.specs use ordered
 pub from Rattle.world.specs use AccountAccess, Log, World
@@ -149,11 +149,6 @@ logs (it ∷ rest) = it.logs ++ logs rest
 abbrev pub ListMatches : Fork → (hash : ℕ) → List AccountAccess → Type 0
 ListMatches osaka _ _ = ⊤
 ListMatches amsterdam hash accesses = big_endian 32 hash ≡ keccak256 (access_list accesses)
-
--- These bytes are the root of this world's state: over the list of all accounts of which the world holds anything,
--- each with all its keys.
-abbrev pub RootIs : World → List ℕ → Type 0
-RootIs after bytes = (places : List Place) × Covers after places × (bytes ≡ state_root after places)
 
 -- The header's root of the state is the root of this world.
 abbrev pub StateIs : Header → World → Type 0

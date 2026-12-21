@@ -1,0 +1,87 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Covering ⦃this_target : ThisTarget⦄ where
+
+-- Every world has a list of all of its accounts and keys, since it holds something in finitely many places only.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.state.specs use Covers, HasKeys, Place, World, addresses
+from Rattle.tables.specs use Finite, Rising, RisingFrom, has, has_place, is_held
+from native.Bool use eqb
+from RattleGenerated.Prelude use ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A word in its place in a rising list, if it isn't there
+abbrev pub insert : ℕ → List ℕ → List ℕ
+insert word [] = [ word ]
+insert word (first ∷ rest) =
+    cond (ltb word first) (word ∷ first ∷ rest) (cond (eqb word first) (first ∷ rest) (first ∷ insert word rest))
+
+-- Those of the words that `held` has, in rising order
+abbrev pub kept : (held : ℕ → Bool) → List ℕ → List ℕ
+kept _ [] = []
+kept held (word ∷ rest) = cond (held word) (insert word (kept held rest)) (kept held rest)
+
+has-insert : (key word : ℕ) (list : List ℕ) → has key (insert word list) ≡ eqb key word || has key list
+has-insert key word [] = refl
+has-insert key word (first ∷ rest) = grind (has-insert key word rest)
+
+rising-from : (low word : ℕ) (list : List ℕ) → low < word → RisingFrom low list → RisingFrom low (insert word list)
+rising-from low word [] above _ = (above, tt)
+rising-from low word (first ∷ rest) above rising = grind (above, rising, rising-from first word rest)
+
+rising-insert : (word : ℕ) (list : List ℕ) → Rising list → Rising (insert word list)
+rising-insert _ [] _ = tt
+rising-insert word (first ∷ rest) rising = grind (rising, rising-from first word rest)
+
+rising-kept : (held : ℕ → Bool) (list : List ℕ) → Rising (kept held list)
+rising-kept _ [] = tt
+rising-kept held (word ∷ rest) = grind (rising-kept held rest, rising-insert word (kept held rest))
+
+has-kept : (held : ℕ → Bool) (key : ℕ) (list : List ℕ) → has key (kept held list) ≡ has key list && held key
+has-kept _ _ [] = refl
+has-kept held key (word ∷ rest) = grind (has-kept held key rest, has-insert key word (kept held rest))
+
+-- If the list has all words that `held` has, these are the ones.
+all-kept : (held : ℕ → Bool) (key : ℕ) (list : List ℕ) → (held key ≡ true → has key list ≡ true)
+    → has key (kept held list) ≡ held key
+all-kept held key list all = grind (has-kept held key list, all)
+
+abbrev pub seconds : List (ℕ × ℕ) → List ℕ
+seconds [] = []
+seconds (place ∷ rest) = place.1 ∷ seconds rest
+
+has-seconds : (row key : ℕ) (places : List (ℕ × ℕ)) → has_place row key places ≡ true → has key (seconds places) ≡ true
+has-seconds _ _ [] is = grind (is)
+has-seconds row key (place ∷ rest) is = grind (is, has-seconds row key rest)
+
+-- These accounts, each with its keys, if they are in the list
+abbrev pub filled : World → (keys : List ℕ) → List ℕ → List Place
+filled _ _ [] = []
+filled w keys (address ∷ rest) =
+    record { address = address; keys = kept (λ key. is_held (w.slots.now address key)) keys } ∷ filled w keys rest
+
+addresses-filled : (w : World) (keys list : List ℕ) → addresses (filled w keys list) ≡ list
+addresses-filled _ _ [] = refl
+addresses-filled w keys (address ∷ rest) = λ i. address ∷ addresses-filled w keys rest i
+
+keys-filled : (w : World) (keys list : List ℕ)
+    → ((address key : ℕ) → is_held (w.slots.now address key) ≡ true → has key keys ≡ true) → HasKeys w (filled w keys list)
+keys-filled _ _ [] _ = tt
+keys-filled w keys (address ∷ rest) all =
+    let held : ℕ → Bool = λ key. is_held (w.slots.now address key) in
+    (λ key. all-kept held key keys (all address key), rising-kept held keys, keys-filled w keys rest all)
+
+pub covering : (w : World) → Finite w.accounts.now → Finite w.slots.now → (places : List Place) × Covers w places
+covering w accounts slots =
+    let held : ℕ → Bool = λ address. is_held (w.accounts.now 0 address) in
+    let list = kept held (seconds accounts.0) in
+    let keys = seconds slots.0 in
+    let same : addresses (filled w keys list) ≡ list = addresses-filled w keys list in
+    (filled w keys list, (
+      λ address.
+        ap (has address) same
+        ∙ all-kept held address (seconds accounts.0) (λ is. has-seconds 0 address accounts.0 (accounts.1 0 address is)),
+      subst Rising (sym same) (rising-kept held (seconds accounts.0)),
+      keys-filled w keys list (λ address key is. has-seconds address key slots.0 (slots.1 address key is))))

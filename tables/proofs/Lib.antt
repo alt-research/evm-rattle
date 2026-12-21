@@ -8,6 +8,8 @@ pub mod Journals
 pub from Journals use *
 pub mod Order
 pub from Order use *
+pub mod Finite
+pub from Finite use *
 pub mod Keys
 pub from Keys use *
 pub ruleset default_tactic = (with_maps, has-push, has_place-push, append-nil, append_assoc)

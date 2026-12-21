@@ -1,9 +1,12 @@
 -- Tables as functions
 
 from Prim.Native.Nat use ℕ
+from Rattle.tables.specs.Lists use has_place
 from native.Bool use eqb
-from std.Bool use cond
+from std.Bool use Bool, cond, false, true
+from std.List use List
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 abbrev pub nothing : {V : Type 0} → ℕ → Option V
 nothing _ = none
@@ -27,3 +30,12 @@ empty_grid _ _ = none
 
 abbrev pub put : {A : Type 0} → (ℕ → ℕ → A) → (row key : ℕ) → A → ℕ → ℕ → A
 put old at key value = update old at (update (old at) key value)
+
+abbrev pub is_held : {V : Type 0} → Option V → Bool
+is_held none = false
+is_held (some _) = true
+
+-- Some list has every place that holds something, and perhaps others.
+abbrev pub Finite : {V : Type 0} → (ℕ → ℕ → Option V) → Type 0
+Finite now =
+    (places : List (ℕ × ℕ)) × ((row key : ℕ) → is_held (now row key) ≡ true → has_place row key places ≡ true)

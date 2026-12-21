@@ -90,6 +90,14 @@ impl<V> Journal<V> {
         }
     }
 
+    /// Only finitely many places hold something. This does nothing when it runs.
+    #[inline]
+    pub fn finite(&self)
+        ensures { specs.Finite self.now.now }
+    {
+        self.grid.finite();
+    }
+
     /// The keys in a row that hold something, in any order
     pub fn keys(&self, row: U256) -> Vec<U256>
         ensures { (key : ℕ) → specs.has key result ≡ specs.is_held (self.now.now row key) }

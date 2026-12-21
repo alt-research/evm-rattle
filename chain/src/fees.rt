@@ -38,10 +38,14 @@ impl Schedule {
     }
 }
 
-/// The price of a unit of blob gas. Nothing where it, or a step on the way to it, doesn't fit in 256 bits.
-/// EELS: calculate_blob_gas_price
+/// The price of a unit of blob gas. Nothing where a step on the way to it doesn't fit in 256 bits, and then the price
+/// is 2^192 or more. EELS: calculate_blob_gas_price
 pub fn blob_price(schedule: &Schedule, excess: u64) -> Option<U256>
     ensures { (price : ℕ) → result ≡ Some price → specs.blob_price schedule.now excess ≡ specs.some price }
+    ensures missing {
+        result ≡ None → 0 < schedule.now.fraction →
+        (price : ℕ) → specs.blob_price schedule.now excess ≡ specs.some price → 2 ^ 192 ≤ price
+    }
 {
     if schedule.fraction == 0 {
         return None;
@@ -75,6 +79,12 @@ pub fn blob_price(schedule: &Schedule, excess: u64) -> Option<U256>
 /// in 64 bits. EELS: calculate_excess_blob_gas
 pub fn excess(schedule: &Schedule, parent: &Header) -> Option<U256>
     ensures { (wanted : ℕ) → result ≡ Some wanted → specs.excess schedule.now parent.now ≡ specs.some wanted }
+    ensures missing {
+        result ≡ None → 0 < schedule.now.fraction → 0 < schedule.now.most →
+        parent.now.excess_blob_gas < 2 ^ 64 → parent.now.blob_gas_used < 2 ^ 64 →
+        (wanted : ℕ) → specs.excess schedule.now parent.now ≡ specs.some wanted →
+        specs.Is_huge schedule.now parent.now.excess_blob_gas
+    }
 {
     let was = parent.excess_blob_gas.to_u64()?;
     let used = parent.blob_gas_used.to_u64()?;
@@ -114,6 +124,9 @@ pub fn excess(schedule: &Schedule, parent: &Header) -> Option<U256>
 /// EELS: calculate_base_fee_per_gas, after its check of the gas limit
 pub fn base_fee(parent_limit: u64, parent_used: u64, parent_fee: U256) -> Option<U256>
     ensures { (fee : ℕ) → result ≡ Some fee → specs.base_fee parent_limit parent_used parent_fee ≡ fee }
+    ensures missing {
+        result ≡ None → 2 ≤ parent_limit → 2 ^ 256 ≤ specs.base_fee parent_limit parent_used parent_fee
+    }
 {
     let half = parent_limit / 2;
     if parent_used == half {
@@ -139,6 +152,7 @@ pub fn base_fee(parent_limit: u64, parent_used: u64, parent_fee: U256) -> Option
         }
         return Some(sum);
     }
+    parent_fee.bounded();
     let (low, high) = parent_fee.widening_mul(U256::from_u64(half - parent_used));
     if !high.is_below(by) {
         return None;

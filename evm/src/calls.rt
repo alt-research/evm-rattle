@@ -7,7 +7,7 @@ use code::Code;
 use keccak::keccak256;
 use memory::Gas;
 use std::marker::Model;
-use std::rc::Rc;
+use std::sync::Arc;
 use word::U256;
 use world::World;
 
@@ -80,7 +80,7 @@ fn is_builtin(address: U256) -> bool
 /// What a call to an account runs
 #[derive(Drop)]
 pub struct Target {
-    pub code: Rc<Code>,
+    pub code: Arc<Code>,
     /// What it costs to look at the account that the first one delegates to
     pub cost: u64,
     pub delegate: Option<U256>,
@@ -102,7 +102,7 @@ pub fn target(fork: Fork, world: &World, to: U256) -> Target
         None => Target { code, cost: 0, delegate: None },
         Some(delegate) => {
             let cost = if delegate == to { 100 } else { access_cost(fork, world, delegate) };
-            let code = if is_builtin(delegate) { Rc::new(Code::new(Vec::new())) } else { world.code(delegate) };
+            let code = if is_builtin(delegate) { Arc::new(Code::new(Vec::new())) } else { world.code(delegate) };
             Target { code, cost, delegate: Some(delegate) }
         }
     }
@@ -386,7 +386,7 @@ impl Frame {
         if !is_free {
             return Some(Entry::Stays);
         }
-        let child = Frame::new(fork, Rc::new(Code::new(code)), Vec::new(), address, me, value, false, self.lend(gas));
+        let child = Frame::new(fork, Arc::new(Code::new(code)), Vec::new(), address, me, value, false, self.lend(gas));
         begin_creation(fork, world, me, address, value);
         Some(Entry::Enters { child, place: (0, 0), creates: Some(address), is_new, builtin: None })
     }

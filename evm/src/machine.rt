@@ -9,7 +9,7 @@ use crate::watch::Watch;
 use code::Code;
 use memory::Gas;
 use std::marker::Model;
-use std::rc::Rc;
+use std::sync::Arc;
 use word::U256;
 use world::World;
 
@@ -211,7 +211,7 @@ impl Machine {
     {
         let is_poor = world.balance(creator).is_below(value);
         let is_free = world.is_deployable(address);
-        let frame = Frame::new(fork, Rc::new(Code::new(code)), Vec::new(), address, creator, value, false, gas);
+        let frame = Frame::new(fork, Arc::new(Code::new(code)), Vec::new(), address, creator, value, false, gas);
         let machine = Machine { frame, creates: Some(address), below: Vec::new() };
         if is_poor || !is_free {
             return (machine, Turn::Done(failed()));

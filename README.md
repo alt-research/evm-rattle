@@ -98,6 +98,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
 | ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more | **Proved** |
 | ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
+| ✅ By our specification, a block has one outcome and one world only, unless it asks one of the nine contracts without a proof. So `execute_block` refuses no other valid block | **Proved** |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
 | ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The nine contracts without a proof aren't covered | **Proved** |
 | ✅ By our specification, every message and every transaction comes to an outcome | **Proved** |

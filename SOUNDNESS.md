@@ -140,7 +140,8 @@ for running two closures at once is what that rests on. The block itself runs on
 so does the trie over all accounts.
 
 Two things about `apply` are not proved. The other direction: that it gives a header for
-every block of which `Accepted` holds. It gives none, for one, where a sum of gas doesn't fit in
+every block of which `Accepted` holds. Of running the block that is proved, as said below at whole
+blocks, and of the checks around it, it isn't. It gives none, for one, where a sum of gas doesn't fit in
 64 bits or the protocol's contracts give 255 answers or more, which no real block does. And that
 `Accepted` says what `state_transition` of execution-specs does, which is tested as all of our
 specification is: with every block of the official tests from its bytes, valid or not, and with
@@ -177,6 +178,14 @@ block's gas and blobs. Then come the withdrawals (EIP-4895), and the calls of tw
 that ask something of the beacon chain (EIP-7002, EIP-7251), and in Amsterdam of two more
 (EIP-8282). When `execute_block` returns, it has refused the block or come to the outcome and
 the world that the specification gives. A single invalid transaction makes the block invalid.
+
+By this specification a block has one outcome and one world only, unless it asks one of the nine
+contracts whose answers are left open. `execute_block` promises that too: whatever else the
+specification allows for the block is what it gave, or the block asks one of the nine.
+`Leaves_open_block` in `blocks/specs/Openings.antt` says what asking one means: in the protocol's
+own calls, or in a transaction after others that ran as the specification says. So a block that
+asks none of them and is valid by the specification is never refused by `execute_block`, when that
+returns. For `apply` this isn't proved yet, as said above.
 
 **The block's access list** (EIP-7928). The world remembers every account and slot that
 something looked at, also in frames that failed. `evm/specs/Looks.antt` says what each opcode

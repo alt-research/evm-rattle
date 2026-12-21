@@ -32,6 +32,7 @@ pub mod Lemmas
 pub mod Curves
 pub use Rattle.precompiles.specs.Curves as curves
 pub mod Runs
+pub mod Openings
 pub use Rattle.precompiles.specs.Runs as runs
 pub from Rattle.precompiles.specs.Runs use Reply, refused
 

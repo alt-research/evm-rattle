@@ -12,6 +12,7 @@ pub mod Grids
 pub from Grids use *
 pub mod Journals
 pub from Journals use *
+pub mod Lemmas
 pub mod Lists
 pub from Lists use *
 pub mod Order

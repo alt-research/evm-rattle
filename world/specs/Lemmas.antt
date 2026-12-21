@@ -1,0 +1,36 @@
+-- There is only one list of what a block has read and written.
+
+from Prim.Native.Nat use ℕ
+from Rattle.tables.specs.Lemmas use rising-unique
+from Rattle.world.specs.Accesses use Access, AccountAccess, Entries, IsEntry, Lists, Orders, entry
+from RattleGenerated.Prelude use ⊤
+from std.List use List, [], ◌∷◌
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+orders-once : (held : ℕ → Option ⊤) (xs ys : List ℕ) → Orders held xs → Orders held ys → xs ≡ ys
+orders-once held xs ys left right =
+    rising-unique xs ys left.rises right.rises (λ key. left.has_all key ∙ sym (right.has_all key))
+
+entry-once : (access : Access) (address : ℕ) (x y : AccountAccess)
+    → IsEntry access address x → IsEntry access address y → x ≡ y
+entry-once access address x y left right =
+    left.2 ∙ ap (entry access address) (orders-once (access.slots address) left.0 right.0 left.1 right.1) ∙ sym right.2
+
+entries-once : (access : Access) (addresses : List ℕ) (xs ys : List AccountAccess)
+    → Entries access addresses xs → Entries access addresses ys → xs ≡ ys
+entries-once _ [] [] [] _ _ = refl
+entries-once _ [] (_ ∷ _) _ left _ = absurd left
+entries-once _ [] [] (_ ∷ _) _ right = absurd right
+entries-once _ (_ ∷ _) [] _ left _ = absurd left
+entries-once _ (_ ∷ _) (_ ∷ _) [] _ right = absurd right
+entries-once access (address ∷ addresses) (x ∷ xs) (y ∷ ys) left right =
+    let first : x ≡ y = entry-once access address x y left.0 right.0 in
+    let rest : xs ≡ ys = entries-once access addresses xs ys left.1 right.1 in
+    λ i. first i ∷ rest i
+
+pub lists-once : (access : Access) (xs ys : List AccountAccess) → Lists access xs → Lists access ys → xs ≡ ys
+lists-once access xs ys left right =
+    entries-once access left.0 xs ys left.2
+      (subst (λ addresses. Entries access addresses ys)
+        (orders-once access.accounts right.0 left.0 right.1 left.1) right.2)

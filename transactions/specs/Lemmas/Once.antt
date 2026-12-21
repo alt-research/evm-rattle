@@ -1,0 +1,33 @@
+-- A transaction comes to one receipt and one world only, unless it asks a contract whose answers are left open.
+
+from Prim.Native.Nat use ℕ
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Frames use Env
+from Rattle.precompiles.specs.Lemmas.Once use once
+from Rattle.transactions.specs use
+    Executes, Receipt, Transaction, Used, env_for, is_valid, launched, left_after, prepared, ran, receipt, refused,
+    settled
+from Rattle.transactions.specs.Openings use Leaves_open_tx
+from Rattle.world.specs use World
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+pub clash : {b : Bool} {A : Type 0} → b ≡ false → b ≡ true → A
+clash {b} {A} isn't is = absurd (grind only (isn't, is))
+
+pub executes-once : {env : Env} {used : Used} {tx : Transaction} {w after after' : World} {it it' : Option Receipt}
+    → Executes env used tx w it after → Executes env used tx w it' after'
+    → ((it ≡ it') × (after ≡ after')) ⊎ Leaves_open_tx env used tx w
+executes-once (refused _) (refused _) = inl (refl, refl)
+executes-once (refused isn't) (ran _ _ is _) = clash isn't is
+executes-once (ran _ _ is _) (refused isn't) = clash isn't is
+executes-once {env} {used} {tx} {w} (ran ending after valid comes) (ran ending' after' _ comes') =
+    elim (once comes comes') [
+    | inl same ↦
+        inl
+          ((λ i. some (receipt env.fork tx (left_after env tx w (same.0 i)) (same.0 i) (same.1 i))),
+          (λ i. settled env tx (left_after env tx w (same.0 i)) (same.1 i)))
+    | inr leaves ↦ inr (valid, leaves)
+    ]

@@ -1,0 +1,245 @@
+-- A block comes to one outcome and one world only, unless it asks a contract whose answers are left open.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌
+from Rattle.blocks.specs use
+    Applies, Asks, Asks_each, Begins, Block, Calls, Executed, IsList, Outcome, Runs, Withdrawal, all_asked, answers,
+    applies, beacon_roots, close, fails, finished, fits, followed, goes_on, has_no_answer, history, is_missing,
+    is_refused, is_too_large, no_answer, nothing, one_answer, pay_each, queues, refuses, system, system_env,
+    system_gas, system_warmed, use_more
+from Rattle.blocks.specs.Openings use
+    Leaves_open_begin, Leaves_open_block, Leaves_open_call, Leaves_open_each, Leaves_open_runs, in_beginning, in_first,
+    in_others, in_queues, in_rest, in_this, in_transactions
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
+from Rattle.evm.specs.Frames use Env
+from Rattle.precompiles.specs.Lemmas.Once use once
+from Rattle.transactions.specs use Executes, Receipt, Transaction, Used
+from Rattle.transactions.specs.Lemmas.Once use clash, executes-once
+from Rattle.world.specs use AccountAccess, World, account, has_no_code, next_block, next_call
+from Rattle.world.specs.Lemmas use lists-once
+from native.Bool use leb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nothing≢ : {A : Type 0} {it : A} → none ≡ some it → ⊥
+nothing≢ {A} {it} is = grind only (is)
+
+calls-once : (env : Env) (to : ℕ) (input : List ℕ) (w : World) {ending ending' : Ending} {after after' : World}
+    → Calls env to input w ending after → Calls env to input w ending' after'
+    → ((ending ≡ ending') × (after ≡ after')) ⊎ Leaves_open_call env to input w
+calls-once _ _ _ _ left right =
+    elim (once left.1 right.1) [
+    | inl same ↦ inl (same.0, left.2 ∙ ap next_call same.1 ∙ sym right.2)
+    | inr leaves ↦ inr leaves
+    ]
+
+asks-once : {env : Env} {to : ℕ} {w : World} {it it' : Option (List ℕ)} {after after' : World}
+    → Asks env to w it after → Asks env to w it' after'
+    → ((it ≡ it') × (after ≡ after')) ⊎ Leaves_open_call env to [] w
+asks-once (is_missing _) (is_missing _) = inl (refl, refl)
+asks-once (is_missing is) (fails has _ _) = clash has is
+asks-once (is_missing is) (answers has _ _) = clash has is
+asks-once (fails has _ _) (is_missing is) = clash has is
+asks-once (answers has _ _) (is_missing is) = clash has is
+asks-once {env} {to} {w} (fails _ calls _) (fails _ calls' _) =
+    elim (calls-once env to [] w calls calls') [ inl same ↦ inl (refl, same.1) | inr leaves ↦ inr leaves ]
+asks-once {env} {to} {w} (answers _ calls _) (answers _ calls' _) =
+    elim (calls-once env to [] w calls calls') [
+    | inl same ↦ inl (ap (λ (it : Ending). some it.output) same.0, same.1)
+    | inr leaves ↦ inr leaves
+    ]
+asks-once {env} {to} {w} (fails _ calls isn't) (answers _ calls' is) =
+    elim (calls-once env to [] w calls calls') [
+    | inl same ↦ clash isn't (ap (λ (it : Ending). it.is_ok) same.0 ∙ is)
+    | inr leaves ↦ inr leaves
+    ]
+asks-once {env} {to} {w} (answers _ calls is) (fails _ calls' isn't) =
+    elim (calls-once env to [] w calls calls') [
+    | inl same ↦ clash isn't (ap (λ (it : Ending). it.is_ok) (sym same.0) ∙ is)
+    | inr leaves ↦ inr leaves
+    ]
+
+begins-once : (env : Env) (block : Block) (w : World) {after after' : World}
+    → Begins env block w after → Begins env block w after' → (after ≡ after') ⊎ Leaves_open_begin env block w
+begins-once env block w (first, middle, second, last, one, two, is) (first', middle', second', last', one', two', is') =
+    elim (calls-once env beacon_roots (big_endian 32 block.beacon_root) (next_block w) one one') [
+    | inr leaves ↦ inr (inl leaves)
+    | inl same ↦
+        elim
+          (calls-once env history (big_endian 32 block.parent_hash) middle two
+            (subst (λ it. Calls env history (big_endian 32 block.parent_hash) it second' last') (sym same.1) two')) [
+        | inr leaves ↦ inr (inr (first, middle, one, leaves))
+        | inl same ↦ inl (is ∙ ap (close env.fork 0) same.1 ∙ sym is')
+        ]
+    ]
+
+runs-once : {env : Env} {index : ℕ} {used : Used} {txs : List Transaction} {w after after' : World}
+            {it it' : Option (List Executed)}
+    → Runs env index used txs w it after → Runs env index used txs w it' after'
+    → ((it ≡ it') × (after ≡ after')) ⊎ Leaves_open_runs env index used txs w
+runs-once finished finished = inl (refl, refl)
+runs-once (refuses one) (refuses one') =
+    elim (executes-once one one') [ inl same ↦ inl (refl, same.1) | inr leaves ↦ inr (in_first leaves) ]
+runs-once (refuses one) (goes_on one' _) =
+    elim (executes-once one one') [ inl same ↦ absurd (nothing≢ same.0) | inr leaves ↦ inr (in_first leaves) ]
+runs-once (goes_on one _) (refuses one') =
+    elim (executes-once one one') [
+    | inl same ↦ absurd (nothing≢ (sym same.0))
+    | inr leaves ↦ inr (in_first leaves)
+    ]
+runs-once {env} {index} {used} {it = it} {it' = it'}
+    (goes_on {tx = tx} {rest = rest} {after = middle} {last = last} {receipt = receipt} one more)
+    (goes_on {after = middle'} {last = last'} {receipt = receipt'} {results = results'} one' more') =
+    elim (executes-once one one') [
+    | inr leaves ↦ inr (in_first leaves)
+    | inl same ↦
+        let paid : receipt ≡ receipt' = some-injective receipt receipt' same.0 in
+        let moved : Runs env (index + 1) (use_more used tx receipt) rest (close env.fork index middle) results' last' =
+          subst (λ w. Runs env (index + 1) (use_more used tx receipt) rest (close env.fork index w) results' last')
+            (sym same.1)
+            (subst
+              (λ it. Runs env (index + 1) (use_more used tx it) rest (close env.fork index middle') results' last')
+              (sym paid) more') in
+        elim (runs-once more moved) [
+        | inr leaves ↦ inr (in_rest one leaves)
+        | inl ends ↦
+            inl
+              ((λ i.
+                followed (record { receipt = paid i; logs = (same.1 i).tallies.now.logs }) (ends.0 i)),
+              ends.1)
+        ]
+    ]
+
+each-once : {env : Env} {to : List ℕ} {w after after' : World} {it it' : Option (List (List ℕ))}
+    → Asks_each env to w it after → Asks_each env to w it' after'
+    → ((it ≡ it') × (after ≡ after')) ⊎ Leaves_open_each env to w
+each-once all_asked all_asked = inl (refl, refl)
+each-once (no_answer one) (no_answer one') =
+    elim (asks-once one one') [ inl same ↦ inl (refl, same.1) | inr leaves ↦ inr (in_this leaves) ]
+each-once (no_answer one) (one_answer one' _) =
+    elim (asks-once one one') [ inl same ↦ absurd (nothing≢ same.0) | inr leaves ↦ inr (in_this leaves) ]
+each-once (one_answer one _) (no_answer one') =
+    elim (asks-once one one') [ inl same ↦ absurd (nothing≢ (sym same.0)) | inr leaves ↦ inr (in_this leaves) ]
+each-once {env} (one_answer {rest = rest} {answer = answer} one more)
+    (one_answer {after = last'} {answer = answer'} {answers = others'} one' more') =
+    elim (asks-once one one') [
+    | inr leaves ↦ inr (in_this leaves)
+    | inl same ↦
+        elim (each-once more (subst (λ w. Asks_each env rest w others' last') (sym same.1) more')) [
+        | inr leaves ↦ inr (in_others one leaves)
+        | inl ends ↦ inl ((λ i. followed (some-injective answer answer' same.0 i) (ends.0 i)), ends.1)
+        ]
+    ]
+
+list-once : (fork : Fork) (w : World) (xs ys : List AccountAccess) → IsList fork w xs → IsList fork w ys → xs ≡ ys
+list-once osaka _ _ _ left right = left ∙ sym right
+list-once amsterdam w xs ys left right = lists-once w.access xs ys left right
+
+-- What the transactions come to, from the beginning of the block on
+ran-once : (env : Env) (block : Block) (w : World) {begin begin' after after' : World} {it it' : Option (List Executed)}
+    → Begins env block w begin → Runs env 1 nothing block.transactions begin it after
+    → Begins env block w begin' → Runs env 1 nothing block.transactions begin' it' after'
+    → ((it ≡ it') × (after ≡ after')) ⊎ Leaves_open_block env block w
+ran-once env block w {after' = after'} {it' = it'} begins runs begins' runs' =
+    elim (begins-once env block w begins begins') [
+    | inr leaves ↦ inr (in_beginning leaves)
+    | inl same ↦
+        elim
+          (runs-once runs (subst (λ w. Runs env 1 nothing block.transactions w it' after') (sym same) runs')) [
+        | inr leaves ↦ inr (in_transactions begins leaves)
+        | inl ends ↦ inl ends
+        ]
+    ]
+
+-- And with what the queues answer
+asked-once : (env : Env) (block : Block) (w : World) {begin begin' middle middle' after after' : World}
+             {results results' : List Executed} {it it' : Option (List (List ℕ))}
+    → Begins env block w begin → Runs env 1 nothing block.transactions begin (some results) middle
+    → Asks_each env (queues env.fork) (pay_each block.withdrawals middle) it after
+    → Begins env block w begin' → Runs env 1 nothing block.transactions begin' (some results') middle'
+    → Asks_each env (queues env.fork) (pay_each block.withdrawals middle') it' after'
+    → ((results ≡ results') × (it ≡ it') × (after ≡ after')) ⊎ Leaves_open_block env block w
+asked-once env block w {after' = after'} {results = results} {results' = results'} {it' = it'}
+    begins runs each begins' runs' each' =
+    elim (ran-once env block w begins runs begins' runs') [
+    | inr leaves ↦ inr leaves
+    | inl same ↦
+        elim
+          (each-once each
+            (subst (λ w. Asks_each env (queues env.fork) (pay_each block.withdrawals w) it' after') (sym same.1)
+              each')) [
+        | inr leaves ↦ inr (in_queues begins runs leaves)
+        | inl ends ↦ inl (some-injective results results' same.0, ends.0, ends.1)
+        ]
+    ]
+
+pub applies-once : {env : Env} {block : Block} {w after after' : World} {it it' : Option Outcome}
+    → Applies env block w it after → Applies env block w it' after'
+    → ((it ≡ it') × (after ≡ after')) ⊎ Leaves_open_block env block w
+applies-once (is_too_large _) (is_too_large _) = inl (refl, refl)
+applies-once (is_too_large is) (is_refused isn't _ _) = clash isn't is
+applies-once (is_too_large is) (has_no_answer isn't _ _ _) = clash isn't is
+applies-once (is_too_large is) (applies isn't _ _ _ _ _) = clash isn't is
+applies-once (is_refused isn't _ _) (is_too_large is) = clash isn't is
+applies-once (has_no_answer isn't _ _ _) (is_too_large is) = clash isn't is
+applies-once (applies isn't _ _ _ _ _) (is_too_large is) = clash isn't is
+applies-once {env} {block} {w} (is_refused _ begins runs) (is_refused _ begins' runs') =
+    elim (ran-once env block w begins runs begins' runs') [ inl same ↦ inl (refl, same.1) | inr leaves ↦ inr leaves ]
+applies-once {env} {block} {w} (is_refused _ begins runs) (has_no_answer _ begins' runs' _) =
+    elim (ran-once env block w begins runs begins' runs') [
+    | inl same ↦ absurd (nothing≢ same.0)
+    | inr leaves ↦ inr leaves
+    ]
+applies-once {env} {block} {w} (is_refused _ begins runs) (applies _ begins' runs' _ _ _) =
+    elim (ran-once env block w begins runs begins' runs') [
+    | inl same ↦ absurd (nothing≢ same.0)
+    | inr leaves ↦ inr leaves
+    ]
+applies-once {env} {block} {w} (has_no_answer _ begins runs _) (is_refused _ begins' runs') =
+    elim (ran-once env block w begins runs begins' runs') [
+    | inl same ↦ absurd (nothing≢ (sym same.0))
+    | inr leaves ↦ inr leaves
+    ]
+applies-once {env} {block} {w} (applies _ begins runs _ _ _) (is_refused _ begins' runs') =
+    elim (ran-once env block w begins runs begins' runs') [
+    | inl same ↦ absurd (nothing≢ (sym same.0))
+    | inr leaves ↦ inr leaves
+    ]
+applies-once {env} {block} {w} (has_no_answer _ begins runs each) (has_no_answer _ begins' runs' each') =
+    elim (asked-once env block w begins runs each begins' runs' each') [
+    | inl same ↦ inl (refl, same.2)
+    | inr leaves ↦ inr leaves
+    ]
+applies-once {env} {block} {w} (has_no_answer _ begins runs each) (applies _ begins' runs' each' _ _) =
+    elim (asked-once env block w begins runs each begins' runs' each') [
+    | inl same ↦ absurd (nothing≢ same.1)
+    | inr leaves ↦ inr leaves
+    ]
+applies-once {env} {block} {w} (applies _ begins runs each _ _) (has_no_answer _ begins' runs' each') =
+    elim (asked-once env block w begins runs each begins' runs' each') [
+    | inl same ↦ absurd (nothing≢ (sym same.1))
+    | inr leaves ↦ inr leaves
+    ]
+applies-once {env} {block} {w} {after = after} {after' = after'}
+    (applies {results = results} {requests = requests} {accesses = accesses} _ begins runs each is list)
+    (applies {results = results'} {requests = requests'} {accesses = accesses'} _ begins' runs' each' is' list') =
+    elim (asked-once env block w begins runs each begins' runs' each') [
+    | inr leaves ↦ inr leaves
+    | inl same ↦
+        let ends : after ≡ after' =
+          is ∙ ap (close env.fork (length block.transactions + 1)) same.2 ∙ sym is' in
+        let asked : requests ≡ requests' = some-injective requests requests' same.1 in
+        let lists : accesses ≡ accesses' =
+          list-once env.fork after accesses accesses' list
+            (subst (λ w. IsList env.fork w accesses') (sym ends) list') in
+        inl
+          ((λ i.
+            cond (fits env.gas_limit (lists i))
+              (some (record { results = same.0 i; requests = asked i; accesses = lists i })) none),
+          ends)
+    ]

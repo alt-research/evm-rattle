@@ -42,6 +42,7 @@ pub mod Costs
 pub use Rattle.transactions.specs.Prices as prices
 pub mod Prices
 pub mod Lemmas
+pub mod Openings
 
 -- ---- What a transaction says. Its signature and those of its authorizations are checked before.
 

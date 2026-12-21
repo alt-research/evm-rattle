@@ -47,7 +47,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 > [!WARNING]
 > **This is an experiment, and not finished.** It runs whole blocks, with every
 > opcode and every precompiled contract, reads signed transactions, block headers and the parts of a block from their bytes, finds a block's deposits and hashes its requests, and computes the roots of
-> a block's lists, its receipts and the state, and checks a header against the one before it. One function, `whole::apply`, takes a block's bytes and checks all of it against its header: it is proved that every block that it accepts is valid by our specification of a block. That it accepts every valid block is tested, not proved. The contracts for pairings and for the curve
+> a block's lists, its receipts and the state, and checks a header against the one before it. One function, `whole::apply`, takes a block's bytes and checks all of it against its header: it is proved that every block that it accepts is valid by our specification of a block. It is also proved to accept every valid block, but for blocks that ask one of the nine contracts below and for an absurd price of blobs. The contracts for pairings and for the curve
 > BLS12-381 are tested but not proved. Nobody has audited it, and Rattle is itself a research
 > preview with known holes.
 
@@ -113,7 +113,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ Whether a header may follow the one before it, with its base fee, its gas limit and its excess blob gas, is what our specification says, wherever the check gives an answer | **Proved** |
 | 🧪 It gives an answer unless the price of blob gas or the base fee is far above any real one | **Tested** |
 | ✅ One function takes a block's bytes, and whatever it accepts is a valid block by our specification: the bytes are few enough and are a block, the header may follow the one before, each transaction is well signed, the block runs to an outcome, and the header names the gas, the roots, the filter and the hashes of that outcome | **Proved**, with the specification in [`whole/specs`](whole/specs/Lib.antt) |
-| 🧪 It accepts every valid block | **Tested** with every block of the official tests from its bytes, valid or not, and with one bit changed |
+| ✅ That function accepts every valid block, with two exceptions: blocks that ask one of the nine contracts without a proof, and blob gas at 2^192 wei or more | **Proved**, for when it returns, and tested with every block of the official tests from its bytes, valid or not, and with one bit changed |
 | ✅ The bytes of a block's access list, whose hash the header names (EIP-7928), are what our specification says | **Proved** |
 
 [SOUNDNESS.md](SOUNDNESS.md) says what each of these is worth.
@@ -336,15 +336,17 @@ another access list than the header says, a wrong root or hash, or a bad deposit
 to Prague, which isn't here, and 181 to BPO2 in the tests of Amsterdam's first block. Where a
 block is run from its bytes, only the 66 of Prague are left out.
 
-`whole::apply` is proved to accept only valid blocks, and tested to accept every valid one. 41
-mistakes were planted in it, one at a time: each comparison with the header left out or made
+`whole::apply` is proved to accept only valid blocks, and every valid one but for two
+exceptions that [SOUNDNESS.md](SOUNDNESS.md) names. It is tested, too.
+41 mistakes were planted in it, one at a time: each comparison with the header left out or made
 with another field, a block of one byte more, a header read with the other fork's fields, the
 parent's timestamp or base fee, a price of blob gas from the parent's excess, a receipt with
 the wrong type or the wrong gas, a badly signed transaction that is passed over, and six in the
 bytes of the access list. Rattle refused 40 of them. The one that it let through checks a
 header against itself and not against its parent: then no block is accepted at all, which the
-proved claim allows, and which every valid block of these tests shows. Before there was a
-proof, 24 mistakes were planted against the tests alone, and each made at least two of them
+proved claim allowed then, and which every valid block of these tests shows. Now that the other
+direction is proved, Rattle refuses that one too, and six more that make the code refuse valid
+blocks. Before there was a proof, 24 mistakes were planted against the tests alone, and each made at least two of them
 fail.
 
 [CONTRIBUTING.md](CONTRIBUTING.md#testing) says how to run them all. There is no CI, to
@@ -407,7 +409,7 @@ flowchart LR
 | [`chain/`](chain) | Whether a header may follow the one before it: the base fee, the gas limit, the excess blob gas and the rest |
 | [`bodies/`](bodies) | A block from its bytes: the header's bytes, each transaction's bytes, and the withdrawals |
 | [`requests/`](requests) | The deposits in a block's logs, and the hash of its requests |
-| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Proved to accept only valid blocks. It finds who signed the transactions, and the roots of the accounts' storage, on up to 16 threads |
+| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Proved to accept only valid blocks, and every valid one with two exceptions. It finds who signed the transactions, and the roots of the accounts' storage, on up to 16 threads |
 | [`blocks/`](blocks) | Whole blocks: the protocol's own calls, the transactions and the withdrawals |
 | [`examples/run`](examples/run) | The program of the quick start |
 

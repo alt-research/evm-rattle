@@ -1,0 +1,53 @@
+-- How much an outcome has: a result for each transaction, and an answer for each contract that is asked.
+
+from Prim.Native.Nat use suc, ℕ, ◌≤◌
+from Rattle.blocks.specs use
+    Applies, Asks_each, Block, Executed, Outcome, Runs, all_asked, applies, finished, fits, goes_on,
+    has_no_answer, is_refused, is_too_large, no_answer, one_answer, queues, refuses
+from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
+from Rattle.evm.specs.Frames use Env
+from Rattle.transactions.specs use Transaction, Used
+from Rattle.world.specs use World
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+runs-count : {env : Env} {index : ℕ} {used : Used} {txs : List Transaction} {w after : World}
+             {it : Option (List Executed)} (results : List Executed)
+    → Runs env index used txs w it after → it ≡ some results → length results ≡ length txs
+runs-count results finished is = grind (is)
+runs-count results (refuses _) is = absurd (grind only (is))
+runs-count results (goes_on {results = none} _ _) is = absurd (grind only (is))
+runs-count results (goes_on {results = some rest} _ more) is = grind (is, runs-count rest more refl)
+
+each-count : {env : Env} {to : List ℕ} {w after : World} {it : Option (List (List ℕ))} (results : List (List ℕ))
+    → Asks_each env to w it after → it ≡ some results → length results ≡ length to
+each-count results all_asked is = grind (is)
+each-count results (no_answer _) is = absurd (grind only (is))
+each-count results (one_answer {answers = none} _ _) is = absurd (grind only (is))
+each-count results (one_answer {answers = some rest} _ more) is = grind (is, each-count rest more refl)
+
+few_queues : (fork : Fork) → length (queues fork) ≤ 4
+few_queues osaka = omega
+few_queues amsterdam = omega
+
+only_one : (is_short : Bool) (made outcome : Outcome) → cond is_short (some made) none ≡ some outcome → made ≡ outcome
+only_one true made outcome is = some-injective made outcome is
+only_one false _ _ is = absurd (grind only (is))
+
+pub outcome-counts : {env : Env} {block : Block} {w after : World} {it : Option Outcome} (outcome : Outcome)
+    → Applies env block w it after → it ≡ some outcome
+    → (length outcome.results ≡ length block.transactions) × (length outcome.requests ≤ 4)
+outcome-counts _ (is_too_large _) is = absurd (grind only (is))
+outcome-counts _ (is_refused _ _ _) is = absurd (grind only (is))
+outcome-counts _ (has_no_answer _ _ _ _) is = absurd (grind only (is))
+outcome-counts {env} outcome
+    (applies {results = results} {requests = requests} {accesses = accesses} _ _ runs each _ _) is =
+    let same =
+      only_one (fits env.gas_limit accesses)
+        (record { results = results; requests = requests; accesses = accesses }) outcome is in
+    (ap (λ (it : Outcome). length it.results) (sym same) ∙ runs-count results runs refl,
+    omega only
+      (few_queues env.fork, each-count requests each refl, ap (λ (it : Outcome). length it.requests) (sym same)))

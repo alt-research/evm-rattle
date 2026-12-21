@@ -156,7 +156,8 @@ fees-blob_price-returns-then-not-is_below-clause-missing known _ _ price is =
     let large : 2 ^ 256 * (den * i) ≤ acc * num =
       elim known.after-if-above-ne0-2.branch [
       | inl way ↦
-          absurd (way.if-above-ne0.is (omega only (known.mul_digit-by.ensures.value, few, known.from_u64.ensures.value)))
+          absurd
+            (way.if-above-ne0.is (omega only (known.mul_digit-by.ensures.value, few, known.from_u64.ensures.value)))
       | inr way ↦
           let by : known.mul_digit-by.result.0 ≡ den * i =
             omega only (known.mul_digit-by.ensures.value, way.if-above-ne0.is, known.from_u64.ensures.value) in

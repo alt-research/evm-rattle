@@ -338,7 +338,8 @@ match apply(&mut world, &rules, &parent, hashes, &bytes) {
 
 - **`world`** is what the block before has left, with the system contracts, as for `execute_block`.
 - **What it accepts is proved valid**: `specs.Accepted` in `whole/specs/Lib.antt` holds of every header that it gives.
-  That it accepts every valid block is tested, with all official blocks from their bytes.
+  It is proved to accept every valid block too, with two exceptions: blocks that ask one of the nine contracts
+  without a proof, and blob gas at 2^192 wei or more.
 - **Which fork a block has** is yours to say: on mainnet the block's time decides it.
 
 ## What a block asks of the beacon chain
@@ -370,7 +371,7 @@ its logs. Both come from what `execute_block` returns:
 let (mut encoded, mut logs, mut gas) = (Vec::new(), Vec::new(), 0);
 for (kind, it) in kinds.iter().zip(&outcome.results) {    // kinds: each transaction's type, 0 to 4
     gas += it.receipt.gas_used;
-    encoded.push(receipts::receipt(*kind, it.receipt.is_ok, gas, &it.logs));
+    encoded.push(receipts::receipt(*kind, it.receipt.is_ok, U256::from_u64(gas), &it.logs));
     for log in &it.logs {
         logs.push(Log { address: log.address, topics: log.topics.clone(), bytes: log.bytes.clone() });
     }

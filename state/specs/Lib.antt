@@ -15,6 +15,8 @@ from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
+pub mod Lemmas
+
 -- An account and those of its storage keys that may hold something
 pub record Place : Type 0 where
   pub address : ℕ
@@ -74,7 +76,7 @@ HasKeys w (place ∷ rest) =
 
 -- These places are all of the state: every account of which the world holds anything is among them, and no other,
 -- in the rising order of their addresses, and each has all its keys in rising order. So none comes twice, and only one
--- list is such a list: `proofs/Places.antt` has that as `only_one`.
+-- list is such a list: `specs/Lemmas.antt` has that as `only_one`.
 abbrev pub Covers : World → List Place → Type 0
 Covers w places =
     ((address : ℕ) → has address (addresses places) ≡ is_held (w.accounts.now 0 address))

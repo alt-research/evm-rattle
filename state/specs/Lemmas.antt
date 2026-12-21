@@ -1,0 +1,31 @@
+-- Only one list covers a world.
+
+from Prim.Native.Nat use ℕ
+from Rattle.state.specs use Covers, HasKeys, Place, World, addresses
+from Rattle.tables.specs use is_held
+from Rattle.tables.specs.Lemmas use rising-unique
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Places with the same addresses, each with all the keys of its account in rising order, are the same places.
+same_places : (w : World) (xs ys : List Place)
+    → addresses xs ≡ addresses ys → HasKeys w xs → HasKeys w ys → xs ≡ ys
+same_places _ [] [] _ _ _ = refl
+same_places _ [] (_ ∷ _) same _ _ = grind (same)
+same_places _ (_ ∷ _) [] same _ _ = grind (same)
+same_places w (x ∷ xs) (y ∷ ys) same keys_x keys_y =
+    let heads : x.address ≡ y.address = grind (same) in
+    let tails : addresses xs ≡ addresses ys = grind (same) in
+    let keys : x.keys ≡ y.keys =
+      rising-unique x.keys y.keys keys_x.1 keys_y.1
+        (λ key. keys_x.0 key ∙ ap (λ address. is_held (w.slots.now address key)) heads ∙ sym (keys_y.0 key)) in
+    let rest : xs ≡ ys = same_places w xs ys tails keys_x.2 keys_y.2 in
+    λ i. record { address = heads i; keys = keys i } ∷ rest i
+
+-- Only one list covers a world. So the root over such a list is the root of the world, and of nothing else.
+pub only_one : (w : World) (xs ys : List Place) → Covers w xs → Covers w ys → xs ≡ ys
+only_one w xs ys covers_x covers_y =
+    same_places w xs ys
+      (rising-unique (addresses xs) (addresses ys) covers_x.1 covers_y.1
+        (λ address. covers_x.0 address ∙ sym (covers_y.0 address)))
+      covers_x.2 covers_y.2

@@ -283,6 +283,11 @@ fn matches(
 ) -> bool
     requires { specs.RootIs world.now state.now }
     ensures { result ≡ true → specs.Matches fork header.now body.now blobs outcome.now world.now }
+    ensures only {
+        specs.Matches fork header.now body.now blobs outcome.now world.now → header.now.gas_used < 2 ^ 64 →
+        length outcome.now.results ≤ length body.now.transactions → length outcome.now.requests < 255 →
+        result ≡ true
+    }
 {
     let Some(used) = gas_used(fork, &outcome.results) else {
         return false;
@@ -342,31 +347,46 @@ fn blob_limit(schedule: &Schedule) -> u32
     if schedule.most > 0xffff { 0xffff } else { schedule.most as u32 }
 }
 
-/// Applies the block with these bytes to the world that the block before has left, and gives its header. Nothing if
-/// the block is invalid, and then the world is of no use. `parent` is the header of the block before, and `hashes`
-/// has the hashes of the 256 blocks before, by their numbers. EELS: state_transition
-#[partial]
-pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U256>, bytes: &[u8]) -> Option<Header>
-    ensures {
-        (header : _) → result ≡ Some header →
-        specs.Accepted rules.now parent.now hashes bytes.now world.old header world.new
-    }
+/// A block and its header from the block's bytes
+#[total]
+fn read(fork: Fork, bytes: &[u8]) -> Option<(Body, Header)>
+    ensures { (it : _) → result ≡ Some it → specs.Is_read fork bytes.now it.0 it.1 }
+    ensures only { (it : _) → specs.Is_read fork bytes.now it.0 it.1 → result ≡ Some it }
 {
     if bytes.len() > MOST_BYTES {
         return None;
     }
-    let fork = rules.fork;
     let body = decode(bytes)?;
     let header = headers::decode(&listed(&body.header), is_amsterdam(fork))?;
-    if !valid(&rules.schedule, rules.parent_is_amsterdam, parent, &header)? {
+    Some((body, header))
+}
+
+/// What the EVM needs to run a block whose header may follow `parent`, and the blob gas of its transactions
+#[partial]
+fn prepared(
+    rules: &Rules, parent: &Header, hashes: Table<U256>, body: &Body, header: &Header,
+) -> Option<(Env, Block, u64)>
+    ensures {
+        (it : _) → result ≡ Some it →
+        specs.Is_ready rules.now parent.now hashes body.now header.now it.0 it.1 it.2
+    }
+    ensures only {
+        specs.Has_prices rules.now.schedule → specs.Fits_words parent.now → specs.Fits_words header.now →
+        specs.All_fit body.now.withdrawals →
+        (it : _) → specs.Is_ready rules.now parent.now hashes body.now header.now it.0 it.1 it.2 →
+        it.2 < 2 ^ 64 →
+        result ≡ Some it ⊎ specs.Is_dear rules.now.schedule parent.now header.now
+    }
+{
+    if !valid(&rules.schedule, rules.parent_is_amsterdam, parent, header)? {
         return None;
     }
     let transactions = opened_by(&body.transactions, 4)?;
     let blobs = blob_gas(&transactions)?;
     let withdrawals = paid_out(&body.withdrawals)?;
     let price = blob_price(&rules.schedule, header.excess_blob_gas.to_u64()?)?;
-    let mut env = Env {
-        fork,
+    let env = Env {
+        fork: rules.fork,
         origin: U256::from_u64(0),
         gas_price: U256::from_u64(0),
         blobs: Vec::new(),
@@ -383,10 +403,32 @@ pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U2
         hashes,
     };
     let block = Block { parent_hash: header.parent_hash, beacon_root: header.beacon_root, transactions, withdrawals };
+    Some((env, block, blobs))
+}
+
+/// Applies the block with these bytes to the world that the block before has left, and gives its header. Nothing if
+/// the block is invalid, and then the world is of no use. `parent` is the header of the block before, and `hashes`
+/// has the hashes of the 256 blocks before, by their numbers. EELS: state_transition
+#[partial]
+pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U256>, bytes: &[u8]) -> Option<Header>
+    ensures {
+        (header : _) → result ≡ Some header →
+        specs.Accepted rules.now parent.now hashes bytes.now world.old header world.new
+    }
+    ensures only {
+        (header : _) (after : _) →
+        specs.Accepted rules.now parent.now hashes bytes.now world.old header after →
+        specs.Has_prices rules.now.schedule → specs.Fits_words parent.now →
+        (result ≡ Some header) × (world.new ≡ after)
+        ⊎ specs.Is_left_out rules.now parent.now hashes bytes.now world.old header
+    }
+{
+    let (body, header) = read(rules.fork, bytes)?;
+    let (mut env, block, blobs) = prepared(rules, parent, hashes, &body, &header)?;
     let outcome = execute_block(world, &mut env, block)?;
     let listed = places(world);
     let state = state_root_by(world, &listed, 4);
-    if !matches(fork, &header, &body, blobs, &outcome, world, &state) {
+    if !matches(rules.fork, &header, &body, blobs, &outcome, world, &state) {
         return None;
     }
     Some(header)

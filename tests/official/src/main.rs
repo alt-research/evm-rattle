@@ -105,7 +105,7 @@ fn compare_header(wanted: &str, results: &[Executed], world: &World, wrong: &mut
     let (mut encoded, mut logs, mut paid) = (Vec::new(), Vec::new(), 0);
     for (kind, it) in kinds.iter().zip(results) {
         paid += it.receipt.gas_used;
-        encoded.push(receipt(kind - b'0', it.receipt.is_ok, paid, &it.logs));
+        encoded.push(receipt(kind - b'0', it.receipt.is_ok, U256::from_u64(paid), &it.logs));
         for log in &it.logs {
             logs.push(Log { address: log.address, topics: log.topics.clone(), bytes: log.bytes.clone() });
         }

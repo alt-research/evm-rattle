@@ -3,7 +3,7 @@
 
 use crate::InvalidInput;
 use crate::field::{Arithmetic, Extension, FE_ZERO, Fe, Fe2, Field};
-use crate::pairing::{Tower, Twist};
+use crate::pairing::{Fe12, Tower, Twist};
 use crate::point::{Affine, Curve};
 
 const P: Fe = [
@@ -21,24 +21,11 @@ const ORDER: [u64; 4] = [
     0x30644e72e131a029,
 ];
 
-/// 6 x + 2 for the curve's parameter x.
-const LOOP_COUNT: u128 = 29793968203157093288;
+/// The curve's parameter u: the prime and the order are polynomials in it.
+const U: u64 = 4965661367192848881;
 
-/// (p^4 - p^2 + 1) / r.
-const HARD_EXPONENT: [u64; 12] = [
-    0xe81bb482ccdf42b1,
-    0x5abf5cc4f49c36d4,
-    0xf1154e7e1da014fd,
-    0xdcc7b44c87cdbacf,
-    0xaaa441e3954bcf8a,
-    0x6b887d56d5095f23,
-    0x79581e16f3fd90c6,
-    0x3b1b1355d189227d,
-    0x4e529a5861876f6b,
-    0x6c0eb522d5b12278,
-    0x331ec15183177faf,
-    0x01baaa710b0759ad,
-];
+/// 6 u + 2
+const LOOP_COUNT: u128 = 29793968203157093288;
 
 pub struct Bn254 {
     field: Field,
@@ -145,7 +132,37 @@ impl Bn254 {
             f = tower.add_step(&f, &mut t, &minus_q2, &p);
             product = tower.mul(&product, &f);
         }
-        let result = tower.pow(&tower.easy_power(&product), &HARD_EXPONENT);
+        let easy = tower.easy_power(&product);
+        let result = hard_power(&tower, &easy);
         Ok(result == tower.one())
     }
+}
+
+/// The power (p^4 - p^2 + 1) / r of what the easy power gave, on which conjugation inverts. The exponent is
+/// p^3 + (6 u^2 + 1) p^2 - (36 u^3 + 18 u^2 + 12 u - 1) p - (36 u^3 + 30 u^2 + 18 u + 2), so the powers u, u^2 and
+/// u^3 make it up, with powers of p and conjugates, which are cheap.
+fn hard_power(tower: &Tower, f: &Fe12) -> Fe12 {
+    let to_p = |a: &Fe12| tower.frobenius(a);
+    let fu = tower.pow(f, &[U]);
+    let fu2 = tower.pow(&fu, &[U]);
+    let fu3 = tower.pow(&fu2, &[U]);
+    let fp = to_p(f);
+    let fp2 = to_p(&fp);
+    let y0 = tower.mul(&tower.mul(&fp, &fp2), &to_p(&fp2));
+    let y1 = tower.conjugate(f);
+    let y2 = to_p(&to_p(&fu2));
+    let y3 = tower.conjugate(&to_p(&fu));
+    let y4 = tower.conjugate(&tower.mul(&fu, &to_p(&fu2)));
+    let y5 = tower.conjugate(&fu2);
+    let y6 = tower.conjugate(&tower.mul(&fu3, &to_p(&fu3)));
+    // y0 y1^2 y2^6 y3^12 y4^18 y5^30 y6^36
+    let mut t0 = tower.mul(&tower.mul(&tower.mul(&y6, &y6), &y4), &y5);
+    let mut t1 = tower.mul(&tower.mul(&y3, &y5), &t0);
+    t0 = tower.mul(&t0, &y2);
+    t1 = tower.mul(&tower.mul(&t1, &t1), &t0);
+    t1 = tower.mul(&t1, &t1);
+    t0 = tower.mul(&t1, &y1);
+    t1 = tower.mul(&t1, &y0);
+    t0 = tower.mul(&t0, &t0);
+    tower.mul(&t0, &t1)
 }

@@ -80,6 +80,20 @@ fn raw_sub(a: &Fe, b: &Fe) -> (Fe, bool) {
     (out, borrow)
 }
 
+/// Half of a number that has one more bit, `carry`, above its limbs.
+fn half(a: &Fe, carry: bool) -> Fe {
+    let mut out = FE_ZERO;
+    let mut i = 0;
+    while i < 6 {
+        let above = if i < 5 { a[i + 1] << 63 } else { (carry as u64) << 63 };
+        out[i] = a[i] >> 1 | above;
+        i += 1;
+    }
+    out
+}
+
+const FE_ONE: Fe = [1, 0, 0, 0, 0, 0];
+
 impl Field {
     /// The field of an odd prime that leaves the top bit of its last limb
     /// clear, or has at most 256 bits.
@@ -154,6 +168,102 @@ impl Field {
                 0
             };
             i += 1;
+        }
+    }
+
+    /// Montgomery multiplication of `n` limbs, one limb of `b` at a time.
+    #[inline(always)]
+    fn mul_sized(&self, a: &Fe, b: &Fe, n: usize) -> Fe {
+        let mut t = [0u64; 8];
+        let mut i = 0;
+        while i < n {
+            let mut carry = 0u64;
+            let mut j = 0;
+            while j < n {
+                let term = a[j] as u128 * b[i] as u128 + t[j] as u128 + carry as u128;
+                t[j] = term as u64;
+                carry = (term >> 64) as u64;
+                j += 1;
+            }
+            let sum = t[n] as u128 + carry as u128;
+            t[n] = sum as u64;
+            t[n + 1] = (sum >> 64) as u64;
+
+            let scale = t[0].wrapping_mul(self.factor);
+            let first = scale as u128 * self.modulus[0] as u128 + t[0] as u128;
+            carry = (first >> 64) as u64;
+            j = 1;
+            while j < n {
+                let term = scale as u128 * self.modulus[j] as u128 + t[j] as u128 + carry as u128;
+                t[j - 1] = term as u64;
+                carry = (term >> 64) as u64;
+                j += 1;
+            }
+            let last = t[n] as u128 + carry as u128;
+            t[n - 1] = last as u64;
+            t[n] = t[n + 1] + (last >> 64) as u64;
+            i += 1;
+        }
+        // With four limbs the fifth may hold a carry, which is still below
+        // the six of an element. With six there is none.
+        let mut out = FE_ZERO;
+        i = 0;
+        while i < 6 && i <= n {
+            out[i] = t[i];
+            i += 1;
+        }
+        if is_at_least(&out, &self.modulus) {
+            raw_sub(&out, &self.modulus).0
+        } else {
+            out
+        }
+    }
+
+    /// Half of a number below the modulus, modulo the modulus, which is odd.
+    fn halved(&self, a: &Fe) -> Fe {
+        if a[0] & 1 == 0 {
+            half(a, false)
+        } else {
+            let (sum, carry) = raw_add(a, &self.modulus);
+            half(&sum, carry)
+        }
+    }
+
+    /// The inverse modulo the modulus of a number below it, as plain numbers, or zero for zero: Euclid's algorithm
+    /// with halving for dividing. It keeps `u` as `x a` and `v` as `y a` modulo the modulus, until one of them
+    /// is 1.
+    fn plain_inverse(&self, a: &Fe) -> Fe {
+        let mut u = *a;
+        let mut v = self.modulus;
+        let mut x = FE_ONE;
+        let mut y = FE_ZERO;
+        loop {
+            // Only zero, or a number that shares a factor with the modulus, comes here: a prime has no such
+            // number below it.
+            if u == FE_ZERO {
+                return FE_ZERO;
+            }
+            while u[0] & 1 == 0 {
+                u = half(&u, false);
+                x = self.halved(&x);
+            }
+            while v[0] & 1 == 0 {
+                v = half(&v, false);
+                y = self.halved(&y);
+            }
+            if u == FE_ONE {
+                return x;
+            }
+            if v == FE_ONE {
+                return y;
+            }
+            if is_at_least(&u, &v) {
+                u = raw_sub(&u, &v).0;
+                x = self.sub(&x, &y);
+            } else {
+                v = raw_sub(&v, &u).0;
+                y = self.sub(&y, &x);
+            }
         }
     }
 
@@ -235,51 +345,15 @@ impl Arithmetic for Field {
         }
     }
 
-    /// Montgomery multiplication, one limb of `b` at a time.
+    /// Montgomery multiplication. The two sizes that the curves use have a copy each, in which the compiler knows how
+    /// often each loop runs.
     fn mul(&self, a: &Fe, b: &Fe) -> Fe {
-        let n = self.size;
-        let mut t = [0u64; 8];
-        let mut i = 0;
-        while i < n {
-            let mut carry = 0u64;
-            let mut j = 0;
-            while j < n {
-                let term = a[j] as u128 * b[i] as u128 + t[j] as u128 + carry as u128;
-                t[j] = term as u64;
-                carry = (term >> 64) as u64;
-                j += 1;
-            }
-            let sum = t[n] as u128 + carry as u128;
-            t[n] = sum as u64;
-            t[n + 1] = (sum >> 64) as u64;
-
-            let scale = t[0].wrapping_mul(self.factor);
-            let first = scale as u128 * self.modulus[0] as u128 + t[0] as u128;
-            carry = (first >> 64) as u64;
-            j = 1;
-            while j < n {
-                let term = scale as u128 * self.modulus[j] as u128 + t[j] as u128 + carry as u128;
-                t[j - 1] = term as u64;
-                carry = (term >> 64) as u64;
-                j += 1;
-            }
-            let last = t[n] as u128 + carry as u128;
-            t[n - 1] = last as u64;
-            t[n] = t[n + 1] + (last >> 64) as u64;
-            i += 1;
-        }
-        // With four limbs the fifth may hold a carry, which is still below
-        // the six of an element. With six there is none.
-        let mut out = FE_ZERO;
-        i = 0;
-        while i < 6 && i <= n {
-            out[i] = t[i];
-            i += 1;
-        }
-        if is_at_least(&out, &self.modulus) {
-            raw_sub(&out, &self.modulus).0
+        if self.size == 4 {
+            self.mul_sized(a, b, 4)
+        } else if self.size == 6 {
+            self.mul_sized(a, b, 6)
         } else {
-            out
+            self.mul_sized(a, b, self.size)
         }
     }
 
@@ -288,7 +362,10 @@ impl Arithmetic for Field {
     }
 
     fn invert(&self, a: &Fe) -> Fe {
-        self.pow(a, &self.exponent(-2, 0))
+        // The inverse of a R is 1 / (a R), and an element is that times R^2: twice a product with R^2, which each
+        // time takes one R away.
+        let plain = self.plain_inverse(a);
+        self.mul(&self.mul(&plain, &self.radix_squared), &self.radix_squared)
     }
 
     fn sqrt(&self, a: &Fe) -> Option<Fe> {

@@ -1,0 +1,99 @@
+//! Numbers of 384 bits in six limbs, the lowest first
+
+use std::marker::Model;
+
+/// A number below 2^384
+#[derive(Clone, Copy)]
+pub struct Limbs {
+    pub(crate) w0: u64,
+    pub(crate) w1: u64,
+    pub(crate) w2: u64,
+    pub(crate) w3: u64,
+    pub(crate) w4: u64,
+    pub(crate) w5: u64,
+}
+
+impl Model for Limbs {
+    ghost Value = { ℕ };
+    ghost Limbs = { λ w0 w1 w2 w3 w4 w5. specs.number w0 w1 w2 w3 w4 w5 };
+}
+
+impl Limbs {
+    #[inline(always)]
+    pub const fn new(w0: u64, w1: u64, w2: u64, w3: u64, w4: u64, w5: u64) -> Limbs
+        ensures { result ≡ specs.number w0 w1 w2 w3 w4 w5 }
+    {
+        Limbs { w0, w1, w2, w3, w4, w5 }
+    }
+
+    /// From its digits, the lowest first
+    #[inline]
+    pub fn of(digits: &[u64; 6]) -> Limbs
+        ensures { result ≡ specs.digits digits.now }
+    {
+        let [w0, w1, w2, w3, w4, w5] = *digits;
+        Limbs::new(w0, w1, w2, w3, w4, w5)
+    }
+
+    /// Its digits, the lowest first
+    #[inline]
+    pub fn digits(self) -> [u64; 6]
+        ensures { specs.digits result ≡ self }
+    {
+        [self.w0, self.w1, self.w2, self.w3, self.w4, self.w5]
+    }
+
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now < 2 ^ 384 }
+    {
+        let _w0 = self.w0;
+    }
+
+    #[inline]
+    pub(crate) fn is_zero(self) -> bool
+        ensures { result ≡ eqb self 0 }
+    {
+        self.w0 | self.w1 | self.w2 | self.w3 | self.w4 | self.w5 == 0
+    }
+
+    #[inline]
+    pub(crate) fn is(self, other: Limbs) -> bool
+        ensures { result ≡ eqb self other }
+    {
+        self.w0 == other.w0
+            && self.w1 == other.w1
+            && self.w2 == other.w2
+            && self.w3 == other.w3
+            && self.w4 == other.w4
+            && self.w5 == other.w5
+    }
+
+    /// The sum, and whether 2^384 was taken from it
+    #[inline(always)]
+    pub(crate) fn plus(self, other: Limbs) -> (Limbs, bool)
+        ensures { result.0 + cond result.1 (2 ^ 384) 0 ≡ self + other }
+    {
+        let (w0, c) = self.w0.carrying_add(other.w0, false);
+        let (w1, c) = self.w1.carrying_add(other.w1, c);
+        let (w2, c) = self.w2.carrying_add(other.w2, c);
+        let (w3, c) = self.w3.carrying_add(other.w3, c);
+        let (w4, c) = self.w4.carrying_add(other.w4, c);
+        let (w5, c) = self.w5.carrying_add(other.w5, c);
+        (Limbs { w0, w1, w2, w3, w4, w5 }, c)
+    }
+
+    /// The difference, and whether it went below 0
+    #[inline(always)]
+    pub(crate) fn minus(self, other: Limbs) -> (Limbs, bool)
+        ensures { result.0 + other ≡ self + cond result.1 (2 ^ 384) 0 }
+    {
+        let (w0, b) = self.w0.borrowing_sub(other.w0, false);
+        let (w1, b) = self.w1.borrowing_sub(other.w1, b);
+        let (w2, b) = self.w2.borrowing_sub(other.w2, b);
+        let (w3, b) = self.w3.borrowing_sub(other.w3, b);
+        let (w4, b) = self.w4.borrowing_sub(other.w4, b);
+        let (w5, b) = self.w5.borrowing_sub(other.w5, b);
+        (Limbs { w0, w1, w2, w3, w4, w5 }, b)
+    }
+}

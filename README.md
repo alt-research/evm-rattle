@@ -73,7 +73,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 - 🧩 **All 18 precompiled contracts.** Nine are proved: `ECRECOVER`, P-256 signatures,
   addition and multiplication on BN254, SHA-256, RIPEMD-160, modular exponentiation,
   BLAKE2 and the identity. The others are tested, with proved prices.
-- 📖 **A specification you can read.** 3,000 lines. Comments name the functions in
+- 📖 **A specification you can read.** 6,000 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
 - ⚖️ **Compared with Ethereum's own.** 360,000 random transactions, 120,000 random blocks
   and 100,000 random messages give the same result here and in execution-specs.
@@ -94,6 +94,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ A message with all its calls and creations is some number of the specification's steps, one after another | **Proved** |
 | ✅ Nine precompiled contracts, 0x01 to 0x07, 0x09 and 0x100, answer what our specification says, and all 18 take the gas that it says | **Proved** |
 | 🧪 The other nine, which are pairings and all of BLS12-381, compute the right thing | **Tested** against execution-specs, also with the official inputs |
+| ✅ The sums, differences and products under these nine, modulo the primes of BN254 and BLS12-381, are the right numbers | **Proved** |
 | ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the nine contracts without a proof |
 | ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
 | ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more. A trie that takes changes one at a time, and hashes only what has changed, gives the same root | **Proved** |
@@ -254,9 +255,9 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 20,000 lines of
-lemmas, for 13,000 lines of code with its tests and 4,000 of specification. The crate `curves`,
-2,300 lines, isn't counted, since only its safety is proved.
+Rattle's tactics close most goals by themselves. The rest took about 23,000 lines of
+lemmas, for 16,000 lines of code with its tests and 6,000 of specification. The crate `curves`,
+2,400 lines, isn't counted, since only its safety is proved.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
 a jump without its condition, a wrong rotation and a wrong padding byte in
@@ -400,7 +401,8 @@ flowchart LR
 | [`sha256/`](sha256), [`ripemd160/`](ripemd160), [`blake2/`](blake2), [`modexp/`](modexp) | What four of the precompiled contracts compute |
 | [`field/`](field), [`weierstrass/`](weierstrass) | Arithmetic modulo a prime, and the points of a curve over it |
 | [`secp256k1/`](secp256k1), [`p256/`](p256), [`bn254/`](bn254) | What `ECRECOVER`, `P256VERIFY`, `ECADD` and `ECMUL` compute |
-| [`curves/`](curves) | Pairings, and the curve BLS12-381. Tested, not proved |
+| [`fp254/`](fp254), [`fp381/`](fp381) | Arithmetic modulo the primes of BN254 and BLS12-381, for the pairings |
+| [`curves/`](curves) | Pairings, and the curve BLS12-381. Tested, not proved, but for the arithmetic of the two crates above |
 | [`precompiles/`](precompiles) | The precompiled contracts with their prices, and messages from start to end |
 | [`transactions/`](transactions) | Whole transactions: their checks, costs and fees |
 | [`rlp/`](rlp) | RLP, Ethereum's encoding: reading and writing strings, numbers and lists |
@@ -426,6 +428,7 @@ flowchart BT
   memory --> evm
   world --> evm
   hashes["sha256, ripemd160,<br/>blake2, modexp, curves"] --> precompiles
+  field --> primes["fp254, fp381"] --> hashes
   word --> field --> weierstrass --> points["secp256k1,<br/>p256, bn254"] --> precompiles
   evm --> precompiles
   precompiles --> transactions

@@ -1,0 +1,130 @@
+-- What `value_in` does to sums and products, for any number of bits. Nothing here mentions the code.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.field.specs use IsModulus, half, minus, plus, times, value_in
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use
+    add-mod, add-mod-mod, add-mul-mod_self_right, mod-add-mod, mod-eq_of_lt, mod-lt, mod-mod, mod-mul-mod, mul-le-mul,
+      mul-mod,
+    mul-mod-mod, pow-suc, pow-zero
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub same-mul : (p a b c d : ℕ) → a % p ≡ b % p → c % p ≡ d % p → a * c % p ≡ b * d % p
+same-mul p a b c d x y = mul-mod a c p ∙ ap₂ (λ s t. s * t % p) x y ∙ sym (mul-mod b d p)
+
+pub same-add : (p a b c d : ℕ) → a % p ≡ b % p → c % p ≡ d % p → (a + c) % p ≡ (b + d) % p
+same-add p a b c d x y = add-mod a c p ∙ ap₂ (λ s t. (s + t) % p) x y ∙ sym (add-mod b d p)
+
+pub one-small : (p : ℕ) → IsModulus p → 1 % p ≡ 1
+one-small p odd = mod-eq_of_lt odd.0
+
+-- half p ^ n undoes 2 ^ n.
+pub halves : (p n : ℕ) → IsModulus p → 2 ^ n * half p ^ n % p ≡ 1
+halves p zero odd = ap₂ (λ a b. a * b % p) (pow-zero 2) (pow-zero (half p)) ∙ one-small p odd
+halves p (suc n) odd =
+    let two : half p * 2 ≡ p + 1 = omega only odd in
+    ap₂ (λ a b. a * b % p) (pow-suc 2 n) (pow-suc (half p) n)
+    ∙ ap (λ it. it % p) {y = 2 ^ n * half p ^ n + 2 ^ n * half p ^ n * p}
+      (omega only (ap (λ it. 2 ^ n * half p ^ n * it) two))
+    ∙ add-mul-mod_self_right (2 ^ n * half p ^ n) (2 ^ n * half p ^ n) p
+    ∙ halves p n odd
+
+pub form-is : (bits p n : ℕ) → value_in bits p n ≡ n * half p ^ bits % p
+unfolding value_in
+form-is bits _ _ = refl
+
+pub form-below : (bits p n : ℕ) → IsModulus p → value_in bits p n < p
+unfolding value_in
+form-below bits p n odd = mod-lt (n * half p ^ bits) (omega only odd)
+
+pub form-mod : (bits p n : ℕ) → value_in bits p (n % p) ≡ value_in bits p n
+unfolding value_in
+form-mod bits p n = mod-mul-mod n (half p ^ bits) p
+
+pub form-zero : (bits p : ℕ) → IsModulus p → value_in bits p 0 ≡ 0
+unfolding value_in
+form-zero bits p odd = ap (λ it. it % p) (omega only) ∙ mod-eq_of_lt (omega only odd)
+
+-- The form of an element, n * 2^bits, has its value back.
+pub form-back : (bits p n : ℕ) → IsModulus p → value_in bits p (n * 2 ^ bits) ≡ n % p
+unfolding value_in
+form-back bits p n odd =
+    ap (λ it. it % p) {y = n * (2 ^ bits * half p ^ bits)} (omega only)
+    ∙ same-mul p n n (2 ^ bits * half p ^ bits) 1 refl (halves p bits odd ∙ sym (one-small p odd))
+    ∙ ap (λ it. it % p) (omega only)
+
+pub form-add : (bits p a b : ℕ) → value_in bits p (a + b) ≡ plus p (value_in bits p a) (value_in bits p b)
+unfolding plus value_in
+form-add bits p a b =
+    ap (λ it. it % p) {y = a * half p ^ bits + b * half p ^ bits} (omega only)
+    ∙ add-mod (a * half p ^ bits) (b * half p ^ bits) p
+
+pub form-mul : (bits p a b : ℕ) → value_in bits p (a * value_in bits p b) ≡ times p (value_in bits p a) (value_in bits p b)
+unfolding times value_in
+form-mul bits p a b =
+    let h = half p ^ bits in
+    ap (λ it. it % p) {y = a * h * (b * h % p)} (omega only)
+    ∙ sym (mod-mul-mod (a * h) (b * h % p) p)
+
+-- What was divided by 2^bits, up to a multiple of p
+pub form-divided : (bits p r a b m : ℕ)
+    → IsModulus p
+    → r * 2 ^ bits ≡ a * b + m * p
+    → r % p ≡ a * value_in bits p b % p
+form-divided bits p r a b m odd is =
+    let h = half p ^ bits in
+    sym (form-back bits p r odd) ∙ ap (value_in bits p) is
+    ∙ form-is bits p (a * b + m * p)
+    ∙ ap (λ it. it % p) {y = a * (b * h) + m * h * p} (omega only)
+    ∙ add-mul-mod_self_right (a * (b * h)) (m * h) p
+    ∙ sym (mul-mod-mod a (b * h) p)
+    ∙ ap (λ it. a * it % p) (sym (form-is bits p b))
+
+pub form-injective : (bits p a b : ℕ) → IsModulus p → a < p → b < p → value_in bits p a ≡ value_in bits p b → a ≡ b
+form-injective bits p a b odd in_a in_b same =
+    let back : (n : ℕ) → n < p → n ≡ value_in bits p n * 2 ^ bits % p = λ n inside.
+      sym (mod-eq_of_lt inside) ∙ sym (form-back bits p n odd) ∙ form-is bits p (n * 2 ^ bits)
+      ∙ ap (λ it. it % p) {y = n * half p ^ bits * 2 ^ bits} (omega only)
+      ∙ sym (mod-mul-mod (n * half p ^ bits) (2 ^ bits) p) ∙ ap (λ it. it * 2 ^ bits % p) (sym (form-is bits p n)) in
+    back a in_a ∙ ap (λ it. it * 2 ^ bits % p) same ∙ sym (back b in_b)
+
+-- Reading n, by a multiplication with the form of 2^bits
+pub form-element : (bits p n : ℕ) → IsModulus p → times p (value_in bits p (2 ^ bits * 2 ^ bits % p)) (value_in bits p n) ≡ n % p
+unfolding times
+form-element bits p n odd =
+    let h = half p ^ bits in
+    ap₂ (λ a b. a * b % p) (form-mod bits p (2 ^ bits * 2 ^ bits) ∙ form-back bits p (2 ^ bits) odd) (form-is bits p n)
+    ∙ mod-mul-mod (2 ^ bits) (n * h % p) p ∙ mul-mod-mod (2 ^ bits) (n * h) p
+    ∙ ap (λ it. it % p) {y = n * 2 ^ bits * h} (omega only)
+    ∙ sym (form-is bits p (n * 2 ^ bits)) ∙ form-back bits p n odd
+
+-- r is a - b, or that and p.
+pub form-sub : (bits p a b r k : ℕ)
+    → IsModulus p
+    → r + b ≡ a + k * p
+    → value_in bits p r ≡ minus p (value_in bits p a) (value_in bits p b)
+unfolding minus plus
+form-sub bits p a b r k odd is =
+    let of_a : value_in bits p a ≡ (value_in bits p r + value_in bits p b) % p =
+      sym (form-mod bits p a) ∙ ap (value_in bits p) (sym (add-mul-mod_self_right a k p)) ∙ form-mod bits p (a + k * p)
+      ∙ ap (value_in bits p) (sym is) ∙ form-add bits p r b in
+    sym (
+      ap₂ (λ s t. (s + (p - t)) % p) of_a (mod-eq_of_lt (form-below bits p b odd))
+      ∙ mod-add-mod (value_in bits p r + value_in bits p b) p (p - value_in bits p b)
+      ∙ ap (λ it. it % p) {y = value_in bits p r + 1 * p} (omega only (form-below bits p b odd))
+      ∙ add-mul-mod_self_right (value_in bits p r) 1 p
+      ∙ mod-eq_of_lt (form-below bits p r odd))
+
+-- Elements are the same if their values are.
+pub form-eqb : (bits p a b : ℕ) → IsModulus p → a < p → b < p → eqb a b ≡ eqb (value_in bits p a) (value_in bits p b)
+form-eqb bits p a b odd in_a in_b =
+    let same = form-injective bits p a b odd in_a in_b in
+    let cases : (a ≡ b) ⊎ (a ≢ b) = omega only in
+    elim cases [
+      | inl is ↦ (eqb-eq-true_iff a b).1 is ∙ sym ((eqb-eq-true_iff _ _).1 (ap (value_in bits p) is))
+      | inr not ↦ (eqb-eq-false_iff a b).1 not ∙ sym ((eqb-eq-false_iff _ _).1 λ is. not (same is))
+    ]
+
+pub form-eqb-zero : (bits p a : ℕ) → IsModulus p → a < p → eqb a 0 ≡ eqb (value_in bits p a) 0
+form-eqb-zero bits p a odd in_a = form-eqb bits p a 0 odd in_a (omega only odd) ∙ ap (eqb (value_in bits p a)) (form-zero bits p odd)

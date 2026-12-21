@@ -1,0 +1,24 @@
+-- The default tactic, and the goals that it leaves
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.field.specs use IsModulus
+from Rattle.field.specs.Lemmas.Montgomery use value-eqb
+use Rattle.fp254.crate.needs as needs
+from Rattle.fp254.specs use P
+from native.Bool use eqb
+from std.Path use ap₂, refl, sym, ◌∙◌
+
+odd : IsModulus P
+odd = (omega, refl)
+
+pub impl-Fp-is-returns {𝓁} : needs.impl-Fp-is-returns-goal {𝓁}
+impl-Fp-is-returns known =
+    known.is.ensures.value
+    ∙ value-eqb P known.fields_of-self.form known.fields_of-other.form odd known.invariant_of-self.below
+      known.invariant_of-other.below
+    ∙ ap₂ eqb (sym known.fields_of-self.is) (sym known.fields_of-other.is)
+
+pub ruleset default_tactic = auto

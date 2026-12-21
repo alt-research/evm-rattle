@@ -75,7 +75,7 @@ impl Limbs {
     }
 
     #[inline]
-    pub(crate) fn is(self, other: Limbs) -> bool
+    pub fn is(self, other: Limbs) -> bool
         ensures { result ≡ eqb self other }
     {
         self.w0 == other.w0 && self.w1 == other.w1 && self.w2 == other.w2 && self.w3 == other.w3

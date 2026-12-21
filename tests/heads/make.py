@@ -15,6 +15,7 @@ random headers for each fork, and COUNT more with a small mistake, in a byte or 
 import json
 import random
 import sys
+from itertools import chain
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -143,6 +144,22 @@ def mistaken(fork):
     return rlp.encode(b"".join(rlp.encode(it) for it in fields))
 
 
+def judged(cases):
+    """Each case with its answer"""
+    return [(*it, answer(*it)) for it in cases]
+
+
+def invented(group):
+    """A group of random headers and of mistaken ones, with their answers. They depend on the group's seed alone, and
+    not on which process makes them."""
+    seed, fork, at, count = group
+    random.seed(f"{seed} {fork} {at}")
+    cases = [(fork, rlp.encode(items(fork))) for _ in range(count)]
+    return judged(cases + [(fork, mistaken(fork)) for _ in range(count)])
+
+
+GROUP = 500
+
 if __name__ == "__main__":
     out, count, seed = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     files = sorted(path for folder in sys.argv[4:] for path in Path(folder).rglob("*.json"))
@@ -159,16 +176,15 @@ if __name__ == "__main__":
         wanted, given = named[header], keccak256(header).hex()
         other += wanted is not None and wanted[2:] != given
     official = len(named)
-    random.seed(seed)
-    for fork in HEADERS:
-        cases += [(fork, rlp.encode(items(fork))) for _ in range(count)]
-        cases += [(fork, mistaken(fork)) for _ in range(count)]
-    valid = 0
-    with open(out, "w") as file:
-        for fork, encoded in cases:
-            shown = answer(fork, encoded)
+    cases = [cases[at : at + GROUP] for at in range(0, len(cases), GROUP)]
+    groups = [(seed, fork, at, min(GROUP, count - at)) for fork in HEADERS for at in range(0, count, GROUP)]
+    seen = valid = 0
+    with Pool() as pool, open(out, "w") as file:
+        answers = chain(pool.imap(judged, cases), pool.imap(invented, groups))
+        for fork, encoded, shown in chain.from_iterable(answers):
+            seen += 1
             valid += shown != "none"
             print(fork, encoded.hex() or "-", shown, file=file)
     print(f"{official} official headers, read as either fork, and {4 * count} random ones")
-    print(f"{valid} of {len(cases)} cases are headers")
+    print(f"{valid} of {seen} cases are headers")
     print(f"execution-specs gives another hash than the test for {other} headers")

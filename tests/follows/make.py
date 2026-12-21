@@ -17,6 +17,7 @@ import importlib
 import json
 import random
 import sys
+from itertools import chain
 from multiprocessing import Pool
 from pathlib import Path
 from types import SimpleNamespace
@@ -224,25 +225,37 @@ def pair(fork):
     return fork, was, written(was, parent), written(fork, after)
 
 
+def judged(cases):
+    """Each case with its answer, without those where one of the two is no header"""
+    shown = [(*it, answer(*it[:4])) for it in cases]
+    return [it for it in shown if it[-1] is not None]
+
+
+def invented(group):
+    """A group of random pairs with their answers. They depend on the group's seed alone, and not on which process makes
+    them."""
+    seed, fork, at, count = group
+    random.seed(f"{seed} {fork} {at}")
+    return judged([(*pair(fork), "random", None) for _ in range(count)])
+
+
+GROUP = 500
+
 if __name__ == "__main__":
     out, count, seed = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     files = sorted(path for folder in sys.argv[4:] for path in Path(folder).rglob("*.json"))
     files = [path for path in files if ".meta" not in path.parts]
     official = set()
-    with Pool() as pool:
-        for found in pool.imap_unordered(in_file, files, 16):
-            official |= found
-    cases = [(*it[:4], "official", it[4]) for it in sorted(official)]
-    random.seed(seed)
-    for fork in FORKS:
-        cases += [(*pair(fork), "random", None) for _ in range(count)]
     seen = {"official": 0, "random": 0, "valid": 0, "invalid": 0, "error": 0}
     refused = 0
-    with open(out, "w") as file:
-        for fork, was, parent, header, kind, is_valid in cases:
-            shown = answer(fork, was, parent, header)
-            if shown is None:
-                continue
+    with Pool() as pool, open(out, "w") as file:
+        for found in pool.imap_unordered(in_file, files, 16):
+            official |= found
+        cases = [(*it[:4], "official", it[4]) for it in sorted(official)]
+        cases = [cases[at : at + GROUP] for at in range(0, len(cases), GROUP)]
+        groups = [(seed, fork, at, min(GROUP, count - at)) for fork in FORKS for at in range(0, count, GROUP)]
+        answers = chain(pool.imap(judged, cases), pool.imap(invented, groups))
+        for fork, was, parent, header, kind, is_valid, shown in chain.from_iterable(answers):
             seen[kind] += 1
             seen[shown] += 1
             # A block that a test takes for valid has a valid header.

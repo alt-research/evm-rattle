@@ -5,4 +5,4 @@
 mod roots;
 mod tests;
 
-pub use roots::{Place, places, state_root, storage_root};
+pub use roots::{Place, places, state_root, state_root_by, storage_root};

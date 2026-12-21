@@ -12,7 +12,7 @@ use keccak::keccak256;
 use receipts::{bloom, receipt};
 use requests::{deposits, requests_hash};
 use signed::transaction;
-use state::{places, state_root};
+use state::{places, state_root_by};
 use tables::Table;
 use transactions::Transaction;
 use trie::ordered_root;
@@ -240,9 +240,13 @@ fn list_matches(fork: Fork, hash: U256, accesses: &[AccountAccess]) -> bool
     }
 }
 
-/// Whether the header says what came of the block. `blobs` is the blob gas of its transactions.
+/// Whether the header says what came of the block. `blobs` is the blob gas of its transactions, and `state` the
+/// root of the world's state.
 #[total]
-fn matches(fork: Fork, header: &Header, body: &Body, blobs: u64, outcome: &Outcome, world: &World) -> bool
+fn matches(
+    fork: Fork, header: &Header, body: &Body, blobs: u64, outcome: &Outcome, world: &World, state: &[u8; 32],
+) -> bool
+    requires { specs.RootIs world.now state.now }
     ensures { result ≡ true → specs.Matches fork header.now body.now blobs outcome.now world.now }
 {
     let Some(used) = gas_used(fork, &outcome.results) else {
@@ -257,7 +261,7 @@ fn matches(fork: Fork, header: &Header, body: &Body, blobs: u64, outcome: &Outco
     if !is_word(header.transactions_root, &ordered_root(&all_sent(&body.transactions))) {
         return false;
     }
-    if !is_word(header.state_root, &state_root(world, &places(world))) {
+    if !is_word(header.state_root, state) {
         return false;
     }
     let Some(encoded) = receipts_of(&kinds(&body.transactions), &outcome.results) else {
@@ -345,7 +349,9 @@ pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U2
     };
     let block = Block { parent_hash: header.parent_hash, beacon_root: header.beacon_root, transactions, withdrawals };
     let outcome = execute_block(world, &mut env, block)?;
-    if !matches(fork, &header, &body, blobs, &outcome, world) {
+    let listed = places(world);
+    let state = state_root_by(world, &listed, 4);
+    if !matches(fork, &header, &body, blobs, &outcome, world, &state) {
         return None;
     }
     Some(header)

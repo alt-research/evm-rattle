@@ -3,7 +3,7 @@
 use code::Code;
 use keccak::keccak256;
 use std::marker::Model;
-use std::rc::Rc;
+use std::sync::Arc;
 use word::U256;
 
 ghost { from Rattle.core.specs.Numbers.Bits use of_big_endian };
@@ -14,7 +14,7 @@ ghost { from Rattle.keccak.specs use keccak256 };
 pub struct Account {
     nonce: u64,
     balance: U256,
-    code: Rc<Code>,
+    code: Arc<Code>,
     /// The hash of the code
     hash: U256,
     ghost hashed: { hash ≡ of_big_endian (keccak256 code) },
@@ -39,7 +39,7 @@ impl Account {
         ensures { result ≡ record { nonce = nonce; balance = balance; code = code } }
     {
         let hash = U256::read(&keccak256(&code), 0);
-        Account { nonce, balance, code: Rc::new(Code::new(code)), hash }
+        Account { nonce, balance, code: Arc::new(Code::new(code)), hash }
     }
 
     #[inline]
@@ -57,7 +57,7 @@ impl Account {
     }
 
     #[inline]
-    pub fn code(&self) -> Rc<Code>
+    pub fn code(&self) -> Arc<Code>
         ensures { result ≡ self.now.code }
     {
         self.code.clone()
@@ -110,6 +110,6 @@ impl Account {
         ensures { self.new ≡ record self.old { code = code } }
     {
         self.hash = U256::read(&keccak256(&code), 0);
-        self.code = Rc::new(Code::new(code));
+        self.code = Arc::new(Code::new(code));
     }
 }

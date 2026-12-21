@@ -3,7 +3,7 @@
 use crate::Account;
 use code::Code;
 use std::marker::Model;
-use std::rc::Rc;
+use std::sync::Arc;
 use tables::{Grid, Table, in_order};
 use word::U256;
 
@@ -14,7 +14,7 @@ ghost { use Rattle.tables.specs as tables };
 struct Changes {
     balances: Vec<(u64, U256)>,
     nonces: Vec<(u64, u64)>,
-    codes: Vec<(u64, Rc<Code>)>,
+    codes: Vec<(u64, Arc<Code>)>,
 }
 
 impl Model for Changes {
@@ -40,7 +40,7 @@ pub struct AccountAccess {
     pub reads: Vec<U256>,
     pub balances: Vec<(u64, U256)>,
     pub nonces: Vec<(u64, u64)>,
-    pub codes: Vec<(u64, Rc<Code>)>,
+    pub codes: Vec<(u64, Arc<Code>)>,
 }
 
 impl Model for AccountAccess {

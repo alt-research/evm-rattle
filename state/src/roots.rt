@@ -3,6 +3,7 @@
 use keccak::keccak256;
 use rlp::{put_fixed, put_list, put_number, put_string};
 use std::marker::Model;
+use std::thread;
 use tables::in_order;
 use trie::{Entry, nibbles, root};
 use word::U256;
@@ -58,9 +59,9 @@ fn account_bytes(account: &Account, storage: &[u8; 32]) -> Vec<u8>
     out
 }
 
-/// The root of the state, from all accounts that aren't empty, each once and with its keys. EELS: state_root
-pub fn state_root(world: &World, places: &[Place]) -> [u8; 32]
-    ensures { result ≡ specs.state_root world.now places.now }
+/// The accounts that aren't empty, as the entries of the state's trie
+fn accounts(world: &World, places: &[Place]) -> Vec<Entry>
+    ensures { result ≡ specs.accounts world.now places.now }
 {
     let mut entries = Vec::new();
     for place in places {
@@ -71,7 +72,46 @@ pub fn state_root(world: &World, places: &[Place]) -> [u8; 32]
             entries.push(Entry { path, value: account_bytes(&account, &storage) });
         }
     }
-    root(&entries)
+    entries
+}
+
+/// The root of the state, from all accounts that aren't empty, each once and with its keys. EELS: state_root
+pub fn state_root(world: &World, places: &[Place]) -> [u8; 32]
+    ensures { result ≡ specs.state_root world.now places.now }
+{
+    root(&accounts(world, places))
+}
+
+/// The same as `accounts`, with the work shared among up to 2^depth threads: each account's storage has a root of
+/// its own.
+#[partial]
+fn accounts_by(world: &World, places: &[Place], depth: u32) -> Vec<Entry>
+    ensures { result ≡ specs.accounts world.now places.now }
+{
+    if depth == 0 || places.len() < 64 {
+        return accounts(world, places);
+    }
+    let (left, right) = places.split_at(places.len() / 2);
+    let (mut first, mut second) = thread::join(
+        ||
+            requires { 0 < depth.now }
+            ensures { result ≡ specs.accounts world.now left.now }
+        { accounts_by(world, left, depth - 1) },
+        ||
+            requires { 0 < depth.now }
+            ensures { result ≡ specs.accounts world.now right.now }
+        { accounts_by(world, right, depth - 1) },
+    );
+    first.append(&mut second);
+    first
+}
+
+/// The same as `state_root`, on up to 2^depth threads
+#[partial]
+pub fn state_root_by(world: &World, places: &[Place], depth: u32) -> [u8; 32]
+    ensures { result ≡ specs.state_root world.now places.now }
+{
+    root(&accounts_by(world, places, depth))
 }
 
 /// Every account of which the world knows anything, with the keys of which it knows anything, all in rising order

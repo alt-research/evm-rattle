@@ -3,7 +3,7 @@
 use crate::{Access, Account, AccountAccess, Log, Tallies};
 use code::Code;
 use std::marker::Model;
-use std::rc::Rc;
+use std::sync::Arc;
 use tables::{Grid, Journal, Table};
 use word::U256;
 
@@ -127,12 +127,12 @@ impl World {
     }
 
     #[inline]
-    pub fn code(&self, address: U256) -> Rc<Code>
+    pub fn code(&self, address: U256) -> Arc<Code>
         ensures { result ≡ (specs.account self.now address).code }
     {
         match self.accounts.get(zero(), address) {
             Some(account) => account.code(),
-            None => Rc::new(Code::new(Vec::new())),
+            None => Arc::new(Code::new(Vec::new())),
         }
     }
 

@@ -3,26 +3,26 @@ mod Roots ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use with_elements
 use Rattle.state.crate.needs as needs
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌/◌
 from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.keccak.specs use keccak256
 from Rattle.state.specs use Place, account, account_bytes, accounts, entry, is_empty, storage_root
 from Rattle.trie.specs use Entry, nibbles
 from Rattle.world.specs use World
-from native.List use drop
+from native.List use drop, take, take-append-drop
 from std.Bool use cond, false
 from native.List use elements, lengths
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Path use ap, ap₂, ◌≡◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
 -- An account that isn't empty is in the trie.
 there : (w : World) (place : Place) (rest : List Place) → is_empty (account w place.address) ≡ false →
     accounts w (place ∷ rest) ≡ [ entry w place ] ++ accounts w rest
 there w place rest is_there = ap (λ it. cond it [] [ entry w place ] ++ accounts w rest) is_there
 
-pub roots-state_root-loop-place-preserved {𝓁} : needs.roots-state_root-loop-place-preserved-goal {𝓁}
-roots-state_root-loop-place-preserved known =
+pub roots-accounts-loop-place-preserved {𝓁} : needs.roots-accounts-loop-place-preserved-goal {𝓁}
+roots-accounts-loop-place-preserved known =
     let split : known.loop-place.place-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
       grind (with_elements, known.next.ensures.value, known.in-Some.is) in
     elim known.if-not-is_empty.branch [
@@ -51,3 +51,24 @@ roots-state_root-loop-place-preserved known =
         grind (with_elements, append_assoc, append-nil, split, known.loop-place.invariant, known.fields_of-place.is,
           known.account-account.ensures.value, known.is_empty.ensures.value, way.if-not-is_empty.is, way.entries-is)
     ]
+
+-- The accounts of two lists of places, one after the other, are the accounts of the whole list.
+accounts-append : (w : World) (xs ys : List Place) → accounts w (xs ++ ys) ≡ accounts w xs ++ accounts w ys
+accounts-append _ [] _ = refl
+accounts-append w (x ∷ xs) ys =
+    ap (λ it. cond (is_empty (account w x.address)) [] [ entry w x ] ++ it) (accounts-append w xs ys)
+    ∙ sym (append_assoc (cond (is_empty (account w x.address)) [] [ entry w x ]) (accounts w xs) (accounts w ys))
+
+pub roots-accounts_by-returns {𝓁} : needs.roots-accounts_by-returns-goal {𝓁}
+roots-accounts_by-returns known =
+    let w = known.args.world.now in
+    let places = known.args.places.now in
+    let middle = known.len-2.result / 2 in
+    let left : known.join-first.result.0 ≡ accounts w (take middle places) =
+      known.join-first.ensures.value.0.lower ∙ ap (accounts w) known.split_at-left.ensures.front in
+    let right : known.join-first.result.1 ≡ accounts w (drop middle places) =
+      known.join-first.ensures.value.1.lower ∙ ap (accounts w) known.split_at-left.ensures.rest in
+    known.append.ensures.elements
+    ∙ ap₂ (λ a b. a ++ b) left right
+    ∙ sym (accounts-append w (take middle places) (drop middle places))
+    ∙ ap (accounts w) (take-append-drop middle places)

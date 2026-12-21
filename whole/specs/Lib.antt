@@ -143,11 +143,14 @@ abbrev pub ListMatches : Fork → (hash : ℕ) → List AccountAccess → Type 0
 ListMatches osaka _ _ = ⊤
 ListMatches amsterdam hash accesses = big_endian 32 hash ≡ keccak256 (access_list accesses)
 
--- The header's root of the state is the root of this world, over a list of all accounts of which the world holds
--- anything, each with all its keys. `SOUNDNESS.md` says what isn't known of that list.
+-- These bytes are the root of this world's state: over the list of all accounts of which the world holds anything,
+-- each with all its keys.
+abbrev pub RootIs : World → List ℕ → Type 0
+RootIs after bytes = (places : List Place) × Covers after places × (bytes ≡ state_root after places)
+
+-- The header's root of the state is the root of this world.
 abbrev pub StateIs : Header → World → Type 0
-StateIs header after =
-    (places : List Place) × Covers after places × (big_endian 32 header.state_root ≡ state_root after places)
+StateIs header after = RootIs after (big_endian 32 header.state_root)
 
 -- The logs have deposits that are well formed, and the header names the hash of them and of what the protocol's
 -- contracts answered.

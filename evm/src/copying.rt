@@ -2,7 +2,7 @@
 
 use crate::frame::Frame;
 use keccak::keccak256;
-use std::rc::Rc;
+use std::sync::Arc;
 use word::U256;
 
 /// What copying costs: 3 for each word, and 3 at first

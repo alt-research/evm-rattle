@@ -106,7 +106,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official tests and against execution-specs, and read beside it |
 | ✅ A receipt's bytes and the filter of a block's logs are what our specification says | **Proved** |
 | ✅ The bytes of a header give the one header that has these bytes, and other bytes are refused. A header's bytes and its hash, which names the block, are what our specification says | **Proved** |
-| ✅ The root of the state, from given accounts and storage keys, is what our specification says | **Proved** |
+| ✅ The root of the state, from given accounts and storage keys, is what our specification says. So is the one that a block makes from the tries of the block before, by hashing only what has changed | **Proved** |
 | ✅ The list of accounts and keys under a block's state root is the one list that has every account and every key of which the world holds anything, and no other, in rising order | **Proved** |
 | ✅ The bytes of a block give its header, its transactions and its withdrawals, in the one way that these bytes can be read, and other bytes are refused | **Proved** |
 | ✅ The deposits in a block's logs are found, a deposit's log of another shape is refused, and the hash of a block's requests is the one that its header must name (EIP-6110 and EIP-7685) | **Proved** |
@@ -254,7 +254,7 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 19,000 lines of
+Rattle's tactics close most goals by themselves. The rest took about 20,000 lines of
 lemmas, for 13,000 lines of code with its tests and 4,000 of specification. The crate `curves`,
 2,300 lines, isn't counted, since only its safety is proved.
 
@@ -280,7 +280,9 @@ after the block, ommers that are let through, or a legacy transaction that is sa
 type, and 23 in a block's requests, such as a deposit's log of 575 bytes, a log of another
 contract, or a kind of request that isn't hashed, and 5 in the list of the state's accounts,
 such as a root over no accounts, one account more, every account with the keys of another,
-or the accounts in falling order. Rattle refused each one.
+or the accounts in falling order, and 13 in the tries that are kept from block to block, such as
+a second key with the hash of the first, a changed slot whose account keeps its old root, or a
+block whose changes are forgotten. Rattle refused each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
@@ -327,7 +329,7 @@ word for what they do.
 | [`tests/statetest`](tests/statetest) | each step of Ethereum's official state tests, with execution-specs | Osaka: 14,664 tests with 12,670,982 steps, 0 differ<br>Amsterdam: 16,907 tests with 13,712,829 steps, 0 differ |
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 965 official inputs and 15,901 random ones, each with several amounts of gas | 30,762 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
-| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`receipts`](receipts), [`headers`](headers), [`state`](state), [`chain`](chain), [`bodies`](bodies), [`requests`](requests), [`whole`](whole) and the curves | known answers | all pass |
+| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`receipts`](receipts), [`headers`](headers), [`tables`](tables), [`hashed`](hashed), [`state`](state), [`chain`](chain), [`bodies`](bodies), [`requests`](requests), [`whole`](whole) and the curves | known answers | all pass |
 
 The official blocks are those for these four forks, and for the changes between them. Where
 a block is run from its parts, 5,565 more are left out, with 25 state tests for each of Osaka
@@ -406,11 +408,12 @@ flowchart LR
 | [`trie/`](trie) | The root of a Merkle Patricia trie, as for a block's transactions and withdrawals, at once or after changes one at a time |
 | [`receipts/`](receipts) | A receipt's bytes, and the filter of a block's logs |
 | [`headers/`](headers) | Block headers: from their bytes, to their bytes, and their hash |
+| [`hashed/`](hashed) | A trie under the hashes of its keys, which refuses a second key with the same hash |
 | [`state/`](state) | The root of the state: of all accounts, each with the root of its storage |
 | [`chain/`](chain) | Whether a header may follow the one before it: the base fee, the gas limit, the excess blob gas and the rest |
 | [`bodies/`](bodies) | A block from its bytes: the header's bytes, each transaction's bytes, and the withdrawals |
 | [`requests/`](requests) | The deposits in a block's logs, and the hash of its requests |
-| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Proved to accept only valid blocks, and every valid one with two exceptions. It finds who signed the transactions, and the roots of the accounts' storage, on up to 16 threads |
+| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Proved to accept only valid blocks, and every valid one with two exceptions. It finds who signed the transactions on up to 16 threads |
 | [`blocks/`](blocks) | Whole blocks: the protocol's own calls, the transactions and the withdrawals |
 | [`examples/run`](examples/run) | The program of the quick start |
 
@@ -428,6 +431,8 @@ flowchart BT
   precompiles --> transactions
   transactions --> blocks --> official["tests/official"]
   rlp --> receipts --> official
+  trie --> hashed --> world
+  tables --> hashed
   trie --> state --> official
   world --> state
   trie --> official

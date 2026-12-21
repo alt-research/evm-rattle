@@ -261,7 +261,13 @@ let root: [u8; 32] = state::state_root(&world, &state::places(&world));
 - **`places` lists** the accounts and storage keys of which the world knows anything: all of them and no other, in
   rising order, which is proved. `state_root` leaves out empty accounts and slots that hold 0, as Ethereum does.
 - **`state::storage_root`** gives the root of one account's storage, from its keys.
-- **It builds all tries each time,** so it is slow for a large state.
+- **It builds all tries each time,** so it is slow for a large state. After each block, use `next_root`. It gives the
+  same root and hashes only what has changed since the last one. The first one still builds all tries:
+
+```rust
+let listed = state::places(&world);    // all of the world, which `next_root` requires
+let root: [u8; 32] = state::next_root(&mut world, &listed, 4);
+```
 
 ## A header
 

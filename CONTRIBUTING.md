@@ -185,7 +185,7 @@ bazel-bin/tests/official/official chain.txt
 ```
 
 After a block that is invalid, every later block of the file fails too. It builds the tries of the whole state for
-each block, which takes longer the larger the state is.
+the first block, which takes longer the larger the state is, and keeps them for the ones after.
 
 ### Step by step
 

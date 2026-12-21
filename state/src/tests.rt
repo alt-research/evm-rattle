@@ -87,3 +87,62 @@ fn found()
         0x54, 0x4b, 0x1b, 0xa3, 0xe4, 0xd9, 0xed, 0x44, 0x0e, 0x29, 0xb9, 0x7e, 0xe1, 0x08, 0x61, 0x16,
     ]);
 }
+
+/// Blocks of changes, some taken back, with the root after each by both ways. `next_root` starts from the last one's
+/// tries, and `state_root` from nothing.
+#[test]
+#[partial]
+fn from_block_to_block()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new();
+    let mut random: u64 = 7;
+    for block in 0..24u64 {
+        world.next_block();
+        for change in 0..40u64 {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let pick = random >> 33;
+            let address = U256::from_u64(pick % 23);
+            let key = U256::from_u64((pick >> 8) % 11);
+            if change % 9 == 0 {
+                world.next_transaction();
+            }
+            let is_undone = change % 5 == 0;
+            if is_undone {
+                world.checkpoint();
+            }
+            if pick % 3 == 0 {
+                world.set_account(address, Account::new((pick >> 12) % 2, U256::from_u64((pick >> 16) % 3), Vec::new()));
+            } else {
+                world.set_storage(address, key, U256::from_u64((pick >> 20) % 3));
+            }
+            if is_undone {
+                world.revert();
+            }
+        }
+        // Not after each block, so that some changes wait
+        if block % 4 != 2 {
+            let listed = places(&world);
+            assert!(next_root(&mut world, &listed, 0) == state_root(&world, &listed));
+            // Again without any change
+            assert!(next_root(&mut world, &listed, 0) == state_root(&world, &listed));
+        }
+    }
+}
+
+/// Two addresses that differ only above their 20 bytes have the same hash. Then the world gives no root, and
+/// `next_root` goes the long way.
+#[test]
+#[partial]
+fn with_one_hash()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new();
+    let far = U256::new(9, 0, 0, 1 << 40);
+    world.set_account(U256::from_u64(9), Account::new(1, U256::from_u64(1), Vec::new()));
+    assert!(world.root().is_some());
+    world.set_account(far, Account::new(2, U256::from_u64(2), Vec::new()));
+    assert!(world.root().is_none());
+    let listed = places(&world);
+    assert!(next_root(&mut world, &listed, 0) == state_root(&world, &listed));
+}

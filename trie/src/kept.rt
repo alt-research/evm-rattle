@@ -1,0 +1,240 @@
+//! A trie that takes changes one at a time, and doesn't hash again what is below other nibbles than they are
+
+use keccak::keccak256;
+use rlp::{put_list, put_string};
+use std::marker::Model;
+use std::mem;
+
+use crate::nodes::{node, put_child, under, Entry};
+use crate::paths::nibbles;
+
+/// With more entries, a tree is split by their next nibble.
+const MOST: usize = 4;
+
+/// The entries whose keys are the same up to `level`: as a list, or in one part for each nibble that may come next
+#[derive(Drop)]
+struct Tree {
+    level: usize,
+    entries: Vec<Entry>,
+    parts: Vec<Tree>,
+    /// How the node of these entries stands in the one above, if that is known
+    known: Option<Vec<u8>>,
+    ghost keys: { specs.All (λ it. specs.IsKey (specs.path_of it)) entries },
+    ghost parted: { specs.Parted level entries parts },
+    ghost right: { specs.Knows level (entries ++ specs.gathered parts) known },
+}
+
+impl Model for Tree {
+    ghost Value = { specs.Tree };
+    ghost Tree = { λ level entries parts known. record { level = level; entries = entries ++ specs.gathered parts } };
+    ghost any = { record { level = 0; entries = [] } };
+}
+
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The entries but for those with this key
+fn without(path: &[u8], entries: Vec<Entry>) -> Vec<Entry>
+    ensures { result ≡ specs.without path.now entries }
+{
+    let mut left = Vec::new();
+    for entry in entries {
+        if !same(path, &entry.path) {
+            left.push(entry);
+        }
+    }
+    left
+}
+
+impl Tree {
+    fn new(level: usize) -> Tree
+        ensures { result ≡ record { level = level; entries = [] } }
+    {
+        Tree { level, entries: Vec::new(), parts: Vec::new(), known: None }
+    }
+
+    fn is_empty(&self) -> bool
+        ensures { (result ≡ true) ↔ (self.now.entries ≡ []) }
+    {
+        if self.entries.len() > 0 {
+            return false;
+        }
+        for part in &self.parts {
+            if !part.is_empty() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Adds all entries to a list.
+    fn gather(&self, all: &mut Vec<Entry>)
+        ensures { all.new ≡ all.old ++ self.now.entries }
+    {
+        for entry in &self.entries {
+            all.push(Entry { path: entry.path.clone(), value: entry.value.clone() });
+        }
+        for part in &self.parts {
+            part.gather(all);
+        }
+    }
+
+    /// Sets the value of a key.
+    fn put(&mut self, entry: Entry)
+        requires { (self.old.level ≤ 64) × specs.IsKey (specs.path_of entry) }
+        ensures { specs.Puts entry self.old self.new }
+    {
+        self.known = None;
+        if self.parts.len() > 0 {
+            let nibble = entry.path[self.level] as usize;
+            self.parts[nibble].put(entry);
+            return;
+        }
+        let entries = mem::replace(&mut self.entries, Vec::new());
+        let mut left = without(&entry.path, entries);
+        left.push(entry);
+        if left.len() <= MOST || self.level >= 64 {
+            self.entries = left;
+            return;
+        }
+        let mut nibble = 0u8;
+        while nibble < 16 {
+            let entries = under(&left, self.level, nibble);
+            self.parts.push(Tree { level: self.level + 1, entries, parts: Vec::new(), known: None });
+            nibble += 1;
+        }
+    }
+
+    /// Takes a key out.
+    fn remove(&mut self, path: &[u8])
+        requires { (self.old.level ≤ 64) × specs.IsKey path.now }
+        ensures { specs.Removes path.now self.old self.new }
+    {
+        self.known = None;
+        if self.parts.len() > 0 {
+            let nibble = path[self.level] as usize;
+            self.parts[nibble].remove(path);
+            return;
+        }
+        let entries = mem::replace(&mut self.entries, Vec::new());
+        self.entries = without(path, entries);
+    }
+
+    /// The encoding of the node for these entries
+    fn encode(&mut self) -> Vec<u8>
+        requires { self.old.level ≤ 64 }
+        ensures { (result ≡ specs.node (64 - self.old.level) self.old.entries self.old.level) × (self.new ≡ self.old) }
+    {
+        let fuel = 64 - self.level;
+        if self.parts.len() == 0 {
+            return node(&self.entries, self.level, fuel);
+        }
+        let mut full = 0u8;
+        let mut at = 0;
+        while at < 16 && full < 2 {
+            if !self.parts[at].is_empty() {
+                full += 1;
+            }
+            at += 1;
+        }
+        if full < 2 {
+            let mut all = Vec::new();
+            self.gather(&mut all);
+            return node(&all, self.level, fuel);
+        }
+        let mut inside = Vec::new();
+        let mut nibble = 0;
+        while nibble < 16 {
+            self.parts[nibble].put_into(&mut inside);
+            nibble += 1;
+        }
+        put_string(&mut inside, &[]);
+        let mut out = Vec::new();
+        put_list(&mut out, &inside);
+        out
+    }
+
+    /// The node of these entries inside the one above
+    fn put_into(&mut self, out: &mut Vec<u8>)
+        requires { self.old.level ≤ 64 }
+        ensures {
+            (out.new ≡ out.old ++ specs.child (specs.node (64 - self.old.level) self.old.entries self.old.level))
+            × (self.new ≡ self.old)
+        }
+    {
+        if let Some(known) = &self.known {
+            out.extend_from_slice(known);
+            return;
+        }
+        let encoded = self.encode();
+        let mut known = Vec::new();
+        put_child(&mut known, &encoded);
+        out.extend_from_slice(&known);
+        self.known = Some(known);
+    }
+}
+
+/// The nibbles of a hash, which is what `Kept` takes for a key
+pub fn key_of(hash: &[u8; 32]) -> Vec<u8>
+    ensures value { result ≡ specs.nibbles hash.now }
+    ensures is_key { specs.IsKey result }
+{
+    nibbles(hash)
+}
+
+/// The entries of a trie whose keys have 64 nibbles, as those of the state and of storage do
+#[derive(Drop)]
+pub struct Kept {
+    tree: Tree,
+    ghost top: { specs.level_of tree ≡ 0 },
+    ghost keys: { specs.All (λ it. specs.IsKey (specs.path_of it)) (specs.entries_of tree) },
+}
+
+impl Model for Kept {
+    ghost Value = { specs.Entries };
+    ghost Kept = { λ tree. specs.entries_of tree };
+}
+
+impl Kept {
+    pub fn new() -> Kept
+        ensures { result ≡ [] }
+    {
+        Kept { tree: Tree::new(0) }
+    }
+
+    /// Sets the value of a key, which has to be 64 nibbles.
+    pub fn put(&mut self, path: Vec<u8>, value: Vec<u8>)
+        requires { specs.IsKey path }
+        ensures { specs.Reorders (specs.with_entry path value self.old) self.new }
+    {
+        self.tree.put(Entry { path, value });
+    }
+
+    /// Takes a key out, if it is there.
+    pub fn remove(&mut self, path: &[u8])
+        requires { specs.IsKey path.now }
+        ensures { specs.Reorders (specs.without path.now self.old) self.new }
+    {
+        self.tree.remove(path);
+    }
+
+    /// The root of the trie with these entries. It hashes only what has changed since the last time.
+    pub fn root(&mut self) -> [u8; 32]
+        ensures { (result ≡ specs.root self.old) × (self.new ≡ self.old) }
+    {
+        keccak256(&self.tree.encode())
+    }
+}

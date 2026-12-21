@@ -3,7 +3,7 @@
 from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.keccak.specs use keccak256
 from Rattle.rlp.specs use sequence, string
-from Rattle.trie.specs use Entry, child, compact, each, ended, least, longest, node, prefix, root, shared, under
+from Rattle.trie.specs use All, Entry, child, compact, each, ended, least, longest, node, prefix, root, shared, under
 from RattleGenerated.Prelude use ⊤
 from native.Bool use eqb, ltb
 from native.List use drop, get_or, length, lengths, take
@@ -14,10 +14,6 @@ from std.Logic use ◌≢◌
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Claims about all entries
-
-abbrev pub All : (Entry → Type 0) → List Entry → Type 0
-All _ [] = ⊤
-All P (entry ∷ rest) = P entry × All P rest
 
 -- The keys differ from each other.
 abbrev pub Apart : List Entry → Type 0

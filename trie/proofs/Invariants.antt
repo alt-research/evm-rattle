@@ -1,14 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌≤◌
-from RattleOwnership.References use RefValue
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleOwnership.References use MutValue, RefValue
 from Rattle.trie.crate.given use
+    kept-impl-Tree-encode-given, kept-impl-Tree-gather-given, kept-impl-Tree-is_empty-given,
+    kept-impl-Tree-put-given, kept-same-given, kept-without-given,
     nodes-ended-given, nodes-node-given, nodes-ordered_root-given, nodes-prefix-given, nodes-root-given,
     nodes-under-given, paths-compact-given, paths-nibbles-given, paths-shared-given
 from Rattle.trie.specs use
-    Entry, child, compact, each, ended, indexed, least, longest, nibbles, node, pairs, shared, under
-from native.List use drop, length
+    Entry, Tree, child, compact, each, ended, gathered, indexed, least, longest, nibbles, node, pairs, same, shared,
+    under, without
+from Rattle.trie.specs.Lemmas.Kept use Leveled, cut, filled
+from native.List use drop, length, take
 from std.List use List, [], ◌++◌
 from std.Path use ◌≡◌
 
@@ -75,3 +79,81 @@ nodes-ordered_root = record {
     (now.entries ++ indexed now.index now.value-iterator ≡ indexed 0 now.values.now)
     × (now.index + length now.value-iterator ≡ length now.values.now);
 }
+
+-- ---- A trie that takes changes one at a time
+
+abbrev pub kept-same {𝓁} : kept-same-given {𝓁, _}
+kept-same = record {
+  loop-i = λ now.
+    (now.i ≤ length now.a.now) × (same (drop now.i now.a.now) (drop now.i now.b.now) ≡ same now.a.now now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub kept-without {𝓁} : kept-without-given {𝓁, _}
+kept-without = record {
+  loop-entry = λ now. now.left ++ without now.path.now now.entry-iterator ≡ without now.path.now now.args.entries;
+}
+
+abbrev pub kept-impl-Tree-is_empty-size : RefValue Tree → ℕ
+kept-impl-Tree-is_empty-size self = 64 - self.now.level
+
+abbrev pub kept-impl-Tree-is_empty {𝓁} : kept-impl-Tree-is_empty-given {𝓁, _}
+kept-impl-Tree-is_empty = record {
+  loop-part = λ now.
+    (gathered now.part-iterator ≡ gathered now.fields_of-self.parts)
+    × Leveled now.fields_of-self.level now.part-iterator;
+}
+
+abbrev pub kept-impl-Tree-gather-size : RefValue Tree → MutValue (List Entry) → ℕ
+kept-impl-Tree-gather-size self _ = 64 - self.now.level
+
+abbrev pub kept-impl-Tree-gather {𝓁} : kept-impl-Tree-gather-given {𝓁, _}
+kept-impl-Tree-gather = record {
+  loop-entry = λ now. now.all.old ++ now.entry-iterator ≡ now.args.all.old ++ now.fields_of-self.entries;
+  loop-part = λ now.
+    (now.all.old ++ gathered now.part-iterator ≡ now.args.all.old ++ now.self.now.entries)
+    × Leveled now.fields_of-self.level now.part-iterator;
+}
+
+abbrev pub kept-impl-Tree-put-size : MutValue Tree → Entry → ℕ
+kept-impl-Tree-put-size self _ = 64 - self.old.level
+
+abbrev pub kept-impl-Tree-put {𝓁} : kept-impl-Tree-put-given {𝓁, _}
+kept-impl-Tree-put = record {
+  loop-nibble = λ now.
+    (now.nibble ≤ 16) × ((now.fields_of-self.level ≡ now.fields_of-self-initial.level)
+    × ((now.fields_of-self.entries ≡ []) × ((now.fields_of-self.known ≡ now.fields_of-self-initial.known)
+    × (now.fields_of-self.parts ≡ cut now.fields_of-self.level now.left now.nibble))));
+  loop-nibble-measure = λ now. 16 - now.nibble;
+}
+
+abbrev pub kept-impl-Tree-remove-size : MutValue Tree → RefValue (List ℕ) → ℕ
+kept-impl-Tree-remove-size self _ = 64 - self.old.level
+
+abbrev pub kept-impl-Tree-encode-size : MutValue Tree → ℕ
+kept-impl-Tree-encode-size self = 2 * (64 - self.old.level)
+
+abbrev pub kept-impl-Tree-encode {𝓁} : kept-impl-Tree-encode-given {𝓁, _}
+kept-impl-Tree-encode = record {
+  loop-at = λ now. (now.at ≤ 16) × ((now.full ≤ 2) × (now.full ≡ filled (take now.at now.fields_of-self.parts)));
+  loop-at-measure = λ now. 16 - now.at;
+  loop-nibble = λ now.
+    (now.nibble ≤ 16) × ((now.fields_of-self.level ≡ now.fields_of-self-initial.level)
+    × ((now.fields_of-self.entries ≡ now.fields_of-self-initial.entries)
+    × ((now.fields_of-self.known ≡ now.fields_of-self-initial.known)
+    × ((now.fields_of-self.parts ≡ now.fields_of-self-initial.parts)
+    × (now.inside
+      ≡ each
+          (λ (k : ℕ).
+            child
+              (node (64 - suc now.fields_of-self.level)
+                (under now.fields_of-self.level k (gathered now.fields_of-self.parts)) (suc now.fields_of-self.level)))
+          now.nibble)))));
+  loop-nibble-measure = λ now. 16 - now.nibble;
+}
+
+abbrev pub kept-impl-Tree-put_into-size : MutValue Tree → MutValue (List ℕ) → ℕ
+kept-impl-Tree-put_into-size self _ = suc (2 * (64 - self.old.level))
+
+abbrev pub kept-Tree-impl-Drop-drop-size : Tree → ℕ
+kept-Tree-impl-Drop-drop-size it = 64 - it.level

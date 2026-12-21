@@ -96,7 +96,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | 🧪 The other nine, which are pairings and all of BLS12-381, compute the right thing | **Tested** against execution-specs, also with the official inputs |
 | ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the nine contracts without a proof |
 | ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
-| ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more | **Proved** |
+| ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more. A trie that takes changes one at a time, and hashes only what has changed, gives the same root | **Proved** |
 | ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
 | ✅ By our specification, a block has one outcome and one world only, unless it asks one of the nine contracts without a proof. So `execute_block` refuses no other valid block | **Proved** |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
@@ -254,8 +254,8 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 14,000 lines of
-lemmas, for 10,000 lines of code with its tests and 3,000 of specification. The crate `curves`,
+Rattle's tactics close most goals by themselves. The rest took about 19,000 lines of
+lemmas, for 13,000 lines of code with its tests and 4,000 of specification. The crate `curves`,
 2,300 lines, isn't counted, since only its safety is proved.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
@@ -268,18 +268,19 @@ goes to the block's author, 20 in the rules of Amsterdam, such as a callee that 
 block's access list leaves out, and 18 in reading signed transactions, such as a number with
 a zero in front, a type 5, one byte after the end, or the wrong one of the two keys, and
 16 in the roots of tries, such as a branch with 15 children, a node of 32 bytes that isn't
-hashed, or a key that starts at 1, and 12 in receipts, such as a filter of 1024 bits, 1 for a
-failure, or a log's bytes before its topics, and 18 in headers, such as a filter of 255 bytes,
-one byte after the last field, or the fields of Amsterdam in a header of Osaka, and 12 in the
-root of the state, such as a storage key that isn't hashed, an address of 21 bytes, or the
-balance before the nonce, and 24 in the checks of a header against its parent, such as a base
-fee that changes by a quarter, extra data of 33 bytes, or a gas limit that grows by a full
-1024th, and 15 in reading a block's parts, such as bytes after the block, ommers that are let
-through, or a legacy transaction that is said to have a type, and 23 in a block's requests, such
-as a deposit's log of 575 bytes, a log of another contract, or a kind of request that isn't
-hashed, and 5 in the list of the state's accounts, such as a root over no accounts, one account
-more, every account with the keys of another, or the accounts in falling order. Rattle refused
-each one.
+hashed, or a key that starts at 1, and 11 in a trie that changes, such as an old encoding
+that stays, or a split that leaves out a nibble, and 12 in receipts, such as a filter of
+1024 bits, 1 for a failure, or a log's bytes before its topics, and 18 in headers, such as a
+filter of 255 bytes, one byte after the last field, or the fields of Amsterdam in a header
+of Osaka, and 12 in the root of the state, such as a storage key that isn't hashed, an
+address of 21 bytes, or the balance before the nonce, and 24 in the checks of a header
+against its parent, such as a base fee that changes by a quarter, extra data of 33 bytes, or
+a gas limit that grows by a full 1024th, and 15 in reading a block's parts, such as bytes
+after the block, ommers that are let through, or a legacy transaction that is said to have a
+type, and 23 in a block's requests, such as a deposit's log of 575 bytes, a log of another
+contract, or a kind of request that isn't hashed, and 5 in the list of the state's accounts,
+such as a root over no accounts, one account more, every account with the keys of another,
+or the accounts in falling order. Rattle refused each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
@@ -402,7 +403,7 @@ flowchart LR
 | [`transactions/`](transactions) | Whole transactions: their checks, costs and fees |
 | [`rlp/`](rlp) | RLP, Ethereum's encoding: reading and writing strings, numbers and lists |
 | [`signed/`](signed) | Signed transactions: from their bytes to the sender and all that the EVM needs |
-| [`trie/`](trie) | The root of a Merkle Patricia trie, as for a block's transactions and withdrawals |
+| [`trie/`](trie) | The root of a Merkle Patricia trie, as for a block's transactions and withdrawals, at once or after changes one at a time |
 | [`receipts/`](receipts) | A receipt's bytes, and the filter of a block's logs |
 | [`headers/`](headers) | Block headers: from their bytes, to their bytes, and their hash |
 | [`state/`](state) | The root of the state: of all accounts, each with the root of its storage |

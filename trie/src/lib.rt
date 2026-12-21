@@ -2,9 +2,11 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod kept;
 mod nodes;
 mod paths;
 mod tests;
 
+pub use kept::{key_of, Kept};
 pub use nodes::{ordered_root, root, Entry};
 pub use paths::nibbles;

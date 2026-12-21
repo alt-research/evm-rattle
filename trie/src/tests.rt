@@ -38,3 +38,29 @@ fn of_dogs()
         [entry(b"dog", b"puppy"), entry(b"doge", b"coin"), entry(b"do", b"verb"), entry(b"horse", b"stallio")];
     assert!(root(&changed) != wanted);
 }
+
+/// Changes one at a time, with a root after each, against all entries at once
+#[test]
+fn of_changes()
+    panics_only_if { ⊤ }
+{
+    let mut kept = Kept::new();
+    let mut all: Vec<Entry> = Vec::new();
+    assert!(kept.root() == root(&all));
+    for i in 0..40u8 {
+        let mut key = [7; 32];
+        key[0] = i % 3;
+        key[31] = i;
+        kept.put(key_of(&key), vec![i + 1; 40]);
+        all.push(entry(&key, &[i + 1; 40]));
+        assert!(kept.root() == root(&all));
+    }
+    for i in 0..40u8 {
+        let mut key = [7; 32];
+        key[0] = i % 3;
+        key[31] = i;
+        kept.remove(&key_of(&key));
+        all.remove(0);
+        assert!(kept.root() == root(&all));
+    }
+}

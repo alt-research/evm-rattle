@@ -263,7 +263,7 @@ next_call w =
     record nothing_yet { accounts = tables.settle w.accounts; slots = tables.settle w.slots; access = w.access }
 
 abbrev pub next_block : World → World
-next_block w = record nothing_yet { accounts = tables.restart w.accounts; slots = tables.restart w.slots }
+next_block w = record nothing_yet { accounts = tables.rebase w.accounts; slots = tables.rebase w.slots }
 
 -- ---- What a block reads and writes. EIP-7928
 

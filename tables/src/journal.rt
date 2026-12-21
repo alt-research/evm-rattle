@@ -13,14 +13,19 @@ struct Undo<V> {
     old: Option<V>,
 }
 
-/// A table with two keys, and all that it takes to return to each checkpoint that is still open, and to the start
+/// A table with two keys, and all that it takes to return to each checkpoint that is still open, to the start, and to the
+/// base
 #[derive(Drop)]
 pub struct Journal<V> {
     grid: Grid<V>,
     undo: Vec<Undo<V>>,
     /// How long `undo` was at each checkpoint
     marks: Vec<usize>,
+    /// How long `undo` was at the start. At the base it was empty.
+    from: usize,
     ghost ordered: { specs.Below (length undo) (reverse marks) },
+    ghost started: { from ≤ length undo },
+    ghost after: { specs.AllFrom from (reverse marks) },
 }
 
 ghost { from std.List use reverse };
@@ -33,11 +38,12 @@ impl<V> Model for Undo<V> {
 impl<V> Model for Journal<V> {
     ghost Value = { specs.Journal V };
     ghost Journal = {
-        λ grid undo marks.
+        λ grid undo marks from.
         record {
             now = grid;
             saved = specs.saved (length undo) (reverse undo) (reverse marks) grid;
-            start = specs.back (length undo) (reverse undo) grid
+            start = specs.back (length undo - from) (reverse undo) grid;
+            base = specs.back (length undo) (reverse undo) grid
         }
     };
 }
@@ -46,7 +52,7 @@ impl<V> Journal<V> {
     pub fn new() -> Journal<V>
         ensures { result ≡ specs.empty_journal }
     {
-        Journal { grid: Grid::new(), undo: Vec::new(), marks: Vec::new() }
+        Journal { grid: Grid::new(), undo: Vec::new(), marks: Vec::new(), from: 0 }
     }
 
     #[inline]
@@ -100,12 +106,32 @@ impl<V> Journal<V> {
 
     /// Forgets all checkpoints, and starts from how the table is now.
     pub fn restart(&mut self)
+        ensures { self.new ≡ specs.restart self.old }
+    {
+        self.marks.clear();
+        self.from = self.undo.len();
+    }
+
+    /// The same, and `touched` counts from here on. It also lets go of what was needed to return.
+    pub fn rebase(&mut self)
     where
         V: Drop,
-        ensures { self.new ≡ specs.restart self.old }
+        ensures { self.new ≡ specs.rebase self.old }
     {
         self.undo.clear();
         self.marks.clear();
+        self.from = 0;
+    }
+
+    /// The places that may hold something else than at the base, some of them more than once
+    pub fn touched(&self) -> Vec<(U256, U256)>
+        ensures { specs.HasTouched self.now result }
+    {
+        let mut places = Vec::new();
+        for change in &self.undo {
+            places.push((change.row, change.key));
+        }
+        places
     }
 
     /// What each place held at the start, if it has changed since
@@ -116,7 +142,7 @@ impl<V> Journal<V> {
     {
         let mut starts = Grid::new();
         let mut left = self.undo.len();
-        while left > 0 {
+        while left > self.from {
             left -= 1;
             let change = &self.undo[left];
             starts.insert(change.row, change.key, change.old.clone());

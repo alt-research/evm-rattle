@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tables::{Grid, Journal, Table};
 use word::U256;
 
-ghost { from Rattle.tables.specs use has, is_held };
+ghost { from Rattle.tables.specs use HasTouched, has, is_held };
 
 /// What a storage slot holds, and what it held when the transaction began
 #[derive(Clone, Copy, Drop)]
@@ -380,8 +380,24 @@ impl World {
     pub fn next_block(&mut self)
         ensures { self.new ≡ specs.next_block self.old }
     {
-        self.next_transaction();
+        self.accounts.rebase();
+        self.slots.rebase();
+        self.forget();
         self.access = Access::new();
+    }
+
+    /// The accounts that may not be as they were at the last `next_block`, some of them more than once
+    pub fn touched_accounts(&self) -> Vec<(U256, U256)>
+        ensures { HasTouched self.now.accounts result }
+    {
+        self.accounts.touched()
+    }
+
+    /// The same for slots, each with its account in front
+    pub fn touched_slots(&self) -> Vec<(U256, U256)>
+        ensures { HasTouched self.now.slots result }
+    {
+        self.slots.touched()
     }
 
     fn forget(&mut self)

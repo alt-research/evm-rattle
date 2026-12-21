@@ -3,18 +3,22 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
 from RattleGenerated.Prelude use ⊤
 from Rattle.tables.specs.Grids use empty_grid, put
+from Rattle.tables.specs.Lists use has_place
+from std.Bool use false
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
--- The table as it is, and as it was at each checkpoint that is still open, the last one first, and at the start
+-- The table as it is, and as it was at each checkpoint that is still open, the last one first, at the start, and at the
+-- base, which may be long before
 pub record Journal (V : Type 0) : Type 0 where
   pub now : ℕ → ℕ → Option V
   pub saved : List (ℕ → ℕ → Option V)
   pub start : ℕ → ℕ → Option V
+  pub base : ℕ → ℕ → Option V
 
 abbrev pub empty_journal : {V : Type 0} → Journal V
-empty_journal = record { now = empty_grid; saved = []; start = empty_grid }
+empty_journal = record { now = empty_grid; saved = []; start = empty_grid; base = empty_grid }
 
 abbrev pub checkpoint : {V : Type 0} → Journal V → Journal V
 checkpoint it = record it { saved = it.now ∷ it.saved }
@@ -32,7 +36,11 @@ settle it = record it { saved = [] }
 
 -- The same, and this is the new start.
 abbrev pub restart : {V : Type 0} → Journal V → Journal V
-restart it = record { now = it.now; saved = []; start = it.now }
+restart it = record it { saved = []; start = it.now }
+
+-- The same, and this is the new base, too.
+abbrev pub rebase : {V : Type 0} → Journal V → Journal V
+rebase it = record { now = it.now; saved = []; start = it.now; base = it.now }
 
 -- What a place held at the start, if `found` has that for all places that changed
 abbrev pub at_start : {V : Type 0} → (found : Option (Option V)) → (now : Option V) → Option V
@@ -41,6 +49,10 @@ at_start (some was) _ = was
 
 abbrev pub AreStarts : {V : Type 0} → Journal V → (ℕ → ℕ → Option (Option V)) → Type 0
 AreStarts it found = (row key : ℕ) → at_start (found row key) (it.now row key) ≡ it.start row key
+
+-- Every other place holds what it held at the base.
+abbrev pub HasTouched : {V : Type 0} → Journal V → List (ℕ × ℕ) → Type 0
+HasTouched it places = (row key : ℕ) → has_place row key places ≡ false → it.now row key ≡ it.base row key
 
 -- ---- How the code keeps them. Nothing here matters to a caller.
 
@@ -71,3 +83,11 @@ saved size undo (mark ∷ marks) now = back (size - mark) undo now ∷ saved siz
 abbrev pub Below : (size : ℕ) → List ℕ → Type 0
 Below _ [] = ⊤
 Below size (mark ∷ marks) = (mark ≤ size) × Below mark marks
+
+abbrev pub AllFrom : (low : ℕ) → List ℕ → Type 0
+AllFrom _ [] = ⊤
+AllFrom low (mark ∷ marks) = (low ≤ mark) × AllFrom low marks
+
+abbrev pub places_of : {V : Type 0} → List (Undo V) → List (ℕ × ℕ)
+places_of [] = []
+places_of (change ∷ rest) = (change.row , change.key) ∷ places_of rest

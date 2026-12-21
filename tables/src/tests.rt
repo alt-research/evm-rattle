@@ -1,0 +1,46 @@
+//! Places that changed since the base, over restarts, checkpoints and ways back
+
+use super::*;
+
+fn word(n: u64) -> U256 {
+    U256::from_u64(n)
+}
+
+fn names(places: &[(U256, U256)], row: u64, key: u64) -> bool {
+    for place in places {
+        if place.0 == word(row) && place.1 == word(key) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn of_touched()
+    panics_only_if { ⊤ }
+{
+    let mut journal: Journal<u8> = Journal::new();
+    journal.set(word(1), word(1), 1);
+    journal.set(word(1), word(2), 2);
+    journal.rebase();
+    assert!(journal.touched().len() == 0);
+    // A change that a new start doesn't forget
+    journal.set(word(1), word(1), 3);
+    journal.restart();
+    assert!(names(&journal.touched(), 1, 1));
+    // One that is taken back, and one that stays
+    journal.checkpoint();
+    journal.set(word(2), word(5), 4);
+    journal.revert();
+    journal.checkpoint();
+    journal.remove(word(1), word(2));
+    journal.commit();
+    let touched = journal.touched();
+    assert!(names(&touched, 1, 1) && names(&touched, 1, 2) && !names(&touched, 2, 5));
+    // What changed since the start alone
+    let starts = journal.starts();
+    assert!(starts.get(word(1), word(1)).is_none());
+    assert!(starts.get(word(1), word(2)).is_some());
+    journal.rebase();
+    assert!(journal.touched().len() == 0);
+}

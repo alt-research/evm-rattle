@@ -391,7 +391,7 @@ flowchart LR
 | [`word/`](word) | 256-bit words and their arithmetic |
 | [`code/`](code) | A contract's code and where it may jump |
 | [`memory/`](memory) | A frame's memory and gas |
-| [`tables/`](tables) | Hash tables that a proof sees as functions, and the list of changes that undoes them |
+| [`tables/`](tables) | Hash tables that a proof sees as functions, and the list of changes that undoes them and says which places a block may have changed |
 | [`keccak/`](keccak) | Keccak-256 |
 | [`world/`](world) | Accounts, storage, logs and refunds, with checkpoints to return to |
 | [`evm/`](evm) | The stack, the opcodes, calls and creations, and the loop |

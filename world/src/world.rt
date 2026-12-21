@@ -8,7 +8,7 @@ use crate::tries::Tracked;
 use tables::{Grid, Journal, Table};
 use word::U256;
 
-ghost { from Rattle.tables.specs use HasTouched, has, is_held };
+ghost { from Rattle.tables.specs use Finite, HasTouched, has, is_held };
 ghost { from Rattle.world.specs.Tries use Fits, RootOf };
 
 /// What a storage slot holds, and what it held when the transaction began
@@ -86,6 +86,16 @@ impl World {
         ensures { (address : ℕ) → has address result ≡ is_held (self.now.accounts.now 0 address) }
     {
         self.accounts.keys(zero())
+    }
+
+    /// Anything is known of finitely many accounts and slots only. This does nothing when it runs.
+    #[inline]
+    pub fn finite(&self)
+        ensures accounts { Finite self.now.accounts.now }
+        ensures slots { Finite self.now.slots.now }
+    {
+        self.accounts.finite();
+        self.slots.finite();
     }
 
     /// The slots of an account of which anything is known, in any order. Some may hold 0.

@@ -9,6 +9,7 @@ use word::U256;
 #[derive(Drop)]
 pub struct Grid<V> {
     rows: HashMap<U256, Table<V>>,
+    ghost finite: { specs.Finite (specs.grid (specs.held rows)) },
 }
 
 impl<V> Model for Grid<V> {
@@ -48,6 +49,14 @@ impl<V> Grid<V> {
         ensures new { self.new ≡ specs.put self.old row key None }
     {
         self.rows.get_mut(&row)?.remove(key)
+    }
+
+    /// Only finitely many places hold something. This does nothing when it runs.
+    #[inline]
+    pub fn finite(&self)
+        ensures { specs.Finite self.now }
+    {
+        let _ = &self.rows;
     }
 
     /// The keys in a row that hold something, in any order

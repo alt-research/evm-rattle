@@ -186,7 +186,7 @@ empty, each once, and with each all of its keys that hold something, each once. 
 such a list from a world, and that is proved: its list has every account of which the world holds
 anything and no other, in the rising order of their addresses, each with every key of which the
 world holds anything and no other, in rising order. `Covers` in `state/specs` says so, and
-`only_one` in `state/proofs` proves that only one list is like that. So a block's state root is
+`only_one` in `state/specs/Lemmas.antt` proves that only one list is like that. So a block's state root is
 compared with the root over a list that the world alone fixes.
 
 `next_root` gives the same root, and that is proved, but without hashing all of the state. The
@@ -195,6 +195,11 @@ places that may have changed since. That these tries hold what the tables hold e
 an invariant of `World`, so every one of its methods is proved to keep it. The specification of the
 world doesn't mention the tries, since no contract and no block can see them. If two keys have the
 same hash, the tries aren't used, and the root is made from all accounts, as before.
+
+It doesn't make that list of all accounts either, unless it goes the long way. Its contract,
+`RootIs`, says that there is such a list, and that the result is the root over it. That there is
+one is proved: `Finite`, an invariant of the tables, says that they hold something in finitely many
+places only, and `covering` in `state/proofs` makes the list from that. No code runs for it.
 
 **Whole blocks.** `blocks/specs` says what a block does to the world. First the protocol calls
 two contracts, for the beacon chain's root (EIP-4788) and for the hash of the block before

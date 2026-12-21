@@ -78,3 +78,8 @@ Covers w places =
     ((address : ℕ) → has address (addresses places) ≡ is_held (w.accounts.now 0 address))
     × Rising (addresses places)
     × HasKeys w places
+
+-- These bytes are the root of this world's state: over the list of all accounts of which the world holds anything,
+-- each with all its keys.
+abbrev pub RootIs : World → List ℕ → Type 0
+RootIs w bytes = (places : List Place) × Covers w places × (bytes ≡ state_root w places)

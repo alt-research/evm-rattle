@@ -1,0 +1,38 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Finite ⦃this_target : ThisTarget⦄ where
+
+-- After a change to one place there are still only finitely many that hold something.
+
+from Prim.Native.Nat use ℕ
+from Rattle.std.contracts use
+    collections-hash_map-map-HashMap-kept_invariants-Hidden as HashMap-kept-Hidden,
+    collections-hash_map-map-HashMap-read-Hidden as HashMap-read-Hidden
+from Rattle.std.specs.Lemmas.Lookups use with_maps
+from Rattle.tables.crate.needs use grid-impl-Grid-V-insert-invariant_of-self-goal
+from Rattle.tables.specs use Finite, grid, has_place, held, is_held, put
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌≡◌
+
+pub finite-put : {V : Type 0} (now : ℕ → ℕ → Option V) (at key : ℕ) (value : Option V)
+    → Finite now → Finite (put now at key value)
+finite-put now at key value it = ((at, key) ∷ it.0, λ row other is. in_list row other (it.1 row other) is)
+  where
+    in_list : (row other : ℕ)
+        → (is_held (now row other) ≡ true → has_place row other it.0 ≡ true)
+        → is_held (put now at key value row other) ≡ true
+        → eqb row at && eqb other key || has_place row other it.0 ≡ true
+    in_list row other old is = grind (old, is)
+
+pub grid-impl-Grid-V-insert-invariant_of-self {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    grid-impl-Grid-V-insert-invariant_of-self-goal {𝓁}
+grid-impl-Grid-V-insert-invariant_of-self generics known =
+    let same : grid (held known.borrow-entry.new)
+        ≡ put (grid (held known.fields_of-self.rows)) known.args.row known.args.key (some known.args.value) =
+      grind (with_maps) in
+    record { finite =
+      subst Finite (sym same)
+        (finite-put (grid (held known.fields_of-self.rows)) known.args.row known.args.key (some known.args.value)
+          known.invariant_of-self.finite) }

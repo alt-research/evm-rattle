@@ -100,16 +100,17 @@ pub fn state_root_by(world: &World, places: &[Place], depth: u32) -> [u8; 32]
 }
 
 /// The same as `state_root` for all places of the world. The world keeps the tries under it, so that only what has
-/// changed since the last time is hashed. If two keys have the same hash it can't, and then this goes the long way.
+/// changed since the last time is hashed, and nothing else is looked at. If two keys have the same hash it can't, and
+/// then this goes the long way, on up to 2^depth threads.
 #[partial]
-pub fn next_root(world: &mut World, places: &[Place], depth: u32) -> [u8; 32]
-    requires { specs.Covers world.old places.now }
-    ensures root { result ≡ specs.state_root world.old places.now }
+pub fn next_root(world: &mut World, depth: u32) -> [u8; 32]
+    ensures root { specs.RootIs world.old result }
     ensures same { world.new ≡ world.old }
 {
+    world.finite();
     match world.root() {
         Some(root) => root,
-        None => state_root_by(world, places, depth),
+        None => state_root_by(world, &places(world), depth),
     }
 }
 

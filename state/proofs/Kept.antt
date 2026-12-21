@@ -6,6 +6,7 @@ mod Kept ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
 from Rattle.hashed.specs use Leaves, listed, no_values, shown
 use Rattle.state.crate.needs as needs
+from Rattle.state.crate.proofs.Covering use covering
 from Rattle.state.specs use
   Covers, HasKeys, Place, World, account, account_bytes, accounts, addresses, entry, is_empty, slot, slots, state_root,
   storage, storage_root
@@ -96,13 +97,17 @@ kept_root w places bytes it covers =
 
 pub roots-next_root-returns-clause-root {𝓁} : needs.roots-next_root-returns-clause-root-goal {𝓁}
 roots-next_root-returns-clause-root known =
-    let places = known.args.places.now in
+    let w = known.args.world.old in
     elim known.match-root.branch [
       inl way ↦
-        way.value-is
-        ∙ kept_root known.args.world.old places way.in-Some.field-0
-            (known.root.ensures.root way.in-Some.field-0 way.in-Some.is) known.requires
+        let all = covering w known.finite.ensures.accounts known.finite.ensures.slots in
+        let root = way.in-Some.field-0 in
+        let is : root ≡ state_root w all.0 = kept_root w all.0 root (known.root.ensures.root root way.in-Some.is) all.1 in
+        (all.0, all.1, way.value-is ∙ is)
     | inr way ↦
-        way.value-is ∙ way.state_root_by.ensures.value
-        ∙ ap (λ (w : World). state_root w places) known.root.ensures.same
+        let all = way.places.result in
+        let same = known.root.ensures.same in
+        (all, subst (λ (now : World). Covers now all) same way.places.ensures.value,
+          way.value-is ∙ way.state_root_by.ensures.value
+          ∙ ap (state_root known.borrow-root.new) way.deref.ensures.value ∙ ap (λ (now : World). state_root now all) same)
     ]

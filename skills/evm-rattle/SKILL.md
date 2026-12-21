@@ -265,8 +265,7 @@ let root: [u8; 32] = state::state_root(&world, &state::places(&world));
   same root and hashes only what has changed since the last one. The first one still builds all tries:
 
 ```rust
-let listed = state::places(&world);    // all of the world, which `next_root` requires
-let root: [u8; 32] = state::next_root(&mut world, &listed, 4);
+let root: [u8; 32] = state::next_root(&mut world, 4);    // on up to 2^4 threads, if it has to go the long way
 ```
 
 ## A header

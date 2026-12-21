@@ -1,0 +1,352 @@
+-- The root doesn't depend on the order of the entries, if their keys differ.
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use All, Entry, child, compact, each, ended, least, longest, node, prefix, root, shared, under
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, lengths, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.List.Permᴰ use append_left, cons, nil, swap, symm, trans
+from std.Logic use ◌≢◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Claims about all entries
+
+-- The keys differ from each other.
+abbrev pub Apart : List Entry → Type 0
+Apart [] = ⊤
+Apart (entry ∷ rest) = All (λ (it : Entry). entry.path ≢ it.path) rest × Apart rest
+
+-- All keys start with the same `level` nibbles.
+abbrev pub Start : (level : ℕ) (stem : List ℕ) → List Entry → Type 0
+Start level stem = All (λ (it : Entry). take level it.path ≡ stem)
+
+pub all_order : (P : Entry → Type 0) {a b : List Entry} → Permᴰ a b → All P a → All P b
+all_order _ nil _ = tt
+all_order P (cons same rest) all = (subst P same all.0 , all_order P rest all.1)
+all_order P (swap one two) all = (subst P two all.1.0 , (subst P one all.0 , all.1.1))
+all_order P (trans first then) all = all_order P then (all_order P first all)
+
+pub apart_order : {a b : List Entry} → Permᴰ a b → Apart a → Apart b
+apart_order nil _ = tt
+apart_order (cons {a = x} {b = y} {l₁ = xs} same rest) apart =
+  ( all_order (λ (it : Entry). y.path ≢ it.path) rest
+      (subst (λ (e : Entry). All (λ (it : Entry). e.path ≢ it.path) xs) same apart.0)
+  , apart_order rest apart.1)
+apart_order (swap {a = x} {b = y} {a' = v} {b' = w} {l = l} one two) apart =
+  let vx : v.path ≢ w.path =
+    λ is. apart.0.0 (ap (λ (e : Entry). e.path) one ∙ sym is ∙ sym (ap (λ (e : Entry). e.path) two)) in
+  ( (vx , subst (λ (e : Entry). All (λ (it : Entry). e.path ≢ it.path) l) two apart.1.0)
+  , ( subst (λ (e : Entry). All (λ (it : Entry). e.path ≢ it.path) l) one apart.0.1 , apart.1.1))
+apart_order (trans first then) apart = apart_order then (apart_order first apart)
+
+-- ---- How far two keys agree
+
+pub shared_self : (a : List ℕ) → shared a a ≡ length a
+shared_self [] = refl
+shared_self (x ∷ a) = grind (lengths, shared_self a)
+
+pub shared_swap : (a b : List ℕ) → shared a b ≡ shared b a
+shared_swap [] [] = refl
+shared_swap [] (_ ∷ _) = refl
+shared_swap (_ ∷ _) [] = refl
+shared_swap (x ∷ a) (y ∷ b) = grind (shared_swap a b)
+
+pub shared_long : (a b : List ℕ) → shared a b ≤ length b
+shared_long [] _ = omega
+shared_long (_ ∷ _) [] = omega
+shared_long (x ∷ a) (y ∷ b) = grind (lengths, shared_long a b)
+
+-- Two keys agree at least as far as both agree with a third one.
+pub shared_via : (a b c : List ℕ) (far : ℕ) → far ≤ shared a b → far ≤ shared a c → far ≤ shared b c
+shared_via _ _ _ zero _ _ = omega
+shared_via [] _ _ (suc far) ab _ = absurd (grind (ab))
+shared_via (_ ∷ _) [] _ (suc far) ab _ = absurd (grind (ab))
+shared_via (_ ∷ _) (_ ∷ _) [] (suc far) _ ac = absurd (grind (ac))
+shared_via (x ∷ a) (y ∷ b) (z ∷ c) (suc far) ab ac =
+  let next : far ≤ shared a b → far ≤ shared a c → far ≤ shared b c = shared_via a b c far in
+  grind (ab, ac, next)
+
+pub take_shared : (a b : List ℕ) (far : ℕ) → far ≤ shared a b → take far a ≡ take far b
+take_shared _ _ zero _ = grind
+take_shared [] _ (suc far) ab = absurd (grind (ab))
+take_shared (_ ∷ _) [] (suc far) ab = absurd (grind (ab))
+take_shared (x ∷ a) (y ∷ b) (suc far) ab =
+  let next : far ≤ shared a b → take far a ≡ take far b = take_shared a b far in
+  grind (ab, next)
+
+-- ---- The common part of all keys
+
+abbrev pub at_least : (path : List ℕ) (level far : ℕ) → Entry → Type 0
+at_least path level far it = far ≤ shared (drop level path) (drop level it.path)
+
+pub least_all : (path : List ℕ) (level : ℕ) (entries : List Entry) (found : ℕ)
+  → (least path level entries found ≤ found) × All (at_least path level (least path level entries found)) entries
+least_all _ _ [] _ = (omega , tt)
+least_all path level (entry ∷ rest) found =
+  let here = shared (drop level path) (drop level entry.path) in
+  let next = least_all path level rest (min found here) in
+  let one : least path level rest (min found here) ≤ found = omega only (next.0) in
+  let two : least path level rest (min found here) ≤ here = omega only (next.0) in
+  (one , (two , next.1))
+
+pub least_most : (path : List ℕ) (level far : ℕ) (entries : List Entry) (found : ℕ)
+  → far ≤ found → All (at_least path level far) entries → far ≤ least path level entries found
+least_most _ _ _ [] _ under _ = under
+least_most path level far (entry ∷ rest) found under all =
+  let here = shared (drop level path) (drop level entry.path) in
+  let both : far ≤ min found here = omega only (under, all.0) in
+  least_most path level far rest (min found here) both all.1
+
+pub least_order : (path : List ℕ) (level : ℕ) {a b : List Entry} (found : ℕ) → Permᴰ a b
+  → least path level a found ≡ least path level b found
+least_order path level {a} {b} found order =
+  let from_a = least_all path level a found in
+  let from_b = least_all path level b found in
+  let low : least path level a found ≤ least path level b found =
+    least_most path level _ b found from_a.0 (all_order _ order from_a.1) in
+  let high : least path level b found ≤ least path level a found =
+    least_most path level _ a found from_b.0 (all_order _ (symm order) from_b.1) in
+  omega only (low, high)
+
+pub all_and : (P Q R : Entry → Type 0) → ((it : Entry) → P it → Q it → R it) → (entries : List Entry)
+  → All P entries → All Q entries → All R entries
+all_and _ _ _ _ [] _ _ = tt
+all_and P Q R step (entry ∷ rest) one two = (step entry one.0 two.0 , all_and P Q R step rest one.1 two.1)
+
+-- Seen from another first key, the common part is as long.
+prefix_low : (x y : Entry) (xs ys : List Entry) (level : ℕ) → Permᴰ (x ∷ xs) (y ∷ ys)
+  → (prefix (x ∷ xs) level ≤ prefix (y ∷ ys) level)
+    × (prefix (x ∷ xs) level ≤ shared (drop level x.path) (drop level y.path))
+prefix_low x y xs ys level order =
+  let far = prefix (x ∷ xs) level in
+  let from_x = least_all x.path level (x ∷ xs) (length x.path - level) in
+  let there : All (at_least x.path level far) (y ∷ ys) = all_order (at_least x.path level far) order from_x.1 in
+  let to_y : far ≤ shared (drop level x.path) (drop level y.path) = there.0 in
+  let from_y : All (at_least y.path level far) (y ∷ ys) =
+    all_and (at_least x.path level far) (at_least x.path level far) (at_least y.path level far)
+      (λ it one _. shared_via (drop level x.path) (drop level y.path) (drop level it.path) far to_y one)
+      (y ∷ ys) there there in
+  let long : shared (drop level x.path) (drop level y.path) ≤ length (drop level y.path) =
+    shared_long (drop level x.path) (drop level y.path) in
+  let size : length (drop level y.path) ≡ length y.path - level = grind (lengths) in
+  (least_most y.path level far (y ∷ ys) (length y.path - level) (omega only (to_y, long, size)) from_y , to_y)
+
+pub prefix_order : (x y : Entry) (xs ys : List Entry) (level : ℕ) → Permᴰ (x ∷ xs) (y ∷ ys)
+  → prefix (x ∷ xs) level ≡ prefix (y ∷ ys) level
+prefix_order x y xs ys level order =
+  let low = prefix_low x y xs ys level order in
+  let high = prefix_low y x ys xs level (symm order) in
+  omega only (low.0, high.0)
+
+-- ---- The parts of a branch
+
+swap_kept : (p q : Bool) (a b : Entry) (rest : List Entry)
+  → Permᴰ (cond p [ a ] [] ++ (cond q [ b ] [] ++ rest)) (cond q [ b ] [] ++ (cond p [ a ] [] ++ rest))
+swap_kept true true _ _ _ = swap refl refl
+swap_kept true false a _ rest = std.List.Permᴰ.refl (a ∷ rest)
+swap_kept false true _ b rest = std.List.Permᴰ.refl (b ∷ rest)
+swap_kept false false _ _ rest = std.List.Permᴰ.refl rest
+
+pub under_order : (level nibble : ℕ) {a b : List Entry} → Permᴰ a b
+  → Permᴰ (under level nibble a) (under level nibble b)
+under_order _ _ nil = nil
+under_order level nibble (cons {a = x} {b = y} {l₁ = xs} {l₂ = ys} same rest) =
+  subst (λ (e : Entry). Permᴰ (under level nibble (x ∷ xs)) (under level nibble (e ∷ ys))) same
+    (append_left (cond (ltb level (length x.path) && eqb (get_or x.path level 0) nibble) [ x ] [])
+      (under_order level nibble rest))
+under_order level nibble (swap {a = x} {b = y} {a' = v} {b' = w} {l = l} one two) =
+  subst (λ (e : Entry). Permᴰ (under level nibble (x ∷ y ∷ l)) (under level nibble (e ∷ w ∷ l))) two
+    (subst (λ (e : Entry). Permᴰ (under level nibble (x ∷ y ∷ l)) (under level nibble (y ∷ e ∷ l))) one
+      (swap_kept (ltb level (length x.path) && eqb (get_or x.path level 0) nibble)
+        (ltb level (length y.path) && eqb (get_or y.path level 0) nibble) x y (under level nibble l)))
+under_order level nibble (trans first then) = trans (under_order level nibble first) (under_order level nibble then)
+
+all_kept : (P : Entry → Type 0) (keep : Bool) (entry : Entry) (rest : List Entry) → (keep ≡ true → P entry)
+  → All P rest → All P (cond keep [ entry ] [] ++ rest)
+all_kept _ true _ _ here all = (here refl , all)
+all_kept _ false _ _ _ all = all
+
+pub all_under : (P Q : Entry → Type 0) (level nibble : ℕ)
+  → ((it : Entry) → level < length it.path → get_or it.path level 0 ≡ nibble → P it → Q it)
+  → (entries : List Entry) → All P entries → All Q (under level nibble entries)
+all_under _ _ _ _ _ [] _ = tt
+all_under P Q level nibble step (entry ∷ rest) all =
+  all_kept Q (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) entry (under level nibble rest)
+    (λ keep.
+      let long : level < length entry.path = grind (keep) in
+      let here : get_or entry.path level 0 ≡ nibble = grind (keep) in
+      step entry long here all.0)
+    (all_under P Q level nibble step rest all.1)
+
+apart_kept : (keep : Bool) (entry : Entry) (rest : List Entry) → All (λ (it : Entry). entry.path ≢ it.path) rest
+  → Apart rest → Apart (cond keep [ entry ] [] ++ rest)
+apart_kept true _ _ here apart = (here , apart)
+apart_kept false _ _ _ apart = apart
+
+pub apart_under : (level nibble : ℕ) (entries : List Entry) → Apart entries → Apart (under level nibble entries)
+apart_under _ _ [] _ = tt
+apart_under level nibble (entry ∷ rest) apart =
+  let differs = λ (it : Entry). entry.path ≢ it.path in
+  apart_kept (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) entry (under level nibble rest)
+    (all_under differs differs level nibble (λ _ _ _ is. is) rest apart.0) (apart_under level nibble rest apart.1)
+
+pub take_next : (path : List ℕ) (level : ℕ) → level < length path
+  → take (suc level) path ≡ take level path ++ [ get_or path level 0 ]
+take_next [] _ long = absurd (grind (lengths, long))
+take_next (x ∷ path) zero _ = grind
+take_next (x ∷ path) (suc level) long =
+  let next : level < length path → take (suc level) path ≡ take level path ++ [ get_or path level 0 ] =
+    take_next path level in
+  grind (lengths, long, next)
+
+pub start_under : (level nibble : ℕ) (stem : List ℕ) (entries : List Entry) → Start level stem entries
+  → Start (suc level) (stem ++ [ nibble ]) (under level nibble entries)
+start_under level nibble stem entries =
+  all_under (λ it. take level it.path ≡ stem) (λ it. take (suc level) it.path ≡ stem ++ [ nibble ]) level nibble
+    (λ it long here same. take_next it.path level long ∙ ap₂ (λ (a : List ℕ) (b : ℕ). a ++ [ b ]) same here) entries
+
+pub take_whole : (path : List ℕ) (level : ℕ) → length path ≡ level → take level path ≡ path
+take_whole [] _ _ = grind
+take_whole (x ∷ path) zero size = absurd (grind (lengths, size))
+take_whole (x ∷ path) (suc level) size =
+  let next : length path ≡ level → take level path ≡ path = take_whole path level in
+  grind (lengths, size, next)
+
+swap_ended : (p q : Bool) (a b found : List ℕ) → ((p ≡ true) → (q ≡ true) → ⊥)
+  → cond q b (cond p a found) ≡ cond p a (cond q b found)
+swap_ended true true _ _ _ not_both = absurd (not_both refl refl)
+swap_ended true false _ _ _ _ = refl
+swap_ended false true _ _ _ _ = refl
+swap_ended false false _ _ _ _ = refl
+
+pub ended_order : (level : ℕ) (stem : List ℕ) {a b : List Entry} (found : List ℕ) → Permᴰ a b
+  → Start level stem a → Apart a → ended level a found ≡ ended level b found
+ended_order _ _ _ nil _ _ = refl
+ended_order level stem found (cons {a = x} {b = y} {l₁ = xs} {l₂ = ys} same rest) start apart =
+  subst (λ (e : Entry). ended level (x ∷ xs) found ≡ ended level (e ∷ ys) found) same
+    (ended_order level stem (cond (eqb (length x.path) level) x.value found) rest start.1 apart.1)
+ended_order level stem found (swap {a = x} {b = y} {a' = v} {b' = w} {l = l} one two) start apart =
+  let not_both : (eqb (length x.path) level ≡ true) → (eqb (length y.path) level ≡ true) → ⊥ =
+    λ at_x at_y.
+      let size_x : length x.path ≡ level = grind (at_x) in
+      let size_y : length y.path ≡ level = grind (at_y) in
+      apart.0.0
+        (sym (take_whole x.path level size_x) ∙ start.0 ∙ sym start.1.0 ∙ take_whole y.path level size_y) in
+  let there : ended level (x ∷ y ∷ l) found ≡ ended level (y ∷ x ∷ l) found =
+    ap (ended level l)
+      (swap_ended (eqb (length x.path) level) (eqb (length y.path) level) x.value y.value found not_both) in
+  subst (λ (e : Entry). ended level (x ∷ y ∷ l) found ≡ ended level (e ∷ w ∷ l) found) two
+    (subst (λ (e : Entry). ended level (x ∷ y ∷ l) found ≡ ended level (y ∷ e ∷ l) found) one there)
+ended_order level stem found (trans first then) start apart =
+  ended_order level stem found first start apart
+  ∙ ended_order level stem found then (all_order _ first start) (apart_order first apart)
+
+-- ---- The nodes
+
+pub take_far : (path : List ℕ) (level far : ℕ) → take (level + far) path ≡ take level path ++ take far (drop level path)
+take_far _ zero _ = grind
+take_far [] (suc level) far = grind
+take_far (x ∷ path) (suc level) far =
+  let next : take (level + far) path ≡ take level path ++ take far (drop level path) = take_far path level far in
+  let sum : suc level + far ≡ suc (level + far) = omega in
+  ap (λ n. take n (x ∷ path)) sum ∙ ap (λ it. x ∷ it) next
+
+-- Below an extension
+pub start_far : (x : Entry) (xs : List Entry) (level : ℕ) (stem : List ℕ) → Start level stem (x ∷ xs)
+  → Start (level + prefix (x ∷ xs) level) (take (level + prefix (x ∷ xs) level) x.path) (x ∷ xs)
+start_far x xs level stem start =
+  let far = prefix (x ∷ xs) level in
+  all_and (λ it. take level it.path ≡ stem) (at_least x.path level far)
+    (λ it. take (level + far) it.path ≡ take (level + far) x.path)
+    (λ it same reach.
+      take_far it.path level far
+      ∙ ap₂ (λ (a b : List ℕ). a ++ b) (same ∙ sym start.0)
+          (sym (take_shared (drop level x.path) (drop level it.path) far reach))
+      ∙ sym (take_far x.path level far))
+    (x ∷ xs) start (least_all x.path level (x ∷ xs) (length x.path - level)).1
+
+pub size_order : {a b : List Entry} → Permᴰ a b → length a ≡ length b
+size_order nil = refl
+size_order (cons _ rest) = grind (lengths, size_order rest)
+size_order (swap _ _) = grind (lengths)
+size_order (trans first then) = size_order first ∙ size_order then
+
+each_same : (f g : ℕ → List ℕ) → ((n : ℕ) → f n ≡ g n) → (count : ℕ) → each f count ≡ each g count
+each_same _ _ _ zero = refl
+each_same f g same (suc count) = ap₂ (λ (a b : List ℕ). a ++ b) (each_same f g same count) (same count)
+
+abbrev shape : (far : ℕ) (stem inner parts value : List ℕ) → List ℕ
+shape far stem inner parts value =
+  cond (ltb 0 far) (sequence (string (compact stem false) ++ child inner)) (sequence (parts ++ string value))
+
+shape_same : {far far' : ℕ} {stem stem' inner inner' parts parts' value value' : List ℕ} → far ≡ far' → stem ≡ stem'
+  → inner ≡ inner' → parts ≡ parts' → value ≡ value'
+  → shape far stem inner parts value ≡ shape far' stem' inner' parts' value'
+shape_same {far} {far'} {stem} {stem'} {inner} {inner'} {parts} {parts'} {value} {value'} one two three four five =
+  ap (λ it. shape it stem inner parts value) one
+  ∙ ap (λ it. shape far' it inner parts value) two
+  ∙ ap (λ it. shape far' stem' it parts value) three
+  ∙ ap (λ it. shape far' stem' inner' it value) four
+  ∙ ap (λ it. shape far' stem' inner' parts' it) five
+
+pub node_order : (fuel level : ℕ) (stem : List ℕ) (a b : List Entry) → Permᴰ a b → Start level stem a → Apart a
+  → node fuel a level ≡ node fuel b level
+node_order _ _ _ [] [] _ _ _ = refl
+node_order _ _ _ [] (_ ∷ _) order _ _ = absurd (grind (lengths, size_order order))
+node_order _ _ _ (_ ∷ _) [] order _ _ = absurd (grind (lengths, size_order order))
+node_order _ _ _ (_ ∷ []) (_ ∷ _ ∷ _) order _ _ = absurd (grind (lengths, size_order order))
+node_order _ _ _ (_ ∷ _ ∷ _) (_ ∷ []) order _ _ = absurd (grind (lengths, size_order order))
+node_order fuel level _ (x ∷ []) (y ∷ []) order _ _ =
+  ap (λ (it : Entry). node fuel [ it ] level) (all_order (λ (it : Entry). x ≡ it) order (refl , tt)).0
+node_order zero _ _ (_ ∷ _ ∷ _) (_ ∷ _ ∷ _) _ _ _ = refl
+node_order (suc fuel) level stem (x ∷ x' ∷ xs) (y ∷ y' ∷ ys) order start apart =
+  let a = x ∷ x' ∷ xs in
+  let b = y ∷ y' ∷ ys in
+  let far : prefix a level ≡ prefix b level = prefix_order x y (x' ∷ xs) (y' ∷ ys) level order in
+  let near = (prefix_low x y (x' ∷ xs) (y' ∷ ys) level order).1 in
+  let stems : take (prefix a level) (drop level x.path) ≡ take (prefix b level) (drop level y.path) =
+    take_shared (drop level x.path) (drop level y.path) (prefix a level) near
+    ∙ ap (λ n. take n (drop level y.path)) far in
+  let inner : node fuel a (level + prefix a level) ≡ node fuel b (level + prefix b level) =
+    node_order fuel (level + prefix a level) (take (level + prefix a level) x.path) a b order
+      (start_far x (x' ∷ xs) level stem start) apart
+    ∙ ap (λ n. node fuel b (level + n)) far in
+  let parts : each (λ (nibble : ℕ). child (node fuel (under level nibble a) (suc level))) 16
+      ≡ each (λ (nibble : ℕ). child (node fuel (under level nibble b) (suc level))) 16 =
+    each_same _ _
+      (λ nibble.
+        ap child
+          (node_order fuel (suc level) (stem ++ [ nibble ]) (under level nibble a) (under level nibble b)
+            (under_order level nibble order) (start_under level nibble stem a start)
+            (apart_under level nibble a apart)))
+      16 in
+  let value : ended level a [] ≡ ended level b [] = ended_order level stem [] order start apart in
+  shape_same far stems inner parts value
+
+-- ---- The root
+
+longest_order : {a b : List Entry} (found : ℕ) → Permᴰ a b → longest a found ≡ longest b found
+longest_order _ nil = refl
+longest_order found (cons {a = x} {b = y} {l₁ = xs} {l₂ = ys} same rest) =
+  subst (λ (e : Entry). longest (x ∷ xs) found ≡ longest (e ∷ ys) found) same
+    (longest_order (max found (length x.path)) rest)
+longest_order found (swap {a = x} {b = y} {a' = v} {b' = w} {l = l} one two) =
+  let there : longest (x ∷ y ∷ l) found ≡ longest (y ∷ x ∷ l) found = ap (longest l) omega in
+  subst (λ (e : Entry). longest (x ∷ y ∷ l) found ≡ longest (e ∷ w ∷ l) found) two
+    (subst (λ (e : Entry). longest (x ∷ y ∷ l) found ≡ longest (y ∷ e ∷ l) found) one there)
+longest_order found (trans first then) = longest_order found first ∙ longest_order found then
+
+start_none : (entries : List Entry) → Start 0 [] entries
+start_none [] = tt
+start_none (_ ∷ rest) = (grind , start_none rest)
+
+-- The same entries in any order have the same root.
+pub root_order : (a b : List Entry) → Permᴰ a b → Apart a → root a ≡ root b
+root_order a b order apart =
+  ap keccak256
+    (node_order (longest a 0) 0 [] a b order (start_none a) apart
+    ∙ ap (λ fuel. node fuel b 0) (longest_order 0 order))

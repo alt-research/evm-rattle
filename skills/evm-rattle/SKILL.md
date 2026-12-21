@@ -238,7 +238,15 @@ let root: [u8; 32] = trie::ordered_root(&transactions);    // transactions: Vec<
 - **A transaction's bytes** are as it is signed, with its type in front. A withdrawal's are its RLP.
 - **For other keys,** `trie::root` takes entries. Each is `Entry { path: trie::nibbles(&key), value }`, the keys have to
   differ, and no value may be empty. For the state, the key is the Keccak-256 hash of the address or of the storage key.
-- **It builds the whole trie each time.** Nothing here keeps a trie that changes.
+- **It builds the whole trie each time.** For a trie that changes, with hashes for keys, use `trie::Kept`. It hashes
+  only what has changed since the last root:
+
+```rust
+let mut kept = trie::Kept::new();
+kept.put(trie::key_of(&hash), value);    // hash: [u8; 32], the Keccak-256 hash of the key
+kept.remove(&trie::key_of(&other));
+let root: [u8; 32] = kept.root();
+```
 
 ## The root of the state
 

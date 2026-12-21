@@ -81,8 +81,13 @@ with the rule of EIP-2 that s is at most half of the curve's order. Nobody calls
 and values at once, as `patricialize` and `root` do in execution-specs: a leaf for one entry, an
 extension where all keys go on alike, and else a branch, with every node of 32 bytes or more
 replaced by its hash. `root` and `ordered_root` give exactly that. The second is for a block's
-transactions, receipts and withdrawals, whose keys are the encodings of 0, 1, 2 and so on. Nothing
-here keeps a trie that changes.
+transactions, receipts and withdrawals, whose keys are the encodings of 0, 1, 2 and so on.
+
+`Kept` is a trie that takes changes one at a time, for keys of 64 nibbles, which is what a hash
+gives. It keeps how each part stands in the node above it until something in that part changes.
+Proved: after `put` it has the entries that `with_entry` says, after `remove` those that `without`
+says, each in some order, and `root` gives what the specification says for its entries. Nothing
+uses it yet: the root of the state is still made from all accounts each time.
 
 **Receipts.** `receipts/specs` says what the bytes of a receipt are, as `make_receipt` does in
 execution-specs: the type in front unless it is 0, then whether the transaction succeeded, the
@@ -297,8 +302,8 @@ on paper, and not a proof.
 - **A trie's entries** are a list here and a dictionary in execution-specs, so the keys have to
   differ, and that is for the caller to see to. The specification also counts how many nodes may
   be inside each other, and `root` allows as many as the longest key has nibbles. With keys that
-  differ, no trie is deeper. That bound is tested and not proved, and so is that the order of
-  the entries doesn't matter.
+  differ, no trie is deeper. That bound is tested and not proved. That the order of the entries
+  doesn't matter if their keys differ is proved, as `root_order` in `trie/specs/Lemmas/Order.antt`.
 - **Numbers in signed transactions** have a limit here: 2^64 for the nonce and the gas, and 2^256
   for fees. execution-specs reads larger ones, and then refuses the transaction, since no account
   has such a nonce or so much ether, and no block so much gas.

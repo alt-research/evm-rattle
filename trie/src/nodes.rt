@@ -38,7 +38,7 @@ fn prefix(entries: &[Entry], level: usize) -> usize
 }
 
 /// The entries whose keys go on with this nibble at `level`
-fn under(entries: &[Entry], level: usize, nibble: u8) -> Vec<Entry>
+pub(crate) fn under(entries: &[Entry], level: usize, nibble: u8) -> Vec<Entry>
     ensures { result ≡ specs.under level nibble entries.now }
 {
     let mut kept = Vec::new();
@@ -66,7 +66,7 @@ fn ended(entries: &[Entry], level: usize) -> Vec<u8>
 }
 
 /// A node inside another one: itself if it is short, and else its hash. EELS: encode_internal_node
-fn put_child(out: &mut Vec<u8>, encoded: &[u8])
+pub(crate) fn put_child(out: &mut Vec<u8>, encoded: &[u8])
     ensures { out.new ≡ out.old ++ specs.child encoded.now }
 {
     if encoded.len() < 32 {
@@ -77,7 +77,7 @@ fn put_child(out: &mut Vec<u8>, encoded: &[u8])
 }
 
 /// The encoding of the node for these entries, whose keys are the same up to `level`. EELS: patricialize
-fn node(entries: &[Entry], level: usize, fuel: usize) -> Vec<u8>
+pub(crate) fn node(entries: &[Entry], level: usize, fuel: usize) -> Vec<u8>
     ensures { result ≡ specs.node fuel entries.now level }
 {
     let mut out = Vec::new();

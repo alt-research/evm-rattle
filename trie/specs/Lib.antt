@@ -5,13 +5,17 @@
 -- A reviewer can skip `Lemmas`.
 pub mod Lemmas
 
-from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.keccak.specs use keccak256
 from Rattle.rlp.specs use number, sequence, string
+from RattleGenerated.Prelude use ⊤
 from native.Bool use eqb, ltb
 from native.List use drop, get_or, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 -- A key as nibbles, which are numbers below 16, and the value, which isn't empty
 pub record Entry : Type 0 where
@@ -104,3 +108,80 @@ indexed index (value ∷ rest) = record { path = nibbles (number index); value =
 -- The root of the trie whose keys are the encodings of 0, 1, 2 and so on. EELS: the tries in apply_body
 abbrev pub ordered : List (List ℕ) → List ℕ
 ordered values = root (indexed 0 values)
+
+-- ---- A trie that takes changes one at a time
+
+abbrev pub Entries : Type 0
+Entries = List Entry
+
+abbrev pub path_of : Entry → List ℕ
+path_of it = it.path
+
+abbrev pub All : (Entry → Type 0) → List Entry → Type 0
+All _ [] = ⊤
+All P (entry ∷ rest) = P entry × All P rest
+
+abbrev pub AllNibbles : List ℕ → Type 0
+AllNibbles [] = ⊤
+AllNibbles (nibble ∷ rest) = (nibble < 16) × AllNibbles rest
+
+-- The nibbles of 32 bytes
+abbrev pub IsKey : List ℕ → Type 0
+IsKey path = (length path ≡ 64) × AllNibbles path
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ a) (y ∷ b) = eqb x y && same a b
+
+-- The entries but for those with this key
+abbrev pub without : (path : List ℕ) → List Entry → List Entry
+without _ [] = []
+without path (entry ∷ rest) = cond (same path entry.path) [] [ entry ] ++ without path rest
+
+-- The same entries, but this value for this key
+abbrev pub with_entry : (path value : List ℕ) → List Entry → List Entry
+with_entry path value entries = record { path = path; value = value } ∷ without path entries
+
+-- The same entries, in an order that may be another. The root is the same if the keys differ: `root_order` in `Lemmas`.
+abbrev pub Reorders : List Entry → List Entry → Type 0
+Reorders a b = Permᴰ a b
+
+-- ---- How the code keeps them
+
+pub record Tree : Type 0 where
+  pub level : ℕ
+  pub entries : List Entry
+
+abbrev pub level_of : Tree → ℕ
+level_of it = it.level
+
+abbrev pub entries_of : Tree → List Entry
+entries_of it = it.entries
+
+abbrev pub gathered : List Tree → List Entry
+gathered [] = []
+gathered (part ∷ rest) = part.entries ++ gathered rest
+
+-- The part for `nibble`, and those for the ones after it
+abbrev pub Placed : (level nibble : ℕ) → List Tree → Type 0
+Placed _ _ [] = ⊤
+Placed level nibble (part ∷ rest) =
+  (part.level ≡ suc level) × (All (λ (it : Entry). IsKey it.path × (get_or it.path level 0 ≡ nibble)) part.entries
+  × Placed level (suc nibble) rest)
+
+abbrev pub Parted : (level : ℕ) → List Entry → List Tree → Type 0
+Parted level entries parts =
+  (parts ≡ []) ⊎ ((entries ≡ []) × ((length parts ≡ 16) × ((level < 64) × Placed level 0 parts)))
+
+abbrev pub Knows : (level : ℕ) → List Entry → Option (List ℕ) → Type 0
+Knows _ _ none = ⊤
+Knows level entries (some known) = known ≡ child (node (64 - level) entries level)
+
+abbrev pub Puts : Entry → Tree → Tree → Type 0
+Puts entry before after =
+  (after.level ≡ before.level) × Reorders (entry ∷ without entry.path before.entries) after.entries
+
+abbrev pub Removes : List ℕ → Tree → Tree → Type 0
+Removes path before after = (after.level ≡ before.level) × Reorders (without path before.entries) after.entries

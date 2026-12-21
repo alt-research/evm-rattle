@@ -77,8 +77,8 @@ bazel-bin/tests/decoding/decoding signed.txt
 
 That should end with `0 differ`.
 
-The roots of the transactions and withdrawals of every valid block in these tests, and of 20,000 random tries of each
-kind:
+The roots of the transactions and withdrawals of every valid block in these tests, and of 20,000 random tries of each of
+three kinds: with random keys, with the keys 0, 1, 2 and so on, and changed one entry at a time:
 
 ```sh
 python3 tests/roots/make.py roots.txt 20000 7 fixtures    # OUT COUNT SEED FIXTURES

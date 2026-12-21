@@ -1,0 +1,569 @@
+-- Entries in parts by their next nibble, for a trie that takes changes one at a time
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use
+    All, AllNibbles, Entry, IsKey, Parted, Placed, Tree, child, compact, each, ended, gathered, longest, nibbles,
+    node, prefix, root, same, shared, under, without
+from Rattle.trie.specs.Lemmas.Nodes use node_more
+from Rattle.trie.specs.Lemmas.Order use all_and, all_order, all_under, at_least, least_all
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, lengths, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, Permᴰ, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.List.Permᴰ use append_left, append_right, cons, middle, symm, trans
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Keys
+
+pub same_self : (a : List ℕ) → same a a ≡ true
+same_self [] = refl
+same_self (x ∷ a) = grind (same_self a)
+
+pub same_is : (a b : List ℕ) → same a b ≡ true → a ≡ b
+same_is [] [] _ = refl
+same_is [] (_ ∷ _) is = absurd (grind (is))
+same_is (_ ∷ _) [] is = absurd (grind (is))
+same_is (x ∷ a) (y ∷ b) is =
+  let head : x ≡ y = grind (is) in
+  let tail : same a b ≡ true = grind (is) in
+  ap₂ (λ (n : ℕ) (it : List ℕ). n ∷ it) head (same_is a b tail)
+
+pub same_not : (a b : List ℕ) → a ≢ b → same a b ≡ false
+same_not a b not = other (same a b) (λ is. not (same_is a b is))
+  where
+    other : (it : Bool) → (it ≡ true → ⊥) → it ≡ false
+    other true never = absurd (never refl)
+    other false _ = refl
+
+pub nibble_small : (path : List ℕ) (at : ℕ) → AllNibbles path → get_or path at 0 < 16
+nibble_small [] _ _ = grind
+nibble_small (x ∷ path) zero all = grind (all.0)
+nibble_small (x ∷ path) (suc at) all =
+  let next : get_or path at 0 < 16 = nibble_small path at all.1 in
+  grind (next)
+
+-- ---- Claims about all entries
+
+pub all_append : (P : Entry → Type 0) (a b : List Entry) → All P a → All P b → All P (a ++ b)
+all_append _ [] _ _ two = two
+all_append P (_ ∷ a) b one two = (one.0 , all_append P a b one.1 two)
+
+pub all_cond : (P : Entry → Type 0) (drops : Bool) (entry : Entry) (rest : List Entry) → P entry → All P rest
+  → All P (cond drops [] [ entry ] ++ rest)
+all_cond _ true _ _ _ all = all
+all_cond _ false _ _ here all = (here , all)
+
+pub all_without : (P : Entry → Type 0) (path : List ℕ) (entries : List Entry) → All P entries
+  → All P (without path entries)
+all_without _ _ [] _ = tt
+all_without P path (entry ∷ rest) all =
+  all_cond P (same path entry.path) entry (without path rest) all.0 (all_without P path rest all.1)
+
+pub without_append : (path : List ℕ) (a b : List Entry) → without path (a ++ b) ≡ without path a ++ without path b
+without_append _ [] _ = refl
+without_append path (entry ∷ a) b =
+  ap (λ (it : List Entry). cond (same path entry.path) [] [ entry ] ++ it) (without_append path a b)
+  ∙ sym (append_assoc (cond (same path entry.path) [] [ entry ]) (without path a) (without path b))
+
+pub without_none : (path : List ℕ) (entries : List Entry) → All (λ (it : Entry). path ≢ it.path) entries
+  → without path entries ≡ entries
+without_none _ [] _ = refl
+without_none path (entry ∷ rest) all =
+  ap₂ (λ (drops : Bool) (it : List Entry). cond drops [] [ entry ] ++ it) (same_not path entry.path all.0)
+    (without_none path rest all.1)
+
+-- ---- Entries under a nibble
+
+-- The entry goes on with this nibble at `level`.
+abbrev pub Goes : (level nibble : ℕ) → Entry → Type 0
+Goes level nibble it = IsKey it.path × (get_or it.path level 0 ≡ nibble)
+
+pub under_append : (level nibble : ℕ) (a b : List Entry)
+  → under level nibble (a ++ b) ≡ under level nibble a ++ under level nibble b
+under_append _ _ [] _ = refl
+under_append level nibble (entry ∷ a) b =
+  let here = cond (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) [ entry ] [] in
+  ap (λ (it : List Entry). here ++ it) (under_append level nibble a b)
+  ∙ sym (append_assoc here (under level nibble a) (under level nibble b))
+
+pub under_all : (level nibble : ℕ) → level < 64 → (entries : List Entry) → All (Goes level nibble) entries
+  → under level nibble entries ≡ entries
+under_all _ _ _ [] _ = refl
+under_all level nibble low (entry ∷ rest) all =
+  let keep : (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) ≡ true =
+    grind only (low, all.0.0.0, all.0.1) in
+  ap₂ (λ (keeps : Bool) (it : List Entry). cond keeps [ entry ] [] ++ it) keep (under_all level nibble low rest all.1)
+
+pub under_other : (level nibble other : ℕ) → nibble ≢ other → (entries : List Entry) → All (Goes level nibble) entries
+  → under level other entries ≡ []
+under_other _ _ _ _ [] _ = refl
+under_other level nibble other differ (entry ∷ rest) all =
+  let drops : (ltb level (length entry.path) && eqb (get_or entry.path level 0) other) ≡ false =
+    grind only (differ, all.0.1) in
+  ap₂ (λ (keeps : Bool) (it : List Entry). cond keeps [ entry ] [] ++ it) drops
+    (under_other level nibble other differ rest all.1)
+
+-- ---- Parts
+
+pub placed_at : (level nibble at : ℕ) (parts : List Tree) {part : Tree} → Placed level nibble parts
+  → get_elem? parts at ≡ some part → (part.level ≡ suc level) × All (Goes level (nibble + at)) part.entries
+placed_at _ _ _ [] _ is = absurd (grind (is))
+placed_at level nibble zero (first ∷ rest) placed is =
+  let same_part : first ≡ _ = some-injective _ _ is in
+  let sum : nibble ≡ nibble + 0 = omega in
+  subst (λ (it : Tree). (it.level ≡ suc level) × All (Goes level (nibble + 0)) it.entries) same_part
+    (placed.0 , subst (λ (n : ℕ). All (Goes level n) first.entries) sum placed.1.0)
+placed_at level nibble (suc at) (first ∷ rest) {part} placed is =
+  let next = placed_at level (suc nibble) at rest {part = part} placed.1.1 is in
+  let sum : suc nibble + at ≡ nibble + suc at = omega in
+  (next.0 , subst (λ (n : ℕ). All (Goes level n) part.entries) sum next.1)
+
+pub under_before : (level nibble other : ℕ) (parts : List Tree) → Placed level nibble parts → other < nibble
+  → under level other (gathered parts) ≡ []
+under_before _ _ _ [] _ _ = refl
+under_before level nibble other (part ∷ rest) placed before =
+  under_append level other part.entries (gathered rest)
+  ∙ ap₂ (λ (a b : List Entry). a ++ b) (under_other level nibble other (omega only (before)) part.entries placed.1.0)
+      (under_before level (suc nibble) other rest placed.1.1 (omega only (before)))
+
+-- A part has all entries that go on with its nibble.
+pub under_part : (level nibble at : ℕ) (parts : List Tree) {part : Tree} → level < 64 → Placed level nibble parts
+  → get_elem? parts at ≡ some part → under level (nibble + at) (gathered parts) ≡ part.entries
+under_part _ _ _ [] _ _ is = absurd (grind (is))
+under_part level nibble zero (first ∷ rest) low placed is =
+  let same_part : first ≡ _ = some-injective _ _ is in
+  let sum : nibble ≡ nibble + 0 = omega in
+  under_append level (nibble + 0) first.entries (gathered rest)
+  ∙ ap₂ (λ (a b : List Entry). a ++ b)
+      (under_all level (nibble + 0) low first.entries
+        (subst (λ (n : ℕ). All (Goes level n) first.entries) sum placed.1.0))
+      (under_before level (suc nibble) (nibble + 0) rest placed.1.1 omega)
+  ∙ append-nil first.entries ∙ ap (λ (it : Tree). it.entries) same_part
+under_part level nibble (suc at) (first ∷ rest) {part} low placed is =
+  let next : under level (suc nibble + at) (gathered rest) ≡ part.entries =
+    under_part level (suc nibble) at rest {part = part} low placed.1.1 is in
+  let sum : suc nibble + at ≡ nibble + suc at = omega in
+  under_append level (nibble + suc at) first.entries (gathered rest)
+  ∙ ap₂ (λ (a b : List Entry). a ++ b)
+      (under_other level nibble (nibble + suc at) omega first.entries placed.1.0)
+      (ap (λ (n : ℕ). under level n (gathered rest)) (sym sum) ∙ next)
+
+-- ---- A change in one part
+
+pub front : (more a rest : List Entry) → Permᴰ (more ++ (a ++ rest)) (a ++ (more ++ rest))
+front [] a rest = std.List.Permᴰ.refl (a ++ rest)
+front (entry ∷ more) a rest = trans (cons refl (front more a rest)) (symm (middle entry a (more ++ rest)))
+
+differ_at : (path : List ℕ) (level nibble other : ℕ) → get_or path level 0 ≡ nibble → nibble ≢ other
+  → (entries : List Entry) → All (Goes level other) entries → All (λ (it : Entry). path ≢ it.path) entries
+differ_at _ _ _ _ _ _ [] _ = tt
+differ_at path level nibble other here differ (entry ∷ rest) all =
+  ( (λ is. differ (sym here ∙ ap (λ (it : List ℕ). get_or it level 0) is ∙ all.0.1))
+  , differ_at path level nibble other here differ rest all.1)
+
+without_after : (path : List ℕ) (level nibble from : ℕ) → get_or path level 0 ≡ nibble → nibble < from
+  → (parts : List Tree) → Placed level from parts → without path (gathered parts) ≡ gathered parts
+without_after _ _ _ _ _ _ [] _ = refl
+without_after path level nibble from here before (part ∷ rest) placed =
+  without_append path part.entries (gathered rest)
+  ∙ ap₂ (λ (a b : List Entry). a ++ b)
+      (without_none path part.entries
+        (differ_at path level nibble from here (omega only (before)) part.entries placed.1.0))
+      (without_after path level nibble (suc from) here (omega only (before)) rest placed.1.1)
+
+-- Where a part takes out a key and gets `more`, all parts together do.
+pub changed : (path : List ℕ) (more : List Entry) (level nibble at : ℕ) (parts : List Tree) {part : Tree} (now : Tree)
+  → get_or path level 0 ≡ nibble + at → All (Goes level (nibble + at)) more → Placed level nibble parts
+  → get_elem? parts at ≡ some part → now.level ≡ part.level
+  → Permᴰ (more ++ without path part.entries) now.entries
+  → Permᴰ (more ++ without path (gathered parts)) (gathered (set parts at now)) × Placed level nibble (set parts at now)
+changed _ _ _ _ _ [] _ _ _ _ is _ _ = absurd (grind (is))
+changed path more level nibble zero (first ∷ rest) {part} now here goes placed is same_level order =
+  let same_part : part ≡ first = sym (some-injective _ _ is) in
+  let sum : nibble + 0 ≡ nibble = omega in
+  let order_first : Permᴰ (more ++ without path first.entries) now.entries =
+    subst (λ (it : Tree). Permᴰ (more ++ without path it.entries) now.entries) same_part order in
+  let apart : without path (first.entries ++ gathered rest) ≡ without path first.entries ++ gathered rest =
+    without_append path first.entries (gathered rest)
+    ∙ ap (λ (it : List Entry). without path first.entries ++ it)
+        (without_after path level nibble (suc nibble) (here ∙ sum) omega rest placed.1.1) in
+  let whole : more ++ without path (first.entries ++ gathered rest)
+      ≡ (more ++ without path first.entries) ++ gathered rest =
+    ap (λ (it : List Entry). more ++ it) apart
+    ∙ sym (append_assoc more (without path first.entries) (gathered rest)) in
+  let goes_here : All (Goes level nibble) more = subst (λ (n : ℕ). All (Goes level n) more) sum goes in
+  ( subst (λ (it : List Entry). Permᴰ it (now.entries ++ gathered rest)) (sym whole)
+      (append_right (gathered rest) order_first)
+  , ( same_level ∙ ap (λ (it : Tree). it.level) same_part ∙ placed.0
+    , ( all_order (Goes level nibble) order_first
+          (all_append (Goes level nibble) more (without path first.entries) goes_here
+            (all_without (Goes level nibble) path first.entries placed.1.0))
+      , placed.1.1)))
+changed path more level nibble (suc at) (first ∷ rest) {part} now here goes placed is same_level order =
+  let sum : nibble + suc at ≡ suc nibble + at = omega in
+  let next =
+    changed path more level (suc nibble) at rest {part = part} now (here ∙ sum)
+      (subst (λ (n : ℕ). All (Goes level n) more) sum goes) placed.1.1 is same_level order in
+  let apart : without path (first.entries ++ gathered rest) ≡ first.entries ++ without path (gathered rest) =
+    without_append path first.entries (gathered rest)
+    ∙ ap (λ (it : List Entry). it ++ without path (gathered rest))
+        (without_none path first.entries
+          (differ_at path level (nibble + suc at) nibble here omega first.entries placed.1.0)) in
+  ( subst (λ (it : List Entry). Permᴰ (more ++ it) (first.entries ++ gathered (set rest at now))) (sym apart)
+      (trans (front more first.entries (without path (gathered rest))) (append_left first.entries next.0))
+  , (placed.0 , (placed.1.0 , next.1)))
+
+-- ---- One list in 16 parts
+
+-- The first `count` parts of these entries
+abbrev pub cut : (level : ℕ) → List Entry → (count : ℕ) → List Tree
+cut _ _ zero = []
+cut level entries (suc count) =
+  cut level entries count ++ [ record { level = suc level; entries = under level count entries } ]
+
+pub gathered_append : (a b : List Tree) → gathered (a ++ b) ≡ gathered a ++ gathered b
+gathered_append [] _ = refl
+gathered_append (part ∷ a) b =
+  ap (λ (it : List Entry). part.entries ++ it) (gathered_append a b)
+  ∙ sym (append_assoc part.entries (gathered a) (gathered b))
+
+pub gathered_cut : (level : ℕ) (entries : List Entry) (count : ℕ)
+  → gathered (cut level entries (suc count)) ≡ gathered (cut level entries count) ++ under level count entries
+gathered_cut level entries count =
+  gathered_append (cut level entries count) [ record { level = suc level; entries = under level count entries } ]
+  ∙ ap (λ (it : List Entry). gathered (cut level entries count) ++ it) (append-nil (under level count entries))
+
+pub length_cut : (level : ℕ) (entries : List Entry) (count : ℕ) → length (cut level entries count) ≡ count
+length_cut _ _ zero = refl
+length_cut level entries (suc count) = grind (lengths, length_cut level entries count)
+
+pub placed_append : (level nibble : ℕ) (a b : List Tree) → Placed level nibble a → Placed level (nibble + length a) b
+  → Placed level nibble (a ++ b)
+placed_append level nibble [] b _ two = subst (λ (n : ℕ). Placed level n b) (grind (lengths)) two
+placed_append level nibble (part ∷ a) b one two =
+  let sum : nibble + length (part ∷ a) ≡ suc nibble + length a = grind (lengths) in
+  (one.0 , (one.1.0 , placed_append level (suc nibble) a b one.1.1 (subst (λ (n : ℕ). Placed level n b) sum two)))
+
+pub placed_cut : (level : ℕ) (entries : List Entry) → All (λ (it : Entry). IsKey it.path) entries → (count : ℕ)
+  → Placed level 0 (cut level entries count)
+placed_cut _ _ _ zero = tt
+placed_cut level entries keys (suc count) =
+  let here : All (Goes level count) (under level count entries) =
+    all_under (λ (it : Entry). IsKey it.path) (Goes level count) level count (λ _ _ at key. (key , at)) entries keys in
+  let size : count ≡ 0 + length (cut level entries count) = grind (length_cut level entries count) in
+  placed_append level 0 (cut level entries count) _ (placed_cut level entries keys count)
+    (subst (λ (n : ℕ). Placed level n [ record { level = suc level; entries = under level count entries } ]) size
+      (refl , (here , tt)))
+
+-- One more entry in the list is one more in a part.
+one_more : (level : ℕ) → level < 64 → (entry : Entry) (rest : List Entry) → IsKey entry.path → (count : ℕ)
+  → ((get_or entry.path level 0 < count)
+      → Permᴰ (entry ∷ gathered (cut level rest count)) (gathered (cut level (entry ∷ rest) count)))
+    × ((count ≤ get_or entry.path level 0)
+      → gathered (cut level (entry ∷ rest) count) ≡ gathered (cut level rest count))
+one_more _ _ _ _ _ zero = ((λ low. absurd (omega only (low))) , λ _. refl)
+one_more level low entry rest key (suc count) =
+  let nibble = get_or entry.path level 0 in
+  let next = one_more level low entry rest key count in
+  let before = gathered (cut level rest count) in
+  let more = gathered (cut level (entry ∷ rest) count) in
+  let keeps = ltb level (length entry.path) && eqb nibble count in
+  let old : gathered (cut level rest (suc count)) ≡ before ++ under level count rest = gathered_cut level rest count in
+  let new : gathered (cut level (entry ∷ rest) (suc count)) ≡ more ++ under level count (entry ∷ rest) =
+    gathered_cut level (entry ∷ rest) count in
+  let passes : nibble ≢ count → under level count (entry ∷ rest) ≡ under level count rest =
+    λ differ.
+      let is : keeps ≡ false = grind only (differ) in
+      ap (λ (it : Bool). cond it [ entry ] [] ++ under level count rest) is in
+  let stays : nibble ≡ count → under level count (entry ∷ rest) ≡ entry ∷ under level count rest =
+    λ same_nibble.
+      let is : keeps ≡ true = grind only (same_nibble, low, key.0) in
+      ap (λ (it : Bool). cond it [ entry ] [] ++ under level count rest) is in
+  ( (λ (below : nibble < suc count).
+      let cases : (nibble ≡ count) ⊎ (nibble < count) = omega only (below) in
+      elim cases [
+        inl here ↦
+          let same_more : more ≡ before = next.1 (omega only (here)) in
+          let whole : gathered (cut level (entry ∷ rest) (suc count)) ≡ before ++ (entry ∷ under level count rest) =
+            new ∙ ap₂ (λ (a b : List Entry). a ++ b) same_more (stays here) in
+          subst (λ (it : List Entry). Permᴰ (entry ∷ it) (gathered (cut level (entry ∷ rest) (suc count)))) (sym old)
+            (subst (λ (it : List Entry). Permᴰ (entry ∷ (before ++ under level count rest)) it) (sym whole)
+              (symm (middle entry before (under level count rest))))
+      | inr lower ↦
+          let whole : gathered (cut level (entry ∷ rest) (suc count)) ≡ more ++ under level count rest =
+            new ∙ ap (λ (it : List Entry). more ++ it) (passes (omega only (lower))) in
+          subst (λ (it : List Entry). Permᴰ (entry ∷ it) (gathered (cut level (entry ∷ rest) (suc count)))) (sym old)
+            (subst (λ (it : List Entry). Permᴰ (entry ∷ (before ++ under level count rest)) it) (sym whole)
+              (append_right (under level count rest) (next.0 lower)))
+      ])
+  , λ (above : suc count ≤ nibble).
+      new
+      ∙ ap₂ (λ (a b : List Entry). a ++ b) (next.1 (omega only (above))) (passes (omega only (above)))
+      ∙ sym old)
+
+none_cut : (level count : ℕ) → gathered (cut level [] count) ≡ []
+none_cut _ zero = refl
+none_cut level (suc count) = gathered_cut level [] count ∙ ap (λ (it : List Entry). it ++ []) (none_cut level count)
+
+pub cut_order : (level : ℕ) → level < 64 → (entries : List Entry) → All (λ (it : Entry). IsKey it.path) entries
+  → Permᴰ entries (gathered (cut level entries 16))
+cut_order level _ [] _ = subst (λ (it : List Entry). Permᴰ [] it) (sym (none_cut level 16)) (std.List.Permᴰ.refl [])
+cut_order level low (entry ∷ rest) keys =
+  trans (cons refl (cut_order level low rest keys.1))
+    ((one_more level low entry rest keys.0 16).0 (nibble_small entry.path level keys.0.1))
+
+-- ---- A branch
+
+-- How many parts have entries
+abbrev pub filled : List Tree → ℕ
+filled [] = 0
+filled (part ∷ rest) = cond (eqb (length part.entries) 0) 0 1 + filled rest
+
+pub filled_take : (parts : List Tree) (count : ℕ) → filled (take count parts) ≤ filled parts
+filled_take [] zero = grind
+filled_take [] (suc _) = grind
+filled_take (part ∷ rest) zero = grind
+filled_take (part ∷ rest) (suc count) = grind (filled_take rest count)
+
+pub filled_length : (parts : List Tree) → filled parts ≤ length (gathered parts)
+filled_length [] = grind (lengths)
+filled_length (part ∷ rest) = grind (lengths, filled_length rest)
+
+abbrev At : (level nibble : ℕ) → Entry → Type 0
+At level nibble it = get_or it.path level 0 ≡ nibble
+
+all_left : (P : Entry → Type 0) (a b : List Entry) → All P (a ++ b) → All P a × All P b
+all_left _ [] _ all = (tt , all)
+all_left P (_ ∷ a) b all = let next = all_left P a b all.1 in ((all.0 , next.0) , next.1)
+
+-- If all entries go on with one nibble, one part has all of them.
+one_filled : (level nibble only : ℕ) (parts : List Tree) → Placed level nibble parts
+  → All (At level only) (gathered parts) → (filled parts ≤ 1) × (only < nibble → filled parts ≡ 0)
+one_filled _ _ _ [] _ _ = (omega , λ _. refl)
+one_filled level nibble only (part ∷ rest) placed all =
+  let halves = all_left (At level only) part.entries (gathered rest) all in
+  let next = one_filled level (suc nibble) only rest placed.1.1 halves.1 in
+  here part.entries placed.1.0 halves.0 next
+  where
+    here : (entries : List Entry) → All (Goes level nibble) entries → All (At level only) entries
+      → (filled rest ≤ 1) × (only < suc nibble → filled rest ≡ 0)
+      → (cond (eqb (length entries) 0) 0 1 + filled rest ≤ 1)
+        × (only < nibble → cond (eqb (length entries) 0) 0 1 + filled rest ≡ 0)
+    here [] _ _ next =
+      ( grind (lengths, next.0)
+      , λ low. let none : filled rest ≡ 0 = next.1 (omega only (low)) in grind (lengths, none))
+    here (entry ∷ _) goes ats next =
+      let is : only ≡ nibble = sym ats.0 ∙ goes.0.1 in
+      let none : filled rest ≡ 0 = next.1 (omega only (is)) in
+      (grind (lengths, none) , λ low. absurd (omega only (low, is)))
+
+shared_first : (a b : List ℕ) (level : ℕ) → 1 ≤ shared (drop level a) (drop level b)
+  → get_or b level 0 ≡ get_or a level 0
+shared_first [] _ level far = absurd (grind (far))
+shared_first (_ ∷ _) [] zero far = absurd (grind (far))
+shared_first (_ ∷ a) [] (suc level) far =
+  absurd (grind (far, Rattle.trie.specs.Lemmas.Paths.shared_nil (drop level a)))
+shared_first (x ∷ a) (y ∷ b) zero far = grind (far)
+shared_first (x ∷ a) (y ∷ b) (suc level) far =
+  let next : 1 ≤ shared (drop level a) (drop level b) → get_or b level 0 ≡ get_or a level 0 = shared_first a b level in
+  grind (far, next)
+
+all_step : (P Q : Entry → Type 0) → ((it : Entry) → P it → Q it) → (entries : List Entry) → All P entries
+  → All Q entries
+all_step P Q step entries all = all_and P P Q (λ it one _. step it one) entries all all
+
+-- With two parts that have entries, the keys part at this level.
+pub parts_here : (level : ℕ) (parts : List Tree) → Placed level 0 parts → 2 ≤ filled parts
+  → prefix (gathered parts) level ≡ 0
+parts_here level parts placed two = here (gathered parts) refl
+  where
+    here : (entries : List Entry) → gathered parts ≡ entries → prefix entries level ≡ 0
+    here [] _ = refl
+    here (first ∷ rest) is =
+      let far = prefix (first ∷ rest) level in
+      let cases : (far ≡ 0) ⊎ (1 ≤ far) = omega in
+      elim cases [
+        inl none ↦ none
+      | inr some_far ↦
+          let reach = (least_all first.path level (first ∷ rest) (length first.path - level)).1 in
+          let ats : All (At level (get_or first.path level 0)) (first ∷ rest) =
+            all_step (at_least first.path level far) (At level (get_or first.path level 0))
+              (λ it long. shared_first first.path it.path level (omega only (long, some_far))) (first ∷ rest) reach in
+          let one =
+            one_filled level 0 (get_or first.path level 0) parts placed
+              (subst (All (At level (get_or first.path level 0))) (sym is) ats) in
+          absurd (omega only (one.0, two))
+      ]
+
+pub ended_none : (level : ℕ) → level < 64 → (entries : List Entry) (found : List ℕ)
+  → All (λ (it : Entry). IsKey it.path) entries → ended level entries found ≡ found
+ended_none _ _ [] _ _ = refl
+ended_none level low (entry ∷ rest) found keys =
+  let other : eqb (length entry.path) level ≡ false = grind only (keys.0.0, low) in
+  ap (λ (it : Bool). ended level rest (cond it entry.value found)) other ∙ ended_none level low rest found keys.1
+
+pub placed_keys : (level nibble : ℕ) (parts : List Tree) → Placed level nibble parts
+  → All (λ (it : Entry). IsKey it.path) (gathered parts)
+placed_keys _ _ [] _ = tt
+placed_keys level nibble (part ∷ rest) placed =
+  all_append (λ (it : Entry). IsKey it.path) part.entries (gathered rest)
+    (all_step (Goes level nibble) (λ (it : Entry). IsKey it.path) (λ _ goes. goes.0) part.entries placed.1.0)
+    (placed_keys level (suc nibble) rest placed.1.1)
+
+pub branch : (level : ℕ) (parts : List Tree) → level < 64 → Placed level 0 parts → 2 ≤ filled parts
+  → node (64 - level) (gathered parts) level
+    ≡ sequence
+        (each (λ (nibble : ℕ). child (node (64 - suc level) (under level nibble (gathered parts)) (suc level))) 16
+        ++ string [])
+branch level parts low placed two = here (gathered parts) refl
+  where
+    here : (entries : List Entry) → gathered parts ≡ entries
+      → node (64 - level) entries level
+        ≡ sequence
+            (each (λ (nibble : ℕ). child (node (64 - suc level) (under level nibble entries) (suc level))) 16
+            ++ string [])
+    here [] is = absurd (grind (lengths, is, filled_length parts, two))
+    here (first ∷ rest) is =
+      let entries = first ∷ rest in
+      let long : 2 ≤ length entries = grind (is, filled_length parts, two) in
+      let fuel : 64 - level ≡ suc (64 - suc level) = omega only (low) in
+      let none : prefix entries level ≡ 0 =
+        ap (λ (it : List Entry). prefix it level) (sym is) ∙ parts_here level parts placed two in
+      let stops : ltb 0 (prefix entries level) ≡ false = grind only (none) in
+      let ends : ended level entries [] ≡ [] =
+        ended_none level low entries []
+          (subst (All (λ (it : Entry). IsKey it.path)) is (placed_keys level 0 parts placed)) in
+      let parts_of = each (λ (nibble : ℕ). child (node (64 - suc level) (under level nibble entries) (suc level))) 16 in
+      let extension =
+        sequence
+          (string (compact (take (prefix entries level) (drop level first.path)) false)
+          ++ child (node (64 - suc level) entries (level + prefix entries level))) in
+      ap (λ (n : ℕ). node n entries level) fuel
+      ∙ node_more (64 - suc level) entries level {first = first} long refl
+      ∙ ap (λ (it : Bool). cond it extension (sequence (parts_of ++ string (ended level entries [])))) stops
+      ∙ ap (λ (it : List ℕ). sequence (parts_of ++ string it)) ends
+
+-- ---- The root
+
+longest_all : (entries : List Entry) → All (λ (it : Entry). IsKey it.path) entries → longest entries 64 ≡ 64
+longest_all [] _ = refl
+longest_all (entry ∷ rest) keys =
+  let here : max 64 (length entry.path) ≡ 64 = grind only (keys.0.0) in
+  ap (longest rest) here ∙ longest_all rest keys.1
+
+pub root_keys : (entries : List Entry) → All (λ (it : Entry). IsKey it.path) entries
+  → root entries ≡ keccak256 (node 64 entries 0)
+root_keys [] _ = refl
+root_keys (entry ∷ rest) keys =
+  let here : max 0 (length entry.path) ≡ 64 = grind only (keys.0.0) in
+  ap (λ (n : ℕ). keccak256 (node n (entry ∷ rest) 0)) (ap (longest rest) here ∙ longest_all rest keys.1)
+
+-- ---- For the loops over the parts
+
+abbrev pub Leveled : (level : ℕ) → List Tree → Type 0
+Leveled _ [] = ⊤
+Leveled level (part ∷ rest) = ((level < 64) × (part.level ≡ suc level)) × Leveled level rest
+
+pub leveled : (level nibble : ℕ) (parts : List Tree) → level < 64 → Placed level nibble parts → Leveled level parts
+leveled _ _ [] _ _ = tt
+leveled level nibble (_ ∷ rest) low placed = ((low , placed.0) , leveled level (suc nibble) rest low placed.1.1)
+
+pub parted_leveled : (level : ℕ) (entries : List Entry) (parts : List Tree) → Parted level entries parts
+  → Leveled level parts
+parted_leveled level _ parts (inl none) = subst (Leveled level) (sym none) tt
+parted_leveled level _ parts (inr all) = leveled level 0 parts all.1.1.0 all.1.1.1
+
+-- ---- What a tree's functions do to its lists
+
+pub nibble_at : (path : List ℕ) (at : ℕ) {nibble : ℕ} → get_elem? path at ≡ some nibble → get_or path at 0 ≡ nibble
+nibble_at [] _ is = absurd (grind (is))
+nibble_at (x ∷ path) zero is = some-injective _ _ is
+nibble_at (x ∷ path) (suc at) is = nibble_at path at is
+
+pub no_parts : (parts : List Tree) → length parts ≤ 0 → parts ≡ []
+no_parts [] _ = refl
+no_parts (_ ∷ _) none = absurd (grind (lengths, none))
+
+pub some_parts : (level : ℕ) (entries : List Entry) (parts : List Tree) → Parted level entries parts → 0 < length parts
+  → (entries ≡ []) × ((length parts ≡ 16) × ((level < 64) × Placed level 0 parts))
+some_parts _ _ parts (inl none) some_part = absurd (grind (lengths, none, some_part))
+some_parts _ _ _ (inr all) _ = all
+
+pub length_set : (parts : List Tree) (at : ℕ) (now : Tree) → length (set parts at now) ≡ length parts
+length_set parts at now = grind (lengths)
+
+-- A change in one part of a tree that has parts
+pub part_changed : (path : List ℕ) (more : List Entry) (level at : ℕ) (entries : List Entry) (parts : List Tree)
+  {part : Tree} (now : Tree)
+  → get_or path level 0 ≡ at → All (Goes level at) more
+  → (entries ≡ []) × ((length parts ≡ 16) × ((level < 64) × Placed level 0 parts))
+  → get_elem? parts at ≡ some part → now.level ≡ part.level → Permᴰ (more ++ without path part.entries) now.entries
+  → Permᴰ (more ++ without path (entries ++ gathered parts)) (entries ++ gathered (set parts at now))
+    × Parted level entries (set parts at now)
+part_changed path more level at entries parts {part} now here goes all is same_level order =
+  let sum : at ≡ 0 + at = omega in
+  let next =
+    changed path more level 0 at parts {part = part} now (here ∙ sum)
+      (subst (λ (n : ℕ). All (Goes level n) more) sum goes) all.1.1.1 is same_level order in
+  ( subst (λ (it : List Entry). Permᴰ (more ++ without path (it ++ gathered parts)) (it ++ gathered (set parts at now)))
+      (sym all.0) next.0
+  , inr (all.0 , (length_set parts at now ∙ all.1.0 , (all.1.1.0 , next.1))))
+
+-- A change in a tree that is one list
+pub list_put : (entry : Entry) (entries : List Entry) (parts : List Tree) → parts ≡ []
+  → Permᴰ (entry ∷ without entry.path (entries ++ gathered parts))
+      ((without entry.path entries ++ [ entry ]) ++ gathered parts)
+list_put entry entries parts none =
+  subst (λ (it : List Tree).
+      Permᴰ (entry ∷ without entry.path (entries ++ gathered it))
+        ((without entry.path entries ++ [ entry ]) ++ gathered it)) (sym none)
+    (subst (λ (it : List Entry).
+        Permᴰ (entry ∷ without entry.path it) ((without entry.path entries ++ [ entry ]) ++ []))
+        (sym (append-nil entries))
+      (subst (λ (it : List Entry). Permᴰ (entry ∷ without entry.path entries) it)
+        (sym (append-nil (without entry.path entries ++ [ entry ])))
+        (subst (λ (it : List Entry). Permᴰ (entry ∷ it) (without entry.path entries ++ [ entry ]))
+          (append-nil (without entry.path entries)) (symm (middle entry (without entry.path entries) [])))))
+
+pub list_removed : (path : List ℕ) (entries : List Entry) (parts : List Tree) → parts ≡ []
+  → Permᴰ (without path (entries ++ gathered parts)) (without path entries ++ gathered parts)
+list_removed path entries parts none =
+  subst (λ (it : List Tree). Permᴰ (without path (entries ++ gathered it)) (without path entries ++ gathered it))
+    (sym none)
+    (subst (λ (it : List Entry). Permᴰ (without path it) (without path entries ++ [])) (sym (append-nil entries))
+      (subst (λ (it : List Entry). Permᴰ (without path entries) it) (sym (append-nil (without path entries)))
+        (std.List.Permᴰ.refl (without path entries))))
+
+pub list_keys : (entry : Entry) (entries : List Entry) → IsKey entry.path → All (λ (it : Entry). IsKey it.path) entries
+  → All (λ (it : Entry). IsKey it.path) (without entry.path entries ++ [ entry ])
+list_keys entry entries key keys =
+  all_append (λ (it : Entry). IsKey it.path) (without entry.path entries) [ entry ]
+    (all_without (λ (it : Entry). IsKey it.path) entry.path entries keys) (key , tt)
+
+pub filled_next : (parts : List Tree) (at : ℕ) {part : Tree} → get_elem? parts at ≡ some part
+  → filled (take (suc at) parts) ≡ filled (take at parts) + cond (eqb (length part.entries) 0) 0 1
+filled_next [] _ is = absurd (grind (is))
+filled_next (first ∷ rest) zero is =
+  let same_part : first ≡ _ = some-injective _ _ is in
+  ap (λ (it : Tree). cond (eqb (length it.entries) 0) 0 1 + 0) same_part ∙ omega
+filled_next (first ∷ rest) (suc at) is = grind (filled_next rest at is)
+
+pub put_back : (parts : List Tree) (at : ℕ) {part : Tree} → get_elem? parts at ≡ some part → set parts at part ≡ parts
+put_back [] _ is = absurd (grind (is))
+put_back (first ∷ rest) zero is = ap (λ (it : Tree). it ∷ rest) (sym (some-injective _ _ is))
+put_back (first ∷ rest) (suc at) is = ap (λ (it : List Tree). first ∷ it) (put_back rest at is)
+
+-- Bytes have two nibbles each, and those are below 16.
+pub nibbles_small : (bytes : List ℕ) → ((at byte : ℕ) → get_elem? bytes at ≡ some byte → byte < 256)
+  → (length (nibbles bytes) ≡ 2 * length bytes) × AllNibbles (nibbles bytes)
+nibbles_small [] _ = (refl , tt)
+nibbles_small (byte ∷ rest) small =
+  let first : byte < 256 = small 0 byte refl in
+  let next = nibbles_small rest (λ at one is. small (suc at) one is) in
+  let size : length (nibbles (byte ∷ rest)) ≡ 2 * length (byte ∷ rest) = grind (lengths, next.0) in
+  (size , (omega only (first) , (omega , next.1)))

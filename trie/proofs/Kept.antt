@@ -1,0 +1,627 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Kept ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use sequence, string
+use Rattle.trie.crate.needs as needs
+from Rattle.trie.specs use
+    All, Entry, IsKey, Knows, Parted, Placed, Puts, Removes, Tree, child, each, gathered, node, root, same, under,
+    without
+from Rattle.trie.specs.Lemmas.Kept use
+    Goes, all_without, branch, cut, cut_order, filled, filled_next, filled_take, length_cut, list_keys, list_put,
+    list_removed, nibble_at, nibble_small, nibbles_small, no_parts, part_changed, placed_at,
+    placed_cut, put_back, root_keys, same_is, some_parts, under_part
+from Rattle.trie.specs.Lemmas.Order use all_order, all_under
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use drop, elements, get_elem?, get_or, length, lengths, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, Permᴰ, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.List.Permᴰ use trans
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Comparing keys
+
+pub kept-same-returns-then-len-len {𝓁} : needs.kept-same-returns-then-len-len-goal {𝓁}
+kept-same-returns-then-len-len known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let cases : (same a b ≡ false) ⊎ (same a b ≡ true) = split (same a b) in
+    elim cases [
+      inl differ ↦ sym differ
+    | inr alike ↦
+        absurd (known.if-len-len.is
+          (known.len.ensures.value ∙ ap length (same_is a b alike) ∙ sym known.len-2.ensures.value))
+    ]
+  where
+    split : (it : Bool) → (it ≡ false) ⊎ (it ≡ true)
+    split false = inl refl
+    split true = inr refl
+
+same_step : (a b : List ℕ) (i : ℕ) {x y : ℕ} → get_elem? a i ≡ Some x → get_elem? b i ≡ Some y
+  → (x ≡ y → same (drop i a) (drop i b) ≡ same (drop (suc i) a) (drop (suc i) b))
+    × (¬ (x ≡ y) → same (drop i a) (drop i b) ≡ false)
+same_step [] _ _ at_a _ = absurd (grind (at_a))
+same_step (_ ∷ _) [] _ _ at_b = absurd (grind (at_b))
+same_step (x ∷ a) (y ∷ b) zero at_a at_b =
+  ((λ is. grind (at_a, at_b, is)) , (λ not. grind (at_a, at_b, not)))
+same_step (x ∷ a) (y ∷ b) (suc i) at_a at_b = same_step a b i at_a at_b
+
+pub kept-same-returns-then-a-b {𝓁} : needs.kept-same-returns-then-a-b-goal {𝓁}
+kept-same-returns-then-a-b known =
+    let step =
+      same_step known.args.a.now known.args.b.now known.loop-i.i known.element-a.is known.element-b.is in
+    sym (sym known.loop-i.invariant.1 ∙ step.1 known.if-a-b.is)
+
+pub kept-same-loop-i-preserved {𝓁} : needs.kept-same-loop-i-preserved-goal {𝓁}
+kept-same-loop-i-preserved known =
+    let step =
+      same_step known.args.a.now known.args.b.now known.loop-i.i known.element-a.is known.element-b.is in
+    let next : known.i.result ≡ suc known.loop-i.i = omega only (known.i.is) in
+    ( omega only (known.i.is, known.loop-i-test.is, known.len-3.ensures.value)
+    , ap (λ (n : ℕ). same (drop n known.args.a.now) (drop n known.args.b.now)) next
+      ∙ sym (step.0 known.if-a-b.is) ∙ known.loop-i.invariant.1)
+
+-- ---- Dropping a tree
+
+part_lower : (level : ℕ) (entries : List Entry) (parts : List Tree) (at : ℕ) (part : Tree) → Parted level entries parts
+  → get_elem? parts at ≡ Some part → (level < 64) × (part.level ≡ suc level)
+part_lower level entries parts at part (inl none) found =
+    absurd (grind (subst (λ (ps : List Tree). get_elem? ps at ≡ Some part) none found))
+part_lower level entries parts at part (inr all) found =
+    (all.1.1.0 , (placed_at level 0 at parts {part = part} all.1.1.1 found).0)
+
+pub kept-Tree-impl-Drop-drop {𝓁} : needs.kept-Tree-impl-Drop-drop-needs {𝓁}
+kept-Tree-impl-Drop-drop = record {
+  drop-value-parts-ends = λ known _ limit within.
+      let it = known.fields_of-value in
+      let level : known.args.self.level ≡ it.level = ap (λ (t : Tree). t.level) it.is in
+      ( (λ index part found.
+          let lower = part_lower it.level it.entries it.parts index part known.invariant_of-value.parted found in
+          (record {} , omega only (lower.0, lower.1, level, within)))
+      , ((λ _ _ _. tt) , ((λ _ _ _ _. tt) , ((λ _ _ _. tt) , ((λ _ _ _ _ _. tt) , tt))))
+      , λ _. tt);
+}
+
+-- ---- Changes
+
+puts_between : {entry : Entry} {a b a' b' : Tree} → a ≡ a' → b ≡ b' → Puts entry a' b' → Puts entry a b
+puts_between {entry} {a} {b} {a'} {b'} one two puts =
+  subst (λ (it : Tree). Puts entry it b) (sym one) (subst (λ (it : Tree). Puts entry a' it) (sym two) puts)
+
+removes_between : {path : List ℕ} {a b a' b' : Tree} → a ≡ a' → b ≡ b' → Removes path a' b' → Removes path a b
+removes_between {path} {a} {b} {a'} {b'} one two removes =
+  subst (λ (it : Tree). Removes path it b) (sym one) (subst (λ (it : Tree). Removes path a' it) (sym two) removes)
+
+abbrev Keys : List Entry → Type 0
+Keys entries = All (λ (it : Entry). IsKey it.path) entries
+
+-- The part for a key is there, and one level down.
+part_there : (path : List ℕ) (level nibble : ℕ) (entries : List Entry) (parts items : List Tree) → IsKey path
+  → Parted level entries parts → 0 < length parts → items ≡ parts → get_or path level 0 ≡ nibble
+  → (nibble < length items)
+    × ((part : Tree) → get_elem? items nibble ≡ Some part → (level < 64) × (part.level ≡ suc level))
+part_there path level nibble entries parts items key parted some is here =
+    let all = some_parts level entries parts parted some in
+    let small : get_or path level 0 < 16 = nibble_small path level key.1 in
+    let size : length items ≡ 16 = ap length is ∙ all.1.0 in
+    ( omega only (small, here, size)
+    , λ part at.
+        let at_parts : get_elem? parts nibble ≡ Some part =
+          subst (λ (it : List Tree). get_elem? it nibble ≡ Some part) is at in
+        (all.1.1.0 , (placed_at level 0 nibble parts {part = part} all.1.1.1 at_parts).0))
+
+-- A tree after a change in the part for a key
+part_done : (path : List ℕ) (more : List Entry) (level nibble : ℕ) (entries : List Entry)
+  (parts items after : List Tree)
+  (part now : Tree) → All (Goes level nibble) more → Parted level entries parts → 0 < length parts → items ≡ parts
+  → get_or path level 0 ≡ nibble → get_elem? items nibble ≡ Some part → after ≡ set items nibble now
+  → now.level ≡ part.level → Permᴰ (more ++ without path part.entries) now.entries
+  → Permᴰ (more ++ without path (entries ++ gathered parts)) (entries ++ gathered after) × Parted level entries after
+part_done path more level nibble entries parts items after part now goes parted some is here at done same_level order =
+    let at_parts : get_elem? parts nibble ≡ Some part =
+      subst (λ (it : List Tree). get_elem? it nibble ≡ Some part) is at in
+    let next =
+      part_changed path more level nibble entries parts {part = part} now here goes
+        (some_parts level entries parts parted some) at_parts same_level order in
+    let whole : set parts nibble now ≡ after = sym (done ∙ ap (λ (it : List Tree). set it nibble now) is) in
+    subst (λ (it : List Tree).
+        Permᴰ (more ++ without path (entries ++ gathered parts)) (entries ++ gathered it) × Parted level entries it)
+      whole next
+
+pub kept-impl-Tree-put-in_bounds-value-2 {𝓁} : needs.kept-impl-Tree-put-in_bounds-value-2-goal {𝓁}
+kept-impl-Tree-put-in_bounds-value-2 known =
+    let it = known.fields_of-self in
+    let path : known.deref.result.now ≡ known.args.entry.path =
+      grind only (with_elements, known.deref.ensures.value, known.fields_of-entry.is) in
+    let here : get_or known.args.entry.path it.level 0 ≡ known.nibble.result =
+      ap (λ (xs : List ℕ). get_or xs it.level 0) (sym path)
+      ∙ nibble_at known.deref.result.now it.level known.element-value.is ∙ sym known.nibble.is in
+    let items : known.deref_mut.result.old ≡ it.parts = grind only (with_elements, known.deref_mut.ensures.before) in
+    (part_there known.args.entry.path it.level known.nibble.result it.entries it.parts known.deref_mut.result.old
+      known.requires.1 known.invariant_of-self.parted (omega only (known.if-len-gt0.is, known.len.ensures.value)) items
+      here).0
+
+pub kept-impl-Tree-put-put-requires {𝓁} : needs.kept-impl-Tree-put-put-requires-goal {𝓁}
+kept-impl-Tree-put-put-requires known =
+    let it = known.fields_of-self in
+    let path : known.deref.result.now ≡ known.args.entry.path =
+      grind only (with_elements, known.deref.ensures.value, known.fields_of-entry.is) in
+    let here : get_or known.args.entry.path it.level 0 ≡ known.nibble.result =
+      ap (λ (xs : List ℕ). get_or xs it.level 0) (sym path)
+      ∙ nibble_at known.deref.result.now it.level known.element-value.is ∙ sym known.nibble.is in
+    let items : known.deref_mut.result.old ≡ it.parts = grind only (with_elements, known.deref_mut.ensures.before) in
+    let part =
+      (part_there known.args.entry.path it.level known.nibble.result it.entries it.parts known.deref_mut.result.old
+        known.requires.1 known.invariant_of-self.parted (omega only (known.if-len-gt0.is, known.len.ensures.value))
+        items here).1 known.element-value-2.value known.element-value-2.is in
+    (omega only (part.0, part.1) , known.requires.1)
+
+pub kept-impl-Tree-put-put-smaller {𝓁} : needs.kept-impl-Tree-put-put-smaller-goal {𝓁}
+kept-impl-Tree-put-put-smaller known _ =
+    let it = known.fields_of-self in
+    let path : known.deref.result.now ≡ known.args.entry.path =
+      grind only (with_elements, known.deref.ensures.value, known.fields_of-entry.is) in
+    let here : get_or known.args.entry.path it.level 0 ≡ known.nibble.result =
+      ap (λ (xs : List ℕ). get_or xs it.level 0) (sym path)
+      ∙ nibble_at known.deref.result.now it.level known.element-value.is ∙ sym known.nibble.is in
+    let items : known.deref_mut.result.old ≡ it.parts = grind only (with_elements, known.deref_mut.ensures.before) in
+    let part =
+      (part_there known.args.entry.path it.level known.nibble.result it.entries it.parts known.deref_mut.result.old
+        known.requires.1 known.invariant_of-self.parted (omega only (known.if-len-gt0.is, known.len.ensures.value))
+        items here).1 known.element-value-2.value known.element-value-2.is in
+    let level : known.args.self.old.level ≡ it.level = ap (λ (t : Tree). t.level) it.is in
+    omega only (part.0, part.1, level)
+
+pub kept-impl-Tree-put-invariant_of-self {𝓁} : needs.kept-impl-Tree-put-invariant_of-self-goal {𝓁}
+kept-impl-Tree-put-invariant_of-self known =
+    let it = known.fields_of-self in
+    let entry = known.args.entry in
+    let path : known.deref.result.now ≡ entry.path =
+      grind only (with_elements, known.deref.ensures.value, known.fields_of-entry.is) in
+    let here : get_or entry.path it.level 0 ≡ known.nibble.result =
+      ap (λ (xs : List ℕ). get_or xs it.level 0) (sym path)
+      ∙ nibble_at known.deref.result.now it.level known.element-value.is ∙ sym known.nibble.is in
+    let items : known.deref_mut.result.old ≡ it.parts = grind only (with_elements, known.deref_mut.ensures.before) in
+    let after : known.borrow-deref_mut.new ≡ set known.deref_mut.result.old known.nibble.result known.borrow-put.new =
+      grind only (with_elements, known.deref_mut.ensures.after, known.end-value) in
+    let done =
+      part_done entry.path [ entry ] it.level known.nibble.result it.entries it.parts known.deref_mut.result.old
+        known.borrow-deref_mut.new known.element-value-2.value known.borrow-put.new ((known.requires.1 , here) , tt)
+        known.invariant_of-self.parted (omega only (known.if-len-gt0.is, known.len.ensures.value)) items here
+        known.element-value-2.is after known.put.ensures.value.0 known.put.ensures.value.1 in
+    record { keys = known.invariant_of-self.keys; parted = done.1; right = tt }
+
+pub kept-impl-Tree-put-returns-then-len-gt0 {𝓁} : needs.kept-impl-Tree-put-returns-then-len-gt0-goal {𝓁}
+kept-impl-Tree-put-returns-then-len-gt0 known =
+    let it = known.fields_of-self in
+    let entry = known.args.entry in
+    let path : known.deref.result.now ≡ entry.path =
+      grind only (with_elements, known.deref.ensures.value, known.fields_of-entry.is) in
+    let here : get_or entry.path it.level 0 ≡ known.nibble.result =
+      ap (λ (xs : List ℕ). get_or xs it.level 0) (sym path)
+      ∙ nibble_at known.deref.result.now it.level known.element-value.is ∙ sym known.nibble.is in
+    let items : known.deref_mut.result.old ≡ it.parts = grind only (with_elements, known.deref_mut.ensures.before) in
+    let after : known.borrow-deref_mut.new ≡ set known.deref_mut.result.old known.nibble.result known.borrow-put.new =
+      grind only (with_elements, known.deref_mut.ensures.after, known.end-value) in
+    let done =
+      part_done entry.path [ entry ] it.level known.nibble.result it.entries it.parts known.deref_mut.result.old
+        known.borrow-deref_mut.new known.element-value-2.value known.borrow-put.new ((known.requires.1 , here) , tt)
+        known.invariant_of-self.parted (omega only (known.if-len-gt0.is, known.len.ensures.value)) items here
+        known.element-value-2.is after known.put.ensures.value.0 known.put.ensures.value.1 in
+    puts_between it.is known.end-self (refl , done.0)
+
+-- The list of a tree without parts, after a change
+left_is : (entry : Entry) (path : List ℕ) (entries old kept left : List Entry) → path ≡ entry.path → old ≡ entries
+  → kept ≡ without path old → left ≡ kept ++ [ entry ] → left ≡ without entry.path entries ++ [ entry ]
+left_is entry path entries old kept left same_path same_old is_kept is_left =
+    is_left
+    ∙ ap (λ (it : List Entry). it ++ [ entry ])
+        (is_kept ∙ ap₂ (λ (p : List ℕ) (it : List Entry). without p it) same_path same_old)
+
+pub kept-impl-Tree-put-invariant_of-self-then-level-ge64 {𝓁} :
+  needs.kept-impl-Tree-put-invariant_of-self-then-level-ge64-goal {𝓁}
+kept-impl-Tree-put-invariant_of-self-then-level-ge64 known =
+    let it = known.fields_of-self in
+    let entry = known.args.entry in
+    let path : known.deref-2.result.now ≡ entry.path =
+      grind only (with_elements, known.deref-2.ensures.value, known.fields_of-entry.is) in
+    let left =
+      left_is entry known.deref-2.result.now it.entries known.replace-entries.result known.without-left.result
+        known.borrow-push.new path known.replace-entries.ensures.value known.without-left.ensures.value
+        known.push.ensures.value in
+    record {
+      keys = subst Keys (sym left) (list_keys entry it.entries known.requires.1 known.invariant_of-self.keys);
+      parted = inl (no_parts it.parts (omega only (known.if-len-gt0.is, known.len.ensures.value)));
+      right = tt;
+    }
+
+pub kept-impl-Tree-put-returns-then-level-ge64 {𝓁} : needs.kept-impl-Tree-put-returns-then-level-ge64-goal {𝓁}
+kept-impl-Tree-put-returns-then-level-ge64 known =
+    let it = known.fields_of-self in
+    let entry = known.args.entry in
+    let path : known.deref-2.result.now ≡ entry.path =
+      grind only (with_elements, known.deref-2.ensures.value, known.fields_of-entry.is) in
+    let left =
+      left_is entry known.deref-2.result.now it.entries known.replace-entries.result known.without-left.result
+        known.borrow-push.new path known.replace-entries.ensures.value known.without-left.ensures.value
+        known.push.ensures.value in
+    let order =
+      list_put entry it.entries it.parts
+        (no_parts it.parts (omega only (known.if-len-gt0.is, known.len.ensures.value))) in
+    puts_between it.is known.end-self
+      ( refl
+      , subst (λ (l : List Entry). Permᴰ (entry ∷ without entry.path (it.entries ++ gathered it.parts))
+            (l ++ gathered it.parts)) (sym left) order)
+
+pub kept-impl-Tree-put-invariant_of {𝓁} : needs.kept-impl-Tree-put-invariant_of-goal {𝓁}
+kept-impl-Tree-put-invariant_of known =
+    let it = known.fields_of-self in
+    let entry = known.args.entry in
+    let level = known.loop-nibble.self-level in
+    let nibble = known.loop-nibble.nibble in
+    let path : known.deref-2.result.now ≡ entry.path =
+      grind only (with_elements, known.deref-2.ensures.value, known.fields_of-entry.is) in
+    let left =
+      left_is entry known.deref-2.result.now it.entries known.replace-entries.result known.without-left.result
+        known.borrow-push.new path known.replace-entries.ensures.value known.without-left.ensures.value
+        known.push.ensures.value in
+    let items : known.deref-3.result.now ≡ known.borrow-push.new =
+      grind only (with_elements, known.deref-3.ensures.value) in
+    let keys : Keys known.deref-3.result.now =
+      subst Keys (sym (items ∙ left)) (list_keys entry it.entries known.requires.1 known.invariant_of-self.keys) in
+    let part : Keys (under level nibble known.deref-3.result.now) =
+      all_under (λ (e : Entry). IsKey e.path) (λ (e : Entry). IsKey e.path) level nibble (λ _ _ _ key. key)
+        known.deref-3.result.now keys in
+    record {
+      keys = subst Keys (sym known.under-entries.ensures.value) part;
+      parted = inl known.new-2.ensures.value;
+      right = tt;
+    }
+
+pub kept-impl-Tree-put-invariant_of-self-2 {𝓁} : needs.kept-impl-Tree-put-invariant_of-self-2-goal {𝓁}
+kept-impl-Tree-put-invariant_of-self-2 known =
+    let it = known.fields_of-self in
+    let now = known.loop-nibble in
+    let entry = known.args.entry in
+    let path : known.deref-2.result.now ≡ entry.path =
+      grind only (with_elements, known.deref-2.ensures.value, known.fields_of-entry.is) in
+    let left =
+      left_is entry known.deref-2.result.now it.entries known.replace-entries.result known.without-left.result
+        known.borrow-push.new path known.replace-entries.ensures.value known.without-left.ensures.value
+        known.push.ensures.value in
+    let keys : Keys known.borrow-push.new =
+      subst Keys (sym left) (list_keys entry it.entries known.requires.1 known.invariant_of-self.keys) in
+    let last : now.nibble ≡ 16 = omega only (now.invariant.0, known.loop-nibble-test.is) in
+    let parts : now.self-parts ≡ cut now.self-level known.borrow-push.new 16 =
+      now.invariant.1.1.1.1 ∙ ap (cut now.self-level known.borrow-push.new) last in
+    let low : now.self-level < 64 = omega only (now.invariant.1.0, known.if-level-ge64.is) in
+    record {
+      keys = subst Keys (sym now.invariant.1.1.0) tt;
+      parted =
+        inr
+          ( now.invariant.1.1.0
+          , ( ap length parts ∙ length_cut now.self-level known.borrow-push.new 16
+            , ( low
+              , subst (Placed now.self-level 0) (sym parts)
+                  (placed_cut now.self-level known.borrow-push.new keys 16))));
+      right = subst (Knows now.self-level (now.self-entries ++ gathered now.self-parts)) (sym now.invariant.1.1.1.0) tt;
+    }
+
+pub kept-impl-Tree-put-returns {𝓁} : needs.kept-impl-Tree-put-returns-goal {𝓁}
+kept-impl-Tree-put-returns known =
+    let it = known.fields_of-self in
+    let now = known.loop-nibble in
+    let entry = known.args.entry in
+    let path : known.deref-2.result.now ≡ entry.path =
+      grind only (with_elements, known.deref-2.ensures.value, known.fields_of-entry.is) in
+    let left =
+      left_is entry known.deref-2.result.now it.entries known.replace-entries.result known.without-left.result
+        known.borrow-push.new path known.replace-entries.ensures.value known.without-left.ensures.value
+        known.push.ensures.value in
+    let keys : Keys known.borrow-push.new =
+      subst Keys (sym left) (list_keys entry it.entries known.requires.1 known.invariant_of-self.keys) in
+    let last : now.nibble ≡ 16 = omega only (now.invariant.0, known.loop-nibble-test.is) in
+    let parts : now.self-parts ≡ cut now.self-level known.borrow-push.new 16 =
+      now.invariant.1.1.1.1 ∙ ap (cut now.self-level known.borrow-push.new) last in
+    let low : now.self-level < 64 = omega only (now.invariant.1.0, known.if-level-ge64.is) in
+    let none = no_parts it.parts (omega only (known.if-len-gt0.is, known.len.ensures.value)) in
+    let one : Permᴰ (entry ∷ without entry.path (it.entries ++ gathered it.parts)) known.borrow-push.new =
+      subst (λ (l : List Entry). Permᴰ (entry ∷ without entry.path (it.entries ++ gathered it.parts)) l)
+        (ap (λ (ps : List Tree). (without entry.path it.entries ++ [ entry ]) ++ gathered ps) none
+          ∙ append-nil (without entry.path it.entries ++ [ entry ]) ∙ sym left)
+        (list_put entry it.entries it.parts none) in
+    let two : Permᴰ known.borrow-push.new (now.self-entries ++ gathered now.self-parts) =
+      subst (Permᴰ known.borrow-push.new)
+        (sym (ap₂ (λ (es : List Entry) (ps : List Tree). es ++ gathered ps) now.invariant.1.1.0 parts))
+        (cut_order now.self-level low known.borrow-push.new keys) in
+    puts_between it.is (known.end-self ∙ now.self-is_built) (now.invariant.1.0 , trans one two)
+
+pub kept-impl-Tree-remove-in_bounds-value {𝓁} : needs.kept-impl-Tree-remove-in_bounds-value-goal {𝓁}
+kept-impl-Tree-remove-in_bounds-value known =
+    let it = known.fields_of-self in
+    let here : get_or known.args.path.now it.level 0 ≡ known.nibble.result =
+      nibble_at known.args.path.now it.level known.element-path.is ∙ sym known.nibble.is in
+    let items : known.deref_mut.result.old ≡ it.parts = grind only (with_elements, known.deref_mut.ensures.before) in
+    (part_there known.args.path.now it.level known.nibble.result it.entries it.parts known.deref_mut.result.old
+      known.requires.1 known.invariant_of-self.parted (omega only (known.if-len-gt0.is, known.len.ensures.value)) items
+      here).0
+
+pub kept-impl-Tree-remove-remove-requires {𝓁} : needs.kept-impl-Tree-remove-remove-requires-goal {𝓁}
+kept-impl-Tree-remove-remove-requires known =
+    let it = known.fields_of-self in
+    let here : get_or known.args.path.now it.level 0 ≡ known.nibble.result =
+      nibble_at known.args.path.now it.level known.element-path.is ∙ sym known.nibble.is in
+    let items : known.deref_mut.result.old ≡ it.parts = grind only (with_elements, known.deref_mut.ensures.before) in
+    let part =
+      (part_there known.args.path.now it.level known.nibble.result it.entries it.parts known.deref_mut.result.old
+        known.requires.1 known.invariant_of-self.parted (omega only (known.if-len-gt0.is, known.len.ensures.value))
+        items here).1 known.element-value.value known.element-value.is in
+    (omega only (part.0, part.1) , known.requires.1)
+
+pub kept-impl-Tree-remove-remove-smaller {𝓁} : needs.kept-impl-Tree-remove-remove-smaller-goal {𝓁}
+kept-impl-Tree-remove-remove-smaller known _ =
+    let it = known.fields_of-self in
+    let here : get_or known.args.path.now it.level 0 ≡ known.nibble.result =
+      nibble_at known.args.path.now it.level known.element-path.is ∙ sym known.nibble.is in
+    let items : known.deref_mut.result.old ≡ it.parts = grind only (with_elements, known.deref_mut.ensures.before) in
+    let part =
+      (part_there known.args.path.now it.level known.nibble.result it.entries it.parts known.deref_mut.result.old
+        known.requires.1 known.invariant_of-self.parted (omega only (known.if-len-gt0.is, known.len.ensures.value))
+        items here).1 known.element-value.value known.element-value.is in
+    let level : known.args.self.old.level ≡ it.level = ap (λ (t : Tree). t.level) it.is in
+    omega only (part.0, part.1, level)
+
+pub kept-impl-Tree-remove-invariant_of-self {𝓁} : needs.kept-impl-Tree-remove-invariant_of-self-goal {𝓁}
+kept-impl-Tree-remove-invariant_of-self known =
+    let it = known.fields_of-self in
+    let here : get_or known.args.path.now it.level 0 ≡ known.nibble.result =
+      nibble_at known.args.path.now it.level known.element-path.is ∙ sym known.nibble.is in
+    let items : known.deref_mut.result.old ≡ it.parts = grind only (with_elements, known.deref_mut.ensures.before) in
+    let after : known.borrow-deref_mut.new
+        ≡ set known.deref_mut.result.old known.nibble.result known.borrow-remove.new =
+      grind only (with_elements, known.deref_mut.ensures.after, known.end-value) in
+    let done =
+      part_done known.args.path.now [] it.level known.nibble.result it.entries it.parts known.deref_mut.result.old
+        known.borrow-deref_mut.new known.element-value.value known.borrow-remove.new tt known.invariant_of-self.parted
+        (omega only (known.if-len-gt0.is, known.len.ensures.value)) items here known.element-value.is after
+        known.remove.ensures.value.0 known.remove.ensures.value.1 in
+    record { keys = known.invariant_of-self.keys; parted = done.1; right = tt }
+
+pub kept-impl-Tree-remove-returns-then-len-gt0 {𝓁} : needs.kept-impl-Tree-remove-returns-then-len-gt0-goal {𝓁}
+kept-impl-Tree-remove-returns-then-len-gt0 known =
+    let it = known.fields_of-self in
+    let here : get_or known.args.path.now it.level 0 ≡ known.nibble.result =
+      nibble_at known.args.path.now it.level known.element-path.is ∙ sym known.nibble.is in
+    let items : known.deref_mut.result.old ≡ it.parts = grind only (with_elements, known.deref_mut.ensures.before) in
+    let after : known.borrow-deref_mut.new
+        ≡ set known.deref_mut.result.old known.nibble.result known.borrow-remove.new =
+      grind only (with_elements, known.deref_mut.ensures.after, known.end-value) in
+    let done =
+      part_done known.args.path.now [] it.level known.nibble.result it.entries it.parts known.deref_mut.result.old
+        known.borrow-deref_mut.new known.element-value.value known.borrow-remove.new tt known.invariant_of-self.parted
+        (omega only (known.if-len-gt0.is, known.len.ensures.value)) items here known.element-value.is after
+        known.remove.ensures.value.0 known.remove.ensures.value.1 in
+    removes_between it.is known.end-self (refl , done.0)
+
+pub kept-impl-Tree-remove-invariant_of-self-2 {𝓁} : needs.kept-impl-Tree-remove-invariant_of-self-2-goal {𝓁}
+kept-impl-Tree-remove-invariant_of-self-2 known =
+    let it = known.fields_of-self in
+    let path = known.args.path.now in
+    let left : known.without-entries.result ≡ without path it.entries =
+      known.without-entries.ensures.value ∙ ap (without path) known.replace-entries.ensures.value in
+    record {
+      keys =
+        subst Keys (sym left)
+          (all_without (λ (e : Entry). IsKey e.path) path it.entries known.invariant_of-self.keys);
+      parted = inl (no_parts it.parts (omega only (known.if-len-gt0.is, known.len.ensures.value)));
+      right = tt;
+    }
+
+pub kept-impl-Tree-remove-returns {𝓁} : needs.kept-impl-Tree-remove-returns-goal {𝓁}
+kept-impl-Tree-remove-returns known =
+    let it = known.fields_of-self in
+    let path = known.args.path.now in
+    let left : known.without-entries.result ≡ without path it.entries =
+      known.without-entries.ensures.value ∙ ap (without path) known.replace-entries.ensures.value in
+    let order =
+      list_removed path it.entries it.parts
+        (no_parts it.parts (omega only (known.if-len-gt0.is, known.len.ensures.value))) in
+    removes_between it.is known.end-self
+      ( refl
+      , subst (λ (l : List Entry). Permᴰ (without path (it.entries ++ gathered it.parts)) (l ++ gathered it.parts))
+          (sym left) order)
+
+-- ---- Encodings
+
+abbrev encoding : Tree → List ℕ
+encoding it = node (64 - it.level) it.entries it.level
+
+pub kept-impl-Tree-encode-returns-then-len-eq0 {𝓁} : needs.kept-impl-Tree-encode-returns-then-len-eq0-goal {𝓁}
+kept-impl-Tree-encode-returns-then-len-eq0 known =
+    let it = known.fields_of-self in
+    let none = no_parts it.parts (omega only (known.if-len-eq0.is, known.len.ensures.value)) in
+    let items : known.deref.result.now ≡ it.entries = grind only (with_elements, known.deref.ensures.value) in
+    let all : known.deref.result.now ≡ it.entries ++ gathered it.parts =
+      items ∙ sym (append-nil it.entries) ∙ ap (λ (ps : List Tree). it.entries ++ gathered ps) (sym none) in
+    ( known.node.ensures.value ∙ ap (λ (n : ℕ). node n known.deref.result.now it.level) known.fuel.is
+      ∙ ap (λ (es : List Entry). node (64 - it.level) es it.level) all ∙ ap encoding (sym it.is)
+    , known.end-self)
+
+one_empty : (part : Tree) → part.entries ≡ []
+  → ◌≡◌ {A = ℕ} (cond (eqb (length part.entries) 0) 0 1) 0
+one_empty part is = ap (λ (es : List Entry). let count : ℕ = cond (eqb (length es) 0) 0 1 in count) is
+
+one_full : (entries : List Entry) → ¬ (entries ≡ [])
+  → ◌≡◌ {A = ℕ} (cond (eqb (length entries) 0) 0 1) 1
+one_full [] not = absurd (not refl)
+one_full (_ ∷ rest) _ = grind (lengths)
+
+pub kept-impl-Tree-encode-loop-at-preserved {𝓁} : needs.kept-impl-Tree-encode-loop-at-preserved-goal {𝓁}
+kept-impl-Tree-encode-loop-at-preserved known =
+    let parts = known.fields_of-self.parts in
+    let part = known.element-value.value in
+    let at : get_elem? parts known.loop-at.at ≡ Some part =
+      grind only (with_elements, known.deref-then-full-lt2.ensures.value, known.element-value.is) in
+    let more = cond (eqb (length part.entries) 0) 0 1 in
+    let next : known.at.result ≡ suc known.loop-at.at = omega only (known.at.is) in
+    let sum : filled (take known.at.result parts) ≡ known.loop-at.full + more =
+      ap (λ (n : ℕ). filled (take n parts)) next ∙ filled_next parts known.loop-at.at at
+      ∙ ap (λ (n : ℕ). n + more) (sym known.loop-at.invariant.1.1) in
+    let low : known.at.result ≤ 16 = omega only (known.at.is, known.if-at-lt16.is) in
+    elim known.if-not-is_empty.branch [
+      inl way ↦
+        let full : more ≡ 1 =
+          one_full part.entries
+            (λ none.
+              absurd (grind only (known.is_empty.ensures.value.1 none, way.if-not-is_empty.is))) in
+        ( low
+        , ( omega only (way.full-is, way.full.is, known.if-full-lt2.is)
+          , omega only (sum, full, way.full-is, way.full.is)))
+    | inr way ↦
+        let none : more ≡ 0 = one_empty part (known.is_empty.ensures.value.0 way.if-not-is_empty.is) in
+        (low , (omega only (way.full-is, known.if-full-lt2.is) , omega only (sum, none, way.full-is)))
+    ]
+
+pub kept-impl-Tree-encode-loop-nibble-preserved {𝓁} : needs.kept-impl-Tree-encode-loop-nibble-preserved-goal {𝓁}
+kept-impl-Tree-encode-loop-nibble-preserved known =
+    let it = known.fields_of-self in
+    let now = known.loop-nibble in
+    let part = known.element-value.value in
+    let all =
+      some_parts it.level it.entries it.parts known.invariant_of-self.parted
+        (omega only (known.if-len-eq0.is, known.len.ensures.value)) in
+    let same_level = now.invariant.1.0 in
+    let same_parts = now.invariant.1.1.1.1.0 in
+    let items : known.deref_mut.result.old ≡ now.self-parts =
+      grind only (with_elements, known.deref_mut.ensures.before) in
+    let at : get_elem? now.self-parts now.nibble ≡ Some part =
+      subst (λ (ps : List Tree). get_elem? ps now.nibble ≡ Some part) items known.element-value.is in
+    let after : known.borrow-deref_mut.new ≡ now.self-parts =
+      grind only (with_elements, known.deref_mut.ensures.after) ∙ known.end-value
+      ∙ ap₂ (λ (ps : List Tree) (p : Tree). set ps now.nibble p) items known.put_into.ensures.value.1
+      ∙ put_back now.self-parts now.nibble at in
+    let placed : Placed now.self-level 0 now.self-parts =
+      subst (λ (n : ℕ). Placed n 0 now.self-parts) (sym same_level)
+        (subst (Placed it.level 0) (sym same_parts) all.1.1.1) in
+    let low : now.self-level < 64 = omega only (same_level, all.1.1.0) in
+    let level : part.level ≡ suc now.self-level = (placed_at now.self-level 0 now.nibble now.self-parts placed at).0 in
+    let zero_sum : 0 + now.nibble ≡ now.nibble = omega in
+    let entries : under now.self-level now.nibble (gathered now.self-parts) ≡ part.entries =
+      ap (λ (n : ℕ). under now.self-level n (gathered now.self-parts)) (sym zero_sum)
+      ∙ under_part now.self-level 0 now.nibble now.self-parts low placed at in
+    let f : List Tree → ℕ → List ℕ =
+      λ (ps : List Tree) (k : ℕ).
+        child (node (64 - suc now.self-level) (under now.self-level k (gathered ps)) (suc now.self-level)) in
+    let one : child (encoding part) ≡ f now.self-parts now.nibble =
+      ap₂ (λ (n : ℕ) (es : List Entry). child (node (64 - n) es n)) level (sym entries) in
+    let next : known.nibble.result ≡ suc now.nibble = omega only (known.nibble.is) in
+    let whole : known.borrow-put_into.new ≡ each (f known.borrow-deref_mut.new) known.nibble.result =
+      known.put_into.ensures.value.0
+      ∙ ap₂ (λ (a b : List ℕ). a ++ b) now.invariant.1.1.1.1.1 one
+      ∙ ap (each (f now.self-parts)) (sym next)
+      ∙ ap (λ (ps : List Tree). each (f ps) known.nibble.result) (sym after) in
+    ( omega only (known.nibble.is, known.loop-nibble-test.is)
+    , (same_level , (now.invariant.1.1.0 , (now.invariant.1.1.1.0 , (after ∙ same_parts , whole)))))
+
+pub kept-impl-Tree-encode-returns {𝓁} : needs.kept-impl-Tree-encode-returns-goal {𝓁}
+kept-impl-Tree-encode-returns known =
+    let it = known.fields_of-self in
+    let now = known.loop-nibble in
+    let all =
+      some_parts it.level it.entries it.parts known.invariant_of-self.parted
+        (omega only (known.if-len-eq0.is, known.len.ensures.value)) in
+    let same_level = now.invariant.1.0 in
+    let same_entries = now.invariant.1.1.0 in
+    let same_parts = now.invariant.1.1.1.1.0 in
+    let last : now.nibble ≡ 16 = omega only (now.invariant.0, known.loop-nibble-test.is) in
+    let two : 2 ≤ filled it.parts =
+      omega only (known.if-full-lt2-2.is, known.loop-at.invariant.1.1, filled_take it.parts known.loop-at.at) in
+    let f : ℕ → List Tree → ℕ → List ℕ =
+      λ (level : ℕ) (ps : List Tree) (k : ℕ). child (node (64 - suc level) (under level k (gathered ps)) (suc level)) in
+    let inside : now.inside ≡ each (f it.level it.parts) 16 =
+      now.invariant.1.1.1.1.1 ∙ ap (each (f now.self-level now.self-parts)) last
+      ∙ ap₂ (λ (level : ℕ) (ps : List Tree). each (f level ps) 16) same_level same_parts in
+    let items : known.deref-2.result.now ≡ each (f it.level it.parts) 16 ++ string [] =
+      grind only (with_elements, known.deref-2.ensures.value) ∙ known.put_string.ensures.value
+      ∙ ap (λ (a : List ℕ). a ++ string []) inside in
+    let out : known.borrow-put_list.new ≡ sequence known.deref-2.result.now =
+      known.put_list.ensures.value
+      ∙ ap (λ (a : List ℕ). a ++ sequence known.deref-2.result.now) known.new-out.ensures.value in
+    let whole : node (64 - it.level) (it.entries ++ gathered it.parts) it.level
+        ≡ sequence (each (f it.level it.parts) 16 ++ string []) =
+      ap (λ (es : List Entry). node (64 - it.level) (es ++ gathered it.parts) it.level) all.0
+      ∙ branch it.level it.parts all.1.1.0 all.1.1.1 two in
+    let same_tree : known.args.self.new ≡ known.args.self.old =
+      known.end-self ∙ now.self-is_built
+      ∙ ap (λ (n : ℕ). record { level = n; entries = now.self-entries ++ gathered now.self-parts }) same_level
+      ∙ ap₂ (λ (es : List Entry) (ps : List Tree). record { level = it.level; entries = es ++ gathered ps })
+          same_entries same_parts
+      ∙ sym it.is in
+    (out ∙ ap sequence items ∙ sym whole ∙ ap encoding (sym it.is) , same_tree)
+
+pub kept-impl-Tree-put_into-returns-in-Some {𝓁} : needs.kept-impl-Tree-put_into-returns-in-Some-goal {𝓁}
+kept-impl-Tree-put_into-returns-in-Some known =
+    let it = known.fields_of-self in
+    let right : known.in-Some.field-0 ≡ child (node (64 - it.level) (it.entries ++ gathered it.parts) it.level) =
+      subst (Knows it.level (it.entries ++ gathered it.parts)) known.in-Some.is known.invariant_of-self.right in
+    let out : known.args.out.new ≡ known.args.out.old ++ known.in-Some.field-0 =
+      grind only (with_elements, known.extend_from_slice.ensures.value, known.deref.ensures.value) in
+    ( out ∙ ap (λ (a : List ℕ). known.args.out.old ++ a) (right ∙ ap (λ (t : Tree). child (encoding t)) (sym it.is))
+    , known.end-self)
+
+pub kept-impl-Tree-put_into-returns {𝓁} : needs.kept-impl-Tree-put_into-returns-goal {𝓁}
+kept-impl-Tree-put_into-returns known =
+    let out : known.args.out.new ≡ known.args.out.old ++ known.borrow-put_child.new =
+      grind only (with_elements, known.extend_from_slice-2.ensures.value, known.deref-3.ensures.value) in
+    let encoded : known.deref-2.result.now ≡ known.encode-encoded.result =
+      grind only (with_elements, known.deref-2.ensures.value) in
+    let is_child : known.borrow-put_child.new ≡ child (encoding known.args.self.old) =
+      known.put_child.ensures.value
+      ∙ ap (λ (a : List ℕ). a ++ child known.deref-2.result.now) known.new-known.ensures.value
+      ∙ ap child (encoded ∙ known.encode-encoded.ensures.value.0) in
+    ( out ∙ ap (λ (a : List ℕ). known.args.out.old ++ a) is_child
+    , known.end-self ∙ sym known.fields_of-self-2.is ∙ known.encode-encoded.ensures.value.1)
+
+-- ---- The whole trie
+
+pub kept-key_of-returns-clause-is_key {𝓁} : needs.kept-key_of-returns-clause-is_key-goal {𝓁}
+kept-key_of-returns-clause-is_key known =
+    let hash = known.args.hash.now in
+    let both = nibbles_small hash (λ at byte is. known.ranges.hash-items at byte is) in
+    subst IsKey (sym known.nibbles.ensures.value) (omega only (both.0, known.ranges.hash-length) , both.1)
+
+pub kept-impl-Kept-put-invariant_of-self {𝓁} : needs.kept-impl-Kept-put-invariant_of-self-goal {𝓁}
+kept-impl-Kept-put-invariant_of-self known =
+    let it = known.fields_of-self in
+    record {
+      top = known.put.ensures.value.0 ∙ known.invariant_of-self.top;
+      keys =
+        all_order (λ (e : Entry). IsKey e.path) known.put.ensures.value.1
+          ( known.requires
+          , all_without (λ (e : Entry). IsKey e.path) known.args.path it.tree.entries known.invariant_of-self.keys);
+    }
+
+pub kept-impl-Kept-remove-invariant_of-self {𝓁} : needs.kept-impl-Kept-remove-invariant_of-self-goal {𝓁}
+kept-impl-Kept-remove-invariant_of-self known =
+    let it = known.fields_of-self in
+    record {
+      top = known.remove.ensures.value.0 ∙ known.invariant_of-self.top;
+      keys =
+        all_order (λ (e : Entry). IsKey e.path) known.remove.ensures.value.1
+          (all_without (λ (e : Entry). IsKey e.path) known.args.path.now it.tree.entries known.invariant_of-self.keys);
+    }
+
+pub kept-impl-Kept-root-returns {𝓁} : needs.kept-impl-Kept-root-returns-goal {𝓁}
+kept-impl-Kept-root-returns known =
+    let it = known.fields_of-self in
+    let items : known.deref.result.now ≡ known.encode.result = grind only (with_elements, known.deref.ensures.value) in
+    let top : encoding it.tree ≡ node 64 it.tree.entries 0 =
+      ap (λ (n : ℕ). node (64 - n) it.tree.entries n) known.invariant_of-self.top in
+    ( known.keccak256.ensures.value
+      ∙ ap keccak256 (items ∙ known.encode.ensures.value.0 ∙ top)
+      ∙ sym (root_keys it.tree.entries known.invariant_of-self.keys) ∙ ap root (sym it.is)
+    , known.end-self ∙ ap (λ (t : Tree). t.entries) known.encode.ensures.value.1 ∙ sym it.is)

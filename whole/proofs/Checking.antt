@@ -1,22 +1,23 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Checking ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.blocks.specs use Applies, Outcome
-from Rattle.bodies.specs use Body, Entry
+from Rattle.bodies.specs use Body, Entry, sent
 use Rattle.bodies.specs as bodies
 use Rattle.chain.specs as chain
 from Rattle.headers.specs use Header
 use Rattle.headers.specs as headers
+use Rattle.signed.specs as signed
 from Rattle.rlp.specs use sequence
 from Rattle.transactions.specs use Transaction
 from Rattle.whole.specs use
-    Accepted, Matches, Rules, all_blob_gas, all_paid, block, env, is_amsterdam, most_bytes
+    Accepted, IsOpened, Matches, Rules, all_blob_gas, all_paid, block, env, is_amsterdam, most_bytes
 from Rattle.world.specs use World
 from native.List use length
-from std.Bool use true
+from std.Bool use Bool, cond, false, true
 from std.List use List
-from std.Option use Option, some
+from std.Option use Option, none, some
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 use Rattle.whole.crate.needs as needs
@@ -24,15 +25,62 @@ from Rattle.whole.specs use AllOpened
 from native.List use drop, elements, lengths, take, take-append-drop
 from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Option use some-injective
-from std.Path use subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What opens to a transaction opens to no other.
+same_tx : (result : Option Transaction) (entry : Entry) (tx : Transaction) → result ≡ some tx
+    → ((it : signed.Signed) → signed.Fits it → sent entry ≡ signed.encode it → result ≡ signed.opened it)
+    → (other : Transaction) → IsOpened entry other → other ≡ tx
+same_tx result entry tx is only other opened =
+    sym (some-injective tx other (sym is ∙ only opened.0 opened.2 opened.1 ∙ opened.3))
+
+one_less : (entry : Entry) (entries : List Entry) (tx : Transaction) (all txs rest : List Transaction)
+    → ((other : Transaction) → IsOpened entry other → other ≡ tx)
+    → txs ≡ all ++ rest → AllOpened (entry ∷ entries) rest
+    → (left : List Transaction) × (txs ≡ (all ++ [ tx ]) ++ left) × AllOpened entries left
+one_less _ _ _ _ _ [] _ _ opened = absurd opened
+one_less entry entries tx all txs (other ∷ left) same is opened =
+    let head : other ≡ tx = same other opened.0 in
+    (left, grind only (append_assoc, is, head), opened.1)
+
+pub checking-opened-loop-entry-preserved {𝓁} : needs.checking-opened-loop-entry-preserved-goal {𝓁}
+checking-opened-loop-entry-preserved known =
+    let entry = known.in-Some.field-0.now in
+    let entries = known.borrow-next.new in
+    let tx = known.in_ok-transaction.field-0 in
+    let all = known.loop-entry.all in
+    let bytes : known.deref.result.now ≡ sent entry = grind only (with_elements, known.sent.ensures.value,
+      known.deref.ensures.value) in
+    let next : known.loop-entry.entry-iterator ≡ entry ∷ entries =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let found = known.transaction.ensures.found tx known.in_ok-transaction.is in
+    let opened : IsOpened entry tx = (found.0, sym bytes ∙ found.1, found.2, found.3) in
+    let pushed : known.borrow-push.new ≡ all ++ [ tx ] = known.push.ensures.value in
+    let same : (other : Transaction) → IsOpened entry other → other ≡ tx =
+      same_tx known.transaction.result entry tx known.in_ok-transaction.is
+        (λ it fits is. known.transaction.ensures.only it fits (bytes ∙ is)) in
+    ((λ rest left.
+      subst (λ it. AllOpened known.args.entries.now it)
+        (sym (ap (λ it. it ++ rest) pushed ∙ append_assoc all [ tx ] rest))
+        (known.loop-entry.invariant.0 (tx ∷ rest)
+          (subst (λ it. AllOpened it (tx ∷ rest)) (sym next) (opened, left)))),
+    (λ txs is.
+      let before = known.loop-entry.invariant.1 txs is in
+      let less =
+        one_less entry entries tx all txs before.0 same before.1
+          (subst (λ it. AllOpened it before.0) next before.2) in
+      (less.0, less.1 ∙ ap (λ it. it ++ less.0) (sym pushed), less.2)))
 
 pub checking-opened-returns {𝓁} : needs.checking-opened-returns-goal {𝓁}
 checking-opened-returns known txs is =
     let done : known.loop-entry.entry-iterator ≡ [] = grind_qf only (known.next.ensures.value, known.in-None.is) in
     let all : AllOpened known.args.entries.now (known.loop-entry.all ++ []) =
-      known.loop-entry.invariant [] (subst (λ it. AllOpened it []) (sym done) tt) in
+      known.loop-entry.invariant.0 [] (subst (λ it. AllOpened it []) (sym done) tt) in
     let same : known.loop-entry.all ≡ txs = some-injective known.loop-entry.all txs is in
     subst (λ it. AllOpened known.args.entries.now it) (append-nil known.loop-entry.all ∙ same) all
+
+nothing : {it : List Transaction} → none ≡ some it → ⊥
+nothing {it} is = grind only (is)
 
 -- What two threads open, one after the other, is what one opens of the whole list.
 opened-append : (xs ys : List Entry) (us vs : List Transaction)
@@ -42,6 +90,54 @@ opened-append [] _ (_ ∷ _) _ left _ = absurd left
 opened-append (_ ∷ _) _ [] _ left _ = absurd left
 opened-append (_ ∷ xs) ys (_ ∷ us) vs left right = (left.0, opened-append xs ys us vs left.1 right)
 
+-- And what a whole list opens to is what its two parts open to.
+opened-split : (xs ys : List Entry) (txs : List Transaction) → AllOpened (xs ++ ys) txs
+    → (us : List Transaction) × (vs : List Transaction) × (txs ≡ us ++ vs) × AllOpened xs us × AllOpened ys vs
+opened-split [] _ txs all = ([], txs, refl, tt, all)
+opened-split (_ ∷ _) _ [] all = absurd all
+opened-split (_ ∷ xs) ys (tx ∷ txs) all =
+    let rest = opened-split xs ys txs all.1 in
+    (tx ∷ rest.0, rest.1, ap (λ it. tx ∷ it) rest.2, (all.0, rest.3), rest.4)
+
+halves : (middle : ℕ) (entries left right : List Entry) (txs : List Transaction)
+    → left ≡ take middle entries → right ≡ drop middle entries → AllOpened entries txs
+    → (us : List Transaction) × (vs : List Transaction) × (txs ≡ us ++ vs) × AllOpened left us × AllOpened right vs
+halves middle entries left right txs front back all =
+    let split =
+      opened-split (take middle entries) (drop middle entries) txs
+        (subst (λ it. AllOpened it txs) (sym (take-append-drop middle entries)) all) in
+    (split.0, split.1, split.2, subst (λ it. AllOpened it split.0) (sym front) split.3,
+      subst (λ it. AllOpened it split.1) (sym back) split.4)
+
+pub checking-opened_by-returns-in_err-first-clause-only {𝓁}
+    : needs.checking-opened_by-returns-in_err-first-clause-only-goal {𝓁}
+checking-opened_by-returns-in_err-first-clause-only known txs all =
+    let split =
+      halves (known.len-2.result / 2) known.args.entries.now known.split_at-left.result.0.now
+        known.split_at-left.result.1.now txs known.split_at-left.ensures.front known.split_at-left.ensures.rest all in
+    absurd (nothing (sym known.in_err-first.is ∙ known.join-first.ensures.value.0.lower.only split.0 split.3))
+
+pub checking-opened_by-returns-in_err-second-clause-only {𝓁}
+    : needs.checking-opened_by-returns-in_err-second-clause-only-goal {𝓁}
+checking-opened_by-returns-in_err-second-clause-only known txs all =
+    let split =
+      halves (known.len-2.result / 2) known.args.entries.now known.split_at-left.result.0.now
+        known.split_at-left.result.1.now txs known.split_at-left.ensures.front known.split_at-left.ensures.rest all in
+    absurd (nothing (sym known.in_err-second.is ∙ known.join-first.ensures.value.1.lower.only split.1 split.4))
+
+pub checking-opened_by-returns-clause-only {𝓁} : needs.checking-opened_by-returns-clause-only-goal {𝓁}
+checking-opened_by-returns-clause-only known txs all =
+    let split =
+      halves (known.len-2.result / 2) known.args.entries.now known.split_at-left.result.0.now
+        known.split_at-left.result.1.now txs known.split_at-left.ensures.front known.split_at-left.ensures.rest all in
+    let first : known.in_ok-first.field-0 ≡ split.0 =
+      some-injective known.in_ok-first.field-0 split.0
+        (sym known.in_ok-first.is ∙ known.join-first.ensures.value.0.lower.only split.0 split.3) in
+    let second : known.in_ok-second.field-0 ≡ split.1 =
+      some-injective known.in_ok-second.field-0 split.1
+        (sym known.in_ok-second.is ∙ known.join-first.ensures.value.1.lower.only split.1 split.4) in
+    ap some (known.append.ensures.elements ∙ (λ i. first i ++ second i) ∙ sym split.2)
+
 pub checking-opened_by-returns {𝓁} : needs.checking-opened_by-returns-goal {𝓁}
 checking-opened_by-returns known txs is =
     let entries = known.args.entries.now in
@@ -50,10 +146,10 @@ checking-opened_by-returns known txs is =
     let second = known.in_ok-second.field-0 in
     let left : AllOpened (take middle entries) first =
       subst (λ it. AllOpened it first) known.split_at-left.ensures.front
-        (known.join-first.ensures.value.0.lower first known.in_ok-first.is) in
+        (known.join-first.ensures.value.0.lower.value first known.in_ok-first.is) in
     let right : AllOpened (drop middle entries) second =
       subst (λ it. AllOpened it second) known.split_at-left.ensures.rest
-        (known.join-first.ensures.value.1.lower second known.in_ok-second.is) in
+        (known.join-first.ensures.value.1.lower.value second known.in_ok-second.is) in
     let both : AllOpened entries (first ++ second) =
       subst (λ it. AllOpened it (first ++ second)) (take-append-drop middle entries)
         (opened-append (take middle entries) (drop middle entries) first second left right) in
@@ -61,15 +157,25 @@ checking-opened_by-returns known txs is =
       sym known.append.ensures.elements ∙ some-injective known.borrow-append-2.new txs is in
     subst (λ it. AllOpened entries it) same both
 
+-- No sum of gas goes past 2^256.
+small_sum : (sum paid word i gas : ℕ) (is_over : Bool) → sum + cond is_over (2 ^ 256) 0 ≡ paid + word → sum < 2 ^ 256
+    → paid ≤ i * 2 ^ 64 → word ≡ gas → gas < 2 ^ 64 → i < 2 ^ 64 → sum ≡ paid + gas
+small_sum sum paid word i gas true is small few same less count = absurd (omega only (is, small, few, same, less, count))
+small_sum sum paid word i gas false is small few same less count = omega only (is, same)
+
 pub checking-receipts_of-loop-it-preserved {𝓁} : needs.checking-receipts_of-loop-it-preserved-goal {𝓁}
 checking-receipts_of-loop-it-preserved known =
     let kinds = known.args.kinds.now in
     let next : drop known.loop-it.i kinds ≡ known.element-kinds.value ∷ drop (known.loop-it.i + 1) kinds =
       drop_next kinds known.loop-it.i known.element-kinds.is in
+    let paid : known.overflowing_add-paid.result.0 ≡ known.loop-it.paid + known.fields_of-it-receipt.gas_used =
+      small_sum known.overflowing_add-paid.result.0 known.loop-it.paid known.from_u64-2.result known.loop-it.i
+        known.fields_of-it-receipt.gas_used known.overflowing_add-paid.result.1 known.overflowing_add-paid.ensures.value
+        known.overflowing_add-paid.ensures.small known.loop-it.invariant.3 known.from_u64-2.ensures.value
+        (grind only (known.ranges-fields_of-it-receipt)) (grind only (known.ranges-loop-it)) in
     grind (with_elements, elements, lengths, append-nil, append_assoc, next, known.loop-it.invariant.0,
-      known.loop-it.invariant.1, known.next.ensures.value, known.in-Some.is, known.fields_of-it.is,
-      known.fields_of-it-receipt.is, known.checked_add-paid.ensures.value, known.in_ok-paid.is,
-      known.receipt.ensures.value, known.push.ensures.value, known.i.is, known.if-i-len.is, known.len.ensures.value,
+      known.loop-it.invariant.1, known.loop-it.invariant.2, known.loop-it.invariant.3,  known.next.ensures.value, known.in-Some.is, known.fields_of-it.is,
+      known.fields_of-it-receipt.is, paid, known.receipt.ensures.value, known.push.ensures.value, known.i.is, known.if-i-len.is, known.len.ensures.value,
       known.deref.ensures.value)
 
 -- Each part of `Accepted`, with nothing hidden in what it is said of

@@ -102,6 +102,10 @@ abbrev pub all_paid : List Withdrawal → List blocks.Withdrawal
 all_paid [] = []
 all_paid (it ∷ rest) = paid it ∷ all_paid rest
 
+-- The amounts fit in 64 bits, as those that are read from bytes do.
+abbrev pub All_fit : List Withdrawal → Type 0
+All_fit withdrawals = bodies.Each bodies.FitsWithdrawal withdrawals
+
 -- The bytes of each, as the trie of the withdrawals holds them
 abbrev pub all_returned : List Withdrawal → List (List ℕ)
 all_returned [] = []

@@ -40,8 +40,7 @@ writing-receipt-returns known =
         (sequence (each log logs))
         known.new-fields.ensures.value
         (known.put_number.ensures.value ∙ ap (λ (n : ℕ). known.new-fields.result ++ number n) success)
-        (known.put_number-2.ensures.value
-          ∙ ap (λ (n : ℕ). known.borrow-put_number.new ++ number n) known.from_u64-2.ensures.value)
+        known.put_number-2.ensures.value
         (known.put_string.ensures.value
           ∙ ap (λ (it : List ℕ). known.borrow-put_number-2.new ++ string it) known.bloom.ensures.value)
         (known.put_list.ensures.value ∙ ap (λ (it : List ℕ). known.borrow-put_string.new ++ sequence it) all)

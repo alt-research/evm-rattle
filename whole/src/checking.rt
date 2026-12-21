@@ -48,6 +48,7 @@ const MOST_BYTES: usize = 8_388_608;
 #[total]
 fn same(a: &[u8], b: &[u8]) -> bool
     ensures { result ≡ true → a.now ≡ b.now }
+    ensures other { result ≡ false → a.now ≢ b.now }
 {
     a == b
 }
@@ -56,6 +57,7 @@ fn same(a: &[u8], b: &[u8]) -> bool
 #[total]
 fn is_word(word: U256, bytes: &[u8; 32]) -> bool
     ensures { result ≡ true → big_endian 32 word ≡ bytes.now }
+    ensures other { result ≡ false → big_endian 32 word ≢ bytes.now }
 {
     same(&word.to_be_bytes(), bytes)
 }
@@ -101,6 +103,7 @@ fn all_sent(entries: &[Entry]) -> Vec<Vec<u8>>
 #[total]
 fn opened(entries: &[Entry]) -> Option<Vec<Transaction>>
     ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
+    ensures only { (txs : _) → specs.AllOpened entries.now txs → result ≡ Some txs }
 {
     let mut all = Vec::new();
     for entry in entries {
@@ -113,6 +116,7 @@ fn opened(entries: &[Entry]) -> Option<Vec<Transaction>>
 #[partial]
 fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
     ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
+    ensures only { (txs : _) → specs.AllOpened entries.now txs → result ≡ Some txs }
 {
     if depth == 0 || entries.len() < 8 {
         return opened(entries);
@@ -122,10 +126,12 @@ fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
         ||
             requires { 0 < depth.now }
             ensures { (txs : _) → result ≡ Some txs → specs.AllOpened left.now txs }
+            ensures only { (txs : _) → specs.AllOpened left.now txs → result ≡ Some txs }
         { opened_by(left, depth - 1) },
         ||
             requires { 0 < depth.now }
             ensures { (txs : _) → result ≡ Some txs → specs.AllOpened right.now txs }
+            ensures only { (txs : _) → specs.AllOpened right.now txs → result ≡ Some txs }
         { opened_by(right, depth - 1) },
     );
     let mut all = first?;
@@ -138,6 +144,7 @@ fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
 #[total]
 fn blob_gas(txs: &[Transaction]) -> Option<u64>
     ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.all_blob_gas txs.now }
+    ensures missing { result ≡ None → 2 ^ 64 ≤ specs.all_blob_gas txs.now }
 {
     let mut all = 0u64;
     for tx in txs {
@@ -154,6 +161,7 @@ fn blob_gas(txs: &[Transaction]) -> Option<u64>
 #[total]
 fn paid_out(withdrawals: &[bodies::Withdrawal]) -> Option<Vec<Withdrawal>>
     ensures { (all : _) → result ≡ Some all → all ≡ specs.all_paid withdrawals.now }
+    ensures missing { result ≡ None → specs.All_fit withdrawals.now → ⊥ }
 {
     let mut all = Vec::new();
     for it in withdrawals {
@@ -174,34 +182,60 @@ fn all_returned(withdrawals: &[bodies::Withdrawal]) -> Vec<Vec<u8>>
     all
 }
 
+/// The gas of all transactions that counts as work, if it fits in 64 bits
+#[total]
+fn work_of(results: &[Executed]) -> Option<u64>
+    ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.block_gas results.now }
+    ensures missing { result ≡ None → 2 ^ 64 ≤ specs.block_gas results.now }
+{
+    let mut all = 0u64;
+    for it in results {
+        all = all.checked_add(it.receipt.block_gas)?;
+    }
+    Some(all)
+}
+
+/// The gas of all transactions that went into new state, if it fits in 64 bits
+#[total]
+fn state_of(results: &[Executed]) -> Option<u64>
+    ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.state_gas results.now }
+    ensures missing { result ≡ None → 2 ^ 64 ≤ specs.state_gas results.now }
+{
+    let mut all = 0u64;
+    for it in results {
+        all = all.checked_add(it.receipt.state_gas)?;
+    }
+    Some(all)
+}
+
 /// The gas that the block has used, if it fits in 64 bits
 #[total]
 fn gas_used(fork: Fork, results: &[Executed]) -> Option<u64>
     ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.gas_used fork results.now }
+    ensures missing { result ≡ None → 2 ^ 64 ≤ specs.gas_used fork results.now }
 {
-    let (mut work, mut state) = (0u64, 0u64);
-    for it in results {
-        work = work.checked_add(it.receipt.block_gas)?;
-        state = state.checked_add(it.receipt.state_gas)?;
-    }
+    let work = work_of(results)?;
     match fork {
         Fork::Osaka => Some(work),
-        Fork::Amsterdam => Some(if work < state { state } else { work }),
+        Fork::Amsterdam => {
+            let state = state_of(results)?;
+            Some(if work < state { state } else { work })
+        }
     }
 }
 
-/// The receipts as the block's trie holds them. Nothing if there isn't a type for each, or the gas doesn't fit in
-/// 64 bits.
+/// The receipts as the block's trie holds them. Nothing if there isn't a type for each.
 #[total]
 fn receipts_of(kinds: &[u8], results: &[Executed]) -> Option<Vec<Vec<u8>>>
     ensures { (all : _) → result ≡ Some all → all ≡ specs.receipts 0 kinds.now results.now }
+    ensures missing { result ≡ None → length kinds.now < length results.now }
 {
-    let (mut all, mut paid, mut i) = (Vec::new(), 0u64, 0usize);
+    let (mut all, mut paid, mut i) = (Vec::new(), U256::from_u64(0), 0usize);
     for it in results {
         if i >= kinds.len() {
             return None;
         }
-        paid = paid.checked_add(it.receipt.gas_used)?;
+        paid = paid.overflowing_add(U256::from_u64(it.receipt.gas_used)).0;
         all.push(receipt(kinds[i], it.receipt.is_ok, paid, &it.logs));
         i += 1;
     }
@@ -233,6 +267,7 @@ fn logs_of(results: &[Executed]) -> Vec<Log>
 #[total]
 fn list_matches(fork: Fork, hash: U256, accesses: &[AccountAccess]) -> bool
     ensures { result ≡ true → specs.ListMatches fork hash accesses.now }
+    ensures other { result ≡ false → specs.ListMatches fork hash accesses.now → ⊥ }
 {
     match fork {
         Fork::Osaka => true,

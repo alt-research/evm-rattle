@@ -1,0 +1,75 @@
+-- A trie whose keys are the hashes of numbers. EELS: a trie with `secured`
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.keccak.specs use keccak256
+from Rattle.tables.specs use Rising, has, is_held, update
+from Rattle.trie.specs use All, Entry, find, nibbles, root
+pub from Rattle.trie.specs.Lemmas.Order use Apart
+from native.Bool use eqb
+from native.List use drop
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub mod Lemmas
+
+-- Values by their keys, and whether a key is hashed as 20 bytes and not as 32
+pub record Leaves : Type 0 where
+  pub short : Bool
+  pub held : ℕ → Option (List ℕ)
+
+abbrev pub no_values : ℕ → Option (List ℕ)
+no_values _ = none
+
+abbrev pub hash : (short : Bool) (key : ℕ) → List ℕ
+hash short key = keccak256 (drop (cond short 12 0) (big_endian 32 key))
+
+abbrev pub shown : (short : Bool) (key : ℕ) → Option (List ℕ) → List Entry
+shown _ _ none = []
+shown short key (some value) = [ record { path = nibbles (hash short key); value = value } ]
+
+-- The entries of the trie, for these keys
+abbrev pub listed : (short : Bool) → (ℕ → Option (List ℕ)) → (keys : List ℕ) → List Entry
+listed _ _ [] = []
+listed short held (key ∷ rest) = shown short key (held key) ++ listed short held rest
+
+-- The root of the trie of these values: over any rising list with all keys that have a value
+abbrev pub HasRoot : Leaves → List ℕ → Type 0
+HasRoot it bytes =
+  (keys : List ℕ) → Rising keys → ((key : ℕ) → is_held (it.held key) ≡ true → has key keys ≡ true)
+  → bytes ≡ root (listed it.short it.held keys)
+
+abbrev pub Sets : (key : ℕ) → Option (List ℕ) → Leaves → Leaves → Type 0
+Sets key value before after =
+  (after.short ≡ before.short) × ((other : ℕ) → after.held other ≡ update before.held key value other)
+
+-- ---- How the code keeps them
+
+abbrev pub number_of : (short : Bool) (key : ℕ) → ℕ
+number_of short key = of_big_endian (hash short key)
+
+abbrev pub path : (short : Bool) (key : ℕ) → List ℕ
+path short key = nibbles (hash short key)
+
+abbrev pub is_name : Option ℕ → ℕ → Bool
+is_name none _ = false
+is_name (some name) key = eqb name key
+
+abbrev pub holds : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) → ℕ → Option (List ℕ)
+holds short names tree key = cond (is_name (names (number_of short key)) key) (find (path short key) tree) none
+
+-- The entry is under the hash of the key that the names have for that hash.
+abbrev pub HasName : (short : Bool) (names : ℕ → Option ℕ) → Entry → Type 0
+HasName short names entry =
+  (key : ℕ) × (names (number_of short key) ≡ some key) × (entry.path ≡ path short key)
+
+abbrev pub Named : (short : Bool) (names : ℕ → Option ℕ) → List Entry → Type 0
+Named short names tree = All (HasName short names) tree
+
+abbrev pub Changes : (key : ℕ) → Option (List ℕ) → (short : Bool)
+  → (names : ℕ → Option ℕ) → List Entry → (names' : ℕ → Option ℕ) → List Entry → Type 0
+Changes key value short names tree names' tree' =
+  Named short names' tree' × Apart tree'
+  × ((other : ℕ) → holds short names' tree' other ≡ update (holds short names tree) key value other)

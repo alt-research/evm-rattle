@@ -1,0 +1,336 @@
+-- What `set` and `root` do to the trie and to the names
+
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.hashed.specs use HasName, Leaves, Named, holds, is_name, listed, number_of, path, shown
+from Rattle.tables.specs use Rising, RisingFrom, has, is_held, update
+from Rattle.trie.specs use All, Entry, Reorders, find, nibbles, root, with_entry, without
+from Rattle.trie.specs.Lemmas.Finding use
+  apart_without, find_here, find_later, find_none, find_order, find_without, gone, same_root, which
+from Rattle.trie.specs.Lemmas.Kept use all_append, all_without
+from Rattle.trie.specs.Lemmas.Order use Apart, all_order, apart_order
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Names
+
+pub nibbles_same : (a b : List ℕ) → nibbles a ≡ nibbles b → a ≡ b
+nibbles_same [] [] _ = refl
+nibbles_same [] (_ ∷ _) is = absurd (grind (is))
+nibbles_same (_ ∷ _) [] is = absurd (grind (is))
+nibbles_same (x ∷ a) (y ∷ b) is =
+  let high : x / 16 ≡ y / 16 = grind (is) in
+  let low : x % 16 ≡ y % 16 = grind (is) in
+  let later : nibbles a ≡ nibbles b = grind (is) in
+  ap₂ (λ (h : ℕ) (t : List ℕ). h ∷ t) (omega only (high, low)) (nibbles_same a b later)
+
+pub number_same : (short : Bool) (a b : ℕ) → path short a ≡ path short b → number_of short a ≡ number_of short b
+number_same short a b is = ap of_big_endian (nibbles_same _ _ is)
+
+pub which_key : (a b : ℕ) → (a ≡ b) ⊎ (a ≢ b)
+which_key a b = split (eqb a b) refl
+  where
+    split : (it : Bool) → eqb a b ≡ it → (a ≡ b) ⊎ (a ≢ b)
+    split true is = inl (grind (is))
+    split false is = inr (λ same. absurd (grind (is, same)))
+
+pub name_is : (name : Option ℕ) (key : ℕ) → is_name name key ≡ true → name ≡ some key
+name_is none _ is = absurd (grind (is))
+name_is (some name) key is = ap some (grind (is))
+
+-- The names have one key for a hash. So two keys that they have are the same if their paths are.
+pub one_name : (short : Bool) (names : ℕ → Option ℕ) (a b : ℕ)
+  → names (number_of short a) ≡ some a → names (number_of short b) ≡ some b → path short a ≡ path short b → a ≡ b
+one_name short names a b is_a is_b same_path =
+  some-injective _ _ (sym is_a ∙ ap names (number_same short a b same_path) ∙ is_b)
+
+pub holds_named : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (key : ℕ)
+  → names (number_of short key) ≡ some key → holds short names tree key ≡ find (path short key) tree
+holds_named short names tree key is =
+  let its : is_name (names (number_of short key)) key ≡ true =
+    ap (λ (it : Option ℕ). is_name it key) is ∙ grind in
+  ap (λ (it : Bool). cond it (find (path short key) tree) none) its
+
+pub holds_not : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (key : ℕ)
+  → is_name (names (number_of short key)) key ≡ false → holds short names tree key ≡ none
+holds_not short names tree key is = ap (λ (it : Bool). cond it (find (path short key) tree) none) is
+
+pub holds_some : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (key : ℕ) {value : List ℕ}
+  → holds short names tree key ≡ some value
+  → (names (number_of short key) ≡ some key) × (find (path short key) tree ≡ some value)
+holds_some short names tree key {value} is = split (is_name (names (number_of short key)) key) refl
+  where
+    split : (it : Bool) → is_name (names (number_of short key)) key ≡ it
+      → (names (number_of short key) ≡ some key) × (find (path short key) tree ≡ some value)
+    split true its =
+      let name = name_is (names (number_of short key)) key its in
+      (name , sym (holds_named short names tree key name) ∙ is)
+    split false not = absurd (grind (sym (holds_not short names tree key not) ∙ is))
+
+-- ---- A change
+
+-- The hash has no key yet, or this one.
+abbrev pub Fits : (name : Option ℕ) (key : ℕ) → Type 0
+Fits name key = (name ≡ none) ⊎ (name ≡ some key)
+
+pub update_same : {A : Type 0} (old : ℕ → A) (key : ℕ) (value : A) → update old key value key ≡ value
+update_same old key value = grind
+
+pub update_other : {A : Type 0} (old : ℕ → A) (key : ℕ) (value : A) (other : ℕ) → other ≢ key
+  → update old key value other ≡ old other
+update_other old key value other differ = grind (differ)
+
+name_stays : (names : ℕ → Option ℕ) (number key : ℕ) → Fits (names number) key → (at name : ℕ)
+  → names at ≡ some name → update names number (some key) at ≡ some name
+name_stays names number key fits at name is =
+  elim (which_key at number) [
+    inl here ↦
+      let same_one : names number ≡ some name = ap names (sym here) ∙ is in
+      ap (update names number (some key)) here ∙ update_same names number (some key)
+      ∙ elim fits [
+          inl nothing ↦ absurd (grind (sym nothing ∙ same_one))
+        | inr one ↦ sym one ∙ same_one
+        ]
+  | inr differ ↦ update_other names number (some key) at differ ∙ is
+  ]
+
+all_map : (P Q : Entry → Type 0) → ((it : Entry) → P it → Q it) → (entries : List Entry) → All P entries → All Q entries
+all_map _ _ _ [] _ = tt
+all_map P Q to (entry ∷ rest) all = (to entry all.0 , all_map P Q to rest all.1)
+
+pub names_update : (short : Bool) (names : ℕ → Option ℕ) (key : ℕ) (tree : List Entry)
+  → Fits (names (number_of short key)) key → Named short names tree
+  → Named short (update names (number_of short key) (some key)) tree
+names_update short names key tree fits all =
+  all_map (HasName short names) (HasName short (update names (number_of short key) (some key)))
+    (λ entry has_it.
+      (has_it.0 , name_stays names (number_of short key) key fits (number_of short has_it.0) has_it.0 has_it.1
+      , has_it.2))
+    tree all
+
+-- Another key with the same hash has no value, before and after.
+other_none : (short : Bool) (names : ℕ → Option ℕ) (key other : ℕ) (tree : List Entry)
+  → Fits (names (number_of short key)) key → other ≢ key → number_of short other ≡ number_of short key
+  → holds short names tree other ≡ none
+other_none short names key other tree fits differ same_number =
+  let named : is_name (names (number_of short other)) other ≡ false =
+    ap (λ (n : ℕ). is_name (names n) other) same_number
+    ∙ elim fits [
+        inl nothing ↦ ap (λ (it : Option ℕ). is_name it other) nothing
+      | inr one ↦ ap (λ (it : Option ℕ). is_name it other) one ∙ grind (differ)
+      ] in
+  holds_not short names tree other named
+
+pub after_put : (short : Bool) (names : ℕ → Option ℕ) (key : ℕ) (value : List ℕ) (tree after : List Entry)
+  → Fits (names (number_of short key)) key → Named short names tree → Apart tree
+  → Reorders (with_entry (path short key) value tree) after
+  → Named short (update names (number_of short key) (some key)) after × Apart after
+    × ((other : ℕ) → holds short (update names (number_of short key) (some key)) after other
+        ≡ update (holds short names tree) key (some value) other)
+after_put short names key value tree after fits named apart order =
+  let number = number_of short key in
+  let names' = update names number (some key) in
+  let at = path short key in
+  let here : names' number ≡ some key = update_same names number (some key) in
+  let front_apart : Apart (with_entry at value tree) = (gone at tree , apart_without at tree apart) in
+  let front_named : Named short names' (with_entry at value tree) =
+    ( (key , here , refl)
+    , all_without (HasName short names') at tree (names_update short names key tree fits named)) in
+  ( all_order (HasName short names') order front_named
+  , apart_order order front_apart
+  , λ other.
+      elim (which_key other key) [
+        inl is ↦
+          ap (holds short names' after) is
+          ∙ holds_named short names' after key here
+          ∙ sym (find_order at order front_apart)
+          ∙ find_here at (record { path = at; value = value }) (without at tree) refl
+          ∙ sym (ap (update (holds short names tree) key (some value)) is
+              ∙ update_same (holds short names tree) key (some value))
+      | inr differ ↦
+          let same_as_before : holds short names' after other ≡ holds short names tree other =
+            elim (which_key (number_of short other) number) [
+              inl clash ↦
+                other_none short names' key other after (inr here) differ clash
+                ∙ sym (other_none short names key other tree fits differ clash)
+            | inr apart_numbers ↦
+                let paths : path short other ≢ at = λ same_path. apart_numbers (number_same short other key same_path) in
+                ap₂ (λ (name : Option ℕ) (found : Option (List ℕ)). cond (is_name name other) found none)
+                  (update_other names number (some key) (number_of short other) apart_numbers)
+                  (sym (find_order (path short other) order front_apart)
+                    ∙ find_later (path short other) (record { path = at; value = value }) (without at tree) paths
+                    ∙ find_without at (path short other) tree paths)
+            ] in
+          same_as_before ∙ sym (update_other (holds short names tree) key (some value) other differ)
+      ])
+
+pub after_remove : (short : Bool) (names : ℕ → Option ℕ) (key : ℕ) (tree after : List Entry)
+  → names (number_of short key) ≡ some key → Named short names tree → Apart tree
+  → Reorders (without (path short key) tree) after
+  → Named short names after × Apart after
+    × ((other : ℕ) → holds short names after other ≡ update (holds short names tree) key none other)
+after_remove short names key tree after here named apart order =
+  let at = path short key in
+  let front_apart : Apart (without at tree) = apart_without at tree apart in
+  ( all_order (HasName short names) order (all_without (HasName short names) at tree named)
+  , apart_order order front_apart
+  , λ other.
+      elim (which_key other key) [
+        inl is ↦
+          ap (holds short names after) is
+          ∙ holds_named short names after key here
+          ∙ sym (find_order at order front_apart)
+          ∙ find_none at (without at tree) (gone at tree)
+          ∙ sym (ap (update (holds short names tree) key none) is ∙ update_same (holds short names tree) key none)
+      | inr differ ↦
+          let same_as_before : holds short names after other ≡ holds short names tree other =
+            elim (which_key (number_of short other) (number_of short key)) [
+              inl clash ↦
+                other_none short names key other after (inr here) differ clash
+                ∙ sym (other_none short names key other tree (inr here) differ clash)
+            | inr apart_numbers ↦
+                let paths : path short other ≢ at = λ same_path. apart_numbers (number_same short other key same_path) in
+                ap (λ (found : Option (List ℕ)). cond (is_name (names (number_of short other)) other) found none)
+                  (sym (find_order (path short other) order front_apart)
+                    ∙ find_without at (path short other) tree paths)
+            ] in
+          same_as_before ∙ sym (update_other (holds short names tree) key none other differ)
+      ])
+
+-- A key that has no name has no value to take out.
+pub nothing_there : (short : Bool) (names : ℕ → Option ℕ) (key : ℕ) (tree : List Entry)
+  → names (number_of short key) ≡ none → (other : ℕ)
+  → holds short names tree other ≡ update (holds short names tree) key none other
+nothing_there short names key tree nothing other =
+  elim (which_key other key) [
+    inl is ↦
+      ap (holds short names tree) is
+      ∙ holds_not short names tree key (ap (λ (it : Option ℕ). is_name it key) nothing)
+      ∙ sym (ap (update (holds short names tree) key none) is ∙ update_same (holds short names tree) key none)
+  | inr differ ↦ sym (update_other (holds short names tree) key none other differ)
+  ]
+
+-- ---- The root
+
+-- The entry is that of a key above `low`.
+abbrev Shows : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (low : ℕ) → Entry → Type 0
+Shows short names tree low entry =
+  (key : ℕ) × (low < key) × (names (number_of short key) ≡ some key) × (entry.path ≡ path short key)
+
+shows : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (low key : ℕ) → low < key
+  → (found : Option (List ℕ)) → holds short names tree key ≡ found
+  → All (Shows short names tree low) (shown short key found)
+shows _ _ _ _ _ _ none _ = tt
+shows short names tree low key more (some value) is =
+  ((key , more , (holds_some short names tree key is).0 , refl) , tt)
+
+all_shown : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (low : ℕ) (keys : List ℕ) → RisingFrom low keys
+  → All (Shows short names tree low) (listed short (holds short names tree) keys)
+all_shown _ _ _ _ [] _ = tt
+all_shown short names tree low (key ∷ rest) rising =
+  let later = all_shown short names tree key rest rising.1 in
+  all_append (Shows short names tree low) (shown short key (holds short names tree key))
+    (listed short (holds short names tree) rest)
+    (shows short names tree low key rising.0 (holds short names tree key) refl)
+    (all_map (Shows short names tree key) (Shows short names tree low)
+      (λ entry it. (it.0 , omega only (it.1, rising.0) , it.2 , it.3))
+      (listed short (holds short names tree) rest) later)
+
+apart_shown : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (key : ℕ) (rest : List Entry)
+  → (found : Option (List ℕ)) → holds short names tree key ≡ found
+  → All (Shows short names tree key) rest → Apart rest → Apart (shown short key found ++ rest)
+apart_shown _ _ _ _ _ none _ _ apart = apart
+apart_shown short names tree key rest (some value) is later apart =
+  let name = (holds_some short names tree key is).0 in
+  ( all_map (Shows short names tree key) (λ (it : Entry). path short key ≢ it.path)
+      (λ entry it same_path.
+        let same_key : key ≡ it.0 = one_name short names key it.0 name it.2 (same_path ∙ it.3) in
+        absurd (omega only (same_key, it.1)))
+      rest later
+  , apart)
+
+apart_from : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (low : ℕ) (keys : List ℕ)
+  → RisingFrom low keys → Apart (listed short (holds short names tree) keys)
+apart_from _ _ _ _ [] _ = tt
+apart_from short names tree low (key ∷ rest) rising =
+  apart_shown short names tree key (listed short (holds short names tree) rest) (holds short names tree key) refl
+    (all_shown short names tree key rest rising.1)
+    (apart_from short names tree key rest rising.1)
+
+apart_listed : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (keys : List ℕ)
+  → Rising keys → Apart (listed short (holds short names tree) keys)
+apart_listed _ _ _ [] _ = tt
+apart_listed short names tree (key ∷ rest) rising =
+  apart_shown short names tree key (listed short (holds short names tree) rest) (holds short names tree key) refl
+    (all_shown short names tree key rest rising)
+    (apart_from short names tree key rest rising)
+
+skip_shown : (short : Bool) (key : ℕ) (found : Option (List ℕ)) (at : List ℕ) (rest : List Entry)
+  → ((value : List ℕ) → found ≡ some value → at ≢ path short key)
+  → find at (shown short key found ++ rest) ≡ find at rest
+skip_shown _ _ none _ _ _ = refl
+skip_shown short key (some value) at rest differ =
+  find_later at (record { path = path short key; value = value }) rest (differ value refl)
+
+find_listed : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (keys : List ℕ) (key : ℕ) (value : List ℕ)
+  → holds short names tree key ≡ some value → has key keys ≡ true
+  → find (path short key) (listed short (holds short names tree) keys) ≡ some value
+find_listed _ _ _ [] _ _ _ there = absurd (grind (there))
+find_listed short names tree (first ∷ rest) key value is there =
+  let later = listed short (holds short names tree) rest in
+  elim (which_key key first) [
+    inl here ↦
+      ap (λ (found : Option (List ℕ)). find (path short key) (shown short first found ++ later))
+        (ap (holds short names tree) (sym here) ∙ is)
+      ∙ find_here (path short key) (record { path = path short first; value = value }) later (ap (path short) here)
+  | inr differ ↦
+      let in_rest : has key rest ≡ true = grind (there, differ) in
+      skip_shown short first (holds short names tree first) (path short key) later
+        (λ other is_first same_path.
+          differ (one_name short names key first (holds_some short names tree key is).0
+            (holds_some short names tree first is_first).0 same_path))
+      ∙ find_listed short names tree rest key value is in_rest
+  ]
+
+find_unlisted : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (keys : List ℕ) (at : List ℕ)
+  → find at tree ≡ none → find at (listed short (holds short names tree) keys) ≡ none
+find_unlisted _ _ _ [] _ _ = refl
+find_unlisted short names tree (key ∷ rest) at nothing =
+  skip_shown short key (holds short names tree key) at (listed short (holds short names tree) rest)
+    (λ value is same_path.
+      absurd (grind (sym nothing ∙ ap (λ (it : List ℕ). find it tree) same_path
+        ∙ (holds_some short names tree key is).1)))
+  ∙ find_unlisted short names tree rest at nothing
+
+found_name : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) (at value : List ℕ)
+  → Named short names tree → find at tree ≡ some value
+  → (key : ℕ) × (names (number_of short key) ≡ some key) × (at ≡ path short key)
+found_name _ _ [] _ _ _ is = absurd (grind (is))
+found_name short names (entry ∷ rest) at value named is =
+  elim (which at entry.path) [
+    inl here ↦ (named.0.0 , named.0.1 , here ∙ named.0.2)
+  | inr differ ↦ found_name short names rest at value named.1 (sym (find_later at entry rest differ) ∙ is)
+  ]
+
+pub root_listed : (short : Bool) (names : ℕ → Option ℕ) (tree : List Entry) → Named short names tree → Apart tree
+  → (keys : List ℕ) → Rising keys
+  → ((key : ℕ) → is_held (holds short names tree key) ≡ true → has key keys ≡ true)
+  → root tree ≡ root (listed short (holds short names tree) keys)
+root_listed short names tree named apart keys rising all =
+  same_root tree (listed short (holds short names tree) keys) apart (apart_listed short names tree keys rising)
+    (λ at. finds at (find at tree) refl)
+  where
+    finds : (at : List ℕ) (found : Option (List ℕ)) → find at tree ≡ found
+      → find at tree ≡ find at (listed short (holds short names tree) keys)
+    finds at none nothing = nothing ∙ sym (find_unlisted short names tree keys at nothing)
+    finds at (some value) is =
+      let name = found_name short names tree at value named is in
+      let holds_it : holds short names tree name.0 ≡ some value =
+        holds_named short names tree name.0 name.1 ∙ ap (λ (it : List ℕ). find it tree) (sym name.2) ∙ is in
+      let there : has name.0 keys ≡ true = all name.0 (ap is_held holds_it) in
+      is ∙ sym (ap (λ (it : List ℕ). find it (listed short (holds short names tree) keys)) name.2
+        ∙ find_listed short names tree keys name.0 value holds_it there)

@@ -4,10 +4,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌-◌, ◌^◌, ◌≤◌
 from Rattle.tables.crate.given use
     grid-impl-Grid-V-places-given, impl-Table-V-keys-given, journal-impl-Journal-V-starts-given,
-    journal-impl-Journal-V-wipe-given, journal-impl-Journal-V-revert-given, journal-impl-Journal-V-revert-loop-self-bound-given,
+    journal-impl-Journal-V-touched-given, journal-impl-Journal-V-wipe-given, journal-impl-Journal-V-revert-given, journal-impl-Journal-V-revert-loop-self-bound-given,
     order-in_order-given
 from Rattle.tables.specs use has, has_place, is_held, nothing, row, update
-from Rattle.tables.specs.Journals use Below, back, saved, with_starts
+from Rattle.tables.specs.Journals use AllFrom, Below, back, places_of, saved, with_starts
 from Rattle.tables.specs.Order use Climbing, EndsWith, Rising
 from Rattle.std.contracts use
     collections-hash_map-map-HashMap-kept_invariants-Hidden as HashMap-kept-Hidden,
@@ -16,7 +16,7 @@ from Rattle.std.specs.Collections.Hashed use value_of
 from native.Bool use eqb
 from native.List use length, take
 from std.Bool use true, ◌&&◌, ◌||◌
-from std.List use reverse, ◌∷◌
+from std.List use reverse, ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
 -- Each key that holds something is in the new list already, or in what is left of the map.
@@ -56,7 +56,7 @@ journal-impl-Journal-V-wipe g = record {
     let first = now.args.self.old in
     ((key : ℕ) → is_held (it.now now.row key) ≡ true → has key now.key-iterator ≡ true)
     × (update it.now now.row nothing ≡ update first.now now.row nothing)
-    × (it.saved ≡ first.saved) × (it.start ≡ first.start);
+    × (it.saved ≡ first.saved) × (it.start ≡ first.start) × (it.base ≡ first.base);
 }
 
 -- With what was found so far, the changes that are left lead back to the start.
@@ -65,10 +65,17 @@ abbrev pub journal-impl-Journal-V-starts {𝓁} : ⦃read : HashMap-read-Hidden 
 journal-impl-Journal-V-starts g = record {
   loop-left = λ now.
     let it = now.fields_of-self in
-    (now.left ≤ length it.undo)
-    × (back now.left (reverse (take now.left it.undo)) (with_starts now.starts it.grid)
-        ≡ back (length it.undo) (reverse it.undo) it.grid);
+    (it.from ≤ now.left) × (now.left ≤ length it.undo)
+    × (back (now.left - it.from) (reverse (take now.left it.undo)) (with_starts now.starts it.grid)
+        ≡ back (length it.undo - it.from) (reverse it.undo) it.grid);
   loop-left-measure = λ now. now.left;
+}
+
+-- The places so far and those of the changes that are left are the places of all changes.
+abbrev pub journal-impl-Journal-V-touched {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    (g : _) → journal-impl-Journal-V-touched-given {𝓁, _} g
+journal-impl-Journal-V-touched g = record {
+  loop-change = λ now. now.places ++ places_of now.change-iterator ≡ places_of now.fields_of-self.undo;
 }
 
 -- Each change that is taken back leaves what there was at the checkpoints and at the start as it is.
@@ -81,6 +88,9 @@ journal-impl-Journal-V-revert g = record {
     Below (length it.undo) (now.mark ∷ reverse it.marks)
     × (saved (length it.undo) (reverse it.undo) (now.mark ∷ reverse it.marks) it.grid
         ≡ saved (length first.undo) (reverse first.undo) (now.mark ∷ reverse it.marks) first.grid)
+    × (it.from ≡ first.from) × (it.from ≤ now.mark) × AllFrom it.from (reverse it.marks)
+    × (back (length it.undo - it.from) (reverse it.undo) it.grid
+        ≡ back (length first.undo - first.from) (reverse first.undo) first.grid)
     × (back (length it.undo) (reverse it.undo) it.grid ≡ back (length first.undo) (reverse first.undo) first.grid);
   loop-self-measure = λ now. length now.fields_of-self.undo;
 }

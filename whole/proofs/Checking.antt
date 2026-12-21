@@ -1,9 +1,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Checking ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌≤◌
 from Rattle.blocks.specs use Applies, Outcome
-from Rattle.bodies.specs use Body
+from Rattle.bodies.specs use Body, Entry
 use Rattle.bodies.specs as bodies
 use Rattle.chain.specs as chain
 from Rattle.headers.specs use Header
@@ -21,7 +21,7 @@ from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 use Rattle.whole.crate.needs as needs
 from Rattle.whole.specs use AllOpened
-from native.List use drop, elements, lengths
+from native.List use drop, elements, lengths, take, take-append-drop
 from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Option use some-injective
 from std.Path use subst, sym, ◌∙◌, ◌≡◌
@@ -33,6 +33,33 @@ checking-opened-returns known txs is =
       known.loop-entry.invariant [] (subst (λ it. AllOpened it []) (sym done) tt) in
     let same : known.loop-entry.all ≡ txs = some-injective known.loop-entry.all txs is in
     subst (λ it. AllOpened known.args.entries.now it) (append-nil known.loop-entry.all ∙ same) all
+
+-- What two threads open, one after the other, is what one opens of the whole list.
+opened-append : (xs ys : List Entry) (us vs : List Transaction)
+    → AllOpened xs us → AllOpened ys vs → AllOpened (xs ++ ys) (us ++ vs)
+opened-append [] _ [] _ _ right = right
+opened-append [] _ (_ ∷ _) _ left _ = absurd left
+opened-append (_ ∷ _) _ [] _ left _ = absurd left
+opened-append (_ ∷ xs) ys (_ ∷ us) vs left right = (left.0, opened-append xs ys us vs left.1 right)
+
+pub checking-opened_by-returns {𝓁} : needs.checking-opened_by-returns-goal {𝓁}
+checking-opened_by-returns known txs is =
+    let entries = known.args.entries.now in
+    let middle = known.len-2.result / 2 in
+    let first = known.in_ok-first.field-0 in
+    let second = known.in_ok-second.field-0 in
+    let left : AllOpened (take middle entries) first =
+      subst (λ it. AllOpened it first) known.split_at-left.ensures.front
+        (known.join-first.ensures.value.0.lower first known.in_ok-first.is) in
+    let right : AllOpened (drop middle entries) second =
+      subst (λ it. AllOpened it second) known.split_at-left.ensures.rest
+        (known.join-first.ensures.value.1.lower second known.in_ok-second.is) in
+    let both : AllOpened entries (first ++ second) =
+      subst (λ it. AllOpened it (first ++ second)) (take-append-drop middle entries)
+        (opened-append (take middle entries) (drop middle entries) first second left right) in
+    let same : first ++ second ≡ txs =
+      sym known.append.ensures.elements ∙ some-injective known.borrow-append-2.new txs is in
+    subst (λ it. AllOpened entries it) same both
 
 pub checking-receipts_of-loop-it-preserved {𝓁} : needs.checking-receipts_of-loop-it-preserved-goal {𝓁}
 checking-receipts_of-loop-it-preserved known =
@@ -85,7 +112,7 @@ checking-apply-returns known given is =
       grind only (known.valid.ensures.value true, known.in_ok-valid.is, known.if-not-valid.is,
         known.fields_of-rules.is) in
     let opened : AllOpened body.transactions txs =
-      grind only (with_elements, known.opened-transactions.ensures.value txs known.in_ok-transactions.is,
+      grind only (with_elements, known.opened_by-transactions.ensures.value txs known.in_ok-transactions.is,
         known.deref-3.ensures.value, known.fields_of-body.is) in
     let priced : chain.blob_price rules.schedule header.excess_blob_gas ≡ some price =
       grind only (known.blob_price-price.ensures.value price known.in_ok-price.is, known.to_u64.ensures.value,

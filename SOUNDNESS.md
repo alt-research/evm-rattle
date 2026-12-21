@@ -131,6 +131,12 @@ block with this header after the block with the header `parent`, and that it tak
 holds of it and of the worlds before and after. The bytes of the access list are proved to be
 what `whole/specs` says, too.
 
+`apply` finds who signed the transactions on up to 16 threads, since that is a large part of
+its work and each transaction is on its own. What is proved doesn't change: the halves of the list
+are opened apart, and it is proved that what they give, put together in order, is what one thread
+gives of the whole list. Rattle's own contract for running two closures at once is what that
+rests on. Nothing else in a block runs on more than one thread.
+
 Two things about `apply` are not proved. The other direction: that it gives a header for
 every block of which `Accepted` holds. It gives none, for one, where a sum of gas doesn't fit in
 64 bits or the protocol's contracts give 255 answers or more, which no real block does. And that

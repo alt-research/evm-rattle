@@ -1,0 +1,72 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tries ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.hashed.specs use Leaves
+from Rattle.tables.specs use has, has_place, is_held, nothing
+use Rattle.world.crate.needs as needs
+from Rattle.world.specs use Account, is_empty, or_empty
+from Rattle.world.specs.Lemmas.Tries use OtherAccounts, one_account
+from Rattle.world.specs.Tries use AccountIs, StorageRoot, account_bytes
+from native.Bool use eqb
+from native.List use elements, lengths
+from std.Bool use false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub tries-account_bytes-returns {𝓁} : needs.tries-account_bytes-returns-goal {𝓁}
+tries-account_bytes-returns known = grind (append-nil, append_assoc)
+
+has-last : (key last : ℕ) (list : List ℕ) → has key (list ++ [ last ]) ≡ has key list || eqb key last
+has-last key last [] = grind_qf
+has-last key last (first ∷ rest) = grind only (has-last key last rest)
+
+pub tries-with_rows-loop-place-preserved {𝓁} : needs.tries-with_rows-loop-place-preserved-goal {𝓁}
+tries-with_rows-loop-place-preserved known address none_here =
+  grind (with_elements, has-last, none_here, known.loop-place.invariant address)
+
+pub tries-set_accounts-loop-address-preserved {𝓁} : needs.tries-set_accounts-loop-address-preserved-goal {𝓁}
+tries-set_accounts-loop-address-preserved known =
+  let address = known.in-Some.field-0.now in
+  let before = known.loop-address.invariant in
+  let accounts = known.args.accounts.now.now 0 in
+  let split : known.loop-address.address-iterator ≡ address ∷ known.borrow-next.new =
+    grind (with_elements, known.next.ensures.value, known.in-Some.is) in
+  let it : AccountIs (or_empty (accounts address)) (known.args.storage.old address) known.after-match-get.value =
+    elim known.after-match-get.branch [
+      inl way ↦
+        let account : or_empty (accounts address) ≡ way.in-Some-get.field-0.now =
+          grind (known.get.ensures.value, known.from_u64.ensures.value, way.in-Some-get.is) in
+        elim way.if-not-is_empty.branch [
+          inl full ↦
+            inr (ap is_empty account ∙ sym way.is_empty.ensures.value ∙ full.if-not-is_empty.is
+              , full.storage_root-root.result
+              , subst (λ s. StorageRoot (s address) full.storage_root-root.result) before.1 full.storage_root-root.ensures.root
+              , way.value-is ∙ full.value-is
+                ∙ ap some (full.account_bytes.ensures.value
+                    ∙ ap (λ a. account_bytes a full.storage_root-root.result) (sym account)))
+        | inr empty ↦
+            inl (ap is_empty account ∙ sym way.is_empty.ensures.value ∙ empty.if-not-is_empty.is , way.value-is ∙ empty.value-is)
+        ]
+    | inr way ↦
+        let account : accounts address ≡ none = grind (known.get.ensures.value, known.from_u64.ensures.value, way.in-None.is) in
+        inl (ap (λ a. is_empty (or_empty a)) account ∙ grind , way.value-is)
+    ] in
+  let storage : known.after-match-get.storage ≡ known.args.storage.old =
+    elim known.after-match-get.branch [
+      inl way ↦
+        way.storage-is
+        ∙ elim way.if-not-is_empty.branch [
+            inl full ↦ full.storage-is ∙ full.storage_root-root.ensures.same ∙ before.1
+          | inr empty ↦ empty.storage-is ∙ before.1
+          ]
+    | inr way ↦ way.storage-is ∙ before.1
+    ] in
+  let sets = known.set.ensures.value known.if-not-set.is in
+  ( sets.0 ∙ before.0 , storage
+  , one_account known.args.storage.old accounts address known.borrow-next.new known.after-match-get.value
+      known.loop-address.tries known.borrow-set.new sets it
+      (subst (OtherAccounts known.args.storage.old accounts known.loop-address.tries.held) split before.2))

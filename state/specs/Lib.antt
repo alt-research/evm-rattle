@@ -4,10 +4,11 @@
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.keccak.specs use keccak256
-from Rattle.rlp.specs use fixed, number, sequence, string
+from Rattle.rlp.specs use number
 from Rattle.tables.specs use Rising, has, is_held
 from Rattle.trie.specs use Entry, nibbles, root
 pub from Rattle.world.specs use Account, World, account, hash_of, is_empty, storage
+pub from Rattle.world.specs.Tries use account_bytes
 from RattleGenerated.Prelude use ⊤
 from native.Bool use eqb
 from native.List use drop
@@ -39,11 +40,6 @@ abbrev pub storage_root : World → (address : ℕ) → (keys : List ℕ) → Li
 storage_root w address keys = root (slots w address keys)
 
 -- ---- Accounts
-
--- The nonce, the balance, the root of the storage, and the hash of the code. EELS: encode_account
-abbrev pub account_bytes : Account → (storage_root : List ℕ) → List ℕ
-account_bytes a storage_root =
-    sequence (number a.nonce ++ (number a.balance ++ (string storage_root ++ fixed 32 (hash_of a))))
 
 -- An account in the trie of the state: under the hash of the 20 bytes of its address
 abbrev pub entry : World → Place → Entry

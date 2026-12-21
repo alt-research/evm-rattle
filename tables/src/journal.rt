@@ -97,6 +97,15 @@ impl<V> Journal<V> {
         self.grid.keys(row)
     }
 
+    /// All places that hold something, in any order, and perhaps others
+    pub fn places(&self) -> Vec<(U256, U256)>
+        ensures {
+            (row key : ℕ) → specs.is_held (self.now.now row key) ≡ true → specs.has_place row key result ≡ true
+        }
+    {
+        self.grid.places()
+    }
+
     /// Forgets all checkpoints and keeps all changes.
     pub fn settle(&mut self)
         ensures { self.new ≡ specs.settle self.old }

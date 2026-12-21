@@ -1,5 +1,7 @@
 -- There is only one list of what a block has read and written.
 
+pub mod Tries
+
 from Prim.Native.Nat use ℕ
 from Rattle.tables.specs.Lemmas use rising-unique
 from Rattle.world.specs.Accesses use Access, AccountAccess, Entries, IsEntry, Lists, Orders, entry

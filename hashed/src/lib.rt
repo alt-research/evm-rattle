@@ -1,0 +1,88 @@
+//! A trie whose keys are the hashes of numbers, as those of the state and of storage are
+#![targets("x86_64-linux")]
+#![total]
+
+mod tests;
+
+use keccak::keccak256;
+use std::marker::Model;
+use tables::Table;
+use trie::{Kept, key_of};
+use word::U256;
+
+/// Values under keys, in the trie that has them under the hashes of the keys. No proof can rule out that two keys
+/// have the same hash, so it remembers the key behind each hash, and `set` refuses a second one.
+#[derive(Drop)]
+pub struct Hashed {
+    short: bool,
+    tree: Kept,
+    names: Table<U256>,
+    ghost named: { specs.Named short names tree },
+    ghost apart: { specs.Apart tree },
+}
+
+impl Model for Hashed {
+    ghost Value = { specs.Leaves };
+    ghost Hashed = { λ short tree names. record { short = short; held = specs.holds short names tree } };
+}
+
+/// What `Hashed::set` does to its parts
+fn change(short: bool, tree: &mut Kept, names: &mut Table<U256>, key: U256, value: Option<Vec<u8>>) -> bool
+    requires named { specs.Named short names.old tree.old }
+    requires apart { specs.Apart tree.old }
+    ensures { result ≡ true → specs.Changes key value short names.old tree.old names.new tree.new }
+    ensures { result ≡ false → (names.new ≡ names.old) × (tree.new ≡ tree.old) }
+{
+    let bytes = key.to_be_bytes();
+    let skipped = if short { 12 } else { 0 };
+    let hash = keccak256(&bytes[skipped..]);
+    let number = U256::read(&hash, 0);
+    let is_known = match names.get(number) {
+        Some(name) => {
+            if !name.is(&key) {
+                return false;
+            }
+            true
+        }
+        None => false,
+    };
+    let path = key_of(&hash);
+    match value {
+        Some(value) => {
+            if !is_known {
+                names.insert(number, key);
+            }
+            tree.put(path, value);
+        }
+        None => {
+            if is_known {
+                tree.remove(&path);
+            }
+        }
+    }
+    true
+}
+
+impl Hashed {
+    /// Without any values. `short` says that a key is hashed as 20 bytes, like an address, and not as 32.
+    pub fn new(short: bool) -> Hashed
+        ensures { result ≡ record { short = short; held = specs.no_values } }
+    {
+        Hashed { short, tree: Kept::new(), names: Table::new() }
+    }
+
+    /// Sets the value of a key, or takes it out. False if another key has had the same hash, and then it does nothing.
+    pub fn set(&mut self, key: U256, value: Option<Vec<u8>>) -> bool
+        ensures { result ≡ true → specs.Sets key value self.old self.new }
+        ensures { result ≡ false → self.new ≡ self.old }
+    {
+        change(self.short, &mut self.tree, &mut self.names, key, value)
+    }
+
+    /// The root of the trie. It hashes only what has changed since the last time.
+    pub fn root(&mut self) -> [u8; 32]
+        ensures { specs.HasRoot self.old result × (self.new ≡ self.old) }
+    {
+        self.tree.root()
+    }
+}

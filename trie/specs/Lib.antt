@@ -140,6 +140,11 @@ abbrev pub without : (path : List ℕ) → List Entry → List Entry
 without _ [] = []
 without path (entry ∷ rest) = cond (same path entry.path) [] [ entry ] ++ without path rest
 
+-- What a key has, if it is there
+abbrev pub find : (path : List ℕ) → List Entry → Option (List ℕ)
+find _ [] = none
+find path (entry ∷ rest) = cond (same path entry.path) (some entry.value) (find path rest)
+
 -- The same entries, but this value for this key
 abbrev pub with_entry : (path value : List ℕ) → List Entry → List Entry
 with_entry path value entries = record { path = path; value = value } ∷ without path entries

@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "hashed",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//keccak",
+        "//tables",
+        "//trie",
+        "//word",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "hashed_test",
+    size = "small",
+    crate = ":hashed",
+)

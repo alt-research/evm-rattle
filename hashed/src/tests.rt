@@ -1,0 +1,65 @@
+//! The root against the one that `trie` works out from a list, and two keys with one hash
+
+use super::*;
+use trie::{Entry, nibbles, root};
+
+fn entry(key: u64, value: u8) -> Entry {
+    let mut inside = Vec::new();
+    inside.push(value);
+    Entry { path: nibbles(&keccak256(&U256::from_u64(key).to_be_bytes())), value: inside }
+}
+
+fn value(byte: u8) -> Option<Vec<u8>> {
+    let mut inside = Vec::new();
+    inside.push(byte);
+    Some(inside)
+}
+
+#[test]
+fn of_sets()
+    panics_only_if { ⊤ }
+{
+    let mut trie = Hashed::new(false);
+    for key in 0..40u64 {
+        assert!(trie.set(U256::from_u64(key), value(7)));
+    }
+    trie.root();
+    // Some values change, some go, and one that wasn't there goes too
+    for key in 0..40u64 {
+        if key % 3 == 0 {
+            assert!(trie.set(U256::from_u64(key), value(9)));
+        } else if key % 3 == 1 {
+            assert!(trie.set(U256::from_u64(key), None));
+        }
+    }
+    assert!(trie.set(U256::from_u64(100), None));
+    let mut entries = Vec::new();
+    for key in 0..40u64 {
+        if key % 3 == 0 {
+            entries.push(entry(key, 9));
+        } else if key % 3 == 2 {
+            entries.push(entry(key, 7));
+        }
+    }
+    assert!(trie.root() == root(&entries));
+}
+
+#[test]
+fn of_one_hash()
+    panics_only_if { ⊤ }
+{
+    // As addresses, these two have the same 20 bytes.
+    let mut bytes = [0u8; 32];
+    bytes[31] = 5;
+    let one = U256::read(&bytes, 0);
+    bytes[0] = 1;
+    let other = U256::read(&bytes, 0);
+    let mut trie = Hashed::new(true);
+    assert!(trie.set(one, value(1)));
+    let before = trie.root();
+    assert!(!trie.set(other, value(2)));
+    assert!(trie.root() == before);
+    // With all 32 bytes they differ.
+    let mut trie = Hashed::new(false);
+    assert!(trie.set(one, value(1)) && trie.set(other, value(2)));
+}

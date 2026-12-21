@@ -1,0 +1,108 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Kept ⦃this_target : ThisTarget⦄ where
+
+-- The root of the tries that the world keeps is the root of the state.
+
+from Prim.Native.Nat use ℕ
+from Rattle.hashed.specs use Leaves, listed, no_values, shown
+use Rattle.state.crate.needs as needs
+from Rattle.state.specs use
+  Covers, HasKeys, Place, World, account, account_bytes, accounts, addresses, entry, is_empty, slot, slots, state_root,
+  storage, storage_root
+from Rattle.tables.specs use Rising, has, is_held
+from Rattle.trie.specs use Entry, root
+from Rattle.world.specs use Account, or_empty, or_zero
+from Rattle.world.specs.Tries use AccountIs, Exact, RootOf, StorageRoot, Tries, leaf, slot_bytes
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+one_slot : (key value : ℕ) → shown false key (cond (eqb value 0) none (some (Rattle.rlp.specs.number value)))
+    ≡ cond (eqb value 0) [] [ slot key value ]
+one_slot key value = at (eqb value 0)
+  where
+    at : (it : Bool) → shown false key (cond it none (some (Rattle.rlp.specs.number value))) ≡ cond it [] [ slot key value ]
+    at true = refl
+    at false = refl
+
+-- The entries of a storage trie are the slots of the account.
+same_slots : (w : World) (address : ℕ) (held : ℕ → Option (List ℕ)) (keys : List ℕ)
+    → ((key : ℕ) → held key ≡ slot_bytes (w.slots.now address key)) → listed false held keys ≡ slots w address keys
+same_slots _ _ _ [] _ = refl
+same_slots w address held (key ∷ rest) is =
+    ap₂ (λ (a b : List Entry). a ++ b)
+      (ap (shown false key) (is key) ∙ one_slot key (storage w address key)) (same_slots w address held rest is)
+
+held_slot : (found : Option ℕ) → is_held (slot_bytes found) ≡ true → is_held found ≡ true
+held_slot none is = absurd (grind (is))
+held_slot (some _) _ = refl
+
+same_storage : (w : World) (address : ℕ) (keys : List ℕ) (found : Option Leaves) (bytes : List ℕ)
+    → ((leaves : Leaves) → found ≡ some leaves → leaves.short ≡ false)
+    → StorageRoot found bytes
+    → ((key : ℕ) → leaf found key ≡ slot_bytes (w.slots.now address key))
+    → ((key : ℕ) → has key keys ≡ is_held (w.slots.now address key)) → Rising keys
+    → bytes ≡ storage_root w address keys
+same_storage w address keys none bytes _ has_root is all rising =
+    has_root keys rising (λ key held. absurd (grind (held)))
+    ∙ ap root (same_slots w address no_values keys is)
+same_storage w address keys (some leaves) bytes long has_root is all rising =
+    has_root keys rising (λ key held. all key ∙ held_slot (w.slots.now address key) (ap is_held (sym (is key)) ∙ held))
+    ∙ ap (λ (short : Bool). root (listed short leaves.held keys)) (long leaves refl)
+    ∙ ap root (same_slots w address leaves.held keys is)
+
+same_accounts : (w : World) (it : Tries) (places : List Place) → Exact (w.accounts.now 0) w.slots.now it → HasKeys w places
+    → listed true it.accounts.held (addresses places) ≡ accounts w places
+same_accounts _ _ [] _ _ = refl
+same_accounts w it (place ∷ rest) exact keys =
+    ap₂ (λ (a b : List Entry). a ++ b) here (same_accounts w it rest exact keys.2)
+  where
+    here : shown true place.address (it.accounts.held place.address)
+        ≡ cond (is_empty (account w place.address)) [] [ entry w place ]
+    here =
+      elim (exact.3 place.address refl) [
+        inl empty ↦
+          ap (shown true place.address) empty.1
+          ∙ sym (ap (λ (b : Bool). cond b [] [ entry w place ]) empty.0)
+      | inr full ↦
+          let bytes : full.1 ≡ storage_root w place.address place.keys =
+            same_storage w place.address place.keys (it.storage place.address) full.1 (exact.1 place.address) full.2
+              (λ key. exact.2 place.address key refl) keys.0 keys.1 in
+          ap (shown true place.address)
+            (full.3 ∙ ap (λ (r : List ℕ). some (account_bytes (account w place.address) r)) bytes)
+          ∙ sym (ap (λ (b : Bool). cond b [] [ entry w place ]) full.0)
+      ]
+
+held_account : (found : Option Account) → is_empty (or_empty found) ≡ false → is_held found ≡ true
+held_account none is = absurd (grind (is))
+held_account (some _) _ = refl
+
+pub kept_root : (w : World) (places : List Place) (bytes : List ℕ) → RootOf w bytes → Covers w places
+    → bytes ≡ state_root w places
+kept_root w places bytes it covers =
+    let exact = it.1 in
+    it.2 (addresses places) covers.1
+      (λ address held.
+        covers.0 address
+        ∙ elim (exact.3 address refl) [
+            inl empty ↦ absurd (grind (sym (ap is_held empty.1) ∙ held))
+          | inr full ↦ held_account (w.accounts.now 0 address) full.0
+          ])
+    ∙ ap (λ (short : Bool). root (listed short it.0.accounts.held (addresses places))) exact.0
+    ∙ ap root (same_accounts w it.0 places exact covers.2)
+
+pub roots-next_root-returns-clause-root {𝓁} : needs.roots-next_root-returns-clause-root-goal {𝓁}
+roots-next_root-returns-clause-root known =
+    let places = known.args.places.now in
+    elim known.match-root.branch [
+      inl way ↦
+        way.value-is
+        ∙ kept_root known.args.world.old places way.in-Some.field-0
+            (known.root.ensures.root way.in-Some.field-0 way.in-Some.is) known.requires
+    | inr way ↦
+        way.value-is ∙ way.state_root_by.ensures.value
+        ∙ ap (λ (w : World). state_root w places) known.root.ensures.same
+    ]

@@ -1,0 +1,140 @@
+-- Two tries that hold the same under every key have the same entries, and so the same root.
+
+from Prim.Native.Nat use ℕ
+from Rattle.trie.specs use All, Entries, Entry, find, root, same, without
+from Rattle.trie.specs.Lemmas.Kept use all_without, same_is, same_not, same_self
+from Rattle.trie.specs.Lemmas.Order use Apart, all_order, root_order
+from std.Bool use Bool, cond, false, true
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.List.Permᴰ use cons, nil, swap, symm, trans
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Two keys are the same or they differ.
+pub which : (a b : List ℕ) → (a ≡ b) ⊎ (a ≢ b)
+which a b = split (same a b) refl
+  where
+    split : (it : Bool) → same a b ≡ it → (a ≡ b) ⊎ (a ≢ b)
+    split true is = inl (same_is a b is)
+    split false is = inr (λ equal. absurd (grind only (is, ap (same a) equal, same_self a)))
+
+pub find_here : (path : List ℕ) (entry : Entry) (rest : List Entry) → path ≡ entry.path
+  → find path (entry ∷ rest) ≡ some entry.value
+find_here path entry rest is =
+  let yes_same : same path entry.path ≡ true = ap (same path) (sym is) ∙ same_self path in
+  ap (λ (it : Bool). cond it (some entry.value) (find path rest)) yes_same
+
+pub find_later : (path : List ℕ) (entry : Entry) (rest : List Entry) → path ≢ entry.path
+  → find path (entry ∷ rest) ≡ find path rest
+find_later path entry rest differ =
+  ap (λ (it : Bool). cond it (some entry.value) (find path rest)) (same_not path entry.path differ)
+
+pub find_none : (path : List ℕ) (entries : List Entry) → All (λ (it : Entry). path ≢ it.path) entries
+  → find path entries ≡ none
+find_none _ [] _ = refl
+find_none path (entry ∷ rest) all = find_later path entry rest all.0 ∙ find_none path rest all.1
+
+-- What is left without a key has it nowhere.
+pub gone : (path : List ℕ) (entries : List Entry) → All (λ (it : Entry). path ≢ it.path) (without path entries)
+gone _ [] = tt
+gone path (entry ∷ rest) =
+  elim (which path entry.path) [
+    inl is ↦
+      let drops : same path entry.path ≡ true = ap (same path) (sym is) ∙ same_self path in
+      subst (λ (it : Bool). All (λ (e : Entry). path ≢ e.path) (cond it [] [ entry ] ++ without path rest)) (sym drops)
+        (gone path rest)
+  | inr differ ↦
+      subst (λ (it : Bool). All (λ (e : Entry). path ≢ e.path) (cond it [] [ entry ] ++ without path rest))
+        (sym (same_not path entry.path differ)) (differ , gone path rest)
+  ]
+
+pub find_without : (path other : List ℕ) (entries : List Entry) → other ≢ path
+  → find other (without path entries) ≡ find other entries
+find_without _ _ [] _ = refl
+find_without path other (entry ∷ rest) differ =
+  elim (which path entry.path) [
+    inl is ↦
+      let drops : same path entry.path ≡ true = ap (same path) (sym is) ∙ same_self path in
+      ap (λ (it : Bool). find other (cond it [] [ entry ] ++ without path rest)) drops
+      ∙ find_without path other rest differ ∙ sym (find_later other entry rest (λ at. differ (at ∙ sym is)))
+  | inr not ↦
+      ap (λ (it : Bool). find other (cond it [] [ entry ] ++ without path rest)) (same_not path entry.path not)
+      ∙ ap (λ (it : Option (List ℕ)). cond (same other entry.path) (some entry.value) it)
+          (find_without path other rest differ)
+  ]
+
+pub apart_without : (path : List ℕ) (entries : List Entry) → Apart entries → Apart (without path entries)
+apart_without _ [] _ = tt
+apart_without path (entry ∷ rest) apart =
+  here (same path entry.path) (apart_without path rest apart.1)
+  where
+    here : (drops : Bool) → Apart (without path rest) → Apart (cond drops [] [ entry ] ++ without path rest)
+    here true later = later
+    here false later = (all_without (λ (it : Entry). entry.path ≢ it.path) path rest apart.0 , later)
+
+-- The order doesn't matter if the keys differ.
+pub find_order : (path : List ℕ) {a b : List Entry} → Permᴰ a b → Apart a → find path a ≡ find path b
+find_order path nil _ = refl
+find_order path (cons {a = x} {b = y} {l₁ = xs} {l₂ = ys} is rest) apart =
+  ap (λ (it : Entry). find path (it ∷ xs)) is
+  ∙ ap (λ (it : Option (List ℕ)). cond (same path y.path) (some y.value) it) (find_order path rest apart.1)
+find_order path (swap {a = x} {b = y} {a' = y'} {b' = x'} {l = l} one two) apart =
+  elim (which path x.path) [
+    inl is ↦
+      let not_y : path ≢ y.path = λ at. apart.0.0 (sym is ∙ at) in
+      find_here path x (y ∷ l) is ∙ sym (find_later path y (x ∷ l) not_y ∙ find_here path x l is)
+      ∙ ap₂ (λ (p q : Entry). find path (p ∷ q ∷ l)) two one
+  | inr not ↦
+      find_later path x (y ∷ l) not
+      ∙ ap (λ (it : Option (List ℕ)). cond (same path y.path) (some y.value) it) (sym (find_later path x l not))
+      ∙ ap₂ (λ (p q : Entry). find path (p ∷ q ∷ l)) two one
+  ]
+find_order path (trans first then) apart =
+  find_order path first apart ∙ find_order path then (Rattle.trie.specs.Lemmas.Order.apart_order first apart)
+
+-- An entry can come first.
+pub first_out : (entry : Entry) (entries : List Entry) → Apart entries → find entry.path entries ≡ some entry.value
+  → Permᴰ (entry ∷ without entry.path entries) entries
+first_out entry [] _ is = absurd (grind (is))
+first_out entry (first ∷ rest) apart is =
+  elim (which entry.path first.path) [
+    inl at ↦
+      let value : first.value ≡ entry.value = some-injective _ _ (sym (find_here entry.path first rest at) ∙ is) in
+      let whole : entry ≡ first = ap₂ (λ (p v : List ℕ). record { path = p; value = v }) at (sym value) in
+      let drops : same entry.path first.path ≡ true = ap (same entry.path) (sym at) ∙ same_self entry.path in
+      let stays : without entry.path (first ∷ rest) ≡ rest =
+        ap (λ (it : Bool). cond it [] [ first ] ++ without entry.path rest) drops
+        ∙ Rattle.trie.specs.Lemmas.Kept.without_none entry.path rest
+            (subst (λ (p : List ℕ). All (λ (it : Entry). p ≢ it.path) rest) (sym at) apart.0) in
+      subst (λ (l : List Entry). Permᴰ (entry ∷ l) (first ∷ rest)) (sym stays)
+        (cons whole (std.List.Permᴰ.refl rest))
+  | inr differ ↦
+      let next = first_out entry rest apart.1 (sym (find_later entry.path first rest differ) ∙ is) in
+      let keeps : without entry.path (first ∷ rest) ≡ first ∷ without entry.path rest =
+        ap (λ (it : Bool). cond it [] [ first ] ++ without entry.path rest) (same_not entry.path first.path differ) in
+      subst (λ (l : List Entry). Permᴰ (entry ∷ l) (first ∷ rest)) (sym keeps)
+        (trans (swap refl refl) (cons refl next))
+  ]
+
+pub same_entries : (a b : List Entry) → Apart a → Apart b → ((path : List ℕ) → find path a ≡ find path b) → Permᴰ a b
+same_entries [] [] _ _ _ = nil
+same_entries [] (entry ∷ rest) _ _ finds =
+  absurd (grind (finds entry.path ∙ find_here entry.path entry rest refl))
+same_entries (entry ∷ rest) b apart_a apart_b finds =
+  let left = without entry.path b in
+  let next : (path : List ℕ) → find path rest ≡ find path left =
+    λ path.
+      elim (which path entry.path) [
+        inl is ↦
+          ap (λ (p : List ℕ). find p rest) is ∙ find_none entry.path rest apart_a.0
+          ∙ sym (ap (λ (p : List ℕ). find p left) is ∙ find_none entry.path left (gone entry.path b))
+      | inr differ ↦
+          sym (find_later path entry rest differ) ∙ finds path ∙ sym (find_without entry.path path b differ)
+      ] in
+  trans (cons refl (same_entries rest left apart_a.1 (apart_without entry.path b apart_b) next))
+    (first_out entry b apart_b (sym (finds entry.path) ∙ find_here entry.path entry rest refl))
+
+pub same_root : (a b : List Entry) → Apart a → Apart b → ((path : List ℕ) → find path a ≡ find path b)
+  → root a ≡ root b
+same_root a b apart_a apart_b finds = root_order a b (same_entries a b apart_a apart_b finds) apart_a

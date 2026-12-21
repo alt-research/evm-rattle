@@ -86,8 +86,11 @@ transactions, receipts and withdrawals, whose keys are the encodings of 0, 1, 2 
 `Kept` is a trie that takes changes one at a time, for keys of 64 nibbles, which is what a hash
 gives. It keeps how each part stands in the node above it until something in that part changes.
 Proved: after `put` it has the entries that `with_entry` says, after `remove` those that `without`
-says, each in some order, and `root` gives what the specification says for its entries. Nothing
-uses it yet: the root of the state is still made from all accounts each time.
+says, each in some order, and `root` gives what the specification says for its entries.
+
+`hashed` puts such a trie under the hashes of its keys, as the state and storage have it. No proof
+can rule out that two keys have the same Keccak-256 hash. So `Hashed` remembers which key each hash
+belongs to, and refuses a second one. `HasRoot` in `hashed/specs` says what its root is.
 
 **Receipts.** `receipts/specs` says what the bytes of a receipt are, as `make_receipt` does in
 execution-specs: the type in front unless it is 0, then whether the transaction succeeded, the
@@ -136,10 +139,10 @@ block with this header after the block with the header `parent`, and that it tak
 holds of it and of the worlds before and after. The bytes of the access list are proved to be
 what `whole/specs` says, too.
 
-`apply` does two things on up to 16 threads, since each is a large part of its work. It finds
-who signed the transactions, where each transaction is on its own. And it makes the entries of
-the state's trie, where each account's storage has a root of its own. What is proved doesn't
-change. Each list is halved and the halves are worked on apart, and it is proved that what they
+`apply` finds on up to 16 threads who signed the transactions, where each transaction is on its own.
+`state_root_by` makes the entries of the state's trie in the same way, where each account's storage
+has a root of its own, but `apply` needs that only if two keys have the same hash. What is proved
+doesn't change. Each list is halved and the halves are worked on apart, and it is proved that what they
 give, put together in order, is what one thread gives of the whole list. Rattle's own contract
 for running two closures at once is what that rests on. The block itself runs on one thread, and
 so does the trie over all accounts.
@@ -185,6 +188,13 @@ anything and no other, in the rising order of their addresses, each with every k
 world holds anything and no other, in rising order. `Covers` in `state/specs` says so, and
 `only_one` in `state/proofs` proves that only one list is like that. So a block's state root is
 compared with the root over a list that the world alone fixes.
+
+`next_root` gives the same root, and that is proved, but without hashing all of the state. The
+world keeps the tries of the last root, for the accounts and for each account's storage, with the
+places that may have changed since. That these tries hold what the tables hold everywhere else is
+an invariant of `World`, so every one of its methods is proved to keep it. The specification of the
+world doesn't mention the tries, since no contract and no block can see them. If two keys have the
+same hash, the tries aren't used, and the root is made from all accounts, as before.
 
 **Whole blocks.** `blocks/specs` says what a block does to the world. First the protocol calls
 two contracts, for the beacon chain's root (EIP-4788) and for the hash of the block before

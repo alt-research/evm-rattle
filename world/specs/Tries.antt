@@ -1,0 +1,91 @@
+-- The tries under the root of the state, kept from block to block. EELS: `state.py` (state_root, storage_root)
+--
+-- `RootOf` says what the root is that they give. The rest is how the code keeps them.
+
+from Prim.Native.Nat use ℕ
+from Rattle.hashed.specs use HasRoot, Leaves, no_values
+from Rattle.rlp.specs use fixed, number, sequence, string
+from Rattle.tables.specs use has_place, is_held
+from Rattle.world.specs use Account, World, hash_of, is_empty, or_empty, or_zero
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The nonce, the balance, the root of the storage, and the hash of the code. EELS: encode_account
+abbrev pub account_bytes : Account → (storage_root : List ℕ) → List ℕ
+account_bytes a storage_root =
+    sequence (number a.nonce ++ (number a.balance ++ (string storage_root ++ fixed 32 (hash_of a))))
+
+-- The trie of all accounts, and the tries of their storage by address
+pub record Tries : Type 0 where
+  pub accounts : Leaves
+  pub storage : ℕ → Option Leaves
+
+-- What a slot has in its trie. A slot with 0 isn't there.
+abbrev pub slot_bytes : Option ℕ → Option (List ℕ)
+slot_bytes held = cond (eqb (or_zero held) 0) none (some (number (or_zero held)))
+
+abbrev pub leaf : Option Leaves → (key : ℕ) → Option (List ℕ)
+leaf none _ = none
+leaf (some leaves) key = leaves.held key
+
+-- An account without a trie has no storage.
+abbrev pub StorageRoot : Option Leaves → List ℕ → Type 0
+StorageRoot none bytes = HasRoot (record { short = false; held = no_values }) bytes
+StorageRoot (some leaves) bytes = HasRoot leaves bytes
+
+-- What an account has in the trie of accounts, with this trie of its storage. An empty account isn't there.
+abbrev pub AccountIs : Account → Option Leaves → Option (List ℕ) → Type 0
+AccountIs a storage found =
+    ((is_empty a ≡ true) × (found ≡ none))
+    ⊎ ((is_empty a ≡ false) × (root : List ℕ) × StorageRoot storage root × (found ≡ some (account_bytes a root)))
+
+-- Addresses are hashed as 20 bytes, and the keys of slots as 32.
+abbrev pub Long : (ℕ → Option Leaves) → Type 0
+Long storage = (address : ℕ) (leaves : Leaves) → storage address ≡ some leaves → leaves.short ≡ false
+
+-- The tries have what the tables hold, but for the places that are stale.
+abbrev pub Matches : (ℕ → Option Account) → (ℕ → ℕ → Option ℕ) → (stale : ℕ → Bool) (stale_slots : ℕ → ℕ → Bool)
+    → Tries → Type 0
+Matches accounts slots stale stale_slots it =
+    (it.accounts.short ≡ true)
+    × Long it.storage
+    × ((address key : ℕ) → stale_slots address key ≡ false
+        → leaf (it.storage address) key ≡ slot_bytes (slots address key))
+    × ((address : ℕ) → stale address ≡ false
+        → AccountIs (or_empty (accounts address)) (it.storage address) (it.accounts.held address))
+
+abbrev pub fresh : ℕ → Bool
+fresh _ = false
+
+abbrev pub fresh_slots : ℕ → ℕ → Bool
+fresh_slots _ _ = false
+
+abbrev pub Exact : (ℕ → Option Account) → (ℕ → ℕ → Option ℕ) → Tries → Type 0
+Exact accounts slots it = Matches accounts slots fresh fresh_slots it
+
+-- The root of the trie of all accounts and all storage that the world holds
+abbrev pub RootOf : World → List ℕ → Type 0
+RootOf w bytes = (it : Tries) × Exact (w.accounts.now 0) w.slots.now it × HasRoot it.accounts bytes
+
+-- ---- The tries with a list of what is stale
+
+pub record Tracked : Type 0 where
+  pub tries : Option Tries
+  pub stale : ℕ → Bool
+  pub stale_slots : ℕ → ℕ → Bool
+
+abbrev pub Fits : (ℕ → Option Account) → (ℕ → ℕ → Option ℕ) → Tracked → Type 0
+Fits accounts slots it = elim it.tries [ none ↦ ⊤ | some tries ↦ Matches accounts slots it.stale it.stale_slots tries ]
+
+-- What was marked still is, and so are these places.
+abbrev pub Marks : (accounts slots : List (ℕ × ℕ)) (stale stale' : ℕ → Bool) (slots_were slots_are : ℕ → ℕ → Bool) → Type 0
+Marks accounts slots stale stale' slots_were slots_are =
+    ((address : ℕ) → stale address ≡ true → stale' address ≡ true)
+    × ((address key : ℕ) → slots_were address key ≡ true → slots_are address key ≡ true)
+    × ((address : ℕ) → has_place 0 address accounts ≡ true → stale' address ≡ true)
+    × ((address key : ℕ) → has_place address key slots ≡ true → slots_are address key ≡ true)

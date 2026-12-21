@@ -529,7 +529,7 @@ def run_amsterdam(state, block, before, to, creates, data, gas, value):
     if creates and not tracker.account_deployable(state, me):
         return End(Exception("there is a contract"), [0], b"", 0, (), set(), warm, warm_slots)
     place, code = me, Bytes(data if creates else before[to][2] if to in before else b"")
-    if not creates and code[:3] == b"\xef\x01\x00":
+    if not creates and len(code) == 23 and code[:3] == b"\xef\x01\x00":
         place = Bytes20(code[3:])
         name = int.from_bytes(place, "big")
         code = Bytes(before[name][2] if name in before else b"")
@@ -701,6 +701,20 @@ for op, run_op in list(op_implementation.items()):
 # EELS runs a call from within another, up to 1024 of them.
 sys.setrecursionlimit(50_000)
 threading.stack_size(512 * 2**20)
-thread = threading.Thread(target=main)
+problems = []
+
+
+def guarded():
+    try:
+        main()
+    except BaseException as problem:
+        problems.append(problem)
+        raise
+
+
+thread = threading.Thread(target=guarded)
 thread.start()
 thread.join()
+if problems:
+    # A thread's exception alone would leave a short file and status 0.
+    sys.exit(1)

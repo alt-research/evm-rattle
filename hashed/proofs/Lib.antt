@@ -1,0 +1,112 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+use Rattle.hashed.crate.needs as needs
+from Rattle.hashed.specs use Changes, hash, number_of, path
+from Rattle.hashed.specs.Lemmas use
+  after_put, after_remove, nothing_there, root_listed, update_other, update_same, which_key
+from Rattle.tables.specs use seen, update
+from Rattle.trie.specs use Entry, Reorders, with_entry, without
+from native.List use elements, lengths
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, elements, lengths)
+
+pub impl-Hashed-root-returns {𝓁} : needs.impl-Hashed-root-returns-goal {𝓁}
+impl-Hashed-root-returns known =
+  let it = known.fields_of-self in
+  let whole = known.root.ensures.value in
+  let before = known.invariant_of-self in
+  ( subst (λ old. Rattle.hashed.specs.HasRoot old known.root.result) (sym it.is)
+      (λ keys rising all.
+        whole.0 ∙ root_listed it.short it.names it.tree before.named before.apart keys rising all)
+  , grind only (known.end-self, whole.1, it.is))
+
+-- A name that is there already
+there : (names : ℕ → Option ℕ) (number key : ℕ) → names number ≡ some key → names ≡ update names number (some key)
+there names number key is = λ i other. at other i
+  where
+    at : (other : ℕ) → names other ≡ update names number (some key) other
+    at other =
+      elim (which_key other number) [
+        inl here ↦
+          ap names here ∙ is ∙ sym (ap (update names number (some key)) here ∙ update_same names number (some key))
+      | inr differ ↦ sym (update_other names number (some key) other differ)
+      ]
+
+pub change-returns {𝓁} : needs.change-returns-goal {𝓁}
+change-returns known _ =
+  let short = known.args.short in
+  let key = known.args.key in
+  let names = known.args.names.old in
+  let tree = known.args.tree.old in
+  let hashed : known.keccak256-hash.result ≡ hash short key =
+    grind (with_elements, elements, known.if-short.branch, known.index.ensures.value,
+      known.to_be_bytes-bytes.ensures.value, known.keccak256-hash.ensures.value) in
+  let number : known.read-number.result ≡ number_of short key =
+    grind (elements, lengths, known.read-number.ensures.value, known.keccak256-hash.range-length, hashed) in
+  let at : known.key_of-path.result ≡ path short key =
+    known.key_of-path.ensures.value ∙ ap Rattle.trie.specs.nibbles hashed in
+  let name : names (number_of short key) ≡ seen known.get.result =
+    ap names (sym number) ∙ sym known.get.ensures.value in
+  let known_or_not :
+      ((known.match-get.is_known ≡ true) × (names (number_of short key) ≡ some key))
+      ⊎ ((known.match-get.is_known ≡ false) × (names (number_of short key) ≡ none)) =
+    elim known.match-get.branch [
+      inl way ↦
+        inl (way.is_known-is
+          , name ∙ ap seen way.in-Some.is ∙ ap some (grind (way.is.ensures.value, way.if-not-is.is)))
+    | inr way ↦ inr (way.is_known-is , name ∙ ap seen way.in-None.is)
+    ] in
+  elim known.match-value.branch [
+    inl way ↦
+      let value = way.in-Some-value.field-0 in
+      let placed : Reorders (with_entry (path short key) value tree) known.args.tree.new =
+        subst (λ p. Reorders (with_entry p value tree) known.args.tree.new) at way.put.ensures.value in
+      let fits : (names (number_of short key) ≡ none) ⊎ (names (number_of short key) ≡ some key) =
+        elim known_or_not [ inl yes_it ↦ inr yes_it.1 | inr not_it ↦ inl not_it.1 ] in
+      let names_after : known.args.names.new ≡ update names (number_of short key) (some key) =
+        elim way.if-not-is_known.branch [
+          inl new ↦ new.insert.ensures.new ∙ ap (λ n. update names n (some key)) number
+        | inr old ↦
+            old.end-names
+            ∙ elim known_or_not [
+                inl yes_it ↦ there names (number_of short key) key yes_it.1
+              | inr not_it ↦ absurd (grind (sym not_it.0 ∙ old.if-not-is_known.is))
+              ]
+        ] in
+      let done = after_put short names key value tree known.args.tree.new fits known.requires.named known.requires.apart placed in
+      subst (λ n. Changes key known.args.value short names tree n known.args.tree.new) (sym names_after)
+        (subst (λ v. Changes key v short names tree (update names (number_of short key) (some key)) known.args.tree.new)
+          (sym way.in-Some-value.is) done)
+  | inr way ↦
+      let done : Changes key none short names tree names known.args.tree.new =
+        elim way.if-is_known.branch [
+          inl there_is ↦
+            let same_path : there_is.deref.result.now ≡ path short key =
+              grind (with_elements, there_is.deref.ensures.value, at) in
+            let taken : Reorders (without (path short key) tree) known.args.tree.new =
+              subst (λ p. Reorders (without p tree) known.args.tree.new) same_path there_is.remove.ensures.value in
+            elim known_or_not [
+              inl yes_it ↦
+                after_remove short names key tree known.args.tree.new yes_it.1 known.requires.named known.requires.apart taken
+            | inr not_it ↦ absurd (grind (sym not_it.0 ∙ there_is.if-is_known.is))
+            ]
+        | inr not_there ↦
+            elim known_or_not [
+              inl yes_it ↦ absurd (grind (sym yes_it.0 ∙ not_there.if-is_known.is))
+            | inr not_it ↦
+                subst (λ t. Changes key none short names tree names t) (sym not_there.end-tree)
+                  (known.requires.named , known.requires.apart , nothing_there short names key tree not_it.1)
+            ]
+        ] in
+      subst (λ n. Changes key known.args.value short names tree n known.args.tree.new) (sym way.end-names)
+        (subst (λ v. Changes key v short names tree names known.args.tree.new) (sym way.in-None-value.is) done)
+  ]

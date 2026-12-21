@@ -21,9 +21,14 @@ number w0 w1 w2 w3 = w0 + 2 ^ 64 * w1 + 2 ^ 128 * w2 + 2 ^ 192 * w3
 abbrev pub half : ℕ → ℕ
 half p = (p + 1) / 2
 
--- The element that n is the form of: n / 2^256 modulo p.
+-- The element that n is the form of: n / 2^bits modulo p. The bits are those of the limbs that hold it.
+unfoldable pub value_in : (bits p n : ℕ) → ℕ
+value_in bits p n = n * half p ^ bits % p
+
+-- With four limbs: n / 2^256 modulo p
 unfoldable pub value : (p n : ℕ) → ℕ
-value p n = n * half p ^ 256 % p
+unfolding value_in
+value p n = value_in 256 p n
 
 -- A modulus. Nothing here needs it to be a prime.
 abbrev pub IsModulus : ℕ → Type 0

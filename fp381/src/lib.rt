@@ -1,0 +1,229 @@
+//! Arithmetic modulo the prime of BLS12-381, proved to compute what `specs/Lib.antt` says
+//!
+//! A clause sees an `Fp` as the number below P that it stands for. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod limbs;
+#[cfg(test)]
+mod tests;
+
+pub use limbs::Limbs;
+
+use std::marker::Model;
+
+/// The prime P
+const MODULUS: Limbs = Limbs::new(
+    0xb9feffffffffaaab,
+    0x1eabfffeb153ffff,
+    0x6730d2a0f6b0f624,
+    0x64774b84f38512bf,
+    0x4b1ba7b6434bacd7,
+    0x1a0111ea397fe69a,
+);
+
+/// 2^384 - P. To add it is to subtract P, and faster.
+const GAP: Limbs = Limbs::new(
+    0x4601000000005555,
+    0xe15400014eac0000,
+    0x98cf2d5f094f09db,
+    0x9b88b47b0c7aed40,
+    0xb4e45849bcb45328,
+    0xe5feee15c6801965,
+);
+
+/// Minus the inverse of P, modulo 2^64
+const FACTOR: u64 = 0x89f3fffcfffcfffd;
+
+/// 2^384 % P, which stands for 1
+const ONE: Limbs = Limbs::new(
+    0x760900000002fffd,
+    0xebf4000bc40c0002,
+    0x5f48985753c758ba,
+    0x77ce585370525745,
+    0x5c071a97a256ec6d,
+    0x15f65ec3fa80e493,
+);
+
+/// 2^768 % P, which stands for 2^384
+const SQUARE: Limbs = Limbs::new(
+    0xf4df1f341c341746,
+    0x0a76e6a609d104f1,
+    0x8de5476c4c95b6d5,
+    0x67eb88a9939d83c0,
+    0x9a793e85b519952d,
+    0x11988fe592cae3aa,
+);
+
+/// An element n, held as n * 2^384 % P: Montgomery's form
+#[derive(Clone, Copy)]
+pub struct Fp {
+    form: Limbs,
+    ghost below: { form < specs.P },
+}
+
+impl Model for Fp {
+    ghost Value = { ℕ };
+    ghost Fp = { λ form. specs.value form };
+}
+
+impl PartialEq for Fp {
+    ghost eq = { specs.is_same };
+
+    #[inline]
+    fn eq(&self, other: &Fp) -> bool {
+        self.is(*other)
+    }
+}
+
+/// Adds P to what went below 0, modulo 2^384. Processors can't foresee whether it did, so nothing here jumps.
+#[inline(always)]
+fn mended(less: Limbs, is_short: bool) -> Limbs
+    ensures { (over : Bool) × (result + cond over (2 ^ 384) 0 ≡ less + cond is_short specs.P 0) }
+{
+    let back = if is_short { MODULUS } else { Limbs::new(0, 0, 0, 0, 0, 0) };
+    less.plus(back).0
+}
+
+/// Subtracts P if that can be done.
+#[inline(always)]
+fn reduced(n: Limbs) -> Limbs
+    requires { n < 2 * specs.P }
+    ensures { result ≡ n % specs.P }
+{
+    let (less, is_enough) = n.plus(GAP);
+    less.bounded();
+    let rest = mended(less, !is_enough);
+    rest.bounded();
+    rest
+}
+
+/// One digit of a product: (t + a * digit) / 2^64 modulo P. What is added is a multiple of P that makes the lowest
+/// digit 0.
+#[inline(always)]
+fn step(t: Limbs, a: Limbs, digit: u64) -> Limbs
+    requires { t < 2 * specs.P × a < specs.P }
+    ensures { (m : ℕ) × (result * 2 ^ 64 ≡ t + a * digit + m * specs.P) }
+    ensures small { result < 2 * specs.P }
+{
+    let p = MODULUS;
+    let (w0, c) = a.w0.carrying_mul_add(digit, t.w0, 0);
+    let (w1, c) = a.w1.carrying_mul_add(digit, t.w1, c);
+    let (w2, c) = a.w2.carrying_mul_add(digit, t.w2, c);
+    let (w3, c) = a.w3.carrying_mul_add(digit, t.w3, c);
+    let (w4, c) = a.w4.carrying_mul_add(digit, t.w4, c);
+    let (w5, c) = a.w5.carrying_mul_add(digit, t.w5, c);
+    let m = w0.wrapping_mul(FACTOR);
+    let (_, d) = p.w0.carrying_mul_add(m, w0, 0);
+    let (r0, d) = p.w1.carrying_mul_add(m, w1, d);
+    let (r1, d) = p.w2.carrying_mul_add(m, w2, d);
+    let (r2, d) = p.w3.carrying_mul_add(m, w3, d);
+    let (r3, d) = p.w4.carrying_mul_add(m, w4, d);
+    let (r4, d) = p.w5.carrying_mul_add(m, w5, d);
+    Limbs::new(r0, r1, r2, r3, r4, c.wrapping_add(d))
+}
+
+/// Montgomery's multiplication: a * b / 2^384 modulo P
+#[inline(always)]
+fn halve(a: Limbs, b: Limbs) -> Limbs
+    requires { a < specs.P }
+    ensures { result ≡ a * specs.value b % specs.P }
+{
+    let t = step(Limbs::new(0, 0, 0, 0, 0, 0), a, b.w0);
+    let t = step(t, a, b.w1);
+    let t = step(t, a, b.w2);
+    let t = step(t, a, b.w3);
+    let t = step(t, a, b.w4);
+    let t = step(t, a, b.w5);
+    reduced(t)
+}
+
+impl Fp {
+    /// Every element is below P.
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now < specs.P }
+    {
+        let _form = self.form;
+    }
+
+    #[inline]
+    pub fn zero() -> Fp
+        ensures { result ≡ 0 }
+    {
+        Fp { form: Limbs::new(0, 0, 0, 0, 0, 0) }
+    }
+
+    #[inline]
+    pub fn one() -> Fp
+        ensures { result ≡ 1 }
+    {
+        Fp { form: ONE }
+    }
+
+    /// The element that a number is modulo P
+    pub fn of(n: Limbs) -> Fp
+        ensures { result ≡ n % specs.P }
+    {
+        Fp { form: halve(SQUARE, n) }
+    }
+
+    /// The number below P that an element is
+    pub fn number(self) -> Limbs
+        ensures { result ≡ self }
+    {
+        halve(Limbs::new(1, 0, 0, 0, 0, 0), self.form)
+    }
+
+    #[inline]
+    pub fn is_zero(self) -> bool
+        ensures { result ≡ eqb self 0 }
+    {
+        self.form.is_zero()
+    }
+
+    #[inline]
+    pub fn is(self, other: Fp) -> bool
+        ensures { result ≡ eqb self other }
+    {
+        self.form.is(other.form)
+    }
+
+    #[inline]
+    pub fn add(self, other: Fp) -> Fp
+        ensures { result ≡ specs.plus specs.P self other }
+    {
+        Fp { form: reduced(self.form.plus(other.form).0) }
+    }
+
+    #[inline]
+    pub fn sub(self, other: Fp) -> Fp
+        ensures { result ≡ specs.minus specs.P self other }
+    {
+        let (less, borrow) = self.form.minus(other.form);
+        less.bounded();
+        let form = mended(less, borrow);
+        form.bounded();
+        Fp { form }
+    }
+
+    #[inline]
+    pub fn neg(self) -> Fp
+        ensures { result ≡ specs.minus specs.P 0 self }
+    {
+        Fp::zero().sub(self)
+    }
+
+    pub fn mul(self, other: Fp) -> Fp
+        ensures { result ≡ specs.times specs.P self other }
+    {
+        Fp { form: halve(self.form, other.form) }
+    }
+
+    pub fn square(self) -> Fp
+        ensures { result ≡ specs.times specs.P self self }
+    {
+        Fp { form: halve(self.form, self.form) }
+    }
+}

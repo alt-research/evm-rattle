@@ -1,0 +1,10 @@
+-- `==` on elements is equality.
+
+use Rattle.core.specs.Traits.Cmp as cmp
+from Rattle.fp254.specs use is_same
+
+pub impl-PartialEq-for-Fp-laws : cmp.IsPartialEquivalence is_same
+impl-PartialEq-for-Fp-laws = record {
+  symm = λ x y. grind;
+  trans = λ x y z first second. grind only (first, second);
+}

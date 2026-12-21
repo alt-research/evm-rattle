@@ -7,7 +7,8 @@ use crate::constants::{
     G1_SSWU_A, G1_SSWU_B, G1_X_DEN, G1_X_NUM, G1_Y_DEN, G1_Y_NUM, G2_X_DEN, G2_X_NUM, G2_Y_DEN,
     G2_Y_NUM,
 };
-use crate::field::{Arithmetic, Extension, Fe, Fe2, Field};
+use crate::field::{Arithmetic, Extension, Fe, Large, Prime};
+use fp381::Fp;
 use crate::point::{Affine, Curve};
 
 /// A point of y^2 = x^3 + a x + b, for a fixed `z` that isn't a square.
@@ -74,7 +75,7 @@ fn isogeny<F: Arithmetic>(
     Some((new_x, f.mul(y, &new_y)))
 }
 
-pub fn map_to_g1(f: &Field, u: &Fe) -> Affine<Fe> {
+pub fn map_to_g1(f: &Large, u: &Fp) -> Affine<Fp> {
     let (x, y) = simplified_swu(
         f,
         &f.reduced(&G1_SSWU_A),
@@ -101,7 +102,7 @@ pub fn map_to_g1(f: &Field, u: &Fe) -> Affine<Fe> {
     isogeny(f, &maps, &x, &y)
 }
 
-pub fn map_to_g2(e: &Extension, u: &Fe2) -> Affine<Fe2> {
+pub fn map_to_g2(e: &Extension<Large>, u: &[Fp; 2]) -> Affine<[Fp; 2]> {
     let f = &e.base;
     let (x, y) = simplified_swu(
         e,

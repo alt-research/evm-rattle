@@ -1,0 +1,118 @@
+//! Arithmetic modulo the prime of BN254, proved to compute what `specs/Lib.antt` says
+//!
+//! A clause sees an `Fp` as the number below P that it stands for. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[cfg(test)]
+mod tests;
+
+use field::{Field, Limbs};
+use std::marker::Model;
+use word::U256;
+
+/// The prime P
+const MODULUS: U256 = U256::new(0x3c208c16d87cfd47, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029);
+
+/// An element n, held as n * 2^256 % P: Montgomery's form
+#[derive(Clone, Copy)]
+pub struct Fp {
+    form: Limbs,
+    ghost below: { form < specs.P },
+}
+
+impl Model for Fp {
+    ghost Value = { ℕ };
+    ghost Fp = { λ form. specs.value form };
+}
+
+impl PartialEq for Fp {
+    ghost eq = { specs.is_same };
+
+    #[inline]
+    fn eq(&self, other: &Fp) -> bool {
+        self.is(*other)
+    }
+}
+
+impl Fp {
+    /// An element has one form only.
+    #[inline]
+    pub fn is(self, other: Fp) -> bool
+        ensures { result ≡ eqb self other }
+    {
+        self.form.is(other.form)
+    }
+}
+
+/// The field, with what its arithmetic needs to know of P
+#[derive(Clone, Copy)]
+pub struct Base {
+    field: Field,
+    ghost is_base: { field ≡ specs.P },
+}
+
+impl Base {
+    pub fn new() -> Base {
+        Base { field: Field::new(MODULUS) }
+    }
+
+    #[inline]
+    pub fn zero(&self) -> Fp
+        ensures { result ≡ 0 }
+    {
+        Fp { form: self.field.zero() }
+    }
+
+    #[inline]
+    pub fn one(&self) -> Fp
+        ensures { result ≡ 1 }
+    {
+        Fp { form: self.field.one() }
+    }
+
+    /// The element that a number is modulo P
+    #[inline]
+    pub fn of(&self, n: U256) -> Fp
+        ensures { result ≡ n % specs.P }
+    {
+        Fp { form: self.field.element(n) }
+    }
+
+    /// The number below P that an element is
+    #[inline]
+    pub fn number(&self, a: Fp) -> U256
+        ensures { result ≡ a }
+    {
+        self.field.number(a.form)
+    }
+
+    #[inline]
+    pub fn add(&self, a: Fp, b: Fp) -> Fp
+        ensures { result ≡ specs.plus specs.P a b }
+    {
+        Fp { form: self.field.add(a.form, b.form) }
+    }
+
+    #[inline]
+    pub fn sub(&self, a: Fp, b: Fp) -> Fp
+        ensures { result ≡ specs.minus specs.P a b }
+    {
+        Fp { form: self.field.sub(a.form, b.form) }
+    }
+
+    #[inline]
+    pub fn neg(&self, a: Fp) -> Fp
+        ensures { result ≡ specs.minus specs.P 0 a }
+    {
+        Fp { form: self.field.neg(a.form) }
+    }
+
+    #[inline]
+    pub fn mul(&self, a: Fp, b: Fp) -> Fp
+        ensures { result ≡ specs.times specs.P a b }
+    {
+        Fp { form: self.field.mul(a.form, b.form) }
+    }
+}

@@ -1,0 +1,191 @@
+-- What the functions on elements do to the numbers that hold them, and so to what they stand for
+from RattleGenerated.Prelude use ThisTarget
+mod Arithmetic ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.fp381.crate.needs as needs
+from Rattle.fp381.specs use P, minus, number, plus, times, value
+from Rattle.field.specs use IsModulus, value_in
+from Rattle.field.specs.Lemmas.Forms use
+    form-add, form-back, form-below, form-divided, form-element, form-eqb, form-eqb-zero, form-mod, form-mul, form-sub,
+    form-zero
+from Rattle.field.specs.Lemmas.Montgomery use cleared, step-small
+from native.Bits use bit_or-eq-zero_iff
+from native.Bool use eqb
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+odd : IsModulus P
+odd = (omega, refl)
+
+-- ---- Limbs
+
+pub limbs-impl-Limbs-is_zero-returns {𝓁} : needs.limbs-impl-Limbs-is_zero-returns-goal {𝓁}
+limbs-impl-Limbs-is_zero-returns known =
+    let it = known.fields_of-self in
+    let three = bit_or (bit_or it.w0 it.w1) it.w2 in
+    grind_qf (bit_or-eq-zero_iff (bit_or (bit_or three it.w3) it.w4) it.w5,
+      bit_or-eq-zero_iff (bit_or three it.w3) it.w4,
+      bit_or-eq-zero_iff three it.w3,
+      bit_or-eq-zero_iff (bit_or it.w0 it.w1) it.w2,
+      bit_or-eq-zero_iff it.w0 it.w1)
+
+-- ---- Multiplying
+
+-- The sum of a step, before its highest digit is known to fit
+stepped {𝓁} : (known : needs.step-known-6 {𝓁})
+    → number known.carrying_mul_add-r0.result.0 known.carrying_mul_add-r1.result.0 known.carrying_mul_add-r2.result.0
+        known.carrying_mul_add-r3.result.0 known.carrying_mul_add-r4.result.0
+        (known.carrying_mul_add-w5.result.1 + known.carrying_mul_add-r4.result.1) * 2 ^ 64
+      ≡ known.args.t + known.args.a * known.args.digit + known.wrapping_mul-m.result * P
+stepped known =
+    let m = known.wrapping_mul-m.result in
+    let p = known.fields_of-p in
+    let zero : known.carrying_mul_add-d.result.0 ≡ 0 =
+      cleared P 0x89f3fffcfffcfffd known.carrying_mul_add-w0.result.0 m p.w0
+        (p.w1 + 2 ^ 64 * p.w2 + 2 ^ 128 * p.w3 + 2 ^ 192 * p.w4 + 2 ^ 256 * p.w5) known.carrying_mul_add-d.result.0
+        known.carrying_mul_add-d.result.1
+        (omega only p.is) refl known.wrapping_mul-m.ensures.value
+        known.carrying_mul_add-d.range-field-0 known.carrying_mul_add-d.ensures.value in
+    omega only (zero, ap (λ it. m * it) p.is,
+      ap (λ it. it * known.args.digit) known.fields_of-a.is, known.fields_of-t.is,
+      known.carrying_mul_add-w0.ensures.value, known.carrying_mul_add-d.ensures.value,
+      known.carrying_mul_add-w1.ensures.value, known.carrying_mul_add-r0.ensures.value,
+      known.carrying_mul_add-w2.ensures.value, known.carrying_mul_add-r1.ensures.value,
+      known.carrying_mul_add-w3.ensures.value, known.carrying_mul_add-r2.ensures.value,
+      known.carrying_mul_add-w4.ensures.value, known.carrying_mul_add-r3.ensures.value,
+      known.carrying_mul_add-w5.ensures.value, known.carrying_mul_add-r4.ensures.value)
+
+-- It is below 2 P, so that its highest digit does fit.
+fitting {𝓁} : (known : needs.step-known-6 {𝓁})
+    → (known.new.result * 2 ^ 64 ≡ known.args.t + known.args.a * known.args.digit + known.wrapping_mul-m.result * P)
+      × (known.new.result < 2 * P)
+fitting known =
+    let is = stepped known in
+    let whole = number known.carrying_mul_add-r0.result.0 known.carrying_mul_add-r1.result.0
+        known.carrying_mul_add-r2.result.0 known.carrying_mul_add-r3.result.0 known.carrying_mul_add-r4.result.0
+        (known.carrying_mul_add-w5.result.1 + known.carrying_mul_add-r4.result.1) in
+    let small : whole < 2 * P =
+      step-small P whole known.args.t known.args.a known.args.digit known.wrapping_mul-m.result is
+        known.requires.0 known.requires.1 known.ranges.digit known.wrapping_mul-m.range in
+    let highest : known.wrapping_add.result ≡ known.carrying_mul_add-w5.result.1 + known.carrying_mul_add-r4.result.1 =
+      known.wrapping_add.ensures.value ∙ mod-eq_of_lt (omega only small) in
+    let same : known.new.result ≡ whole = omega only (known.new.ensures.value, highest) in
+    (ap (λ it. it * 2 ^ 64) same ∙ is, rw same small)
+
+pub step-returns {𝓁} : needs.step-returns-goal {𝓁}
+step-returns known = (known.wrapping_mul-m.result, (fitting known).0)
+
+pub step-returns-clause-small {𝓁} : needs.step-returns-clause-small-goal {𝓁}
+step-returns-clause-small known = (fitting known).1
+
+pub halve-returns {𝓁} : needs.halve-returns-goal {𝓁}
+halve-returns known =
+    let a = known.args.a in
+    let b = known.fields_of-b in
+    let (m0, is0) = known.step-t.ensures.value in
+    let (m1, is1) = known.step-t-2.ensures.value in
+    let (m2, is2) = known.step-t-3.ensures.value in
+    let (m3, is3) = known.step-t-4.ensures.value in
+    let (m4, is4) = known.step-t-5.ensures.value in
+    let (m5, is5) = known.step-t-6.ensures.value in
+    let m = m0 + 2 ^ 64 * m1 + 2 ^ 128 * m2 + 2 ^ 192 * m3 + 2 ^ 256 * m4 + 2 ^ 320 * m5 in
+    let digits = number b.w0 b.w1 b.w2 b.w3 b.w4 b.w5 in
+    let whole : known.step-t-6.result * 2 ^ 384 ≡ a * digits + m * P =
+        omega only (known.new.ensures.value, is0, is1, is2, is3, is4, is5) in
+    known.reduced.ensures.value ∙ form-divided 384 P known.step-t-6.result a digits m odd whole
+    ∙ ap (λ it. a * value it % P) (sym b.is)
+
+pub impl-Fp-mul-returns {𝓁} : needs.impl-Fp-mul-returns-goal {𝓁}
+impl-Fp-mul-returns known =
+    let a = known.fields_of-self.form in
+    let b = known.fields_of-other.form in
+    ap value known.halve.ensures.value ∙ form-mod 384 P (a * value b) ∙ form-mul 384 P a b
+    ∙ ap₂ (times P) (sym known.fields_of-self.is) (sym known.fields_of-other.is)
+
+pub impl-Fp-square-returns {𝓁} : needs.impl-Fp-square-returns-goal {𝓁}
+impl-Fp-square-returns known =
+    let a = known.fields_of-self.form in
+    ap value known.halve.ensures.value ∙ form-mod 384 P (a * value a) ∙ form-mul 384 P a a
+    ∙ ap₂ (times P) (sym known.fields_of-self.is) (sym known.fields_of-self.is)
+
+-- ---- In and out
+
+pub impl-Fp-bounded-returns {𝓁} : needs.impl-Fp-bounded-returns-goal {𝓁}
+impl-Fp-bounded-returns known = rw known.fields_of-self.is (form-below 384 P known.fields_of-self.form odd)
+
+pub impl-Fp-zero-returns {𝓁} : needs.impl-Fp-zero-returns-goal {𝓁}
+impl-Fp-zero-returns known = ap value (known.new.ensures.value ∙ omega) ∙ form-zero 384 P odd
+
+pub impl-Fp-one-returns {𝓁} : needs.impl-Fp-one-returns-goal {𝓁}
+impl-Fp-one-returns known =
+    ap value {y = 1 * 2 ^ 384 % P} refl ∙ form-mod 384 P (1 * 2 ^ 384) ∙ form-back 384 P 1 odd ∙ mod-eq_of_lt odd.0
+
+pub impl-Fp-of-returns {𝓁} : needs.impl-Fp-of-returns-goal {𝓁}
+impl-Fp-of-returns known =
+    let n = known.args.n in
+    let a = 2 ^ 384 * 2 ^ 384 % P in
+    ap value {y = a * value n % P} known.halve.ensures.value
+    ∙ form-mod 384 P (a * value n) ∙ form-mul 384 P a n ∙ form-element 384 P n odd
+
+pub impl-Fp-number-returns {𝓁} : needs.impl-Fp-number-returns-goal {𝓁}
+impl-Fp-number-returns known =
+    let a = known.fields_of-self.form in
+    known.halve.ensures.value ∙ ap (λ it. it * value a % P) known.new.ensures.value
+    ∙ ap (λ it. it % P) {y = value a} (omega only) ∙ mod-eq_of_lt (form-below 384 P a odd) ∙ sym known.fields_of-self.is
+
+pub impl-Fp-is_zero-returns {𝓁} : needs.impl-Fp-is_zero-returns-goal {𝓁}
+impl-Fp-is_zero-returns known =
+    known.is_zero.ensures.value ∙ form-eqb-zero 384 P known.fields_of-self.form odd known.invariant_of-self.below
+    ∙ ap (λ it. eqb it 0) (sym known.fields_of-self.is)
+
+pub impl-Fp-is-returns {𝓁} : needs.impl-Fp-is-returns-goal {𝓁}
+impl-Fp-is-returns known =
+    known.is.ensures.value
+    ∙ form-eqb 384 P known.fields_of-self.form known.fields_of-other.form odd known.invariant_of-self.below
+      known.invariant_of-other.below
+    ∙ ap₂ eqb (sym known.fields_of-self.is) (sym known.fields_of-other.is)
+
+-- ---- Adding and subtracting
+
+-- Two forms are too small for their sum to need a seventh digit.
+no-carry : (a b sum : ℕ) (over : Bool) → a < P → b < P → sum + cond over (2 ^ 384) 0 ≡ a + b → sum ≡ a + b
+no-carry a b sum true x y is = absurd (omega only (x, y, is))
+no-carry a b sum false x y is = omega only is
+
+pub impl-Fp-add-returns {𝓁} : needs.impl-Fp-add-returns-goal {𝓁}
+impl-Fp-add-returns known =
+    let a = known.fields_of-self.form in
+    let b = known.fields_of-other.form in
+    let sum = no-carry a b known.plus.result.0 known.plus.result.1 known.invariant_of-self.below
+        known.invariant_of-other.below known.plus.ensures.value in
+    ap value (known.reduced.ensures.value ∙ ap (λ it. it % P) sum) ∙ form-mod 384 P (a + b) ∙ form-add 384 P a b
+    ∙ ap₂ (plus P) (sym known.fields_of-self.is) (sym known.fields_of-other.is)
+
+-- P is added exactly if the difference went below 0.
+mending : (a b less form : ℕ) (borrow over : Bool)
+    → a < P
+    → b < P
+    → less < 2 ^ 384
+    → form < 2 ^ 384
+    → less + b ≡ a + cond borrow (2 ^ 384) 0
+    → form + cond over (2 ^ 384) 0 ≡ less + cond borrow P 0
+    → form + b ≡ a + cond borrow 1 0 * P
+mending a b less form true true x y z u is sum = omega only (is, sum)
+mending a b less form true false x y z u is sum = absurd (omega only (x, y, z, u, is, sum))
+mending a b less form false true x y z u is sum = absurd (omega only (x, y, z, u, is, sum))
+mending a b less form false false x y z u is sum = omega only (is, sum)
+
+pub impl-Fp-sub-returns {𝓁} : needs.impl-Fp-sub-returns-goal {𝓁}
+impl-Fp-sub-returns known =
+    let a = known.fields_of-self.form in
+    let b = known.fields_of-other.form in
+    let borrow = known.minus-less.result.1 in
+    let (over, sum) = known.mended-form.ensures.value in
+    let is =
+      mending a b known.minus-less.result.0 known.mended-form.result borrow over known.invariant_of-self.below
+          known.invariant_of-other.below known.bounded.ensures.value known.bounded-2.ensures.value
+          known.minus-less.ensures.value sum in
+    form-sub 384 P a b known.mended-form.result (cond borrow 1 0) odd is
+    ∙ ap₂ (minus P) (sym known.fields_of-self.is) (sym known.fields_of-other.is)

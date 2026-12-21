@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "fp381",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//field",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "fp381_test",
+    size = "small",
+    crate = ":fp381",
+)

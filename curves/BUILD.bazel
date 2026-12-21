@@ -4,6 +4,9 @@ rattle_library(
     name = "curves",
     visibility = ["//visibility:public"],
     deps = [
+        "//fp254",
+        "//fp381",
+        "//word",
         "@rattle//library/std",
     ],
 )

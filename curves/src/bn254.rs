@@ -2,18 +2,11 @@
 // EIP-197 call alt_bn128.
 
 use crate::InvalidInput;
-use crate::field::{Arithmetic, Extension, FE_ZERO, Fe, Fe2, Field};
-use crate::pairing::{Fe12, Tower, Twist};
+use crate::field::{Arithmetic, Extension, Prime, Small};
+use crate::pairing::{Tower, Twelve, Twist};
 use crate::point::{Affine, Curve};
+use fp254::Fp;
 
-const P: Fe = [
-    0x3c208c16d87cfd47,
-    0x97816a916871ca8d,
-    0xb85045b68181585d,
-    0x30644e72e131a029,
-    0,
-    0,
-];
 const ORDER: [u64; 4] = [
     0x43e1f593f0000001,
     0x2833e84879b97091,
@@ -28,8 +21,8 @@ const U: u64 = 4965661367192848881;
 const LOOP_COUNT: u128 = 29793968203157093288;
 
 pub struct Bn254 {
-    field: Field,
-    ext: Extension,
+    field: Small,
+    ext: Extension<Small>,
 }
 
 impl Default for Bn254 {
@@ -40,23 +33,23 @@ impl Default for Bn254 {
 
 impl Bn254 {
     pub fn new() -> Bn254 {
-        let field = Field::new(4, P);
+        let field = Small::new();
         Bn254 {
             field,
             ext: Extension { base: field },
         }
     }
 
-    fn g1(&self) -> Curve<'_, Field> {
+    fn g1(&self) -> Curve<'_, Small> {
         Curve {
             field: &self.field,
-            a: FE_ZERO,
+            a: self.field.zero(),
             b: self.field.small(3),
         }
     }
 
     /// The twist, with b = 3 / (9 + u).
-    fn g2(&self) -> Curve<'_, Extension> {
+    fn g2(&self) -> Curve<'_, Extension<Small>> {
         let e = &self.ext;
         Curve {
             field: e,
@@ -66,10 +59,10 @@ impl Bn254 {
     }
 
     /// Reads 64 bytes.
-    fn read_g1(&self, input: &[u8]) -> Result<Affine<Fe>, InvalidInput> {
+    fn read_g1(&self, input: &[u8]) -> Result<Affine<Fp>, InvalidInput> {
         let x = self.field.read(&input[..32]).ok_or(InvalidInput)?;
         let y = self.field.read(&input[32..64]).ok_or(InvalidInput)?;
-        if x == FE_ZERO && y == FE_ZERO {
+        if x == self.field.zero() && y == self.field.zero() {
             return Ok(None);
         }
         if !self.g1().contains(&x, &y) {
@@ -78,7 +71,7 @@ impl Bn254 {
         Ok(Some((x, y)))
     }
 
-    fn read_extension(&self, input: &[u8]) -> Result<Fe2, InvalidInput> {
+    fn read_extension(&self, input: &[u8]) -> Result<[Fp; 2], InvalidInput> {
         // The imaginary part comes first.
         let c1 = self.field.read(&input[..32]).ok_or(InvalidInput)?;
         let c0 = self.field.read(&input[32..64]).ok_or(InvalidInput)?;
@@ -86,7 +79,7 @@ impl Bn254 {
     }
 
     /// Reads 128 bytes, and checks that the point has the right order.
-    fn read_g2(&self, input: &[u8]) -> Result<Affine<Fe2>, InvalidInput> {
+    fn read_g2(&self, input: &[u8]) -> Result<Affine<[Fp; 2]>, InvalidInput> {
         let x = self.read_extension(&input[..64])?;
         let y = self.read_extension(&input[64..128])?;
         if x == self.ext.zero() && y == self.ext.zero() {
@@ -119,7 +112,7 @@ impl Bn254 {
             };
             let (mut f, mut t) = tower.miller_loop(LOOP_COUNT, &q, &p);
             // Two more steps, with q to the powers p and -p^2.
-            let frobenius = |point: &(Fe2, Fe2)| {
+            let frobenius = |point: &([Fp; 2], [Fp; 2])| {
                 (
                     e.mul(&e.conjugate(&point.0), &tower.gamma[2]),
                     e.mul(&e.conjugate(&point.1), &tower.gamma[3]),
@@ -141,8 +134,8 @@ impl Bn254 {
 /// The power (p^4 - p^2 + 1) / r of what the easy power gave, on which conjugation inverts. The exponent is
 /// p^3 + (6 u^2 + 1) p^2 - (36 u^3 + 18 u^2 + 12 u - 1) p - (36 u^3 + 30 u^2 + 18 u + 2), so the powers u, u^2 and
 /// u^3 make it up, with powers of p and conjugates, which are cheap.
-fn hard_power(tower: &Tower, f: &Fe12) -> Fe12 {
-    let to_p = |a: &Fe12| tower.frobenius(a);
+fn hard_power(tower: &Tower<Small>, f: &Twelve<Small>) -> Twelve<Small> {
+    let to_p = |a: &Twelve<Small>| tower.frobenius(a);
     let fu = tower.pow(f, &[U]);
     let fu2 = tower.pow(&fu, &[U]);
     let fu3 = tower.pow(&fu2, &[U]);

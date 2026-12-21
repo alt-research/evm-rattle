@@ -3,19 +3,12 @@
 
 use crate::InvalidInput;
 use crate::constants::{G2_H_EFF, KZG_S_G2};
-use crate::field::{Arithmetic, Extension, FE_ZERO, Fe, Fe2, Field, from_be_bytes};
+use crate::field::{Arithmetic, Extension, Fe, Large, Prime, from_be_bytes, is_at_least, raw_sub};
 use crate::mapping;
-use crate::pairing::{Fe12, Tower, Twist};
+use crate::pairing::{Tower, Twelve, Twist};
 use crate::point::{Affine, Curve, Jacobian};
+use fp381::Fp;
 
-const P: Fe = [
-    0xb9feffffffffaaab,
-    0x1eabfffeb153ffff,
-    0x6730d2a0f6b0f624,
-    0x64774b84f38512bf,
-    0x4b1ba7b6434bacd7,
-    0x1a0111ea397fe69a,
-];
 const ORDER: Fe = [
     0xffffffff00000001,
     0x53bda402fffe5bfe,
@@ -81,8 +74,8 @@ const G2_Y: [Fe; 2] = [
 ];
 
 pub struct Bls12381 {
-    field: Field,
-    ext: Extension,
+    field: Large,
+    ext: Extension<Large>,
 }
 
 impl Default for Bls12381 {
@@ -93,22 +86,22 @@ impl Default for Bls12381 {
 
 impl Bls12381 {
     pub fn new() -> Bls12381 {
-        let field = Field::new(6, P);
+        let field = Large;
         Bls12381 {
             field,
             ext: Extension { base: field },
         }
     }
 
-    fn g1(&self) -> Curve<'_, Field> {
+    fn g1(&self) -> Curve<'_, Large> {
         Curve {
             field: &self.field,
-            a: FE_ZERO,
+            a: self.field.zero(),
             b: self.field.small(4),
         }
     }
 
-    fn g2(&self) -> Curve<'_, Extension> {
+    fn g2(&self) -> Curve<'_, Extension<Large>> {
         Curve {
             field: &self.ext,
             a: self.ext.zero(),
@@ -118,7 +111,7 @@ impl Bls12381 {
 
     // Encoding. A coordinate is 16 zero bytes and then 48 of its own.
 
-    fn read_field(&self, input: &[u8]) -> Result<Fe, InvalidInput> {
+    fn read_field(&self, input: &[u8]) -> Result<Fp, InvalidInput> {
         let mut i = 0;
         while i < 16 {
             if input[i] != 0 {
@@ -129,7 +122,7 @@ impl Bls12381 {
         self.field.read(&input[16..64]).ok_or(InvalidInput)
     }
 
-    fn read_extension(&self, input: &[u8]) -> Result<Fe2, InvalidInput> {
+    fn read_extension(&self, input: &[u8]) -> Result<[Fp; 2], InvalidInput> {
         Ok([
             self.read_field(&input[..64])?,
             self.read_field(&input[64..128])?,
@@ -137,10 +130,10 @@ impl Bls12381 {
     }
 
     /// Reads a point of the curve from 128 bytes. It may have another order.
-    fn read_g1(&self, input: &[u8]) -> Result<Affine<Fe>, InvalidInput> {
+    fn read_g1(&self, input: &[u8]) -> Result<Affine<Fp>, InvalidInput> {
         let x = self.read_field(&input[..64])?;
         let y = self.read_field(&input[64..128])?;
-        if x == FE_ZERO && y == FE_ZERO {
+        if x == self.field.zero() && y == self.field.zero() {
             return Ok(None);
         }
         if !self.g1().contains(&x, &y) {
@@ -150,7 +143,7 @@ impl Bls12381 {
     }
 
     /// Reads a point of the twist from 256 bytes. It may have another order.
-    fn read_g2(&self, input: &[u8]) -> Result<Affine<Fe2>, InvalidInput> {
+    fn read_g2(&self, input: &[u8]) -> Result<Affine<[Fp; 2]>, InvalidInput> {
         let x = self.read_extension(&input[..128])?;
         let y = self.read_extension(&input[128..256])?;
         if x == self.ext.zero() && y == self.ext.zero() {
@@ -162,7 +155,7 @@ impl Bls12381 {
         Ok(Some((x, y)))
     }
 
-    fn write_g1(&self, p: &Jacobian<Fe>) -> Vec<u8> {
+    fn write_g1(&self, p: &Jacobian<Fp>) -> Vec<u8> {
         let mut out = vec![0u8; 128];
         if let Some((x, y)) = self.g1().affine(p) {
             self.field.write(&x, &mut out[..64]);
@@ -171,7 +164,7 @@ impl Bls12381 {
         out
     }
 
-    fn write_g2(&self, p: &Jacobian<Fe2>) -> Vec<u8> {
+    fn write_g2(&self, p: &Jacobian<[Fp; 2]>) -> Vec<u8> {
         let mut out = vec![0u8; 256];
         if let Some((x, y)) = self.g2().affine(p) {
             self.field.write(&x[0], &mut out[..64]);
@@ -182,7 +175,7 @@ impl Bls12381 {
         out
     }
 
-    fn check_order_g1(&self, p: &Jacobian<Fe>) -> Result<(), InvalidInput> {
+    fn check_order_g1(&self, p: &Jacobian<Fp>) -> Result<(), InvalidInput> {
         let curve = self.g1();
         if curve.is_infinity(&curve.mul(p, &ORDER[..4])) {
             Ok(())
@@ -191,7 +184,7 @@ impl Bls12381 {
         }
     }
 
-    fn check_order_g2(&self, p: &Jacobian<Fe2>) -> Result<(), InvalidInput> {
+    fn check_order_g2(&self, p: &Jacobian<[Fp; 2]>) -> Result<(), InvalidInput> {
         let curve = self.g2();
         if curve.is_infinity(&curve.mul(p, &ORDER[..4])) {
             Ok(())
@@ -282,7 +275,7 @@ impl Bls12381 {
 
     /// Whether the product of the pairings is one, for points of the right
     /// order.
-    fn product_is_one(&self, pairs: &[(Affine<Fe>, Affine<Fe2>)]) -> bool {
+    fn product_is_one(&self, pairs: &[(Affine<Fp>, Affine<[Fp; 2]>)]) -> bool {
         let tower = Tower::new(self.ext, Twist::Multiplied, self.ext.small(1, 1));
         let mut product = tower.one();
         for (p, q) in pairs {
@@ -300,10 +293,10 @@ impl Bls12381 {
 /// The power 3 (p^4 - p^2 + 1) / r, which is
 /// (x - 1)^2 (x + p) (x^2 + p^2 - 1) + 3. The factor of three doesn't divide
 /// r, so the result is one exactly if it is without the factor.
-fn hard_power(tower: &Tower, f: &Fe12) -> Fe12 {
+fn hard_power(tower: &Tower<Large>, f: &Twelve<Large>) -> Twelve<Large> {
     // On elements like these, conjugation inverts, and x is negative.
-    let to_x = |a: &Fe12| tower.conjugate(&tower.pow(a, &[X]));
-    let to_x_minus_one = |a: &Fe12| tower.mul(&to_x(a), &tower.conjugate(a));
+    let to_x = |a: &Twelve<Large>| tower.conjugate(&tower.pow(a, &[X]));
+    let to_x_minus_one = |a: &Twelve<Large>| tower.mul(&to_x(a), &tower.conjugate(a));
     let a = to_x_minus_one(&to_x_minus_one(f));
     let b = tower.mul(&to_x(&a), &tower.frobenius(&a));
     let squared = tower.frobenius(&tower.frobenius(&b));
@@ -313,7 +306,7 @@ fn hard_power(tower: &Tower, f: &Fe12) -> Fe12 {
 }
 
 /// Reads a compressed point of 48 bytes, and checks its order.
-fn read_compressed(curves: &Bls12381, input: &[u8]) -> Result<Affine<Fe>, InvalidInput> {
+fn read_compressed(curves: &Bls12381, input: &[u8]) -> Result<Affine<Fp>, InvalidInput> {
     let flags = input[0] >> 5;
     let mut bytes = [0u8; 48];
     bytes.copy_from_slice(&input[..48]);
@@ -325,7 +318,7 @@ fn read_compressed(curves: &Bls12381, input: &[u8]) -> Result<Affine<Fe>, Invali
     let x = field.read(&bytes).ok_or(InvalidInput)?;
     if flags & 2 != 0 {
         // Infinity has no sign and no other bits.
-        return if flags & 1 == 0 && x == FE_ZERO {
+        return if flags & 1 == 0 && x == field.zero() {
             Ok(None)
         } else {
             Err(InvalidInput)
@@ -341,6 +334,15 @@ fn read_compressed(curves: &Bls12381, input: &[u8]) -> Result<Affine<Fe>, Invali
     Ok(point)
 }
 
+/// Reads a number below the order of the groups, and gives the order minus that.
+fn minus_scalar(bytes: &[u8]) -> Result<Fe, InvalidInput> {
+    let value = from_be_bytes(bytes);
+    if is_at_least(&value, &ORDER) {
+        return Err(InvalidInput);
+    }
+    Ok(raw_sub(&ORDER, &value).0)
+}
+
 /// Whether the polynomial behind `commitment` takes the value `y` at `z`.
 pub fn verify_kzg_proof(
     commitment: &[u8],
@@ -349,11 +351,10 @@ pub fn verify_kzg_proof(
     proof: &[u8],
 ) -> Result<bool, InvalidInput> {
     let curves = Bls12381::new();
-    let scalars = Field::new(4, ORDER);
     let commitment = read_compressed(&curves, commitment)?;
     let proof = read_compressed(&curves, proof)?;
-    let z = scalars.read(z).ok_or(InvalidInput)?;
-    let y = scalars.read(y).ok_or(InvalidInput)?;
+    let minus_z = minus_scalar(z)?;
+    let minus_y = minus_scalar(y)?;
 
     let (f, e) = (&curves.field, &curves.ext);
     let (g1, g2) = (curves.g1(), curves.g2());
@@ -363,8 +364,6 @@ pub fn verify_kzg_proof(
     let s = g2.jacobian(&Some((convert(&KZG_S_G2[0]), convert(&KZG_S_G2[1]))));
 
     // e(C - y G1, -G2) e(proof, (s - z) G2) is one.
-    let minus_y = scalars.value(&scalars.neg(&y));
-    let minus_z = scalars.value(&scalars.neg(&z));
     let left = g1.add(
         &g1.jacobian(&commitment),
         &g1.mul(&generator1, &minus_y[..4]),

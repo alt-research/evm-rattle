@@ -4,10 +4,12 @@ use crate::{Access, Account, AccountAccess, Log, Tallies};
 use code::Code;
 use std::marker::Model;
 use std::sync::Arc;
+use crate::tries::Tracked;
 use tables::{Grid, Journal, Table};
 use word::U256;
 
 ghost { from Rattle.tables.specs use HasTouched, has, is_held };
+ghost { from Rattle.world.specs.Tries use Fits, RootOf };
 
 /// What a storage slot holds, and what it held when the transaction began
 #[derive(Clone, Copy, Drop)]
@@ -29,12 +31,15 @@ pub struct World {
     tallies: Tallies,
     created: Table<()>,
     access: Access,
+    /// For the root of the state: nobody sees them but `root`.
+    tries: Tracked,
+    ghost fits: { Fits (accounts.base 0) slots.base tries },
 }
 
 impl Model for World {
     ghost Value = { specs.World };
     ghost World = {
-        λ accounts slots originals transient warm warm_slots destroyed tallies created access.
+        λ accounts slots originals transient warm warm_slots destroyed tallies created access tries.
         record {
             accounts = accounts; slots = slots; originals = originals; transient = transient; warm = warm;
             warm_slots = warm_slots; destroyed = destroyed; tallies = tallies; created = created; access = access
@@ -65,6 +70,7 @@ impl World {
             tallies: Tallies::new(),
             created: Table::new(),
             access: Access::new(),
+            tries: Tracked::new(),
         }
     }
 
@@ -380,6 +386,7 @@ impl World {
     pub fn next_block(&mut self)
         ensures { self.new ≡ specs.next_block self.old }
     {
+        self.tries.note(&self.accounts, &self.slots);
         self.accounts.rebase();
         self.slots.rebase();
         self.forget();
@@ -398,6 +405,15 @@ impl World {
         ensures { HasTouched self.now.slots result }
     {
         self.slots.touched()
+    }
+
+    /// The root of the state. The tries under it are kept, so that the next time only what has changed since is hashed.
+    /// Nothing if two addresses, or two keys of one account, have the same hash.
+    pub fn root(&mut self) -> Option<[u8; 32]>
+        ensures root { (bytes : _) → result ≡ Some bytes → RootOf self.old bytes }
+        ensures same { self.new ≡ self.old }
+    {
+        self.tries.root(&self.accounts, &self.slots)
     }
 
     fn forget(&mut self)

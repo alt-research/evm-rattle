@@ -20,6 +20,7 @@ from std.Option use Option, none, some
 pub mod Accesses
 pub from Accesses use *
 pub mod Lemmas
+pub mod Tries
 
 -- ---- Accounts and storage
 

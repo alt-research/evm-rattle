@@ -1,0 +1,182 @@
+-- One step of each loop that brings the tries up to date
+
+from Prim.Native.Nat use ℕ
+from Rattle.hashed.specs use HasRoot, Leaves, Sets, no_values
+from Rattle.hashed.specs.Lemmas use update_other, update_same, which_key
+from Rattle.tables.specs use has, has_place, is_held, put, update
+from Rattle.world.specs use Account, or_empty
+from Rattle.world.specs.Tries use
+  AccountIs, Exact, Fits, Long, Marks, Matches, StorageRoot, Tracked, Tries, leaf, slot_bytes
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lists of places
+
+pub place_later : (row key : ℕ) (first : ℕ × ℕ) (rest : List (ℕ × ℕ)) → (row ≢ first.0) ⊎ (key ≢ first.1)
+  → has_place row key (first ∷ rest) ≡ has_place row key rest
+place_later row key first rest differ = elim differ [ inl a ↦ grind (a) | inr b ↦ grind (b) ]
+
+pub place_here : (row key : ℕ) (rest : List (ℕ × ℕ)) → has_place row key ((row , key) ∷ rest) ≡ true
+place_here row key rest = grind
+
+pub false_or : (found : Bool) → (found ≡ false) ⊎ (found ≡ true)
+false_or true = inr refl
+false_or false = inl refl
+
+-- ---- Slots
+
+abbrev pub blank : Leaves
+blank = record { short = false; held = no_values }
+
+-- The trie of an account's storage, or a new one
+abbrev pub Taken : Option Leaves → Leaves → Type 0
+Taken found trie = (found ≡ some trie) ⊎ ((found ≡ none) × (trie ≡ blank))
+
+pub taken_leaf : (found : Option Leaves) (trie : Leaves) (key : ℕ) → Taken found trie → trie.held key ≡ leaf found key
+taken_leaf found trie key taken =
+  elim taken [
+    inl is ↦ sym (ap (λ (it : Option Leaves). leaf it key) is)
+  | inr nothing ↦
+      ap (λ (it : Leaves). it.held key) nothing.1 ∙ sym (ap (λ (it : Option Leaves). leaf it key) nothing.0)
+  ]
+
+pub taken_short : (storage : ℕ → Option Leaves) (address : ℕ) (trie : Leaves) → Long storage
+  → Taken (storage address) trie → trie.short ≡ false
+taken_short storage address trie long taken =
+  elim taken [
+    inl is ↦ long address trie is
+  | inr nothing ↦ ap (λ (it : Leaves). it.short) nothing.1
+  ]
+
+abbrev pub again : (storage : ℕ → Option Leaves) (address : ℕ) (trie : Leaves) → ℕ → Option Leaves
+again storage address trie = update (update storage address none) address (some trie)
+
+pub again_here : (storage : ℕ → Option Leaves) (address : ℕ) (trie : Leaves) → again storage address trie address ≡ some trie
+again_here storage address trie = update_same (update storage address none) address (some trie)
+
+pub again_other : (storage : ℕ → Option Leaves) (address : ℕ) (trie : Leaves) (other : ℕ) → other ≢ address
+  → again storage address trie other ≡ storage other
+again_other storage address trie other differ =
+  update_other (update storage address none) address (some trie) other differ
+  ∙ update_other storage address none other differ
+
+pub again_same : (storage : ℕ → Option Leaves) (address : ℕ) (trie : Leaves) → storage address ≡ some trie
+  → again storage address trie ≡ storage
+again_same storage address trie is = λ i other. at other i
+  where
+    at : (other : ℕ) → again storage address trie other ≡ storage other
+    at other =
+      elim (which_key other address) [
+        inl here ↦ ap (again storage address trie) here ∙ again_here storage address trie ∙ sym is ∙ ap storage (sym here)
+      | inr differ ↦ again_other storage address trie other differ
+      ]
+
+-- The slots that aren't in the list are up to date.
+abbrev pub Others : (storage : ℕ → Option Leaves) (slots : ℕ → ℕ → Option ℕ) → List (ℕ × ℕ) → Type 0
+Others storage slots places =
+  (address key : ℕ) → has_place address key places ≡ false → leaf (storage address) key ≡ slot_bytes (slots address key)
+
+pub one_slot : (storage : ℕ → Option Leaves) (slots : ℕ → ℕ → Option ℕ) (address key : ℕ) (rest : List (ℕ × ℕ))
+  (trie after : Leaves) → Taken (storage address) trie → Sets key (slot_bytes (slots address key)) trie after
+  → Long storage → Others storage slots ((address , key) ∷ rest)
+  → Long (again storage address after) × Others (again storage address after) slots rest
+one_slot storage slots address key rest trie after taken sets long others =
+  ( λ other leaves is.
+      elim (which_key other address) [
+        inl here ↦
+          let same : leaves ≡ after =
+            some-injective _ _ (sym is ∙ ap (again storage address after) here ∙ again_here storage address after) in
+          ap (λ (it : Leaves). it.short) same ∙ sets.0 ∙ taken_short storage address trie long taken
+      | inr differ ↦ long other leaves (sym (again_other storage address after other differ) ∙ is)
+      ]
+  , λ other slot later.
+      elim (which_key other address) [
+        inl here ↦
+          let in_trie : leaf (again storage address after other) slot ≡ after.held slot =
+            ap (λ (it : Option Leaves). leaf it slot)
+              (ap (again storage address after) here ∙ again_here storage address after) in
+          elim (which_key slot key) [
+            inl at ↦
+              in_trie ∙ sets.1 slot ∙ ap (update trie.held key (slot_bytes (slots address key))) at
+              ∙ update_same trie.held key (slot_bytes (slots address key))
+              ∙ ap₂ (λ (a k : ℕ). slot_bytes (slots a k)) (sym here) (sym at)
+          | inr not ↦
+              in_trie ∙ sets.1 slot ∙ update_other trie.held key (slot_bytes (slots address key)) slot not
+              ∙ taken_leaf (storage address) trie slot taken
+              ∙ others address slot
+                  (place_later address slot (address , key) rest (inr not)
+                    ∙ ap (λ (a : ℕ). has_place a slot rest) (sym here) ∙ later)
+              ∙ ap (λ (a : ℕ). slot_bytes (slots a slot)) (sym here)
+          ]
+      | inr differ ↦
+          ap (λ (it : Option Leaves). leaf it slot) (again_other storage address after other differ)
+          ∙ others other slot (place_later other slot (address , key) rest (inl differ) ∙ later)
+      ])
+
+-- ---- Accounts
+
+-- The accounts that aren't in the list are up to date.
+abbrev pub OtherAccounts : (storage : ℕ → Option Leaves) (accounts : ℕ → Option Account) (held : ℕ → Option (List ℕ))
+  → List ℕ → Type 0
+OtherAccounts storage accounts held addresses =
+  (address : ℕ) → has address addresses ≡ false → AccountIs (or_empty (accounts address)) (storage address) (held address)
+
+pub one_account : (storage : ℕ → Option Leaves) (accounts : ℕ → Option Account) (address : ℕ) (rest : List ℕ)
+  (value : Option (List ℕ)) (before after : Leaves) → Sets address value before after
+  → AccountIs (or_empty (accounts address)) (storage address) value
+  → OtherAccounts storage accounts before.held (address ∷ rest) → OtherAccounts storage accounts after.held rest
+one_account storage accounts address rest value before after sets it others other later =
+  elim (which_key other address) [
+    inl here ↦
+      subst (λ (a : ℕ). AccountIs (or_empty (accounts a)) (storage a) (after.held a)) (sym here)
+        (subst (AccountIs (or_empty (accounts address)) (storage address))
+          (sym (sets.1 address ∙ update_same before.held address value)) it)
+  | inr differ ↦
+      subst (AccountIs (or_empty (accounts other)) (storage other))
+        (sym (sets.1 other ∙ update_other before.held address value other differ))
+        (others other (grind (later, differ)))
+  ]
+
+-- ---- What is stale
+
+pub held_update : {V : Type 0} (old : ℕ → Option V) (key : ℕ) (value : V) (other : ℕ)
+  → is_held (old other) ≡ true → is_held (update old key (some value) other) ≡ true
+held_update old key value other is =
+  elim (which_key other key) [
+    inl here ↦ ap (λ (k : ℕ). is_held (update old key (some value) k)) here ∙ ap is_held (update_same old key (some value))
+  | inr differ ↦ ap is_held (update_other old key (some value) other differ) ∙ is
+  ]
+
+pub held_here : {V : Type 0} (old : ℕ → Option V) (key : ℕ) (value : V) → is_held (update old key (some value) key) ≡ true
+held_here old key value = ap is_held (update_same old key (some value))
+
+pub not_true : (found : Bool) → (found ≡ true → ⊥) → found ≡ false
+not_true true no_way = absurd (no_way refl)
+not_true false _ = refl
+
+pub not_stale : (before after : Bool) → (before ≡ true → after ≡ true) → after ≡ false → before ≡ false
+not_stale before after to is = not_true before (λ it. absurd (grind (sym (to it) ∙ is)))
+
+-- The tables differ only at places that are marked now. So tries that fit the one fit the other.
+pub marked_fits : (accounts accounts' : ℕ → Option Account) (slots slots' : ℕ → ℕ → Option ℕ)
+  (touched touched_slots : List (ℕ × ℕ)) (stale stale' : ℕ → Bool) (stale_slots stale_slots' : ℕ → ℕ → Bool) (it : Tries)
+  → ((address : ℕ) → has_place 0 address touched ≡ false → accounts address ≡ accounts' address)
+  → ((address key : ℕ) → has_place address key touched_slots ≡ false → slots address key ≡ slots' address key)
+  → Marks touched touched_slots stale stale' stale_slots stale_slots'
+  → Matches accounts slots stale stale_slots it → Matches accounts' slots' stale' stale_slots' it
+marked_fits accounts accounts' slots slots' touched touched_slots stale stale' stale_slots stale_slots' it same same_slots
+    marks fits =
+  ( fits.0 , fits.1
+  , (λ address key is.
+      fits.2 address key (not_stale (stale_slots address key) (stale_slots' address key) (marks.1 address key) is)
+      ∙ ap slot_bytes
+          (same_slots address key
+            (not_stale (has_place address key touched_slots) (stale_slots' address key) (marks.3 address key) is)))
+  , λ address is.
+      subst (λ (a : Option Account). AccountIs (or_empty a) (it.storage address) (it.accounts.held address))
+        (same address (not_stale (has_place 0 address touched) (stale' address) (marks.2 address) is))
+        (fits.3 address (not_stale (stale address) (stale' address) (marks.0 address) is)))

@@ -1,13 +1,13 @@
 //! From a world to the root that a block's header names
 
 use keccak::keccak256;
-use rlp::{put_fixed, put_list, put_number, put_string};
+use rlp::put_number;
 use std::marker::Model;
 use std::thread;
 use tables::in_order;
 use trie::{Entry, nibbles, root};
 use word::U256;
-use world::{Account, World};
+use world::{World, account_bytes};
 
 /// An account and those of its storage keys that may hold something
 #[derive(Drop)]
@@ -42,21 +42,6 @@ pub fn storage_root(world: &World, address: U256, keys: &[U256]) -> [u8; 32]
     ensures { result ≡ specs.storage_root world.now address keys.now }
 {
     root(&slots(world, address, keys))
-}
-
-/// EELS: encode_account
-fn account_bytes(account: &Account, storage: &[u8; 32]) -> Vec<u8>
-    requires { specs.is_empty account.now ≡ false }
-    ensures { result ≡ specs.account_bytes account.now storage.now }
-{
-    let mut fields = Vec::new();
-    put_number(&mut fields, U256::from_u64(account.nonce()));
-    put_number(&mut fields, account.balance());
-    put_string(&mut fields, storage);
-    put_fixed(&mut fields, 32, account.code_hash());
-    let mut out = Vec::new();
-    put_list(&mut out, &fields);
-    out
 }
 
 /// The accounts that aren't empty, as the entries of the state's trie
@@ -112,6 +97,20 @@ pub fn state_root_by(world: &World, places: &[Place], depth: u32) -> [u8; 32]
     ensures { result ≡ specs.state_root world.now places.now }
 {
     root(&accounts_by(world, places, depth))
+}
+
+/// The same as `state_root` for all places of the world. The world keeps the tries under it, so that only what has
+/// changed since the last time is hashed. If two keys have the same hash it can't, and then this goes the long way.
+#[partial]
+pub fn next_root(world: &mut World, places: &[Place], depth: u32) -> [u8; 32]
+    requires { specs.Covers world.old places.now }
+    ensures root { result ≡ specs.state_root world.old places.now }
+    ensures same { world.new ≡ world.old }
+{
+    match world.root() {
+        Some(root) => root,
+        None => state_root_by(world, places, depth),
+    }
 }
 
 /// Every account of which the world knows anything, with the keys of which it knows anything, all in rising order

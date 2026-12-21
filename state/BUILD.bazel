@@ -4,6 +4,7 @@ rattle_library(
     name = "state",
     visibility = ["//visibility:public"],
     deps = [
+        "//hashed",
         "//keccak",
         "//rlp",
         "//tables",

@@ -1,0 +1,251 @@
+//! The tries under the root of the state, kept from block to block
+
+use crate::Account;
+use hashed::Hashed;
+use rlp::{put_fixed, put_list, put_number, put_string};
+use std::marker::Model;
+use tables::{Grid, Journal, Table, in_order};
+use word::U256;
+
+ghost { from Rattle.hashed.specs use HasRoot };
+ghost { from Rattle.tables.specs use HasTouched, has, has_place, is_held, seen };
+ghost {
+    from Rattle.world.specs.Tries use
+        AccountIs, Exact, Fits, Long, Marks, StorageRoot, Tracked as Followed, Tries as Kinds, account_bytes, leaf,
+        slot_bytes
+};
+ghost { from std.Option use none };
+
+/// EELS: encode_account
+pub fn account_bytes(account: &Account, storage: &[u8; 32]) -> Vec<u8>
+    ensures { result ≡ account_bytes account.now storage.now }
+{
+    let mut fields = Vec::new();
+    put_number(&mut fields, U256::from_u64(account.nonce()));
+    put_number(&mut fields, account.balance());
+    put_string(&mut fields, storage);
+    put_fixed(&mut fields, 32, account.hash());
+    let mut out = Vec::new();
+    put_list(&mut out, &fields);
+    out
+}
+
+#[derive(Drop)]
+struct Tries {
+    accounts: Hashed,
+    storage: Table<Hashed>,
+}
+
+impl Model for Tries {
+    ghost Value = { Kinds };
+    ghost Tries = { λ accounts storage. record { accounts = accounts; storage = storage } };
+}
+
+fn slot_bytes(held: Option<&U256>) -> Option<Vec<u8>>
+    ensures { result ≡ slot_bytes (seen held) }
+{
+    let held = *held?;
+    if held.is_zero() {
+        return None;
+    }
+    let mut value = Vec::new();
+    put_number(&mut value, held);
+    Some(value)
+}
+
+/// Brings the slots at these places up to date. False if two keys have the same hash.
+fn set_slots(storage: &mut Table<Hashed>, slots: &Journal<U256>, places: &[(U256, U256)]) -> bool
+    requires long { Long storage.old }
+    requires others {
+        (address key : ℕ) → has_place address key places.now ≡ false →
+        leaf (storage.old address) key ≡ slot_bytes (slots.now.now address key)
+    }
+    ensures long { result ≡ true → Long storage.new }
+    ensures all {
+        result ≡ true → (address key : ℕ) →
+        leaf (storage.new address) key ≡ slot_bytes (slots.now.now address key)
+    }
+    ensures rest {
+        result ≡ true → (address : ℕ) → ((key : ℕ) → has_place address key places.now ≡ false) →
+        storage.new address ≡ storage.old address
+    }
+{
+    for place in places {
+        let (address, key) = *place;
+        let value = slot_bytes(slots.get(address, key));
+        let mut trie = storage.remove(address).unwrap_or(Hashed::new(false));
+        if !trie.set(key, value) {
+            return false;
+        }
+        storage.insert(address, trie);
+    }
+    true
+}
+
+/// The root of an account's storage
+fn storage_root(storage: &mut Table<Hashed>, address: U256) -> [u8; 32]
+    ensures root { StorageRoot (storage.old address) result }
+    ensures same { storage.new ≡ storage.old }
+{
+    match storage.remove(address) {
+        Some(mut trie) => {
+            let root = trie.root();
+            storage.insert(address, trie);
+            root
+        }
+        None => Hashed::new(false).root(),
+    }
+}
+
+/// Brings these accounts up to date. False if two addresses have the same hash.
+fn set_accounts(
+    tries: &mut Hashed, storage: &mut Table<Hashed>, accounts: &Journal<Account>, addresses: &[U256],
+) -> bool
+    requires others {
+        (address : ℕ) → has address addresses.now ≡ false →
+        AccountIs (specs.or_empty (accounts.now.now 0 address)) (storage.old address) (tries.old.held address)
+    }
+    ensures short { result ≡ true → tries.new.short ≡ tries.old.short }
+    ensures all {
+        result ≡ true → (address : ℕ) →
+        AccountIs (specs.or_empty (accounts.now.now 0 address)) (storage.old address) (tries.new.held address)
+    }
+    ensures same { storage.new ≡ storage.old }
+{
+    for address in addresses {
+        let mut value = None;
+        if let Some(account) = accounts.get(U256::from_u64(0), *address) {
+            if !account.is_empty() {
+                let root = storage_root(storage, *address);
+                value = Some(account_bytes(account, &root));
+            }
+        }
+        if !tries.set(*address, value) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The tries, if they were ever asked for, and the places where they may differ from the tables
+#[derive(Drop)]
+pub(crate) struct Tracked {
+    tries: Option<Tries>,
+    stale: Table<()>,
+    stale_slots: Grid<()>,
+}
+
+impl Model for Tracked {
+    ghost Value = { Followed };
+    ghost Tracked = {
+        λ tries stale stale_slots.
+        record {
+            tries = tries;
+            stale = λ address. is_held (stale address);
+            stale_slots = λ address key. is_held (stale_slots address key)
+        }
+    };
+}
+
+/// Marks accounts and slots as stale.
+fn mark(stale: &mut Table<()>, stale_slots: &mut Grid<()>, accounts: &[(U256, U256)], slots: &[(U256, U256)])
+    ensures {
+        Marks accounts.now slots.now
+            (λ address. is_held (stale.old address)) (λ address. is_held (stale.new address))
+            (λ address key. is_held (stale_slots.old address key)) (λ address key. is_held (stale_slots.new address key))
+    }
+{
+    for place in accounts {
+        stale.insert(place.1, ());
+    }
+    for place in slots {
+        stale_slots.insert(place.0, place.1, ());
+    }
+}
+
+/// These addresses, and those of the slots
+fn with_rows(addresses: Vec<U256>, slots: &[(U256, U256)]) -> Vec<U256>
+    ensures {
+        (address : ℕ) → has address result ≡ false →
+        (has address addresses ≡ false) × ((key : ℕ) → has_place address key slots.now ≡ false)
+    }
+{
+    let mut all = addresses;
+    for place in slots {
+        all.push(place.0);
+    }
+    all
+}
+
+impl Tracked {
+    pub fn new() -> Tracked
+        ensures { (accounts : _) (slots : _) → Fits accounts slots result }
+    {
+        Tracked { tries: None, stale: Table::new(), stale_slots: Grid::new() }
+    }
+
+    /// Before the tables' base moves to how they are now
+    pub fn note(&mut self, accounts: &Journal<Account>, slots: &Journal<U256>)
+        requires { Fits (accounts.now.base 0) slots.now.base self.old }
+        ensures { Fits (accounts.now.now 0) slots.now.now self.new }
+    {
+        if self.tries.is_none() {
+            return;
+        }
+        let (touched, touched_slots) = (accounts.touched(), slots.touched());
+        mark(&mut self.stale, &mut self.stale_slots, &touched, &touched_slots);
+    }
+
+    /// The tries, brought up to date with the tables, or nothing if two keys have the same hash
+    fn caught_up(
+        &mut self, accounts: &Journal<Account>, slots: &Journal<U256>,
+        touched: &[(U256, U256)], touched_slots: &[(U256, U256)],
+    ) -> Option<Tries>
+        requires fits { Fits (accounts.now.base 0) slots.now.base self.old }
+        requires accounts { HasTouched accounts.now touched.now }
+        requires slots { HasTouched slots.now touched_slots.now }
+        ensures { (tries : _) → result ≡ Some tries → Exact (accounts.now.now 0) slots.now.now tries }
+        ensures { self.new.tries ≡ none }
+    {
+        let mut tries = match self.tries.take() {
+            Some(tries) => {
+                mark(&mut self.stale, &mut self.stale_slots, touched, touched_slots);
+                tries
+            }
+            None => {
+                mark(&mut self.stale, &mut self.stale_slots, &accounts.places(), &slots.places());
+                Tries { accounts: Hashed::new(true), storage: Table::new() }
+            }
+        };
+        let places = self.stale_slots.places();
+        let addresses = in_order(with_rows(self.stale.keys(), &places));
+        self.stale = Table::new();
+        self.stale_slots = Grid::new();
+        if !set_slots(&mut tries.storage, slots, &places) {
+            return None;
+        }
+        if !set_accounts(&mut tries.accounts, &mut tries.storage, accounts, &addresses) {
+            return None;
+        }
+        Some(tries)
+    }
+
+    /// The root of the state in these tables, or nothing if two keys have the same hash
+    pub fn root(&mut self, accounts: &Journal<Account>, slots: &Journal<U256>) -> Option<[u8; 32]>
+        requires { Fits (accounts.now.base 0) slots.now.base self.old }
+        ensures fits { Fits (accounts.now.base 0) slots.now.base self.new }
+        ensures root {
+            (bytes : _) → result ≡ Some bytes →
+            (it : Kinds)
+            × Exact (accounts.now.now 0) slots.now.now it
+            × HasRoot it.accounts bytes
+        }
+    {
+        let (touched, touched_slots) = (accounts.touched(), slots.touched());
+        let mut tries = self.caught_up(accounts, slots, &touched, &touched_slots)?;
+        let root = tries.accounts.root();
+        mark(&mut self.stale, &mut self.stale_slots, &touched, &touched_slots);
+        self.tries = Some(tries);
+        Some(root)
+    }
+}

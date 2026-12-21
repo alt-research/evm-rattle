@@ -460,10 +460,11 @@ checking-apply-returns-then-not-matches-clause-only known header after all price
         let counts = outcome-counts all.11 all.12 refl in
         let named :
           Matches known.fields_of-rules.fork read.1 read.0 known.in_ok-env.field-0.2 known.in_ok-outcome.field-0
-            known.borrow-execute_block-2.new =
+            known.borrow-next_root.new =
           transport
             (λ i.
-              Matches (fork i) (sym same i).1 (sym same i).0 (sym ends.2 i) (sym outcome i) (sym ends.1 i))
+              Matches (fork i) (sym same i).1 (sym same i).0 (sym ends.2 i) (sym outcome i)
+                (sym (known.next_root-state.ensures.same ∙ ends.1) i))
             all.13 in
         let words = words_fit (is_amsterdam rules.fork) header all.5 in
         let gas : read.1.gas_used < 2 ^ 64 =
@@ -496,7 +497,7 @@ checking-apply-returns-clause-only known header after all prices room =
           known.prepared-env.ensures.only)
         known.execute_block-outcome.ensures.only) [
     | inr left ↦ inr left
-    | inl ends ↦ inl (ap (λ (it : Body × Header). some it.1) same, known.end-world ∙ ends.1)
+    | inl ends ↦ inl (ap (λ (it : Body × Header). some it.1) same, known.end-world ∙ known.next_root-state.ensures.same ∙ ends.1)
     ]
 
 pub checking-apply-returns {𝓁} : needs.checking-apply-returns-goal {𝓁}
@@ -524,9 +525,10 @@ checking-apply-returns known given is =
       transport (λ i. Applies (ready.5 i) (ready.6 i) before (known.in_ok-outcome.is i) now)
         known.execute_block-outcome.ensures.value in
     let agrees : Matches rules.fork header body (all_blob_gas txs) outcome now =
-      transport (λ i. Matches (fork i) header body (ready.7 i) outcome now)
+      transport (λ i. Matches (fork i) header body (ready.7 i) outcome (known.next_root-state.ensures.same i))
         (known.matches.ensures.value known.if-not-matches.is) in
     let all : Accepted rules parent hashes bytes before header now =
       (read.0, body, read.1, read.2, read.3, read.4, ready.0, txs, ready.2, price, ready.4, outcome, ran, agrees) in
     transport
-      (λ i. Accepted rules parent hashes bytes before (some-injective header given is i) (sym known.end-world i)) all
+      (λ i. Accepted rules parent hashes bytes before (some-injective header given is i)
+        (sym (known.end-world ∙ known.next_root-state.ensures.same) i)) all

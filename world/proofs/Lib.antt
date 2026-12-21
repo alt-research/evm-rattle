@@ -7,4 +7,6 @@ pub mod Accesses
 pub from Accesses use *
 pub mod Tallies
 pub from Tallies use *
+pub mod Tries
+pub from Tries use *
 pub ruleset default_tactic = with_maps

@@ -12,7 +12,7 @@ use keccak::keccak256;
 use receipts::{bloom, receipt};
 use requests::{deposits, requests_hash};
 use signed::transaction;
-use state::{places, state_root_by};
+use state::{next_root, places};
 use tables::Table;
 use transactions::Transaction;
 use trie::ordered_root;
@@ -427,7 +427,7 @@ pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U2
     let (mut env, block, blobs) = prepared(rules, parent, hashes, &body, &header)?;
     let outcome = execute_block(world, &mut env, block)?;
     let listed = places(world);
-    let state = state_root_by(world, &listed, 4);
+    let state = next_root(world, &listed, 4);
     if !matches(rules.fork, &header, &body, blobs, &outcome, world, &state) {
         return None;
     }

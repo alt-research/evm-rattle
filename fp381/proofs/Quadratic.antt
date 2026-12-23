@@ -1,0 +1,76 @@
+-- Products, squares and inverses of c0 + c1 u, where u u is minus one
+from RattleGenerated.Prelude use ThisTarget
+mod Quadratic ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌
+use Rattle.fp381.crate.needs as needs
+from Rattle.field.specs use minus, plus, times
+from Rattle.field.specs.Lemmas.Division use nothing-times
+from Rattle.field.specs.Lemmas.Primes use prime-bls12-381-p
+from Rattle.field.specs.Lemmas.Quadratic use norm-zero
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from Rattle.fp381.specs use P
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+large : 1 < P
+large = omega
+
+pub quadratic-impl-Fp2-mul-returns-clause-imaginary {𝓁} : needs.quadratic-impl-Fp2-mul-returns-clause-imaginary-goal {𝓁}
+quadratic-impl-Fp2-mul-returns-clause-imaginary known =
+    let a0 = known.args.self.c0 in
+    let a1 = known.args.self.c1 in
+    let b0 = known.args.other.c0 in
+    let b1 = known.args.other.c1 in
+    let expanded : known.sub-3.result
+        ≡ minus P (minus P (times P (plus P a0 a1) (plus P b0 b1)) (times P a0 b0)) (times P a1 b1) =
+      grind_qf only (known.sub-3.ensures.value, known.sub-2.ensures.value, known.mul-cross.ensures.value,
+        known.add.ensures.value, known.add-2.ensures.value, known.mul-low.ensures.value, known.mul-high.ensures.value) in
+    let karatsuba : minus P (minus P (times P (plus P a0 a1) (plus P b0 b1)) (times P a0 b0)) (times P a1 b1)
+        ≡ plus P (times P a0 b1) (times P a1 b0) = ring large (reify var) refl in
+    expanded ∙ karatsuba
+
+pub quadratic-impl-Fp2-square-returns-clause-real {𝓁} : needs.quadratic-impl-Fp2-square-returns-clause-real-goal {𝓁}
+quadratic-impl-Fp2-square-returns-clause-real known =
+    let a0 = known.args.self.c0 in
+    let a1 = known.args.self.c1 in
+    let expanded : known.mul.result ≡ times P (plus P a0 a1) (minus P a0 a1) =
+      grind_qf only (known.mul.ensures.value, known.add.ensures.value, known.sub.ensures.value) in
+    let both : times P (plus P a0 a1) (minus P a0 a1) ≡ minus P (times P a0 a0) (times P a1 a1) =
+      ring large (reify var) refl in
+    expanded ∙ both
+
+pub quadratic-impl-Fp2-square-returns-clause-imaginary {𝓁} : needs.quadratic-impl-Fp2-square-returns-clause-imaginary-goal {𝓁}
+quadratic-impl-Fp2-square-returns-clause-imaginary known =
+    let a0 = known.args.self.c0 in
+    let a1 = known.args.self.c1 in
+    let expanded : known.add-2.result ≡ plus P (times P a0 a1) (times P a0 a1) =
+      grind_qf only (known.add-2.ensures.value, known.mul-product.ensures.value) in
+    let twice : plus P (times P a0 a1) (times P a0 a1) ≡ plus P (times P a0 a1) (times P a1 a0) =
+      ring large (reify var) refl in
+    expanded ∙ twice
+
+pub quadratic-impl-Fp2-invert-returns-clause-inverse {𝓁} : needs.quadratic-impl-Fp2-invert-returns-clause-inverse-goal {𝓁}
+quadratic-impl-Fp2-invert-returns-clause-inverse known some =
+    let a0 = known.args.self.c0 in
+    let a1 = known.args.self.c1 in
+    let i = known.invert-inverse.result in
+    let norm : known.add.result ≡ plus P (times P a0 a0) (times P a1 a1) =
+      grind_qf only (known.add.ensures.value, known.square.ensures.value, known.square-2.ensures.value) in
+    let some_norm : known.add.result ≢ 0 = λ none.
+      let (zero0, zero1) = norm-zero P a0 a1 prime-bls12-381-p refl known.bounded.ensures.value
+        known.bounded-2.ensures.value (sym norm ∙ none) in
+      elim some [
+        | inl other ↦ other zero0
+        | inr other ↦ other zero1
+      ] in
+    let one : times P known.add.result i ≡ 1 = known.invert-inverse.ensures.inverse some_norm in
+    let r0 : known.mul.result ≡ times P a0 i = known.mul.ensures.value in
+    let r1 : known.neg.result ≡ minus P 0 (times P a1 i) =
+      grind_qf only (known.neg.ensures.value, known.mul-2.ensures.value) in
+    let real : minus P (times P a0 (times P a0 i)) (times P a1 (minus P 0 (times P a1 i)))
+        ≡ times P (plus P (times P a0 a0) (times P a1 a1)) i = ring large (reify var) refl in
+    let imaginary : plus P (times P a0 (minus P 0 (times P a1 i))) (times P a1 (times P a0 i)) ≡ times P 0 0 =
+      ring large (reify var) refl in
+    (grind_qf only (r0, r1) ∙ real ∙ grind_qf only (norm) ∙ one,
+      grind_qf only (r0, r1) ∙ imaginary ∙ nothing-times P 0)

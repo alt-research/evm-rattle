@@ -1,0 +1,119 @@
+//! The numbers modulo P with a root u of minus one: c0 + c1 u, as the pairings need them
+
+use crate::Fp;
+
+/// c0 + c1 u, where u u is minus one
+#[derive(Clone, Copy)]
+pub struct Fp2 {
+    pub c0: Fp,
+    pub c1: Fp,
+}
+
+impl Fp2 {
+    pub fn new(c0: Fp, c1: Fp) -> Fp2
+        ensures { result.c0 ≡ c0 × result.c1 ≡ c1 }
+    {
+        Fp2 { c0, c1 }
+    }
+
+    pub fn zero() -> Fp2
+        ensures { result.c0 ≡ 0 × result.c1 ≡ 0 }
+    {
+        Fp2 { c0: Fp::zero(), c1: Fp::zero() }
+    }
+
+    pub fn one() -> Fp2
+        ensures { result.c0 ≡ 1 × result.c1 ≡ 0 }
+    {
+        Fp2 { c0: Fp::one(), c1: Fp::zero() }
+    }
+
+    pub fn is(self, other: Fp2) -> bool
+        ensures { result ≡ (eqb self.c0 other.c0 && eqb self.c1 other.c1) }
+    {
+        self.c0.is(other.c0) && self.c1.is(other.c1)
+    }
+
+    pub fn is_zero(self) -> bool
+        ensures { result ≡ (eqb self.c0 0 && eqb self.c1 0) }
+    {
+        self.c0.is_zero() && self.c1.is_zero()
+    }
+
+    pub fn add(self, other: Fp2) -> Fp2
+        ensures { result.c0 ≡ specs.plus specs.P self.c0 other.c0 × result.c1 ≡ specs.plus specs.P self.c1 other.c1 }
+    {
+        Fp2 { c0: self.c0.add(other.c0), c1: self.c1.add(other.c1) }
+    }
+
+    pub fn sub(self, other: Fp2) -> Fp2
+        ensures { result.c0 ≡ specs.minus specs.P self.c0 other.c0 × result.c1 ≡ specs.minus specs.P self.c1 other.c1 }
+    {
+        Fp2 { c0: self.c0.sub(other.c0), c1: self.c1.sub(other.c1) }
+    }
+
+    pub fn neg(self) -> Fp2
+        ensures { result.c0 ≡ specs.minus specs.P 0 self.c0 × result.c1 ≡ specs.minus specs.P 0 self.c1 }
+    {
+        Fp2 { c0: self.c0.neg(), c1: self.c1.neg() }
+    }
+
+    /// c0 - c1 u
+    pub fn conjugate(self) -> Fp2
+        ensures { result.c0 ≡ self.c0 × result.c1 ≡ specs.minus specs.P 0 self.c1 }
+    {
+        Fp2 { c0: self.c0, c1: self.c1.neg() }
+    }
+
+    /// Both parts times a number
+    pub fn scale(self, by: Fp) -> Fp2
+        ensures { result.c0 ≡ specs.times specs.P self.c0 by × result.c1 ≡ specs.times specs.P self.c1 by }
+    {
+        Fp2 { c0: self.c0.mul(by), c1: self.c1.mul(by) }
+    }
+
+    /// By three products, as Karatsuba does
+    pub fn mul(self, other: Fp2) -> Fp2
+        ensures real { result.c0 ≡ specs.times-real specs.P self.c0 self.c1 other.c0 other.c1 }
+        ensures imaginary { result.c1 ≡ specs.times-imaginary specs.P self.c0 self.c1 other.c0 other.c1 }
+    {
+        let low = self.c0.mul(other.c0);
+        let high = self.c1.mul(other.c1);
+        let cross = self.c0.add(self.c1).mul(other.c0.add(other.c1));
+        Fp2 { c0: low.sub(high), c1: cross.sub(low).sub(high) }
+    }
+
+    /// By two products: (c0 + c1) (c0 - c1) and 2 c0 c1
+    pub fn square(self) -> Fp2
+        ensures real { result.c0 ≡ specs.times-real specs.P self.c0 self.c1 self.c0 self.c1 }
+        ensures imaginary { result.c1 ≡ specs.times-imaginary specs.P self.c0 self.c1 self.c0 self.c1 }
+    {
+        let product = self.c0.mul(self.c1);
+        Fp2 { c0: self.c0.add(self.c1).mul(self.c0.sub(self.c1)), c1: product.add(product) }
+    }
+
+    /// The inverse, from a guess that is checked. A wrong guess costs the time of `invert`.
+    pub fn invert_from(self, guess: Fp2) -> Fp2
+        ensures inverse {
+            (self.c0 ≢ 0 ⊎ self.c1 ≢ 0)
+            → (specs.times-real specs.P self.c0 self.c1 result.c0 result.c1 ≡ 1)
+              × (specs.times-imaginary specs.P self.c0 self.c1 result.c0 result.c1 ≡ 0)
+        }
+    {
+        if self.mul(guess).is(Fp2::one()) { guess } else { self.invert() }
+    }
+
+    /// The inverse: the conjugate over the norm c0 c0 + c1 c1. 0 has none, and gives 0.
+    pub fn invert(self) -> Fp2
+        ensures inverse {
+            (self.c0 ≢ 0 ⊎ self.c1 ≢ 0)
+            → (specs.times-real specs.P self.c0 self.c1 result.c0 result.c1 ≡ 1)
+              × (specs.times-imaginary specs.P self.c0 self.c1 result.c0 result.c1 ≡ 0)
+        }
+    {
+        self.c0.bounded();
+        self.c1.bounded();
+        let inverse = self.c0.square().add(self.c1.square()).invert();
+        Fp2 { c0: self.c0.mul(inverse), c1: self.c1.mul(inverse).neg() }
+    }
+}

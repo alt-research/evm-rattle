@@ -1,7 +1,7 @@
 -- The numbers modulo the prime of BN254. EELS: alt_bn128's field_modulus, in py_ecc
 
 from Prim.Native.Nat use ℕ
-pub from Rattle.field.specs use minus, plus, times
+pub from Rattle.field.specs use minus, plus, times, times-imaginary, times-real
 use Rattle.field.specs as field
 from native.Bool use eqb
 from std.Bool use Bool

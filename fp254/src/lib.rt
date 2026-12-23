@@ -5,8 +5,11 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod quadratic;
 #[cfg(test)]
 mod tests;
+
+pub use quadratic::Fp2;
 
 use field::{Field, Limbs};
 use std::marker::Model;
@@ -40,6 +43,14 @@ impl PartialEq for Fp {
 }
 
 impl Fp {
+    /// Every element is below P.
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now < specs.P }
+    {
+        let _form = self.form;
+    }
+
     /// An element has one form only.
     #[inline]
     pub fn is(self, other: Fp) -> bool

@@ -8,5 +8,7 @@ pub mod Arithmetic
 pub from Arithmetic use *
 pub mod Powers
 pub from Powers use *
+pub mod Quadratic
+pub from Quadratic use *
 
 pub ruleset default_tactic = auto

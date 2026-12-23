@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
 from Rattle.field.specs use value_in
-pub from Rattle.field.specs use minus, plus, times
+pub from Rattle.field.specs use minus, plus, times, times-imaginary, times-real
 from native.Bool use eqb
 from std.Bool use Bool
 from native.List use get_elem?

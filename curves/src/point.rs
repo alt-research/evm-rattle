@@ -23,13 +23,13 @@ pub struct Curve<'a, F: Arithmetic> {
 impl<'a, F: Arithmetic> Curve<'a, F> {
     pub fn contains(&self, x: &F::Element, y: &F::Element) -> bool {
         let f = self.field;
-        f.mul(y, y) == self.right_side(x)
+        f.square(y) == self.right_side(x)
     }
 
     /// `x^3 + a x + b`.
     pub fn right_side(&self, x: &F::Element) -> F::Element {
         let f = self.field;
-        let square_plus_a = f.add(&f.mul(x, x), &self.a);
+        let square_plus_a = f.add(&f.square(x), &self.a);
         f.add(&f.mul(&square_plus_a, x), &self.b)
     }
 
@@ -62,7 +62,7 @@ impl<'a, F: Arithmetic> Curve<'a, F> {
         }
         let f = self.field;
         let inverse = f.invert(&p.z);
-        let square = f.mul(&inverse, &inverse);
+        let square = f.square(&inverse);
         let cube = f.mul(&square, &inverse);
         Some((f.mul(&p.x, &square), f.mul(&p.y, &cube)))
     }
@@ -72,18 +72,18 @@ impl<'a, F: Arithmetic> Curve<'a, F> {
         if self.is_infinity(p) {
             return *p;
         }
-        let xx = f.mul(&p.x, &p.x);
-        let yy = f.mul(&p.y, &p.y);
-        let yyyy = f.mul(&yy, &yy);
-        let zz = f.mul(&p.z, &p.z);
+        let xx = f.square(&p.x);
+        let yy = f.square(&p.y);
+        let yyyy = f.square(&yy);
+        let zz = f.square(&p.z);
         let xyy = f.mul(&p.x, &yy);
         let s = f.add(&xyy, &xyy);
         let s = f.add(&s, &s);
         let mut m = f.add(&f.add(&xx, &xx), &xx);
         if self.a != f.zero() {
-            m = f.add(&m, &f.mul(&self.a, &f.mul(&zz, &zz)));
+            m = f.add(&m, &f.mul(&self.a, &f.square(&zz)));
         }
-        let x = f.sub(&f.mul(&m, &m), &f.add(&s, &s));
+        let x = f.sub(&f.square(&m), &f.add(&s, &s));
         let y2 = f.add(&yyyy, &yyyy);
         let y4 = f.add(&y2, &y2);
         let y8 = f.add(&y4, &y4);
@@ -104,8 +104,8 @@ impl<'a, F: Arithmetic> Curve<'a, F> {
             return *p;
         }
         let f = self.field;
-        let z1z1 = f.mul(&p.z, &p.z);
-        let z2z2 = f.mul(&q.z, &q.z);
+        let z1z1 = f.square(&p.z);
+        let z2z2 = f.square(&q.z);
         let u1 = f.mul(&p.x, &z2z2);
         let u2 = f.mul(&q.x, &z1z1);
         let s1 = f.mul(&p.y, &f.mul(&q.z, &z2z2));
@@ -118,10 +118,10 @@ impl<'a, F: Arithmetic> Curve<'a, F> {
         }
         let h = f.sub(&u2, &u1);
         let r = f.sub(&s2, &s1);
-        let hh = f.mul(&h, &h);
+        let hh = f.square(&h);
         let hhh = f.mul(&h, &hh);
         let v = f.mul(&u1, &hh);
-        let x = f.sub(&f.sub(&f.mul(&r, &r), &hhh), &f.add(&v, &v));
+        let x = f.sub(&f.sub(&f.square(&r), &hhh), &f.add(&v, &v));
         let y = f.sub(&f.mul(&r, &f.sub(&v, &x)), &f.mul(&s1, &hhh));
         Jacobian {
             x,

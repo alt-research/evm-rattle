@@ -24,8 +24,8 @@ fn simplified_swu<F: Arithmetic>(
         a: *a,
         b: *b,
     };
-    let zu2 = f.mul(z, &f.mul(u, u));
-    let divisor = f.add(&f.mul(&zu2, &zu2), &zu2);
+    let zu2 = f.mul(z, &f.square(u));
+    let divisor = f.add(&f.square(&zu2), &zu2);
     let mut x = if divisor == f.zero() {
         f.mul(b, &f.invert(&f.mul(z, a)))
     } else {

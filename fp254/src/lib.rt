@@ -15,6 +15,9 @@ use word::U256;
 /// The prime P
 const MODULUS: U256 = U256::new(0x3c208c16d87cfd47, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029);
 
+/// (P + 1) / 4: a root, if there is one, is this power.
+const QUARTER: U256 = U256::new(0x4f082305b61f3f52, 0x65e05aa45a1c72a3, 0x6e14116da0605617, 0x0c19139cb84c680a);
+
 /// An element n, held as n * 2^256 % P: Montgomery's form
 #[derive(Clone, Copy)]
 pub struct Fp {
@@ -114,5 +117,29 @@ impl Base {
         ensures { result ≡ specs.times specs.P a b }
     {
         Fp { form: self.field.mul(a.form, b.form) }
+    }
+
+    /// The inverse, by Fermat's little theorem. 0 has none, and gives 0.
+    #[inline]
+    pub fn invert(&self, a: Fp) -> Fp
+        ensures inverse { a ≢ 0 → specs.times specs.P a result ≡ 1 }
+    {
+        Fp { form: self.field.invert(a.form) }
+    }
+
+    /// The inverse, from a guess that is checked. A wrong guess costs the time of `invert`.
+    pub fn invert_from(&self, a: Fp, guess: Fp) -> Fp
+        ensures inverse { a ≢ 0 → specs.times specs.P a result ≡ 1 }
+    {
+        if self.mul(a, guess).is(self.one()) { guess } else { self.invert(a) }
+    }
+
+    /// A square root, if there is one. Since P % 4 is 3, a root is a power.
+    pub fn sqrt(&self, a: Fp) -> Option<Fp>
+        ensures some { (y : ℕ) → result ≡ Some y → specs.times specs.P y y ≡ a }
+        ensures none { result ≡ None → (w : ℕ) → specs.times specs.P w w ≢ a }
+    {
+        let root = Fp { form: self.field.pow(a.form, QUARTER) };
+        if self.mul(root, root).is(a) { Some(root) } else { None }
     }
 }

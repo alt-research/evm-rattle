@@ -24,12 +24,17 @@ pub struct Tower<F: Prime> {
     pub ext: Extension<F>,
     pub twist: Twist,
     xi: Two<F>,
+    /// Three times the b of the twist
+    three_b: Two<F>,
     /// Powers of xi^((p - 1) / 6), from the zeroth.
     pub gamma: [Two<F>; 6],
 }
 
 /// A point of the twist, not at infinity.
 pub type TwistPoint<F> = (Two<F>, Two<F>);
+
+/// A point of the twist as (X, Y, Z), which stands for (X / Z, Y / Z). Z isn't 0.
+pub type Projective<F> = (Two<F>, Two<F>, Two<F>);
 
 /// Three coefficients of w and their places.
 struct Line<F: Prime> {
@@ -38,7 +43,8 @@ struct Line<F: Prime> {
 }
 
 impl<F: Prime> Tower<F> {
-    pub fn new(ext: Extension<F>, twist: Twist, xi: Two<F>) -> Tower<F> {
+    /// The tower over `ext`, where w^6 is `xi`, for a twist y^2 = x^3 + b
+    pub fn new(ext: Extension<F>, twist: Twist, xi: Two<F>, b: Two<F>) -> Tower<F> {
         // (p - 1) / 6, by dividing (p - 1) / 2 by three from the top.
         let mut exponent = ext.base.exponent(-1, 1);
         let mut rest = 0u128;
@@ -56,10 +62,12 @@ impl<F: Prime> Tower<F> {
             gamma[i] = ext.mul(&gamma[i - 1], &step);
             i += 1;
         }
+        let three_b = ext.add(&ext.add(&b, &b), &b);
         Tower {
             ext,
             twist,
             xi,
+            three_b,
             gamma,
         }
     }
@@ -200,13 +208,8 @@ impl<F: Prime> Tower<F> {
         self.mul(&self.frobenius(&self.frobenius(&first)), &first)
     }
 
-    /// The line through `t` of the given slope, at the curve's point `p`, up
-    /// to a factor that the final exponentiation removes.
-    fn line(&self, t: &TwistPoint<F>, slope: &Two<F>, p: &(F::Element, F::Element)) -> Line<F> {
-        let e = &self.ext;
-        let constant = e.sub(&e.mul(slope, &t.0), &t.1);
-        let linear = e.neg(&e.scale(slope, &p.0));
-        let height = [p.1, e.base.zero()];
+    /// The line of three coefficients at their places, which depend on the twist
+    fn placed(&self, constant: Two<F>, linear: Two<F>, height: Two<F>) -> Line<F> {
         match self.twist {
             Twist::Divided => Line {
                 places: [0, 1, 3],
@@ -219,31 +222,64 @@ impl<F: Prime> Tower<F> {
         }
     }
 
-    /// The point whose line of that slope meets both `t` and `q`.
-    fn third(&self, t: &TwistPoint<F>, q: &TwistPoint<F>, slope: &Two<F>) -> TwistPoint<F> {
+    /// Multiplies `f` by the tangent at `t`, at the curve's point `p`, and doubles `t`.
+    ///
+    /// The line is that of slope 3 x^2 / 2 y, times 2 Y Z. A factor of the quadratic extension is lost in the final
+    /// exponentiation. The point's coordinates are four times those of the usual formulas, to save the halves.
+    pub fn double_step(&self, f: &Twelve<F>, t: &mut Projective<F>, p: &(F::Element, F::Element)) -> Twelve<F> {
         let e = &self.ext;
-        let x = e.sub(&e.sub(&e.mul(slope, slope), &t.0), &q.0);
-        let y = e.sub(&e.mul(slope, &e.sub(&t.0, &x)), &t.1);
-        (x, y)
-    }
-
-    /// Multiplies `f` by the tangent at `t`, and doubles `t`.
-    pub fn double_step(&self, f: &Twelve<F>, t: &mut TwistPoint<F>, p: &(F::Element, F::Element)) -> Twelve<F> {
-        let e = &self.ext;
-        let square = e.mul(&t.0, &t.0);
-        let triple = e.add(&e.add(&square, &square), &square);
-        let slope = e.mul(&triple, &e.invert(&e.add(&t.1, &t.1)));
-        let line = self.line(t, &slope, p);
-        *t = self.third(t, t, &slope);
+        let (x, y, z) = (&t.0, &t.1, &t.2);
+        let yy = e.mul(y, y);
+        let zz = e.mul(z, z);
+        let xx = e.mul(x, x);
+        let yz = e.mul(y, z);
+        let ez = e.mul(&self.three_b, &zz);
+        let fz = e.add(&e.add(&ez, &ez), &ez);
+        let triple = e.add(&e.add(&xx, &xx), &xx);
+        let line = self.placed(
+            e.sub(&yy, &ez),
+            e.neg(&e.scale(&triple, &p.0)),
+            e.scale(&e.add(&yz, &yz), &p.1),
+        );
+        let xy = e.mul(x, y);
+        let sum = e.add(&yy, &fz);
+        let ee = e.mul(&ez, &ez);
+        let four = e.add(&e.add(&ee, &ee), &e.add(&ee, &ee));
+        let twelve = e.add(&e.add(&four, &four), &four);
+        let cube = e.mul(&yy, &yz);
+        let two_cubes = e.add(&cube, &cube);
+        let four_cubes = e.add(&two_cubes, &two_cubes);
+        *t = (
+            e.mul(&e.add(&xy, &xy), &e.sub(&yy, &fz)),
+            e.sub(&e.mul(&sum, &sum), &twelve),
+            e.add(&four_cubes, &four_cubes),
+        );
         self.mul_line(f, &line)
     }
 
     /// Multiplies `f` by the line through `t` and `q`, and adds `q` to `t`.
-    pub fn add_step(&self, f: &Twelve<F>, t: &mut TwistPoint<F>, q: &TwistPoint<F>, p: &(F::Element, F::Element)) -> Twelve<F> {
+    ///
+    /// The line is that of slope (Y - y Z) / (X - x Z), times X - x Z.
+    pub fn add_step(&self, f: &Twelve<F>, t: &mut Projective<F>, q: &TwistPoint<F>, p: &(F::Element, F::Element)) -> Twelve<F> {
         let e = &self.ext;
-        let slope = e.mul(&e.sub(&q.1, &t.1), &e.invert(&e.sub(&q.0, &t.0)));
-        let line = self.line(t, &slope, p);
-        *t = self.third(t, q, &slope);
+        let (x, y, z) = (&t.0, &t.1, &t.2);
+        let theta = e.sub(y, &e.mul(&q.1, z));
+        let lambda = e.sub(x, &e.mul(&q.0, z));
+        let line = self.placed(
+            e.sub(&e.mul(&theta, &q.0), &e.mul(&lambda, &q.1)),
+            e.neg(&e.scale(&theta, &p.0)),
+            e.scale(&lambda, &p.1),
+        );
+        let c = e.mul(&theta, &theta);
+        let d = e.mul(&lambda, &lambda);
+        let cube = e.mul(&lambda, &d);
+        let g = e.mul(x, &d);
+        let h = e.sub(&e.add(&cube, &e.mul(z, &c)), &e.add(&g, &g));
+        *t = (
+            e.mul(&lambda, &h),
+            e.sub(&e.mul(&theta, &e.sub(&g, &h)), &e.mul(&cube, y)),
+            e.mul(z, &cube),
+        );
         self.mul_line(f, &line)
     }
 
@@ -251,9 +287,9 @@ impl<F: Prime> Tower<F> {
     ///
     /// Both points must be of the pairing's order, so that no step meets
     /// infinity.
-    pub fn miller_loop(&self, count: u128, q: &TwistPoint<F>, p: &(F::Element, F::Element)) -> (Twelve<F>, TwistPoint<F>) {
+    pub fn miller_loop(&self, count: u128, q: &TwistPoint<F>, p: &(F::Element, F::Element)) -> (Twelve<F>, Projective<F>) {
         let mut f = self.one();
-        let mut t = *q;
+        let mut t = (q.0, q.1, self.ext.one());
         let mut i = 127 - count.leading_zeros();
         while i > 0 {
             i -= 1;

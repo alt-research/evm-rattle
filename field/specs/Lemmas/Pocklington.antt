@@ -1,6 +1,6 @@
 -- Proofs that a large number is a prime, by computing (Pocklington's criterion)
 --
--- Let f divide n - 1, where f * f > n and f is a product of known primes q. If some a has a ^ (n - 1) ≡ 1 modulo n,
+-- Let n be below 2 ^ k, and f divide n - 1, where f * f > n and f is a product of known primes q. If some a has a ^ (n - 1) ≡ 1 modulo n,
 -- and no a ^ ((n - 1) / q) - 1 has a divisor in common with n, then n is a prime: each prime divisor r of n is 1
 -- modulo f, so that two of them are too large for n.
 
@@ -149,31 +149,31 @@ pub data Primes : List ℕ → Type 0 where
   with_prime : {q : ℕ} {qs : List ℕ} → IsPrime q → Primes qs → Primes (q ∷ qs)
 
 -- What is to be computed
-abbrev pub apart : (n a : ℕ) → List ℕ → Bool
-apart _ _ [] = true
-apart n a (q ∷ qs) = eqb (gcd n (power 256 a ((n - 1) / q) 1 n - 1)) 1 && apart n a qs
+abbrev pub apart : (k n a : ℕ) → List ℕ → Bool
+apart _ _ _ [] = true
+apart k n a (q ∷ qs) = eqb (gcd n (power k a ((n - 1) / q) 1 n - 1)) 1 && apart k n a qs
 
-abbrev pub certified : (n a : ℕ) → List ℕ → Bool
-certified n a qs =
-  ltb 1 n && ltb n (2 ^ 256) && eqb (power 256 a (n - 1) 1 n % n) 1 && eqb ((n - 1) % product qs) 0
-  && ltb n (product qs * product qs) && apart n a qs
+abbrev pub certified : (k n a : ℕ) → List ℕ → Bool
+certified k n a qs =
+  ltb 1 n && ltb n (2 ^ k) && eqb (power k a (n - 1) 1 n % n) 1 && eqb ((n - 1) % product qs) 0
+  && ltb n (product qs * product qs) && apart k n a qs
 
 both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
 both true b is = (refl, is)
 both false b is = absurd (grind only is)
 
 -- A prime divisor r of n is 1 modulo the product.
-divisor-large : (n a r : ℕ) (qs : List ℕ)
+divisor-large : (k n a r : ℕ) (qs : List ℕ)
     → 1 < n
-    → n < 2 ^ 256
-    → power 256 a (n - 1) 1 n % n ≡ 1
+    → n < 2 ^ k
+    → power k a (n - 1) 1 n % n ≡ 1
     → (n - 1) % product qs ≡ 0
-    → apart n a qs ≡ true
+    → apart k n a qs ≡ true
     → Primes qs
     → IsPrime r
     → r ∣ n
     → product qs < r
-divisor-large n a r qs large small one whole are_apart primes prime divides =
+divisor-large k n a r qs large small one whole are_apart primes prime divides =
     let g = gcd (r - 1) (n - 1) in
     let (h, split) = divides-by g (n - 1) (gcd-dvd_right (r - 1) (n - 1)) in
     let ones : a ^ (n - 1) % r ≡ 1 = reduced (n - 1) (omega only small) one in
@@ -187,11 +187,11 @@ divisor-large n a r qs large small one whole are_apart primes prime divides =
   where
     below-r : 1 % r ≡ 1
     below-r = mod-eq_of_lt prime.0
-    reduced : (e : ℕ) → e < 2 ^ 256 → power 256 a e 1 n % n ≡ 1 → a ^ e % r ≡ 1
+    reduced : (e : ℕ) → e < 2 ^ k → power k a e 1 n % n ≡ 1 → a ^ e % r ≡ 1
     reduced e few is =
         ap (λ it. it % r) {y = a ^ e * 1} (omega only)
         ∙ sym (mod-mod_of_dvd r (a ^ e * 1) divides)
-        ∙ ap (λ it. it % r) (sym (power-is 256 a e 1 n few) ∙ is) ∙ below-r
+        ∙ ap (λ it. it % r) (sym (power-is k a e 1 n few) ∙ is) ∙ below-r
     some_a : a ^ (n - 1) % r ≡ 1 → a % r ≢ 0
     some_a ones none =
         let nothing : a ^ (n - 1) % r ≡ 0 =
@@ -204,7 +204,7 @@ divisor-large n a r qs large small one whole are_apart primes prime divides =
     to_gcd {x} {y} of_x of_y = ap (λ it. a ^ it % r) (gcd-is x y) ∙ ones-gcd y r a x y prime.0 of_x of_y
     -- If q divided h, then a ^ ((n - 1) / q) would be 1 modulo r.
     one-apart : (g h q : ℕ) → n - 1 ≡ g * h → a ^ g % r ≡ 1 → IsPrime q
-        → gcd n (power 256 a ((n - 1) / q) 1 n - 1) ≡ 1
+        → gcd n (power k a ((n - 1) / q) 1 n - 1) ≡ 1
         → Coprime h q
     one-apart g h q split ones prime-q common d of_h of_q =
         elim (prime-q.1 d of_q) [
@@ -214,10 +214,10 @@ divisor-large n a r qs large small one whole are_apart primes prime divides =
             let quotient : (n - 1) / q ≡ g * c =
               ap (λ it. it / q) {y = g * c * q} (omega only (split, ap (λ it. g * it) of_c))
               ∙ mul-div_cancel (g * c) (omega only prime-q.0) in
-            let x = power 256 a ((n - 1) / q) 1 n in
-            let few : (n - 1) / q < 2 ^ 256 = omega only (small, div-le_self (n - 1) q) in
+            let x = power k a ((n - 1) / q) 1 n in
+            let few : (n - 1) / q < 2 ^ k = omega only (small, div-le_self (n - 1) q) in
             let one-x : x % r ≡ 1 =
-              sym (mod-mod_of_dvd r x divides) ∙ ap (λ it. it % r) (power-is 256 a ((n - 1) / q) 1 n few)
+              sym (mod-mod_of_dvd r x divides) ∙ ap (λ it. it % r) (power-is k a ((n - 1) / q) 1 n few)
               ∙ mod-mod_of_dvd r (a ^ ((n - 1) / q) * 1) divides
               ∙ ap (λ it. it % r) {y = a ^ ((n - 1) / q)} (omega only)
               ∙ ap (λ it. a ^ it % r) quotient ∙ ones-times r a g c prime.0 ones in
@@ -226,30 +226,30 @@ divisor-large n a r qs large small one whole are_apart primes prime divides =
                 (dvd-gcd r n (x - 1) divides (same-divides r x 1 (one-x ∙ sym below-r))) in
             absurd (omega only (prime.0, eq-one_of_dvd-one in-both))
         ]
-    all-apart : (g h : ℕ) → n - 1 ≡ g * h → a ^ g % r ≡ 1 → (qs : List ℕ) → apart n a qs ≡ true → Primes qs
+    all-apart : (g h : ℕ) → n - 1 ≡ g * h → a ^ g % r ≡ 1 → (qs : List ℕ) → apart k n a qs ≡ true → Primes qs
         → Coprime h (product qs)
     all-apart g h split ones [] _ _ d _ of_one = eq-one_of_dvd-one of_one
     all-apart g h split ones (q ∷ qs) are_apart (with_prime prime-q primes) d of_h of_both =
-        let (first, rest) = both (eqb (gcd n (power 256 a ((n - 1) / q) 1 n - 1)) 1) (apart n a qs) are_apart in
+        let (first, rest) = both (eqb (gcd n (power k a ((n - 1) / q) 1 n - 1)) 1) (apart k n a qs) are_apart in
         let no_q : Coprime q d = λ e of_q of_d.
           one-apart g h q split ones prime-q ((eqb-eq-true_iff _ 1).0 first) e (dvd_trans e of_d of_h) of_q in
         all-apart g h split ones qs rest primes d of_h (dvd_of_Coprime q d (product qs) no_q of_both)
 
-pub pocklington : (n a : ℕ) (qs : List ℕ) → Primes qs → certified n a qs ≡ true → IsPrime n
-pocklington n a qs primes checked =
+pub pocklington : (k n a : ℕ) (qs : List ℕ) → Primes qs → certified k n a qs ≡ true → IsPrime n
+pocklington k n a qs primes checked =
     let square = ltb n (product qs * product qs) in
     let whole = eqb ((n - 1) % product qs) 0 in
-    let one = eqb (power 256 a (n - 1) 1 n % n) 1 in
-    let sizes = ltb 1 n && ltb n (2 ^ 256) in
-    let (r3, c5) = both (sizes && one && whole && square) (apart n a qs) checked in
+    let one = eqb (power k a (n - 1) 1 n % n) 1 in
+    let sizes = ltb 1 n && ltb n (2 ^ k) in
+    let (r3, c5) = both (sizes && one && whole && square) (apart k n a qs) checked in
     let (r2, c4) = both (sizes && one && whole) square r3 in
     let (r1, c3) = both (sizes && one) whole r2 in
     let (r0, c2) = both sizes one r1 in
-    let (c0, c1) = both (ltb 1 n) (ltb n (2 ^ 256)) r0 in
+    let (c0, c1) = both (ltb 1 n) (ltb n (2 ^ k)) r0 in
     let large : 1 < n = grind only c0 in
     let long : n < product qs * product qs = grind only c4 in
     let each : (r : ℕ) → IsPrime r → r ∣ n → product qs < r =
-      λ r prime divides. divisor-large n a r qs large (grind only c1) ((eqb-eq-true_iff _ 1).0 c2)
+      λ r prime divides. divisor-large k n a r qs large (grind only c1) ((eqb-eq-true_iff _ 1).0 c2)
         ((eqb-eq-true_iff _ 0).0 c3)
         c5 primes prime divides in
     (large, only large long each)

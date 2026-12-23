@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.fp381.crate.given use powers-impl-Fp-pow-given, powers-table-given
+from Rattle.fp381.specs use ArePowers, P, after, big
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub powers-table {𝓁} : powers-table-given {𝓁, _}
+powers-table = record {
+  loop-i = λ now. (1 ≤ now.i) × (now.i ≤ 16) × (length now.powers ≡ 16) × ArePowers now.a now.i now.powers;
+  loop-i-measure = λ now. 16 - now.i;
+}
+
+abbrev pub powers-impl-Fp-pow {𝓁} : powers-impl-Fp-pow-given {𝓁, _}
+powers-impl-Fp-pow = record {
+  loop-byte = λ now.
+    ArePowers now.self 16 now.powers
+    × ((n : ℕ) × (now.result ≡ now.self ^ n % P) × (after n now.byte-iterator ≡ big now.exponent.now));
+}

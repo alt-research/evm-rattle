@@ -6,5 +6,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 
 pub mod Arithmetic
 pub from Arithmetic use *
+pub mod Powers
+pub from Powers use *
 
 pub ruleset default_tactic = auto

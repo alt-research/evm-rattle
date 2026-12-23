@@ -1,0 +1,75 @@
+//! Powers, and the inverse and square roots as two of them
+
+use crate::Fp;
+
+/// P - 2, the highest byte first
+const BELOW: [u8; 48] = [
+    0x1a, 0x01, 0x11, 0xea, 0x39, 0x7f, 0xe6, 0x9a, 0x4b, 0x1b, 0xa7, 0xb6,
+    0x43, 0x4b, 0xac, 0xd7, 0x64, 0x77, 0x4b, 0x84, 0xf3, 0x85, 0x12, 0xbf,
+    0x67, 0x30, 0xd2, 0xa0, 0xf6, 0xb0, 0xf6, 0x24, 0x1e, 0xab, 0xff, 0xfe,
+    0xb1, 0x53, 0xff, 0xff, 0xb9, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xaa, 0xa9,
+];
+
+/// (P + 1) / 4, the highest byte first
+const QUARTER: [u8; 48] = [
+    0x06, 0x80, 0x44, 0x7a, 0x8e, 0x5f, 0xf9, 0xa6, 0x92, 0xc6, 0xe9, 0xed,
+    0x90, 0xd2, 0xeb, 0x35, 0xd9, 0x1d, 0xd2, 0xe1, 0x3c, 0xe1, 0x44, 0xaf,
+    0xd9, 0xcc, 0x34, 0xa8, 0x3d, 0xac, 0x3d, 0x89, 0x07, 0xaa, 0xff, 0xff,
+    0xac, 0x54, 0xff, 0xff, 0xee, 0x7f, 0xbf, 0xff, 0xff, 0xff, 0xea, 0xab,
+];
+
+/// The powers of `a` from 0 to 15
+fn table(a: Fp) -> [Fp; 16]
+    ensures { specs.ArePowers a 16 result }
+{
+    let mut powers = [Fp::one(); 16];
+    let mut i = 1;
+    while i < 16 {
+        powers[i] = powers[i - 1].mul(a);
+        i += 1;
+    }
+    powers
+}
+
+impl Fp {
+    /// `self` to the power of a number, from its bytes with the highest first, four bits at a time
+    pub fn pow(self, exponent: &[u8]) -> Fp
+        ensures { result ≡ self ^ specs.big exponent.now % specs.P }
+    {
+        let powers = table(self);
+        let mut result = Fp::one();
+        for &byte in exponent {
+            let high = result.square().square().square().square();
+            let middle = high.mul(powers[(byte / 16) as usize]);
+            let low = middle.square().square().square().square();
+            result = low.mul(powers[(byte % 16) as usize]);
+        }
+        result
+    }
+
+    /// The inverse, by Fermat's little theorem. 0 has none, and gives 0.
+    pub fn invert(self) -> Fp
+        ensures { result ≡ self ^ (specs.P - 2) % specs.P }
+        ensures inverse { self ≢ 0 → specs.times specs.P self result ≡ 1 }
+    {
+        self.bounded();
+        self.pow(&BELOW)
+    }
+
+    /// The inverse, from a guess that is checked. A wrong guess costs the time of `invert`.
+    pub fn invert_from(self, guess: Fp) -> Fp
+        ensures inverse { self ≢ 0 → specs.times specs.P self result ≡ 1 }
+    {
+        if self.mul(guess).is(Fp::one()) { guess } else { self.invert() }
+    }
+
+    /// A square root, if there is one. Since P % 4 is 3, a root is a power.
+    pub fn sqrt(self) -> Option<Fp>
+        ensures some { (y : ℕ) → result ≡ Some y → specs.times specs.P y y ≡ self }
+        ensures none { result ≡ None → (w : ℕ) → specs.times specs.P w w ≢ self }
+    {
+        self.bounded();
+        let root = self.pow(&QUARTER);
+        if root.square().is(self) { Some(root) } else { None }
+    }
+}

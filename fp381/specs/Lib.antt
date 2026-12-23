@@ -1,11 +1,14 @@
 -- The numbers modulo the prime of BLS12-381. EELS: bls12_381's field_modulus, in py_ecc
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
 from Rattle.field.specs use value_in
 pub from Rattle.field.specs use minus, plus, times
 from native.Bool use eqb
 from std.Bool use Bool
+from native.List use get_elem?
 from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
 
 abbrev pub P : ℕ
 P = 4002409555221667393417789825735904156556882819939007885332058136124031650490837864442687629129015664037894272559787
@@ -25,3 +28,15 @@ value n = value_in 384 P n
 
 abbrev pub is_same : ℕ → ℕ → Bool
 is_same a b = eqb a b
+
+-- The number that bytes spell, the highest first, after the number n that the bytes before them spell
+abbrev pub after : ℕ → List ℕ → ℕ
+after n [] = n
+after n (byte ∷ rest) = after (n * 256 + byte) rest
+
+abbrev pub big : List ℕ → ℕ
+big bytes = after 0 bytes
+
+-- The first n powers of a, modulo P
+abbrev pub ArePowers : ℕ → ℕ → List ℕ → Type 0
+ArePowers a n powers = (i : ℕ) → i < n → get_elem? powers i ≡ some (a ^ i % P)

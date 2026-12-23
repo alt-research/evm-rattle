@@ -2,14 +2,20 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ◌+◌
+from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.field.specs use IsModulus
+from Rattle.field.specs use IsModulus, IsPrime, times
+use Rattle.field.specs as field
+from Rattle.field.specs.Lemmas.Primes use prime-bn254-p
+from Rattle.field.specs.Lemmas.Roots use root-found
 from Rattle.field.specs.Lemmas.Montgomery use value-eqb
 use Rattle.fp254.crate.needs as needs
 from Rattle.fp254.specs use P
 from native.Bool use eqb
-from std.Path use ap₂, refl, sym, ◌∙◌
+from std.Bool use true
+from std.Path use ap
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 odd : IsModulus P
 odd = (omega, refl)
@@ -22,3 +28,34 @@ impl-Fp-is-returns known =
     ∙ ap₂ eqb (sym known.fields_of-self.is) (sym known.fields_of-other.is)
 
 pub ruleset default_tactic = auto
+
+pub impl-Base-invert-returns-clause-inverse {𝓁} : needs.impl-Base-invert-returns-clause-inverse-goal {𝓁}
+unfolding times
+impl-Base-invert-returns-clause-inverse known some_a =
+    let base : known.args.self.now.field ≡ P = known.ranges.self-invariant.is_base in
+    let a = known.fields_of-a.form in
+    let r = known.invert.result in
+    let clause : IsPrime P → field.value P a ≢ 0 → field.value P a * field.value P r % P ≡ 1 =
+      subst (λ p. IsPrime p → field.value p a ≢ 0 → field.value p a * field.value p r % p ≡ 1) base
+        known.invert.ensures.inverse in
+    ap (λ it. it * field.value P r % P) known.fields_of-a.is
+    ∙ clause prime-bn254-p (λ none. some_a (known.fields_of-a.is ∙ none))
+
+-- If there is a root, the power is one, and the check finds it.
+pub impl-Base-sqrt-returns-clause-none {𝓁} : needs.impl-Base-sqrt-returns-clause-none-goal {𝓁}
+impl-Base-sqrt-returns-clause-none known nothing w is_root =
+    let base : known.args.self.now.field ≡ P = known.ranges.self-invariant.is_base in
+    let c = known.args.a in
+    let a = known.fields_of-a.form in
+    let r = known.pow.result in
+    let raw : field.value P r ≡ field.value P a ^ ((P + 1) / 4) % P =
+      subst (λ p. field.value p r ≡ field.value p a ^ ((P + 1) / 4) % p) base known.pow.ensures.value in
+    let root : field.value P r ≡ c ^ ((P + 1) / 4) % P =
+      raw ∙ ap (λ it. it ^ ((P + 1) / 4) % P) (sym known.fields_of-a.is) in
+    let squared : known.mul.result ≡ c =
+      known.mul.ensures.value ∙ ap (λ it. times P it it) root ∙ root-found P c w prime-bn254-p refl is_root in
+    let yes : known.is.result ≡ true = known.is.ensures.value ∙ ap (λ it. eqb it c) squared ∙ grind in
+    elim known.if-is.branch [
+      | inl way ↦ absurd (grind_qf only (nothing, way.value-is))
+      | inr way ↦ absurd (grind_qf only (yes, way.if-is.is))
+    ]

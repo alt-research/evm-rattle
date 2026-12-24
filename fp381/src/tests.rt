@@ -546,6 +546,12 @@ fn tower(a: [Limbs; 12], b: [Limbs; 12], product: [Limbs; 12], square: [Limbs; 1
         assert!(other_way[i].is(product_is[i]));
         assert!(square_is[i].number().is(square[i]));
     }
+    // x is never 0 here, so its inverse undoes it.
+    let undone = numbers12(x.mul(x.invert()));
+    assert!(undone[0].is(Fp::one()));
+    for i in 1..12 {
+        assert!(undone[i].is(Fp::zero()));
+    }
 }
 
 // Products and squares of degree 12, from the plain product of polynomials in w, where w^6 is 1 + u. The first is

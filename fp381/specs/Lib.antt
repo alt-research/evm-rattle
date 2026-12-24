@@ -3,7 +3,8 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
 from Rattle.field.specs use value_in
 pub from Rattle.field.specs use
-    by-v, minus, minus2, minus6, plus, plus2, plus6, times, times-imaginary, times-real, times2, times6, times12, Six, Twelve, Two
+    adjugate6, by-v, minus, minus2, minus6, nonzero2, norm6, norm12, plus, plus2, plus6, times, times-imaginary, times-real,
+    times2, times6, times12, Six, Twelve, Two
 from Rattle.fp381.types use quadratic-Fp2, tower-Fp6, tower-Fp12
 from native.Bool use eqb
 from std.Bool use Bool

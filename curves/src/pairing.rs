@@ -13,7 +13,6 @@ pub type Twelve<F> = [Two<F>; 6];
 
 pub struct Tower<F: Prime> {
     pub ext: Extension<F>,
-    xi: Two<F>,
     /// Three times the b of the twist
     three_b: Two<F>,
     /// Powers of xi^((p - 1) / 6), from the zeroth.
@@ -49,7 +48,6 @@ impl<F: Prime> Tower<F> {
         let three_b = ext.add(&ext.add(&b, &b), &b);
         Tower {
             ext,
-            xi,
             three_b,
             gamma,
         }
@@ -93,28 +91,9 @@ impl<F: Prime> Tower<F> {
         out
     }
 
+    /// The inverse, by the tower above the quadratic extension, whose inverses are proved
     fn invert(&self, a: &Twelve<F>) -> Twelve<F> {
-        let e = &self.ext;
-        // The product has only even powers of w, so it is x + y v + z v^2
-        // where v is w^2.
-        let conjugate = self.conjugate(a);
-        let norm = self.mul(a, &conjugate);
-        let (x, y, z) = (&norm[0], &norm[2], &norm[4]);
-        let t0 = e.sub(&e.square(x), &e.mul(&self.xi, &e.mul(y, z)));
-        let t1 = e.sub(&e.mul(&self.xi, &e.square(z)), &e.mul(x, y));
-        let t2 = e.sub(&e.square(y), &e.mul(x, z));
-        let cross = e.add(&e.mul(z, &t1), &e.mul(y, &t2));
-        let scale = e.invert(&e.add(&e.mul(x, &t0), &e.mul(&self.xi, &cross)));
-        let zero = e.zero();
-        let inverse = [
-            e.mul(&t0, &scale),
-            zero,
-            e.mul(&t1, &scale),
-            zero,
-            e.mul(&t2, &scale),
-            zero,
-        ];
-        self.mul(&conjugate, &inverse)
+        self.ext.base.invert12(a)
     }
 
     /// `a` to the power of a little-endian number.

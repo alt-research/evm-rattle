@@ -6,6 +6,9 @@
 Each function is a list of steps. From one list, this writes the code in `src/tower.rt` and the proof in
 `proofs/Tower.antt`. A proof writes each part of the result out in the numbers of the arguments, by the contracts of
 the steps (`grind_qf`), and then compares the normal forms of that and of the specification (`ring`).
+
+An inverse is proved otherwise: its product with the argument is one, by an identity of `field` and the clause of the
+inverse below it. This also writes those identities, in `field/specs/Lemmas/Inverses.antt`, as `ring` reads them.
 """
 
 import os
@@ -64,6 +67,23 @@ def times12(xi, a, b):
     )
 
 
+def adjugate6(xi, a):
+    return (
+        minus2(times2(a[0], a[0]), times2(xi, times2(a[1], a[2]))),
+        minus2(times2(xi, times2(a[2], a[2])), times2(a[0], a[1])),
+        minus2(times2(a[1], a[1]), times2(a[0], a[2])),
+    )
+
+
+def norm6(xi, a):
+    t = adjugate6(xi, a)
+    return plus2(times2(a[0], t[0]), times2(xi, plus2(times2(a[2], t[1]), times2(a[1], t[2]))))
+
+
+def norm12(xi, a):
+    return minus6(times6(xi, a[0], a[0]), by_v(xi, times6(xi, a[1], a[1])))
+
+
 # ---- What each step does to the parts of its arguments, and the facts that it gives
 
 Z = ("0", "0")
@@ -73,6 +93,9 @@ OPS = {
     "add": dict(kind="two", sem=lambda xi, x, y: plus2(x, y), facts=["value"]),
     "sub": dict(kind="two", sem=lambda xi, x, y: minus2(x, y), facts=["value"]),
     "mul": dict(kind="two", sem=lambda xi, x, y: times2(x, y), facts=["real", "imaginary"]),
+    "square": dict(kind="two", sem=lambda xi, x: times2(x, x), facts=["real", "imaginary"]),
+    # An inverse of degree 2, which stays a name in the proof: its clause says only that it inverts.
+    "invert": dict(kind="two", opaque=True),
     "by_xi": dict(kind="two", sem=lambda xi, x: times2(xi, x), facts=["value"]),
     "add6": dict(kind="six", sem=lambda xi, x, y: plus6(x, y)),
     "sub6": dict(kind="six", sem=lambda xi, x, y: minus6(x, y)),
@@ -111,12 +134,13 @@ tower-impl-Fp2-by_xi-returns known =
         # how code calls each step
         call={
             "add": "{0}.add({1})", "sub": "{0}.sub({1})", "mul": "{0}.mul({1})", "by_xi": "{0}.by_xi()",
+            "square": "{0}.square()", "invert": "{0}.invert()",
             "add6": "{0}.add({1})", "sub6": "{0}.sub({1})", "mul6": "{0}.mul({1})", "by_v6": "{0}.by_v()",
             "mul6_01": "{0}.mul_by_01({1}, {2})", "mul6_1": "{0}.mul_by_1({1})",
         },
         # the name of the step whose result a `let` binds
         step={
-            "add": "add", "sub": "sub", "mul": "mul", "by_xi": "by_xi",
+            "add": "add", "sub": "sub", "mul": "mul", "by_xi": "by_xi", "square": "square", "invert": "invert",
             "add6": "add", "sub6": "sub", "mul6": "mul", "by_v6": "by_v",
             "mul6_01": "mul_by_01", "mul6_1": "mul_by_1",
         },
@@ -143,12 +167,13 @@ tower-impl-Base-xi2-returns known =
     (k0 ∙ r0, k1 ∙ r1)""",
         call={
             "add": "self.add2({0}, {1})", "sub": "self.sub2({0}, {1})", "mul": "self.mul2({0}, {1})",
+            "square": "self.square2({0})", "invert": "self.invert2({0})",
             "by_xi": "self.xi2({0})", "add6": "self.add6({0}, {1})", "sub6": "self.sub6({0}, {1})",
             "mul6": "self.mul6({0}, {1})", "by_v6": "self.by_v6({0})",
             "mul6_0": "self.mul6_by_0({0}, {1})", "mul6_01": "self.mul6_by_01({0}, {1}, {2})",
         },
         step={
-            "add": "add2", "sub": "sub2", "mul": "mul2", "by_xi": "xi2",
+            "add": "add2", "sub": "sub2", "mul": "mul2", "by_xi": "xi2", "square": "square2", "invert": "invert2",
             "add6": "add6", "sub6": "sub6", "mul6": "mul6", "by_v6": "by_v6",
             "mul6_0": "mul6_by_0", "mul6_01": "mul6_by_01",
         },
@@ -303,6 +328,175 @@ FUNCTIONS = [
     ),
 ]
 
+INVERSES = [
+    dict(
+        kind="six",
+        name={"fp381": "invert", "fp254": "invert6"},
+        doc="The inverse, by one of degree 2: the adjugate t over the norm a0 t0 + xi (a2 t1 + a1 t2)",
+        inputs=[("a", "six")],
+        steps=[
+            "t0 = a0 a0 - xi a1 a2",
+            ("q0", "square", "a0"), ("m12", "mul", "a1", "a2"), ("x12", "by_xi", "m12"), ("t0", "sub", "q0", "x12"),
+            "t1 = xi a2 a2 - a0 a1",
+            ("q2", "square", "a2"), ("x22", "by_xi", "q2"), ("m01", "mul", "a0", "a1"), ("t1", "sub", "x22", "m01"),
+            "t2 = a1 a1 - a0 a2",
+            ("q1", "square", "a1"), ("m02", "mul", "a0", "a2"), ("t2", "sub", "q1", "m02"),
+            "the norm, a0 t0 + xi (a2 t1 + a1 t2), and its inverse",
+            ("n0", "mul", "a0", "t0"), ("n2", "mul", "a2", "t1"), ("n1", "mul", "a1", "t2"),
+            ("n21", "add", "n2", "n1"), ("xn", "by_xi", "n21"), ("norm", "add", "n0", "xn"),
+            ("scale", "invert", "norm"),
+            ("c0", "mul", "t0", "scale"), ("c1", "mul", "t1", "scale"), ("c2", "mul", "t2", "scale"),
+        ],
+        out=["c0", "c1", "c2"],
+    ),
+]
+for f in INVERSES:
+    f["form"] = "inverse"
+    f["ensures"] = ("specs.nonzero2 (specs.norm6 specs.P specs.XI {a}) → specs.times6 specs.P specs.XI {a} (specs.six result)"
+                    " ≡ ((1, 0), (0, 0), (0, 0))")
+    f["spec"] = lambda xi, v: tuple(times2(adjugate6(xi, v["a"])[i], v["scale"]) for i in range(3))
+FUNCTIONS += INVERSES
+
+
+# The inverse of degree 12 goes by whole elements of degree 6, so its proof is the same in both crates but for names.
+INVERSE12 = dict(
+    fp381=dict(name="invert", owner="Fp12", params="self", args="self", self_call="", mul="mul", by_v="by_v",
+               sub="sub", invert="invert", neg="neg"),
+    fp254=dict(name="invert12", owner="Base", params="&self, a: Fp12", args="a", self_call="self.", mul="mul6",
+               by_v="by_v6", sub="sub6", invert="invert6", neg="neg6"),
+)
+
+
+def inverse12(crate):
+    n = INVERSE12[crate]
+    if crate == "fp381":
+        call = {op: (lambda op: lambda *x: f"{x[0]}.{n[op]}({', '.join(x[1:])})")(op) for op in n}
+    else:
+        call = {op: (lambda op: lambda *x: f"self.{n[op]}({', '.join(x)})")(op) for op in n}
+    code = f"""    /// The inverse, by one of degree 6: (a0 - a1 w) / (a0 a0 - v a1 a1)
+    pub fn {n['name']}({n['params']}) -> Fp12
+        ensures inverse {{
+            specs.nonzero2 (specs.norm6 specs.P specs.XI (specs.norm12 specs.P specs.XI (specs.twelve {n['args']})))
+            → specs.times12 specs.P specs.XI (specs.twelve {n['args']}) (specs.twelve result)
+              ≡ (((1, 0), (0, 0), (0, 0)), ((0, 0), (0, 0), (0, 0)))
+        }}
+    {{
+        let (a0, a1) = ({n['args']}.c0, {n['args']}.c1);
+        // the norm, a0 a0 - v a1 a1, of degree 6, and its inverse
+        let q0 = {call['mul']('a0', 'a0')};
+        let q1 = {call['mul']('a1', 'a1')};
+        let shifted = {call['by_v']('q1')};
+        let norm = {call['sub']('q0', 'shifted')};
+        let scale = {call['invert']('norm')};
+        // (a0 - a1 w) / norm
+        let c0 = {call['mul']('a0', 'scale')};
+        let m1 = {call['mul']('a1', 'scale')};
+        let c1 = {call['neg']('m1')};
+        Fp12 {{ c0, c1 }}
+    }}"""
+    goal = f"tower-impl-{n['owner']}-{n['name']}-returns-clause-inverse"
+    proof = f"""pub {goal} {{𝓁}} : needs.{goal}-goal {{𝓁}}
+{goal} known nonzero =
+    let a = twelve known.args.{n['args']} in
+    let norm-is : six known.{n['sub']}-norm.result ≡ norm12 P XI a =
+      known.{n['sub']}-norm.ensures.value
+      ∙ ap₂ (minus6 P) known.{n['mul']}-q0.ensures.value
+          (known.{n['by_v']}-shifted.ensures.value ∙ ap (by-v P XI) known.{n['mul']}-q1.ensures.value) in
+    let have : nonzero2 (norm6 P XI (six known.{n['sub']}-norm.result)) =
+      subst (λ x. nonzero2 (norm6 P XI x)) (sym norm-is) nonzero in
+    let t = six known.{n['invert']}-scale.result in
+    let one : times6 P XI (six known.{n['sub']}-norm.result) t ≡ ((1, 0), (0, 0), (0, 0)) =
+      known.{n['invert']}-scale.ensures.inverse have in
+    let parts : (six known.{n['mul']}-c0.result, six known.{n['neg']}-c1.result)
+        ≡ (times6 P XI a.0 t, minus6 P ((0, 0), (0, 0), (0, 0)) (times6 P XI a.1 t)) =
+      λ i. (known.{n['mul']}-c0.ensures.value i,
+            (known.{n['neg']}-c1.ensures.value ∙ ap (minus6 P ((0, 0), (0, 0), (0, 0))) known.{n['mul']}-m1.ensures.value) i) in
+    ap (times12 P XI a) parts ∙ inverse12 P XI a t large
+      ∙ ap (λ x. (x, ((0, 0), (0, 0), (0, 0)))) (ap (λ n. times6 P XI n t) (sym norm-is) ∙ one)"""
+    return ("twelve", n["name"]), code, proof
+
+
+# ---- The identities that the inverses use, for any p and xi, written out for `ring`
+
+
+def generic(text):
+    for op in ("plus", "minus", "times"):
+        text = text.replace(f"({op} P ", f"({op} p ")
+    return text
+
+
+def identity(name, statement, inputs, lhs, rhs):
+    """A lemma whose parts are proved by `ring`. inputs: (name in the statement, its kind, a letter for its numbers)"""
+    lines = [statement, f"{name} p {' '.join(i[0] for i in inputs)} large ="]
+    for variable, kind, letter in inputs:
+        for path, _ in flat(blank(kind)):
+            lines.append(f"    let {letter}{''.join(map(str, path))} = {variable}{''.join(f'.{i}' for i in path)} in")
+    paths = []
+    for (path, left), (_, right) in zip(flat(lhs), flat(rhs)):
+        label = "".join(map(str, path))
+        if right == "0":
+            lines.append(f"    let r{label} : {generic(left)} ≡ times p 0 0 = ring large (reify var) refl in")
+            paths.append(f"(r{label} ∙ nought p)")
+        else:
+            lines.append(f"    let r{label} : {generic(left)} ≡ {generic(right)} = ring large (reify var) refl in")
+            paths.append(f"r{label}")
+    it = iter(paths)
+
+    def tree(shape):
+        return f"{next(it)} i" if isinstance(shape, str) else "(" + ", ".join(tree(part) for part in shape) + ")"
+
+    lines.append(f"    λ i. {tree(lhs)}")
+    return "\n".join(lines)
+
+
+def write_identities():
+    xi = ("x0", "x1")
+    names = lambda letter, kind: fill(kind, [f"{letter}{''.join(map(str, path))}" for path, _ in flat(blank(kind))])
+    zero6 = (Z, Z, Z)
+    a, s = names("a", "six"), names("s", "two")
+    adjugate = adjugate6(xi, a)
+    six = identity(
+        "inverse6",
+        "pub inverse6 : (p : ℕ) (xi : Two) (a : Six) (s : Two) → 1 < p\n"
+        "    → times6 p xi a (times2 p (adjugate6 p xi a).0 s, times2 p (adjugate6 p xi a).1 s, times2 p (adjugate6 p xi a).2 s)\n"
+        "      ≡ (times2 p (norm6 p xi a) s, (0, 0), (0, 0))",
+        [("xi", "two", "x"), ("a", "six", "a"), ("s", "two", "s")],
+        times6(xi, a, tuple(times2(adjugate[i], s) for i in range(3))),
+        (times2(norm6(xi, a), s), Z, Z))
+    b, t = names("a", "twelve"), names("t", "six")
+    twelve = identity(
+        "inverse12",
+        "pub inverse12 : (p : ℕ) (xi : Two) (a : Twelve) (t : Six) → 1 < p\n"
+        "    → times12 p xi a (times6 p xi a.0 t, minus6 p ((0, 0), (0, 0), (0, 0)) (times6 p xi a.1 t))\n"
+        "      ≡ (times6 p xi (norm12 p xi a) t, ((0, 0), (0, 0), (0, 0)))",
+        [("xi", "two", "x"), ("a", "twelve", "a"), ("t", "six", "t")],
+        times12(xi, b, (times6(xi, b[0], t), minus6(zero6, times6(xi, b[1], t)))),
+        (times6(xi, norm12(xi, b), t), zero6))
+    with open(os.path.join("field", "specs", "Lemmas", "Inverses.antt"), "w") as out:
+        out.write(IDENTITIES_HEAD + six + "\n\n" + twelve + "\n")
+
+
+IDENTITIES_HEAD = """-- What the inverses of degree 6 and 12 need: an element times its adjugate, or its conjugate, is its norm. For any p
+-- and xi, and so for both pairing primes. tools/tower.py writes this file, with each number written out for `ring`.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.field.specs use adjugate6, minus, minus6, norm6, norm12, plus, times, times2, times6, times12, Six, Twelve, Two
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from native.Nat use zero-mod
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+nought : (p : ℕ) → times p 0 0 ≡ 0
+unfolding times
+nought p = zero-mod p
+
+"""
+
+
+def term(value):
+    """A value as a term of AnTT"""
+    return value if isinstance(value, str) else "(" + ", ".join(term(part) for part in value) + ")"
+
+
 def blank(kind):
     """A value of a kind, with x for each number"""
     if kind == "two":
@@ -347,7 +541,11 @@ def write_function(crate, f):
         params = "&self" + "".join(f", {args[letter]}: {'Fp2' if k == 'two' else own}" for letter, k in f["inputs"])
     ensures = f["ensures"].format(**{letter: f"(specs.{k} {args[letter]})" for letter, k in f["inputs"]})
     lines = [f"    /// {f['doc']}", f"    pub fn {name}({params}) -> {own}"]
-    lines.append(f"        ensures {{ specs.{kind} result ≡ {ensures} }}")
+    if f.get("form") == "inverse":
+        given, then = ensures.split(" → ")
+        lines += ["        ensures inverse {", f"            {given}", f"            → {then}", "        }"]
+    else:
+        lines.append(f"        ensures {{ specs.{kind} result ≡ {ensures} }}")
     lines.append("    {")
     for letter, k in f["inputs"]:
         if k == kind:
@@ -392,6 +590,10 @@ def write_function(crate, f):
         target, op, *operands = step
         o = OPS[op]
         ident = f"{c['step'][op]}-{target}"
+        if o.get("opaque"):
+            enter(target, "two", [f"known.{ident}.result.c{j}" for j in range(2)], [f"{target}{j}" for j in range(2)])
+            whole[target] = values[target]["expansion"]
+            continue
         ins = [values[x] for x in operands]
         atoms = fill(o["kind"], [f"known.{ident}.result{fields(path)}" for path, _ in flat(blank(o["kind"]))])
         expansion = o["sem"](xi, *[v["expansion"] for v in ins])
@@ -433,6 +635,8 @@ def write_function(crate, f):
         return "(" + ", ".join(tree(part, it) for part in shape) + ")"
 
     owner = "Base" if crate == "fp254" else own
+    if f.get("form") == "inverse":
+        return code, inverse_proof(crate, f, owner, name, values, whole, shorts, lets, steps, paths)
     goal = f"tower-impl-{owner}-{name}-returns"
     proof = [f"pub {goal} {{𝓁}} : needs.{goal}-goal {{𝓁}}", f"{goal} known ="]
     proof += shorts + lets + steps
@@ -440,7 +644,44 @@ def write_function(crate, f):
     return code, "\n".join(proof)
 
 
+def inverse_proof(crate, f, owner, name, values, whole, shorts, lets, steps, paths):
+    """The product of the argument and the result is one: the parts of the result are the adjugate times the inverse of
+    the norm, and `inverse6` of field multiplies that out."""
+    c = CRATES[crate]
+    xi = c["xi"]
+    a = term(whole["a"])
+    scale = term(whole["scale"])
+    norm = values["norm"]
+    numbers = [atom for _, atom in flat(norm["atoms"])]
+    for j, ((_, atom), (_, expanded), (_, wanted)) in enumerate(
+            zip(flat(norm["atoms"]), flat(norm["expansion"]), flat(norm6(xi, whole["a"])))):
+        steps.append(f"    let kn{j} : {atom} ≡ {expanded} =\n      grind_qf only ({', '.join(norm['facts'])}) in")
+        if expanded == wanted:
+            steps.append(f"    let pn{j} = kn{j} in")
+        else:
+            steps.append(f"    let rn{j} : {expanded} ≡ {wanted} = ring large (reify var) refl in")
+            steps.append(f"    let pn{j} = kn{j} ∙ rn{j} in")
+    inverse = f"known.{c['step']['invert']}-scale.ensures.inverse"
+    result = term(tuple(values[x]["atoms"] for x in f["out"]))
+    adjugate = ", ".join(f"times2 P (adjugate6 P XI {a}).{i} {scale}" for i in range(3))
+    parts = iter(paths)
+    tree = "(" + ", ".join(f"({next(parts)} i, {next(parts)} i)" for _ in range(3)) + ")"
+    goal = f"tower-impl-{owner}-{name}-returns-clause-inverse"
+    return "\n".join(
+        [f"pub {goal} {{𝓁}} : needs.{goal}-goal {{𝓁}}", f"{goal} known nonzero ="] + shorts + lets + steps + [
+            f"    let norm-is : ({numbers[0]}, {numbers[1]}) ≡ norm6 P XI {a} = λ i. (pn0 i, pn1 i) in",
+            f"    let have : nonzero2 ({numbers[0]}, {numbers[1]}) = subst nonzero2 (sym norm-is) nonzero in",
+            f"    let fact = {inverse} have in",
+            f"    let units : times2 P ({numbers[0]}, {numbers[1]}) {scale} ≡ (1, 0) = λ i. (fact.0 i, fact.1 i) in",
+            f"    let one : times2 P (norm6 P XI {a}) {scale} ≡ (1, 0) =",
+            f"      ap (λ n. times2 P n {scale}) (sym norm-is) ∙ units in",
+            f"    let parts : {result} ≡ ({adjugate}) = λ i. {tree} in",
+            f"    ap (λ r. times6 P XI {a} r) parts ∙ inverse6 P XI {a} {scale} large ∙ ap (λ x. (x, (0, 0), (0, 0))) one",
+        ])
+
+
 def main():
+    write_identities()
     for crate in CRATES:
         codes = {}
         proofs = [CRATES[crate]["by_xi"]]
@@ -448,6 +689,9 @@ def main():
             code, proof = write_function(crate, f)
             codes[(f["kind"], f["name"][crate])] = code
             proofs.append(proof)
+        key, code, proof = inverse12(crate)
+        codes[key] = code
+        proofs.append(proof)
         head = PROOF_HEAD.format(crate=crate)
         with open(os.path.join(crate, "proofs", "Tower.antt"), "w") as out:
             out.write(head + "\n\n".join(proofs) + "\n")
@@ -472,10 +716,12 @@ mod Tower ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌<◌
 use Rattle.{crate}.crate.needs as needs
-from Rattle.field.specs use minus, plus, times
+from Rattle.field.specs use
+    adjugate6, by-v, minus, minus6, nonzero2, norm6, norm12, plus, times, times2, times6, times12
+from Rattle.field.specs.Lemmas.Inverses use inverse6, inverse12
 from Rattle.field.specs.Lemmas.Ring use ring, var
-from Rattle.{crate}.specs use P
-from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from Rattle.{crate}.specs use P, XI, six, twelve
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 large : 1 < P
 large = omega

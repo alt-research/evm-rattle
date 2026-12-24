@@ -52,6 +52,50 @@ impl Fp6 {
         Fp6 { c0: self.c2.by_xi(), c1: self.c0, c2: self.c1 }
     }
 
+    pub fn neg(self) -> Fp6
+        ensures { specs.six result ≡ specs.minus6 specs.P ((0, 0), (0, 0), (0, 0)) (specs.six self) }
+    {
+        Fp6 { c0: self.c0.neg(), c1: self.c1.neg(), c2: self.c2.neg() }
+    }
+
+    // tools/tower.py writes invert of Fp6 from here
+    /// The inverse, by one of degree 2: the adjugate t over the norm a0 t0 + xi (a2 t1 + a1 t2)
+    pub fn invert(self) -> Fp6
+        ensures inverse {
+            specs.nonzero2 (specs.norm6 specs.P specs.XI (specs.six self))
+            → specs.times6 specs.P specs.XI (specs.six self) (specs.six result) ≡ ((1, 0), (0, 0), (0, 0))
+        }
+    {
+        let (a0, a1, a2) = (self.c0, self.c1, self.c2);
+        // t0 = a0 a0 - xi a1 a2
+        let q0 = a0.square();
+        let m12 = a1.mul(a2);
+        let x12 = m12.by_xi();
+        let t0 = q0.sub(x12);
+        // t1 = xi a2 a2 - a0 a1
+        let q2 = a2.square();
+        let x22 = q2.by_xi();
+        let m01 = a0.mul(a1);
+        let t1 = x22.sub(m01);
+        // t2 = a1 a1 - a0 a2
+        let q1 = a1.square();
+        let m02 = a0.mul(a2);
+        let t2 = q1.sub(m02);
+        // the norm, a0 t0 + xi (a2 t1 + a1 t2), and its inverse
+        let n0 = a0.mul(t0);
+        let n2 = a2.mul(t1);
+        let n1 = a1.mul(t2);
+        let n21 = n2.add(n1);
+        let xn = n21.by_xi();
+        let norm = n0.add(xn);
+        let scale = norm.invert();
+        let c0 = t0.mul(scale);
+        let c1 = t1.mul(scale);
+        let c2 = t2.mul(scale);
+        Fp6 { c0, c1, c2 }
+    }
+    // to here
+
     // tools/tower.py writes mul_by_01 of Fp6 from here
     /// Times b0 + b1 v, by five products
     pub fn mul_by_01(self, b0: Fp2, b1: Fp2) -> Fp6
@@ -172,6 +216,30 @@ impl Fp12 {
         let less = cross.sub(both);
         let c0 = less.sub(vboth);
         let c1 = both.add(both);
+        Fp12 { c0, c1 }
+    }
+    // to here
+
+    // tools/tower.py writes invert of Fp12 from here
+    /// The inverse, by one of degree 6: (a0 - a1 w) / (a0 a0 - v a1 a1)
+    pub fn invert(self) -> Fp12
+        ensures inverse {
+            specs.nonzero2 (specs.norm6 specs.P specs.XI (specs.norm12 specs.P specs.XI (specs.twelve self)))
+            → specs.times12 specs.P specs.XI (specs.twelve self) (specs.twelve result)
+              ≡ (((1, 0), (0, 0), (0, 0)), ((0, 0), (0, 0), (0, 0)))
+        }
+    {
+        let (a0, a1) = (self.c0, self.c1);
+        // the norm, a0 a0 - v a1 a1, of degree 6, and its inverse
+        let q0 = a0.mul(a0);
+        let q1 = a1.mul(a1);
+        let shifted = q1.by_v();
+        let norm = q0.sub(shifted);
+        let scale = norm.invert();
+        // (a0 - a1 w) / norm
+        let c0 = a0.mul(scale);
+        let m1 = a1.mul(scale);
+        let c1 = m1.neg();
         Fp12 { c0, c1 }
     }
     // to here

@@ -11,18 +11,8 @@ pub type Two<F> = [<F as Arithmetic>::Element; 2];
 
 pub type Twelve<F> = [Two<F>; 6];
 
-/// Which power of w maps the twist to the curve.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Twist {
-    /// x w^2 and y w^3, where the twist's b is b / xi.
-    Divided,
-    /// x / w^2 and y / w^3, where the twist's b is b xi.
-    Multiplied,
-}
-
 pub struct Tower<F: Prime> {
     pub ext: Extension<F>,
-    pub twist: Twist,
     xi: Two<F>,
     /// Three times the b of the twist
     three_b: Two<F>,
@@ -36,15 +26,9 @@ pub type TwistPoint<F> = (Two<F>, Two<F>);
 /// A point of the twist as (X, Y, Z), which stands for (X / Z, Y / Z). Z isn't 0.
 pub type Projective<F> = (Two<F>, Two<F>, Two<F>);
 
-/// Three coefficients of w and their places.
-struct Line<F: Prime> {
-    places: [usize; 3],
-    values: [Two<F>; 3],
-}
-
 impl<F: Prime> Tower<F> {
     /// The tower over `ext`, where w^6 is `xi`, for a twist y^2 = x^3 + b
-    pub fn new(ext: Extension<F>, twist: Twist, xi: Two<F>, b: Two<F>) -> Tower<F> {
+    pub fn new(ext: Extension<F>, xi: Two<F>, b: Two<F>) -> Tower<F> {
         // (p - 1) / 6, by dividing (p - 1) / 2 by three from the top.
         let mut exponent = ext.base.exponent(-1, 1);
         let mut rest = 0u128;
@@ -65,7 +49,6 @@ impl<F: Prime> Tower<F> {
         let three_b = ext.add(&ext.add(&b, &b), &b);
         Tower {
             ext,
-            twist,
             xi,
             three_b,
             gamma,
@@ -78,21 +61,6 @@ impl<F: Prime> Tower<F> {
         out
     }
 
-    /// Replaces w^6 and the powers above it.
-    fn fold(&self, wide: &[Two<F>; 11]) -> Twelve<F> {
-        let e = &self.ext;
-        let mut out = [e.zero(); 6];
-        let mut i = 0;
-        while i < 6 {
-            out[i] = wide[i];
-            if i < 5 {
-                out[i] = e.add(&out[i], &e.mul(&wide[i + 6], &self.xi));
-            }
-            i += 1;
-        }
-        out
-    }
-
     /// The product, by the tower above the quadratic extension, whose products are proved
     pub fn mul(&self, a: &Twelve<F>, b: &Twelve<F>) -> Twelve<F> {
         self.ext.base.mul12(a, b)
@@ -100,22 +68,6 @@ impl<F: Prime> Tower<F> {
 
     fn square(&self, a: &Twelve<F>) -> Twelve<F> {
         self.ext.base.square12(a)
-    }
-
-    fn mul_line(&self, a: &Twelve<F>, line: &Line<F>) -> Twelve<F> {
-        let e = &self.ext;
-        let mut wide = [e.zero(); 11];
-        let mut i = 0;
-        while i < 6 {
-            let mut j = 0;
-            while j < 3 {
-                let place = i + line.places[j];
-                wide[place] = e.add(&wide[place], &e.mul(&a[i], &line.values[j]));
-                j += 1;
-            }
-            i += 1;
-        }
-        self.fold(&wide)
     }
 
     /// The power p^6, which negates w.
@@ -185,20 +137,6 @@ impl<F: Prime> Tower<F> {
         self.mul(&self.frobenius(&self.frobenius(&first)), &first)
     }
 
-    /// The line of three coefficients at their places, which depend on the twist
-    fn placed(&self, constant: Two<F>, linear: Two<F>, height: Two<F>) -> Line<F> {
-        match self.twist {
-            Twist::Divided => Line {
-                places: [0, 1, 3],
-                values: [height, linear, constant],
-            },
-            Twist::Multiplied => Line {
-                places: [0, 2, 3],
-                values: [constant, linear, height],
-            },
-        }
-    }
-
     /// Multiplies `f` by the tangent at `t`, at the curve's point `p`, and doubles `t`.
     ///
     /// The line is that of slope 3 x^2 / 2 y, times 2 Y Z. A factor of the quadratic extension is lost in the final
@@ -213,11 +151,9 @@ impl<F: Prime> Tower<F> {
         let ez = e.mul(&self.three_b, &zz);
         let fz = e.add(&e.add(&ez, &ez), &ez);
         let triple = e.add(&e.add(&xx, &xx), &xx);
-        let line = self.placed(
-            e.sub(&yy, &ez),
-            e.neg(&e.scale(&triple, &p.0)),
-            e.scale(&e.add(&yz, &yz), &p.1),
-        );
+        let constant = e.sub(&yy, &ez);
+        let linear = e.neg(&e.scale(&triple, &p.0));
+        let height = e.scale(&e.add(&yz, &yz), &p.1);
         let xy = e.mul(x, y);
         let sum = e.add(&yy, &fz);
         let ee = e.square(&ez);
@@ -231,7 +167,7 @@ impl<F: Prime> Tower<F> {
             e.sub(&e.square(&sum), &twelve),
             e.add(&four_cubes, &four_cubes),
         );
-        self.mul_line(f, &line)
+        e.base.mul_line12(f, &constant, &linear, &height)
     }
 
     /// Multiplies `f` by the line through `t` and `q`, and adds `q` to `t`.
@@ -242,11 +178,9 @@ impl<F: Prime> Tower<F> {
         let (x, y, z) = (&t.0, &t.1, &t.2);
         let theta = e.sub(y, &e.mul(&q.1, z));
         let lambda = e.sub(x, &e.mul(&q.0, z));
-        let line = self.placed(
-            e.sub(&e.mul(&theta, &q.0), &e.mul(&lambda, &q.1)),
-            e.neg(&e.scale(&theta, &p.0)),
-            e.scale(&lambda, &p.1),
-        );
+        let constant = e.sub(&e.mul(&theta, &q.0), &e.mul(&lambda, &q.1));
+        let linear = e.neg(&e.scale(&theta, &p.0));
+        let height = e.scale(&lambda, &p.1);
         let c = e.square(&theta);
         let d = e.square(&lambda);
         let cube = e.mul(&lambda, &d);
@@ -257,7 +191,7 @@ impl<F: Prime> Tower<F> {
             e.sub(&e.mul(&theta, &e.sub(&g, &h)), &e.mul(&cube, y)),
             e.mul(z, &cube),
         );
-        self.mul_line(f, &line)
+        e.base.mul_line12(f, &constant, &linear, &height)
     }
 
     /// Miller's loop for a positive count, and the point that it ends at.

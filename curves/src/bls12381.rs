@@ -5,7 +5,7 @@ use crate::InvalidInput;
 use crate::constants::{G2_H_EFF, KZG_S_G2};
 use crate::field::{Arithmetic, Extension, Fe, Large, Prime, from_be_bytes, is_at_least, raw_sub};
 use crate::mapping;
-use crate::pairing::{Tower, Twelve, Twist};
+use crate::pairing::{Tower, Twelve};
 use crate::point::{Affine, Curve, Jacobian};
 use fp381::Fp;
 
@@ -276,7 +276,7 @@ impl Bls12381 {
     /// Whether the product of the pairings is one, for points of the right
     /// order.
     fn product_is_one(&self, pairs: &[(Affine<Fp>, Affine<[Fp; 2]>)]) -> bool {
-        let tower = Tower::new(self.ext, Twist::Multiplied, self.ext.small(1, 1), self.g2().b);
+        let tower = Tower::new(self.ext, self.ext.small(1, 1), self.g2().b);
         let mut product = tower.one();
         for (p, q) in pairs {
             if let (Some(p), Some(q)) = (p, q) {

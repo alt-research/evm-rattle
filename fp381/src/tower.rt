@@ -52,6 +52,49 @@ impl Fp6 {
         Fp6 { c0: self.c2.by_xi(), c1: self.c0, c2: self.c1 }
     }
 
+    // tools/tower.py writes mul_by_01 of Fp6 from here
+    /// Times b0 + b1 v, by five products
+    pub fn mul_by_01(self, b0: Fp2, b1: Fp2) -> Fp6
+        ensures { specs.six result ≡ specs.times6 specs.P specs.XI (specs.six self) ((specs.two b0), (specs.two b1), (0, 0)) }
+    {
+        let (a0, a1, a2) = (self.c0, self.c1, self.c2);
+        let v0 = a0.mul(b0);
+        let v1 = a1.mul(b1);
+        // c0 = v0 + xi ((a1 + a2) b1 - v1)
+        let s12 = a1.add(a2);
+        let m12 = s12.mul(b1);
+        let d12 = m12.sub(v1);
+        let x12 = d12.by_xi();
+        let c0 = v0.add(x12);
+        // c1 = (a0 + a1) (b0 + b1) - v0 - v1
+        let s01 = a0.add(a1);
+        let t01 = b0.add(b1);
+        let m01 = s01.mul(t01);
+        let d01 = m01.sub(v0);
+        let c1 = d01.sub(v1);
+        // c2 = (a0 + a2) b0 - v0 + v1
+        let s02 = a0.add(a2);
+        let m02 = s02.mul(b0);
+        let d02 = m02.sub(v0);
+        let c2 = d02.add(v1);
+        Fp6 { c0, c1, c2 }
+    }
+    // to here
+
+    // tools/tower.py writes mul_by_1 of Fp6 from here
+    /// Times b1 v, by three products
+    pub fn mul_by_1(self, b1: Fp2) -> Fp6
+        ensures { specs.six result ≡ specs.times6 specs.P specs.XI (specs.six self) ((0, 0), (specs.two b1), (0, 0)) }
+    {
+        let (a0, a1, a2) = (self.c0, self.c1, self.c2);
+        let m = a2.mul(b1);
+        let c0 = m.by_xi();
+        let c1 = a0.mul(b1);
+        let c2 = a1.mul(b1);
+        Fp6 { c0, c1, c2 }
+    }
+    // to here
+
     // tools/tower.py writes mul of Fp6 from here
     /// By six products, as Karatsuba does
     pub fn mul(self, other: Fp6) -> Fp6
@@ -129,6 +172,28 @@ impl Fp12 {
         let less = cross.sub(both);
         let c0 = less.sub(vboth);
         let c1 = both.add(both);
+        Fp12 { c0, c1 }
+    }
+    // to here
+
+    // tools/tower.py writes mul_by_line of Fp12 from here
+    /// Times the line constant + linear w^2 + height w^3, which is (constant + linear v) + height v w, by
+    /// thirteen products of degree 2
+    pub fn mul_by_line(self, constant: Fp2, linear: Fp2, height: Fp2) -> Fp12
+        ensures { specs.twelve result ≡ specs.times12 specs.P specs.XI (specs.twelve self) (((specs.two constant), (specs.two linear), (0, 0)), ((0, 0), (specs.two height), (0, 0))) }
+    {
+        let (a0, a1) = (self.c0, self.c1);
+        let low = a0.mul_by_01(constant, linear);
+        let high = a1.mul_by_1(height);
+        // c0 = low + v high
+        let shifted = high.by_v();
+        let c0 = low.add(shifted);
+        // c1 = (a0 + a1) (constant + (linear + height) v) - low - high
+        let sa = a0.add(a1);
+        let sum = linear.add(height);
+        let cross = sa.mul_by_01(constant, sum);
+        let less = cross.sub(low);
+        let c1 = less.sub(high);
         Fp12 { c0, c1 }
     }
     // to here

@@ -66,18 +66,14 @@ impl<F: Prime> Tower<F> {
         self.ext.base.frobenius12(a)
     }
 
-    /// The inverse, by the tower above the quadratic extension, whose inverses are proved
-    fn invert(&self, a: &Twelve<F>) -> Twelve<F> {
-        self.ext.base.invert12(a)
-    }
-
-    /// `a` to the power of a little-endian number.
-    pub fn pow(&self, a: &Twelve<F>, exponent: &[u64]) -> Twelve<F> {
+    /// `a` to the power of a little-endian number, for `a` in the cyclotomic subgroup, where the square of Granger
+    /// and Scott is the square. It is proved so, and that the easy power lands there.
+    pub fn cyclotomic_pow(&self, a: &Twelve<F>, exponent: &[u64]) -> Twelve<F> {
         let mut result = self.one();
         let mut i = 64 * exponent.len();
         while i > 0 {
             i -= 1;
-            result = self.square(&result);
+            result = self.ext.base.cyclotomic_square12(&result);
             if (exponent[i / 64] >> (i % 64)) & 1 == 1 {
                 result = self.mul(&result, a);
             }
@@ -85,10 +81,10 @@ impl<F: Prime> Tower<F> {
         result
     }
 
-    /// The power (p^6 - 1) (p^2 + 1). After it, conjugation inverts.
+    /// The power (p^6 - 1) (p^2 + 1), which is proved to land in the cyclotomic subgroup. After it, conjugation
+    /// inverts.
     pub fn easy_power(&self, a: &Twelve<F>) -> Twelve<F> {
-        let first = self.mul(&self.conjugate(a), &self.invert(a));
-        self.mul(&self.frobenius(&self.frobenius(&first)), &first)
+        self.ext.base.easy_power12(a)
     }
 
     /// Multiplies `f` by the tangent at `t`, at the curve's point `p`, and doubles `t`.

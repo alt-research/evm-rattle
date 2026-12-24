@@ -325,6 +325,136 @@ impl Base {
     }
     // to here
 
+    // tools/tower.py writes frobenius2_12 of Fp12 from here
+    /// The power p^2: the coefficient of w^k times d^k, where d is xi^((p^2 - 1) / 6), a root of d^2 - d + 1
+    pub fn frobenius2_12(&self, a: Fp12) -> Fp12
+        ensures { specs.twelve result ≡ specs.frobenius2 specs.P specs.D (specs.twelve a) }
+    {
+        let n1 = U256::new(0xe4bd44e5607cfd49, 0xc28f069fbb966e3d, 0x5e6dd9e7e0acccb0, 0x30644e72e131a029);
+        let e1 = self.of(n1);
+        let n2 = U256::new(0xe4bd44e5607cfd48, 0xc28f069fbb966e3d, 0x5e6dd9e7e0acccb0, 0x30644e72e131a029);
+        let e2 = self.of(n2);
+        let n3 = U256::new(0x3c208c16d87cfd46, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029);
+        let e3 = self.of(n3);
+        let n4 = U256::new(0x5763473177fffffe, 0xd4f263f1acdb5c4f, 0x59e26bcea0d48bac, 0x0000000000000000);
+        let e4 = self.of(n4);
+        let n5 = U256::new(0x5763473177ffffff, 0xd4f263f1acdb5c4f, 0x59e26bcea0d48bac, 0x0000000000000000);
+        let e5 = self.of(n5);
+        let m010 = self.mul(a.c0.c1.c0, e2);
+        let m011 = self.mul(a.c0.c1.c1, e2);
+        let m020 = self.mul(a.c0.c2.c0, e4);
+        let m021 = self.mul(a.c0.c2.c1, e4);
+        let m100 = self.mul(a.c1.c0.c0, e1);
+        let m101 = self.mul(a.c1.c0.c1, e1);
+        let m110 = self.mul(a.c1.c1.c0, e3);
+        let m111 = self.mul(a.c1.c1.c1, e3);
+        let m120 = self.mul(a.c1.c2.c0, e5);
+        let m121 = self.mul(a.c1.c2.c1, e5);
+        Fp12 { c0: Fp6 { c0: a.c0.c0, c1: Fp2 { c0: m010, c1: m011 }, c2: Fp2 { c0: m020, c1: m021 } }, c1: Fp6 { c0: Fp2 { c0: m100, c1: m101 }, c1: Fp2 { c0: m110, c1: m111 }, c2: Fp2 { c0: m120, c1: m121 } } }
+    }
+    // to here
+
+    // tools/tower.py writes conjugate12 of Fp12 from here
+    /// The conjugate c0 - c1 w, which is the power p^6
+    pub fn conjugate12(&self, a: Fp12) -> Fp12
+        ensures { specs.twelve result ≡ specs.conj12 specs.P (specs.twelve a) }
+    {
+        let c1 = self.neg6(a.c1);
+        Fp12 { c0: a.c0, c1 }
+    }
+    // to here
+
+    // tools/tower.py writes cyclotomic_square12 of Fp12 from here
+    /// The square, for elements of the cyclotomic subgroup, by nine squares of degree 2, as Granger and Scott
+    /// do. Over y = w^3, A0 + A1 w + A2 w^2 squared is 3 A0^2 - 2 conj A0 + (3 y A2^2 + 2 conj A1) w
+    /// + (3 A1^2 - 2 conj A2) w^2 there.
+    pub fn cyclotomic_square12(&self, a: Fp12) -> Fp12
+        ensures { specs.twelve result ≡ specs.granger-scott specs.P specs.XI (specs.twelve a) }
+        ensures square {
+            specs.cyclotomic specs.P specs.XI (specs.twelve a)
+            → specs.twelve result ≡ specs.times12 specs.P specs.XI (specs.twelve a) (specs.twelve a)
+        }
+    {
+        let (a0, a1) = (a.c0, a.c1);
+        let w0 = a0.c0;
+        let w2 = a0.c1;
+        let w4 = a0.c2;
+        let w1 = a1.c0;
+        let w3 = a1.c1;
+        let w5 = a1.c2;
+        // (w0, w3)^2 by three squares
+        let tw0 = self.square2(w0);
+        let tw3 = self.square2(w3);
+        let s0 = self.add2(w0, w3);
+        let q0 = self.square2(s0);
+        let u0 = self.sub2(q0, tw0);
+        let h0 = self.sub2(u0, tw3);
+        let x0 = self.xi2(tw3);
+        let l0 = self.add2(x0, tw0);
+        // 3 A0^2 - 2 conj A0
+        let e0 = self.sub2(l0, w0);
+        let f0 = self.add2(e0, e0);
+        let g0 = self.add2(f0, l0);
+        let e3 = self.add2(h0, w3);
+        let f3 = self.add2(e3, e3);
+        let g3 = self.add2(f3, h0);
+        // (w2, w5)^2 by three squares
+        let tw2 = self.square2(w2);
+        let tw5 = self.square2(w5);
+        let s2 = self.add2(w2, w5);
+        let q2 = self.square2(s2);
+        let u2 = self.sub2(q2, tw2);
+        let h2 = self.sub2(u2, tw5);
+        let x2 = self.xi2(tw5);
+        let l2 = self.add2(x2, tw2);
+        // 3 y A2^2 + 2 conj A1
+        let y2 = self.xi2(h2);
+        let e1 = self.add2(y2, w1);
+        let f1 = self.add2(e1, e1);
+        let g1 = self.add2(f1, y2);
+        let e4 = self.sub2(l2, w4);
+        let f4 = self.add2(e4, e4);
+        let g4 = self.add2(f4, l2);
+        // (w1, w4)^2 by three squares
+        let tw1 = self.square2(w1);
+        let tw4 = self.square2(w4);
+        let s1 = self.add2(w1, w4);
+        let q1 = self.square2(s1);
+        let u1 = self.sub2(q1, tw1);
+        let h1 = self.sub2(u1, tw4);
+        let x1 = self.xi2(tw4);
+        let l1 = self.add2(x1, tw1);
+        // 3 A1^2 - 2 conj A2
+        let e2 = self.sub2(l1, w2);
+        let f2 = self.add2(e2, e2);
+        let g2 = self.add2(f2, l1);
+        let e5 = self.add2(h1, w5);
+        let f5 = self.add2(e5, e5);
+        let g5 = self.add2(f5, h1);
+        let c0 = Fp6 { c0: g0, c1: g2, c2: g4 };
+        let c1 = Fp6 { c0: g1, c1: g3, c2: g5 };
+        Fp12 { c0, c1 }
+    }
+    // to here
+
+    // tools/tower.py writes easy_power12 of Fp12 from here
+    /// The power (p^6 - 1) (p^2 + 1), the easy part of the final exponentiation, which lands in the cyclotomic
+    /// subgroup
+    pub fn easy_power12(&self, a: Fp12) -> Fp12
+        ensures cyclotomic {
+            specs.nonzero2 (specs.norm6 specs.P specs.XI (specs.norm12 specs.P specs.XI (specs.twelve a)))
+            → specs.cyclotomic specs.P specs.XI (specs.twelve result)
+        }
+    {
+        let c = self.conjugate12(a);
+        let i = self.invert12(a);
+        let first = self.mul12(c, i);
+        let moved = self.frobenius2_12(first);
+        let power = self.mul12(moved, first);
+        power
+    }
+    // to here
+
     // tools/tower.py writes mul12_by_line of Fp12 from here
     /// Times the line height + linear w + constant w^3, which is height + (linear + constant v) w, by thirteen
     /// products of degree 2

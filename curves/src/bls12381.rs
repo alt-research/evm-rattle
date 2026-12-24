@@ -295,7 +295,7 @@ impl Bls12381 {
 /// r, so the result is one exactly if it is without the factor.
 fn hard_power(tower: &Tower<Large>, f: &Twelve<Large>) -> Twelve<Large> {
     // On elements like these, conjugation inverts, and x is negative.
-    let to_x = |a: &Twelve<Large>| tower.conjugate(&tower.pow(a, &[X]));
+    let to_x = |a: &Twelve<Large>| tower.conjugate(&tower.cyclotomic_pow(a, &[X]));
     let to_x_minus_one = |a: &Twelve<Large>| tower.mul(&to_x(a), &tower.conjugate(a));
     let a = to_x_minus_one(&to_x_minus_one(f));
     let b = tower.mul(&to_x(&a), &tower.frobenius(&a));

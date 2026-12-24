@@ -136,9 +136,9 @@ impl Bn254 {
 /// u^3 make it up, with powers of p and conjugates, which are cheap.
 fn hard_power(tower: &Tower<Small>, f: &Twelve<Small>) -> Twelve<Small> {
     let to_p = |a: &Twelve<Small>| tower.frobenius(a);
-    let fu = tower.pow(f, &[U]);
-    let fu2 = tower.pow(&fu, &[U]);
-    let fu3 = tower.pow(&fu2, &[U]);
+    let fu = tower.cyclotomic_pow(f, &[U]);
+    let fu2 = tower.cyclotomic_pow(&fu, &[U]);
+    let fu3 = tower.cyclotomic_pow(&fu2, &[U]);
     let fp = to_p(f);
     let fp2 = to_p(&fp);
     let y0 = tower.mul(&tower.mul(&fp, &fp2), &to_p(&fp2));

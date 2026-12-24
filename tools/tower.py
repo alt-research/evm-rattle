@@ -66,7 +66,9 @@ def times12(xi, a, b):
 
 # ---- What each step does to the parts of its arguments, and the facts that it gives
 
-# kind: the type of the result. size: how many numbers an argument has.
+Z = ("0", "0")
+
+# kind: the type of the result. sem: what it does to its arguments' numbers. facts: its clauses, if it is of degree 2.
 OPS = {
     "add": dict(kind="two", sem=lambda xi, x, y: plus2(x, y), facts=["value"]),
     "sub": dict(kind="two", sem=lambda xi, x, y: minus2(x, y), facts=["value"]),
@@ -76,6 +78,9 @@ OPS = {
     "sub6": dict(kind="six", sem=lambda xi, x, y: minus6(x, y)),
     "mul6": dict(kind="six", sem=lambda xi, x, y: times6(xi, x, y)),
     "by_v6": dict(kind="six", sem=lambda xi, x: by_v(xi, x)),
+    "mul6_0": dict(kind="six", sem=lambda xi, x, b0: times6(xi, x, (b0, Z, Z))),
+    "mul6_01": dict(kind="six", sem=lambda xi, x, b0, b1: times6(xi, x, (b0, b1, Z))),
+    "mul6_1": dict(kind="six", sem=lambda xi, x, b1: times6(xi, x, (Z, b1, Z))),
 }
 
 
@@ -84,13 +89,6 @@ def flat(value):
     if isinstance(value, str):
         return [((), value)]
     return [((i,) + path, n) for i, part in enumerate(value) for path, n in flat(part)]
-
-
-def rebuild(kind, numbers):
-    it = iter(numbers)
-    if kind == "two":
-        return (next(it), next(it))
-    return tuple((next(it), next(it)) for _ in range(3))
 
 
 def fields(path):
@@ -114,11 +112,13 @@ tower-impl-Fp2-by_xi-returns known =
         call={
             "add": "{0}.add({1})", "sub": "{0}.sub({1})", "mul": "{0}.mul({1})", "by_xi": "{0}.by_xi()",
             "add6": "{0}.add({1})", "sub6": "{0}.sub({1})", "mul6": "{0}.mul({1})", "by_v6": "{0}.by_v()",
+            "mul6_01": "{0}.mul_by_01({1}, {2})", "mul6_1": "{0}.mul_by_1({1})",
         },
         # the name of the step whose result a `let` binds
         step={
             "add": "add", "sub": "sub", "mul": "mul", "by_xi": "by_xi",
             "add6": "add", "sub6": "sub", "mul6": "mul", "by_v6": "by_v",
+            "mul6_01": "mul_by_01", "mul6_1": "mul_by_1",
         },
     ),
     "fp254": dict(
@@ -145,24 +145,28 @@ tower-impl-Base-xi2-returns known =
             "add": "self.add2({0}, {1})", "sub": "self.sub2({0}, {1})", "mul": "self.mul2({0}, {1})",
             "by_xi": "self.xi2({0})", "add6": "self.add6({0}, {1})", "sub6": "self.sub6({0}, {1})",
             "mul6": "self.mul6({0}, {1})", "by_v6": "self.by_v6({0})",
+            "mul6_0": "self.mul6_by_0({0}, {1})", "mul6_01": "self.mul6_by_01({0}, {1}, {2})",
         },
         step={
             "add": "add2", "sub": "sub2", "mul": "mul2", "by_xi": "xi2",
             "add6": "add6", "sub6": "sub6", "mul6": "mul6", "by_v6": "by_v6",
+            "mul6_0": "mul6_by_0", "mul6_01": "mul6_by_01",
         },
     ),
 }
 
-# ---- The functions, as steps: (name, operation, arguments). An argument is a part of an input or an earlier step,
-# and a string is a comment in the code.
+# ---- The functions, as steps: (name, operation, arguments). An argument is an input of degree 2, a part of an input,
+# or an earlier step, and a string is a comment in the code. An input is (letter, kind). `ensures` is the
+# specification's side of the clause, where {letter} stands for the input.
 
 FUNCTIONS = [
     dict(
         kind="six",
         name={"fp381": "mul", "fp254": "mul6"},
         doc="By six products, as Karatsuba does",
-        inputs=2,
-        spec=lambda xi, a, b: times6(xi, a, b),
+        inputs=[("a", "six"), ("b", "six")],
+        ensures="specs.times6 specs.P specs.XI {a} {b}",
+        spec=lambda xi, v: times6(xi, v["a"], v["b"]),
         steps=[
             "v0, v1 and v2 are the products of the parts of the same power",
             ("v0", "mul", "a0", "b0"), ("v1", "mul", "a1", "b1"), ("v2", "mul", "a2", "b2"),
@@ -181,11 +185,57 @@ FUNCTIONS = [
         out=["c0", "c1", "c2"],
     ),
     dict(
+        kind="six",
+        crates={"fp254"},
+        name={"fp254": "mul6_by_0"},
+        doc="Times b0, of degree 2, by three products",
+        inputs=[("a", "six"), ("b0", "two")],
+        ensures="specs.times6 specs.P specs.XI {a} ({b0}, (0, 0), (0, 0))",
+        spec=lambda xi, v: times6(xi, v["a"], (v["b0"], Z, Z)),
+        steps=[("c0", "mul", "a0", "b0"), ("c1", "mul", "a1", "b0"), ("c2", "mul", "a2", "b0")],
+        out=["c0", "c1", "c2"],
+    ),
+    dict(
+        kind="six",
+        name={"fp381": "mul_by_01", "fp254": "mul6_by_01"},
+        doc="Times b0 + b1 v, by five products",
+        inputs=[("a", "six"), ("b0", "two"), ("b1", "two")],
+        ensures="specs.times6 specs.P specs.XI {a} ({b0}, {b1}, (0, 0))",
+        spec=lambda xi, v: times6(xi, v["a"], (v["b0"], v["b1"], Z)),
+        steps=[
+            ("v0", "mul", "a0", "b0"), ("v1", "mul", "a1", "b1"),
+            "c0 = v0 + xi ((a1 + a2) b1 - v1)",
+            ("s12", "add", "a1", "a2"), ("m12", "mul", "s12", "b1"), ("d12", "sub", "m12", "v1"),
+            ("x12", "by_xi", "d12"), ("c0", "add", "v0", "x12"),
+            "c1 = (a0 + a1) (b0 + b1) - v0 - v1",
+            ("s01", "add", "a0", "a1"), ("t01", "add", "b0", "b1"), ("m01", "mul", "s01", "t01"),
+            ("d01", "sub", "m01", "v0"), ("c1", "sub", "d01", "v1"),
+            "c2 = (a0 + a2) b0 - v0 + v1",
+            ("s02", "add", "a0", "a2"), ("m02", "mul", "s02", "b0"), ("d02", "sub", "m02", "v0"),
+            ("c2", "add", "d02", "v1"),
+        ],
+        out=["c0", "c1", "c2"],
+    ),
+    dict(
+        kind="six",
+        crates={"fp381"},
+        name={"fp381": "mul_by_1"},
+        doc="Times b1 v, by three products",
+        inputs=[("a", "six"), ("b1", "two")],
+        ensures="specs.times6 specs.P specs.XI {a} ((0, 0), {b1}, (0, 0))",
+        spec=lambda xi, v: times6(xi, v["a"], (Z, v["b1"], Z)),
+        steps=[
+            ("m", "mul", "a2", "b1"), ("c0", "by_xi", "m"), ("c1", "mul", "a0", "b1"), ("c2", "mul", "a1", "b1"),
+        ],
+        out=["c0", "c1", "c2"],
+    ),
+    dict(
         kind="twelve",
         name={"fp381": "mul", "fp254": "mul12"},
         doc="By three products of degree 6, as Karatsuba does",
-        inputs=2,
-        spec=lambda xi, a, b: times12(xi, a, b),
+        inputs=[("a", "twelve"), ("b", "twelve")],
+        ensures="specs.times12 specs.P specs.XI {a} {b}",
+        spec=lambda xi, v: times12(xi, v["a"], v["b"]),
         steps=[
             ("low", "mul6", "a0", "b0"), ("high", "mul6", "a1", "b1"),
             "c0 = low + v high",
@@ -200,8 +250,9 @@ FUNCTIONS = [
         kind="twelve",
         name={"fp381": "square", "fp254": "square12"},
         doc="By two products of degree 6: c0 + c1 w squared is (c0 + c1) (c0 + v c1) - c0 c1 - v c0 c1 + 2 c0 c1 w",
-        inputs=1,
-        spec=lambda xi, a: times12(xi, a, a),
+        inputs=[("a", "twelve")],
+        ensures="specs.times12 specs.P specs.XI {a} {a}",
+        spec=lambda xi, v: times12(xi, v["a"], v["a"]),
         steps=[
             ("both", "mul6", "a0", "a1"), ("shifted", "by_v6", "a1"),
             ("sa", "add6", "a0", "a1"), ("sb", "add6", "a0", "shifted"), ("cross", "mul6", "sa", "sb"),
@@ -210,38 +261,99 @@ FUNCTIONS = [
         ],
         out=["c0", "c1"],
     ),
+    dict(
+        kind="twelve",
+        crates={"fp381"},
+        name={"fp381": "mul_by_line"},
+        doc="Times the line constant + linear w^2 + height w^3, which is (constant + linear v) + height v w, by\n"
+        "    /// thirteen products of degree 2",
+        inputs=[("a", "twelve"), ("constant", "two"), ("linear", "two"), ("height", "two")],
+        ensures="specs.times12 specs.P specs.XI {a} (({constant}, {linear}, (0, 0)), ((0, 0), {height}, (0, 0)))",
+        spec=lambda xi, v: times12(xi, v["a"], ((v["constant"], v["linear"], Z), (Z, v["height"], Z))),
+        steps=[
+            ("low", "mul6_01", "a0", "constant", "linear"), ("high", "mul6_1", "a1", "height"),
+            "c0 = low + v high",
+            ("shifted", "by_v6", "high"), ("c0", "add6", "low", "shifted"),
+            "c1 = (a0 + a1) (constant + (linear + height) v) - low - high",
+            ("sa", "add6", "a0", "a1"), ("sum", "add", "linear", "height"),
+            ("cross", "mul6_01", "sa", "constant", "sum"), ("less", "sub6", "cross", "low"),
+            ("c1", "sub6", "less", "high"),
+        ],
+        out=["c0", "c1"],
+    ),
+    dict(
+        kind="twelve",
+        crates={"fp254"},
+        name={"fp254": "mul12_by_line"},
+        doc="Times the line height + linear w + constant w^3, which is height + (linear + constant v) w, by thirteen\n"
+        "    /// products of degree 2",
+        inputs=[("a", "twelve"), ("constant", "two"), ("linear", "two"), ("height", "two")],
+        ensures="specs.times12 specs.P specs.XI {a} (({height}, (0, 0), (0, 0)), ({linear}, {constant}, (0, 0)))",
+        spec=lambda xi, v: times12(xi, v["a"], ((v["height"], Z, Z), (v["linear"], v["constant"], Z))),
+        steps=[
+            ("low", "mul6_0", "a0", "height"), ("high", "mul6_01", "a1", "linear", "constant"),
+            "c0 = low + v high",
+            ("shifted", "by_v6", "high"), ("c0", "add6", "low", "shifted"),
+            "c1 = (a0 + a1) (height + linear + constant v) - low - high",
+            ("sa", "add6", "a0", "a1"), ("sum", "add", "height", "linear"),
+            ("cross", "mul6_01", "sa", "sum", "constant"), ("less", "sub6", "cross", "low"),
+            ("c1", "sub6", "less", "high"),
+        ],
+        out=["c0", "c1"],
+    ),
 ]
+
+def blank(kind):
+    """A value of a kind, with x for each number"""
+    if kind == "two":
+        return ("x", "x")
+    if kind == "six":
+        return tuple(blank("two") for _ in range(3))
+    return tuple(blank("six") for _ in range(2))
+
+
+def fill(kind, numbers):
+    it = iter(numbers)
+
+    def go(shape):
+        return next(it) if isinstance(shape, str) else tuple(go(part) for part in shape)
+
+    return go(blank(kind))
 
 
 def write_function(crate, f):
     c = CRATES[crate]
     xi = c["xi"]
-    part = "six" if f["kind"] == "six" else "twelve"
-    inner = "two" if f["kind"] == "six" else "six"
-    own = "Fp6" if f["kind"] == "six" else "Fp12"
-    arity = 3 if f["kind"] == "six" else 2
-    if crate == "fp381":
-        args = ["self", "other"][: f["inputs"]]
-    else:
-        args = ["a", "b"][: f["inputs"]]
-    letters = ["a", "b"][: f["inputs"]]
+    kind = f["kind"]
+    inner = "two" if kind == "six" else "six"
+    own = "Fp6" if kind == "six" else "Fp12"
+    arity = 3 if kind == "six" else 2
     name = f["name"][crate]
+    # The name of each input in code
+    args = {}
+    for i, (letter, k) in enumerate(f["inputs"]):
+        if k == "two":
+            args[letter] = letter
+        elif crate == "fp381":
+            args[letter] = "self" if i == 0 else "other"
+        else:
+            args[letter] = letter
 
     # ---- code
-    spec_args = " ".join(f"(specs.{part} {a})" for a in args)
-    if f["inputs"] == 1:
-        spec_args = f"{spec_args} {spec_args}"
     if crate == "fp381":
-        params = "self" + "".join(f", {a}: {own}" for a in args[1:])
+        params = "self" + "".join(
+            f", {args[letter]}: {'Fp2' if k == 'two' else own}" for letter, k in f["inputs"][1:])
     else:
-        params = "&self" + "".join(f", {a}: {own}" for a in args)
+        params = "&self" + "".join(f", {args[letter]}: {'Fp2' if k == 'two' else own}" for letter, k in f["inputs"])
+    ensures = f["ensures"].format(**{letter: f"(specs.{k} {args[letter]})" for letter, k in f["inputs"]})
     lines = [f"    /// {f['doc']}", f"    pub fn {name}({params}) -> {own}"]
-    lines.append(f"        ensures {{ specs.{part} result ≡ specs.times{arity * 6 if arity == 2 else 6} specs.P specs.XI {spec_args} }}")
+    lines.append(f"        ensures {{ specs.{kind} result ≡ {ensures} }}")
     lines.append("    {")
-    for letter, arg in zip(letters, args):
-        names = ", ".join(f"{letter}{i}" for i in range(arity))
-        parts = ", ".join(f"{arg}.c{i}" for i in range(arity))
-        lines.append(f"        let ({names}) = ({parts});")
+    for letter, k in f["inputs"]:
+        if k == kind:
+            names = ", ".join(f"{letter}{i}" for i in range(arity))
+            parts = ", ".join(f"{args[letter]}.c{i}" for i in range(arity))
+            lines.append(f"        let ({names}) = ({parts});")
     for step in f["steps"]:
         if isinstance(step, str):
             lines.append(f"        // {step}")
@@ -256,30 +368,36 @@ def write_function(crate, f):
     # Each value: kind, its numbers as atoms (what code holds), as short names or expansions, and the facts it needs.
     values = {}
     shorts = []
-    for letter, arg in zip(letters, args):
-        for i in range(arity):
-            atoms = []
-            for path, _ in flat(rebuild(inner, ["x"] * (2 if inner == "two" else 6))):
-                atoms.append((f"known.args.{arg}.c{i}{fields(path)}", f"{letter}{i}{''.join(map(str, path))}"))
-            for atom, short in atoms:
-                shorts.append(f"    let {short} = {atom} in")
-            values[f"{letter}{i}"] = dict(
-                kind=inner,
-                atoms=rebuild(inner, [a for a, _ in atoms]),
-                expansion=rebuild(inner, [s for _, s in atoms]),
-                facts=[],
-            )
+    whole = {}
+
+    def enter(label, kind_of, atoms, short):
+        for atom, name_of in zip(atoms, short):
+            shorts.append(f"    let {name_of} = {atom} in")
+        values[label] = dict(kind=kind_of, atoms=fill(kind_of, atoms), expansion=fill(kind_of, short), facts=[])
+
+    for letter, k in f["inputs"]:
+        if k == "two":
+            enter(letter, "two", [f"known.args.{letter}.c{j}" for j in range(2)], [f"{letter}{j}" for j in range(2)])
+            whole[letter] = values[letter]["expansion"]
+        else:
+            for i in range(arity):
+                paths = [path for path, _ in flat(blank(inner))]
+                enter(f"{letter}{i}", inner, [f"known.args.{args[letter]}.c{i}{fields(path)}" for path in paths],
+                      [f"{letter}{i}{''.join(map(str, path))}" for path in paths])
+            whole[letter] = tuple(values[f"{letter}{i}"]["expansion"] for i in range(arity))
+    names_of = [line.split()[1] for line in shorts]
+    assert len(names_of) == len(set(names_of)), names_of
     lets = []
     for step in [x for x in f["steps"] if not isinstance(x, str)]:
         target, op, *operands = step
         o = OPS[op]
         ident = f"{c['step'][op]}-{target}"
         ins = [values[x] for x in operands]
-        atoms = rebuild(o["kind"], [f"known.{ident}.result{fields(path)}" for path, _ in flat(rebuild(o["kind"], ["x"] * (2 if o["kind"] == "two" else 6)))])
+        atoms = fill(o["kind"], [f"known.{ident}.result{fields(path)}" for path, _ in flat(blank(o["kind"]))])
         expansion = o["sem"](xi, *[v["expansion"] for v in ins])
         facts = []
         if o["kind"] == "two":
-            facts = [f"known.{ident}.ensures.{name}" for name in o["facts"]]
+            facts = [f"known.{ident}.ensures.{fact}" for fact in o["facts"]]
         else:
             # A clause on tuples gives each of its numbers by a projection.
             one_level = o["sem"](xi, *[v["atoms"] for v in ins])
@@ -291,16 +409,14 @@ def write_function(crate, f):
         needed = [x for v in ins for x in v["facts"]]
         values[target] = dict(kind=o["kind"], atoms=atoms, expansion=expansion, facts=list(dict.fromkeys(needed + facts)))
 
-    spec_inputs = [tuple(values[f"{letter}{i}"]["expansion"] for i in range(arity)) for letter in letters]
-    spec = f["spec"](xi, *spec_inputs)
+    spec = f["spec"](xi, whole)
     result = tuple(values[x]["atoms"] for x in f["out"])
     expansions = tuple(values[x]["expansion"] for x in f["out"])
-    facts_of = {x: values[x]["facts"] for x in f["out"]}
     steps = []
     paths = []
     for (path, atom), (_, expanded), (_, wanted) in zip(flat(result), flat(expansions), flat(spec)):
         label = "".join(map(str, path))
-        used = facts_of[f["out"][path[0]]]
+        used = values[f["out"][path[0]]]["facts"]
         if atom.startswith("known.args"):
             steps.append(f"    let k{label} : {atom} ≡ {expanded} = refl in")
         else:
@@ -311,24 +427,16 @@ def write_function(crate, f):
             steps.append(f"    let r{label} : {expanded} ≡ {wanted} = ring large (reify var) refl in")
             paths.append(f"(k{label} ∙ r{label})")
 
-    def tree(kind, items):
-        it = iter(items)
+    def tree(shape, it):
+        if isinstance(shape, str):
+            return f"{next(it)} i"
+        return "(" + ", ".join(tree(part, it) for part in shape) + ")"
 
-        def two():
-            return f"({next(it)} i, {next(it)} i)"
-
-        def six():
-            return "(" + ", ".join(two() for _ in range(3)) + ")"
-
-        if kind == "six":
-            return six()
-        return "(" + six() + ", " + six() + ")"
-
-    owner = "Fp6" if f["kind"] == "six" and crate == "fp381" else ("Fp12" if crate == "fp381" else "Base")
+    owner = "Base" if crate == "fp254" else own
     goal = f"tower-impl-{owner}-{name}-returns"
     proof = [f"pub {goal} {{𝓁}} : needs.{goal}-goal {{𝓁}}", f"{goal} known ="]
     proof += shorts + lets + steps
-    proof.append(f"    λ i. {tree(f['kind'], paths)}")
+    proof.append(f"    λ i. {tree(blank(kind), iter(paths))}")
     return code, "\n".join(proof)
 
 
@@ -336,7 +444,7 @@ def main():
     for crate in CRATES:
         codes = {}
         proofs = [CRATES[crate]["by_xi"]]
-        for f in FUNCTIONS:
+        for f in [f for f in FUNCTIONS if crate in f.get("crates", CRATES)]:
             code, proof = write_function(crate, f)
             codes[(f["kind"], f["name"][crate])] = code
             proofs.append(proof)

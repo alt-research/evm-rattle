@@ -3,7 +3,7 @@
 
 use crate::InvalidInput;
 use crate::field::{Arithmetic, Extension, Prime, Small};
-use crate::pairing::{Tower, Twelve, Twist};
+use crate::pairing::{Tower, Twelve};
 use crate::point::{Affine, Curve};
 use fp254::Fp;
 
@@ -100,7 +100,7 @@ impl Bn254 {
     /// 192 bytes.
     pub fn pairing(&self, input: &[u8]) -> Result<bool, InvalidInput> {
         let e = &self.ext;
-        let tower = Tower::new(self.ext, Twist::Divided, e.small(9, 1), self.g2().b);
+        let tower = Tower::new(self.ext, e.small(9, 1), self.g2().b);
         let mut product = tower.one();
         let mut at = 0;
         while at < input.len() {

@@ -49,6 +49,16 @@ pub trait Prime: Arithmetic {
     /// xi: 1 + u modulo the prime of BLS12-381, and 9 + u modulo that of BN254
     fn mul12(&self, a: &[[Self::Element; 2]; 6], b: &[[Self::Element; 2]; 6]) -> [[Self::Element; 2]; 6];
     fn square12(&self, a: &[[Self::Element; 2]; 6]) -> [[Self::Element; 2]; 6];
+    /// Times a line of Miller's loop, which has three of the twelve coefficients. Their places depend on the twist.
+    /// BLS12-381's maps (x, y) to (x / w^2, y / w^3), and the line is constant + linear w^2 + height w^3. BN254's maps
+    /// it to (x w^2, y w^3), and the line is height + linear w + constant w^3.
+    fn mul_line12(
+        &self,
+        f: &[[Self::Element; 2]; 6],
+        constant: &[Self::Element; 2],
+        linear: &[Self::Element; 2],
+        height: &[Self::Element; 2],
+    ) -> [[Self::Element; 2]; 6];
 
     fn small(&self, value: u64) -> Self::Element {
         self.reduced(&[value, 0, 0, 0, 0, 0])
@@ -333,6 +343,21 @@ impl Prime for Large {
         out_of_tower(&into_tower(a).square())
     }
 
+    fn mul_line12(
+        &self,
+        f: &[[fp381::Fp; 2]; 6],
+        constant: &[fp381::Fp; 2],
+        linear: &[fp381::Fp; 2],
+        height: &[fp381::Fp; 2],
+    ) -> [[fp381::Fp; 2]; 6] {
+        let line = into_tower(f).mul_by_line(
+            Fp2::new(constant[0], constant[1]),
+            Fp2::new(linear[0], linear[1]),
+            Fp2::new(height[0], height[1]),
+        );
+        out_of_tower(&line)
+    }
+
     fn value(&self, a: &fp381::Fp) -> Fe {
         a.number().digits()
     }
@@ -467,6 +492,22 @@ impl Prime for Small {
 
     fn square12(&self, a: &[[fp254::Fp; 2]; 6]) -> [[fp254::Fp; 2]; 6] {
         out_of_tower_254(&self.base.square12(into_tower_254(a)))
+    }
+
+    fn mul_line12(
+        &self,
+        f: &[[fp254::Fp; 2]; 6],
+        constant: &[fp254::Fp; 2],
+        linear: &[fp254::Fp; 2],
+        height: &[fp254::Fp; 2],
+    ) -> [[fp254::Fp; 2]; 6] {
+        let line = self.base.mul12_by_line(
+            into_tower_254(f),
+            Fp2_254 { c0: constant[0], c1: constant[1] },
+            Fp2_254 { c0: linear[0], c1: linear[1] },
+            Fp2_254 { c0: height[0], c1: height[1] },
+        );
+        out_of_tower_254(&line)
     }
 
     fn value(&self, a: &fp254::Fp) -> Fe {

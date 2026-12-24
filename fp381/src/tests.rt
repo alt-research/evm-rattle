@@ -532,7 +532,16 @@ fn tower(a: [Limbs; 12], b: [Limbs; 12], product: [Limbs; 12], square: [Limbs; 1
     let product_is = numbers12(x.mul(y));
     let square_is = numbers12(x.square());
     let other_way = numbers12(y.mul(x));
+    // y's parts as a line: constant + linear v + height v w
+    let (constant, linear, height) = (y.c0.c0, y.c0.c1, y.c1.c1);
+    let sparse = Fp12 {
+        c0: Fp6 { c0: constant, c1: linear, c2: Fp2::zero() },
+        c1: Fp6 { c0: Fp2::zero(), c1: height, c2: Fp2::zero() },
+    };
+    let by_line = numbers12(x.mul_by_line(constant, linear, height));
+    let by_sparse = numbers12(x.mul(sparse));
     for i in 0..12 {
+        assert!(by_line[i].is(by_sparse[i]));
         assert!(product_is[i].number().is(product[i]));
         assert!(other_way[i].is(product_is[i]));
         assert!(square_is[i].number().is(square[i]));

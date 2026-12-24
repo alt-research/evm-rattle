@@ -139,7 +139,7 @@ repository:
 ```sh
 git clone https://github.com/anthropics/rattle
 git -C rattle checkout 3237c1496
-git clone https://github.com/jiayaoqijia/evm-rattle
+git clone https://github.com/alt-research/evm-rattle
 ```
 
 Build Rattle's compiler first, as
@@ -475,7 +475,7 @@ and the contracts.
 In Claude Code, install both with:
 
 ```text
-/plugin marketplace add jiayaoqijia/evm-rattle
+/plugin marketplace add alt-research/evm-rattle
 /plugin install evm-rattle@evm-rattle
 ```
 

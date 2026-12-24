@@ -5,11 +5,13 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod points;
 mod quadratic;
 mod tower;
 #[cfg(test)]
 mod tests;
 
+pub use points::G2;
 pub use quadratic::Fp2;
 pub use tower::{Fp12, Fp6};
 

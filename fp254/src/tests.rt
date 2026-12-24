@@ -673,3 +673,74 @@ fn frobeniuses()
         ],
     );
 }
+
+fn point_g2(f: &Base, c: [U256; 4]) -> G2
+    panics_only_if { ⊤ }
+{
+    f.from_affine_g2(Some((Fp2 { c0: f.of(c[0]), c1: f.of(c[1]) }, Fp2 { c0: f.of(c[2]), c1: f.of(c[3]) })))
+}
+
+/// Whether a point has these coordinates. The guess of the inverse is wrong, so this tests that it is checked.
+fn is_g2(f: &Base, p: G2, c: [U256; 4]) -> bool
+    panics_only_if { ⊤ }
+{
+    match f.to_affine_from_g2(p, f.zero2()) {
+        Some((x, y)) => f.is_zero2(f.sub2(x, Fp2 { c0: f.of(c[0]), c1: f.of(c[1]) })) && f.is_zero2(f.sub2(y, Fp2 { c0: f.of(c[2]), c1: f.of(c[3]) })),
+        None => false,
+    }
+}
+
+/// Adds a and b, whose sums are known.
+fn sums_g2(a: [U256; 4], b: [U256; 4], twice: [U256; 4], sum: [U256; 4], minus: [U256; 4])
+    panics_only_if { ⊤ }
+{
+    let f = Base::new();
+    let (p, q, zero) = (point_g2(&f, a), point_g2(&f, b), f.infinity_g2());
+    let far = f.add_g2(p, q);
+    assert!(is_g2(&f, far, sum) && is_g2(&f, f.add_g2(q, p), sum));
+    assert!(is_g2(&f, f.double_g2(p), twice) && is_g2(&f, f.add_g2(p, p), twice));
+    assert!(is_g2(&f, f.add_g2(p, zero), a) && is_g2(&f, f.add_g2(zero, p), a));
+    // The same with a z that isn't 1: `near` is b.
+    let opposite = point_g2(&f, minus);
+    let near = f.add_g2(far, opposite);
+    assert!(is_g2(&f, near, b) && is_g2(&f, f.add_g2(near, p), sum) && is_g2(&f, f.add_g2(p, near), sum));
+    assert!(f.is_infinity_g2(f.add_g2(p, opposite)) && f.is_infinity_g2(zero) && f.is_infinity_g2(f.double_g2(zero)) && !f.is_infinity_g2(p));
+}
+
+#[test]
+fn known_g2()
+    panics_only_if { ⊤ }
+{
+    sums_g2(
+        [
+            U256::new(0x13708390a06410d8, 0xf5db5df8ae8a9a91, 0xf4e5773c603948ea, 0x2e539c423b302d13),
+            U256::new(0x0671e510e428b2a1, 0x57b57ac5af3759d5, 0x9d1c1208dee11624, 0x0a09ccf561b55fd9),
+            U256::new(0x9d46d394fb6f6bf6, 0xeb23044ccf535ad4, 0x7a2fec063cb7b6e5, 0x2f8d9f9ab83727c7),
+            U256::new(0xd21414011cfcc763, 0xc1d657fee4214057, 0xe4eebd0d78c91c1b, 0x19b763513924a736),
+        ],
+        [
+            U256::new(0x7f76b30cfc894735, 0x0ff26cc6094a6e9b, 0xa1083d2df1bc35fa, 0x1d2b63f76dc59458),
+            U256::new(0xeac827f1b7bd6783, 0xd4162e5d41a4df5b, 0x43310a4e7b5aae63, 0x0aa8c85149afecea),
+            U256::new(0x4186792c8df69c9c, 0xc038ae3c93c85030, 0x4baebbcef1f35e94, 0x286b2c52de77f01d),
+            U256::new(0x15d897516a02476f, 0x69b2935abcf25ccd, 0xbdf64a761e0e4513, 0x0ce3e7af512369fa),
+        ],
+        [
+            U256::new(0x0e0cc58e9826d8fb, 0x89822cb568dfc969, 0xaa7a685d3f0095b6, 0x20101834550a7d15),
+            U256::new(0xe01a2b6d8270f0bf, 0xb586c25812617df7, 0xa75fbe0ca9ffc98e, 0x0566eed2b6bb584c),
+            U256::new(0xeebd50c84e47349d, 0xb405de1da65d4b4a, 0xdee00082395883e0, 0x19ea09d089c848b2),
+            U256::new(0x173f1994e9241db7, 0xe62b1c1fa744f6c6, 0x9a9fc4ccfeeab0ac, 0x0a66c012d8ebf11c),
+        ],
+        [
+            U256::new(0x223b13e28c2bbf3c, 0x2cc13033b426e66b, 0x47c39fdf6ab73ed7, 0x0c8464318b319114),
+            U256::new(0xaf0abe720f2f11ac, 0x81608c8e8eb83904, 0x0213886f56324964, 0x2338fa808b805bff),
+            U256::new(0x94d3cd2a7d2b02bf, 0x182dbd8e6b06e0d8, 0x42a131f47b9615a5, 0x08f9a8699b6ec1d3),
+            U256::new(0xa5d1dd2feab13f74, 0xda56d7794327958c, 0xd6fdaf4b661ae7b8, 0x2fb13d9d7724cd6f),
+        ],
+        [
+            U256::new(0x13708390a06410d8, 0xf5db5df8ae8a9a91, 0xf4e5773c603948ea, 0x2e539c423b302d13),
+            U256::new(0x0671e510e428b2a1, 0x57b57ac5af3759d5, 0x9d1c1208dee11624, 0x0a09ccf561b55fd9),
+            U256::new(0x9ed9b881dd0d9151, 0xac5e6644991e6fb8, 0x3e2059b044c9a177, 0x00d6aed828fa7862),
+            U256::new(0x6a0c7815bb8035e4, 0xd5ab129284508a35, 0xd36188a908b83c41, 0x16aceb21a80cf8f2),
+        ],
+    );
+}

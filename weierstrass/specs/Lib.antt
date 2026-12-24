@@ -4,6 +4,9 @@
 -- A reviewer can skip `Lemmas`.
 pub mod Lemmas
 
+-- The same rules for coordinates in a quadratic extension
+pub mod Extension
+
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌
 from Rattle.field.specs use minus, over, plus, times, value
 from native.Bool use eqb, ltb

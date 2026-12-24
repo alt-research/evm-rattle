@@ -1,0 +1,286 @@
+//! Points on the two curves of BLS12-381. Code holds a point as x / z^2 and y / z^3, so that it divides only once, at the
+//! end. `weierstrass` says what the sum of two points is, in x and y.
+
+use crate::{Fp, Fp2};
+
+/// A point of y^2 = x^3 + 4: x / z^2 and y / z^3, or infinity if z is 0
+#[derive(Clone, Copy)]
+pub struct G1 {
+    pub x: Fp,
+    pub y: Fp,
+    pub z: Fp,
+}
+
+impl G1 {
+    pub fn infinity() -> G1
+        ensures { specs.point1 result ≡ specs.infinity }
+    {
+        G1 { x: Fp::one(), y: Fp::one(), z: Fp::zero() }
+    }
+
+    /// The point with these coordinates, or infinity
+    pub fn from_affine(p: Option<(Fp, Fp)>) -> G1
+        ensures { specs.point1 result ≡ specs.finite1 p }
+    {
+        match p {
+            Some((x, y)) => {
+                x.bounded();
+                y.bounded();
+                G1 { x, y, z: Fp::one() }
+            }
+            None => G1::infinity(),
+        }
+    }
+
+    pub fn is_infinity(self) -> bool
+        ensures { result ≡ true ↔ specs.point1 self ≡ specs.infinity }
+    {
+        self.z.is_zero()
+    }
+
+    /// The coordinates, unless it is infinity. The inverse of z comes from a guess that is checked.
+    pub fn to_affine_from(self, guess: Fp) -> Option<(Fp, Fp)>
+        ensures { specs.finite1 result ≡ specs.point1 self }
+    {
+        if self.z.is_zero() {
+            return None;
+        }
+        self.x.bounded();
+        self.y.bounded();
+        self.z.bounded();
+        let i = self.z.invert_from(guess);
+        let ii = i.square();
+        let iii = i.mul(ii);
+        let x = self.x.mul(ii);
+        let y = self.y.mul(iii);
+        Some((x, y))
+    }
+
+    /// Twice a point
+    pub fn double(self) -> G1
+        ensures { specs.point1 result ≡ specs.double specs.E1 (specs.point1 self) }
+    {
+        if self.z.is_zero() {
+            return self;
+        }
+        self.x.bounded();
+        self.y.bounded();
+        self.z.bounded();
+        let xx = self.x.square();
+        let x2 = xx.add(xx);
+        let m = x2.add(xx);
+        let yy = self.y.square();
+        let t = self.x.mul(yy);
+        let t2 = t.add(t);
+        let s = t2.add(t2);
+        let c = yy.square();
+        let c2 = c.add(c);
+        let c4 = c2.add(c2);
+        let c8 = c4.add(c4);
+        let mm = m.square();
+        let s2 = s.add(s);
+        let x = mm.sub(s2);
+        let d = s.sub(x);
+        let e = m.mul(d);
+        let y = e.sub(c8);
+        let w = self.y.mul(self.z);
+        let z = w.add(w);
+        x.bounded();
+        y.bounded();
+        z.bounded();
+        G1 { x, y, z }
+    }
+
+    /// The sum of any two points. They are brought to the same z: one is u / z^2 and s / z^3, and the other is h / z^2
+    /// and r / z^3 away.
+    pub fn add(self, other: G1) -> G1
+        ensures { specs.point1 result ≡ specs.add specs.E1 (specs.point1 self) (specs.point1 other) }
+    {
+        if self.z.is_zero() {
+            return other;
+        }
+        if other.z.is_zero() {
+            return self;
+        }
+        self.x.bounded();
+        self.y.bounded();
+        self.z.bounded();
+        other.x.bounded();
+        other.y.bounded();
+        other.z.bounded();
+        let tt = self.z.square();
+        let ttt = self.z.mul(tt);
+        let oo = other.z.square();
+        let ooo = other.z.mul(oo);
+        let u = self.x.mul(oo);
+        let s = self.y.mul(ooo);
+        let u2 = other.x.mul(tt);
+        let s2 = other.y.mul(ttt);
+        let h = u2.sub(u);
+        let r = s2.sub(s);
+        if h.is_zero() {
+            if r.is_zero() {
+                return self.double();
+            }
+            return G1::infinity();
+        }
+        let hh = h.square();
+        let hhh = h.mul(hh);
+        let v = u.mul(hh);
+        let rr = r.square();
+        let q = rr.sub(hhh);
+        let v2 = v.add(v);
+        let x = q.sub(v2);
+        let d = v.sub(x);
+        let e = r.mul(d);
+        let f = s.mul(hhh);
+        let y = e.sub(f);
+        let zz = self.z.mul(other.z);
+        let z = zz.mul(h);
+        x.bounded();
+        y.bounded();
+        z.bounded();
+        G1 { x, y, z }
+    }
+}
+
+/// A point of y^2 = x^3 + 4 (1 + u): x / z^2 and y / z^3, or infinity if z is 0
+#[derive(Clone, Copy)]
+pub struct G2 {
+    pub x: Fp2,
+    pub y: Fp2,
+    pub z: Fp2,
+}
+
+impl G2 {
+    pub fn infinity() -> G2
+        ensures { specs.point2 result ≡ specs.infinity2 }
+    {
+        G2 { x: Fp2::one(), y: Fp2::one(), z: Fp2::zero() }
+    }
+
+    /// The point with these coordinates, or infinity
+    pub fn from_affine(p: Option<(Fp2, Fp2)>) -> G2
+        ensures { specs.point2 result ≡ specs.finite2 p }
+    {
+        match p {
+            Some((x, y)) => {
+                x.bounded();
+                y.bounded();
+                G2 { x, y, z: Fp2::one() }
+            }
+            None => G2::infinity(),
+        }
+    }
+
+    pub fn is_infinity(self) -> bool
+        ensures { result ≡ true ↔ specs.point2 self ≡ specs.infinity2 }
+    {
+        self.z.is_zero()
+    }
+
+    /// The coordinates, unless it is infinity. The inverse of z comes from a guess that is checked.
+    pub fn to_affine_from(self, guess: Fp2) -> Option<(Fp2, Fp2)>
+        ensures { specs.finite2 result ≡ specs.point2 self }
+    {
+        if self.z.is_zero() {
+            return None;
+        }
+        self.x.bounded();
+        self.y.bounded();
+        self.z.bounded();
+        let i = self.z.invert_from(guess);
+        let ii = i.square();
+        let iii = i.mul(ii);
+        let x = self.x.mul(ii);
+        let y = self.y.mul(iii);
+        Some((x, y))
+    }
+
+    /// Twice a point
+    pub fn double(self) -> G2
+        ensures { specs.point2 result ≡ specs.double2 specs.E2 (specs.point2 self) }
+    {
+        if self.z.is_zero() {
+            return self;
+        }
+        self.x.bounded();
+        self.y.bounded();
+        self.z.bounded();
+        let xx = self.x.square();
+        let x2 = xx.add(xx);
+        let m = x2.add(xx);
+        let yy = self.y.square();
+        let t = self.x.mul(yy);
+        let t2 = t.add(t);
+        let s = t2.add(t2);
+        let c = yy.square();
+        let c2 = c.add(c);
+        let c4 = c2.add(c2);
+        let c8 = c4.add(c4);
+        let mm = m.square();
+        let s2 = s.add(s);
+        let x = mm.sub(s2);
+        let d = s.sub(x);
+        let e = m.mul(d);
+        let y = e.sub(c8);
+        let w = self.y.mul(self.z);
+        let z = w.add(w);
+        x.bounded();
+        y.bounded();
+        z.bounded();
+        G2 { x, y, z }
+    }
+
+    /// The sum of any two points. They are brought to the same z: one is u / z^2 and s / z^3, and the other is h / z^2
+    /// and r / z^3 away.
+    pub fn add(self, other: G2) -> G2
+        ensures { specs.point2 result ≡ specs.add2 specs.E2 (specs.point2 self) (specs.point2 other) }
+    {
+        if self.z.is_zero() {
+            return other;
+        }
+        if other.z.is_zero() {
+            return self;
+        }
+        self.x.bounded();
+        self.y.bounded();
+        self.z.bounded();
+        other.x.bounded();
+        other.y.bounded();
+        other.z.bounded();
+        let tt = self.z.square();
+        let ttt = self.z.mul(tt);
+        let oo = other.z.square();
+        let ooo = other.z.mul(oo);
+        let u = self.x.mul(oo);
+        let s = self.y.mul(ooo);
+        let u2 = other.x.mul(tt);
+        let s2 = other.y.mul(ttt);
+        let h = u2.sub(u);
+        let r = s2.sub(s);
+        if h.is_zero() {
+            if r.is_zero() {
+                return self.double();
+            }
+            return G2::infinity();
+        }
+        let hh = h.square();
+        let hhh = h.mul(hh);
+        let v = u.mul(hh);
+        let rr = r.square();
+        let q = rr.sub(hhh);
+        let v2 = v.add(v);
+        let x = q.sub(v2);
+        let d = v.sub(x);
+        let e = r.mul(d);
+        let f = s.mul(hhh);
+        let y = e.sub(f);
+        let zz = self.z.mul(other.z);
+        let z = zz.mul(h);
+        x.bounded();
+        y.bounded();
+        z.bounded();
+        G2 { x, y, z }
+    }
+}

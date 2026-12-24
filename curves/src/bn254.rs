@@ -4,7 +4,7 @@
 use crate::InvalidInput;
 use crate::field::{Arithmetic, Extension, Prime, Small};
 use crate::pairing::{Tower, Twelve};
-use crate::point::{Affine, Curve};
+use crate::point::{Affine, Curve, Group, SmallG2};
 use fp254::Fp;
 
 const ORDER: [u64; 4] = [
@@ -85,12 +85,12 @@ impl Bn254 {
         if x == self.ext.zero() && y == self.ext.zero() {
             return Ok(None);
         }
-        let curve = self.g2();
-        if !curve.contains(&x, &y) {
+        if !self.g2().contains(&x, &y) {
             return Err(InvalidInput);
         }
-        let point = curve.jacobian(&Some((x, y)));
-        if !curve.is_infinity(&curve.mul(&point, &ORDER)) {
+        let group = SmallG2(self.field);
+        let point = group.jacobian(&Some((x, y)));
+        if !group.is_infinity(&group.mul(&point, &ORDER)) {
             return Err(InvalidInput);
         }
         Ok(Some((x, y)))

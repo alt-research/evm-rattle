@@ -6,6 +6,7 @@
 #![total]
 
 mod limbs;
+mod points;
 mod powers;
 mod quadratic;
 mod tower;
@@ -13,6 +14,7 @@ mod tower;
 mod tests;
 
 pub use limbs::Limbs;
+pub use points::{G1, G2};
 pub use quadratic::Fp2;
 pub use tower::{Fp12, Fp6};
 

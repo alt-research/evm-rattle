@@ -1,0 +1,49 @@
+-- The same curves and the same rules, with coordinates in the extension by a root u of minus one. A coordinate
+-- c0 + c1 u is a pair, and `field` says what the operations on pairs are. The groups G2 of the pairings are on such
+-- curves.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.field.specs use Two, minus2, over2, plus2, times2
+from native.Bool use eqb
+from std.Bool use Bool, cond, ◌&&◌
+from std.Path use ◌≡◌
+
+pub record Curve2 : Type 0 where
+  pub p : ℕ
+  pub a : Two
+  pub b : Two
+
+pub data Point2 : Type 0 where
+  infinity2 : Point2
+  affine2 : (x y : Two) → Point2
+
+abbrev pub same2 : Two → Two → Bool
+same2 a b = eqb a.0 b.0 && eqb a.1 b.1
+
+-- x^3 + a x + b
+abbrev pub right_side2 : Curve2 → Two → Two
+right_side2 C x = plus2 C.p (times2 C.p (plus2 C.p (times2 C.p x x) C.a) x) C.b
+
+abbrev pub third2 : (p : ℕ) (slope x1 y1 x2 : Two) → Point2
+third2 p slope x1 y1 x2 =
+  let x = minus2 p (minus2 p (times2 p slope slope) x1) x2 in
+  affine2 x (minus2 p (times2 p slope (minus2 p x1 x)) y1)
+
+abbrev pub double2 : Curve2 → Point2 → Point2
+double2 _ infinity2 = infinity2
+double2 C (affine2 x y) =
+  cond (same2 y (0, 0)) infinity2
+    (third2 C.p (over2 C.p (plus2 C.p (times2 C.p (3, 0) (times2 C.p x x)) C.a) (times2 C.p (2, 0) y)) x y x)
+
+abbrev pub add2 : Curve2 → Point2 → Point2 → Point2
+add2 _ infinity2 Q = Q
+add2 _ (affine2 x y) infinity2 = affine2 x y
+add2 C (affine2 x1 y1) (affine2 x2 y2) =
+  cond (same2 x1 x2) (cond (same2 y1 y2) (double2 C (affine2 x1 y1)) infinity2)
+    (third2 C.p (over2 C.p (minus2 C.p y2 y1) (minus2 C.p x2 x1)) x1 y1 x2)
+
+-- The point that code holds as x / z^2 and y / z^3, or infinity if z is 0
+abbrev pub jacobian2 : (p : ℕ) (x y z : Two) → Point2
+jacobian2 p x y z =
+  cond (same2 z (0, 0)) infinity2
+    (affine2 (over2 p x (times2 p z z)) (over2 p y (times2 p z (times2 p z z))))

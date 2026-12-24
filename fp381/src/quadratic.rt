@@ -16,6 +16,15 @@ impl Fp2 {
         Fp2 { c0, c1 }
     }
 
+    /// Both parts are below P.
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now.c0 < specs.P × self.now.c1 < specs.P }
+    {
+        self.c0.bounded();
+        self.c1.bounded();
+    }
+
     pub fn zero() -> Fp2
         ensures { result.c0 ≡ 0 × result.c1 ≡ 0 }
     {

@@ -1,0 +1,145 @@
+//! Points on the curve of G2 of BN254. Code holds a point as x / z^2 and y / z^3, so that it divides only once, at the
+//! end. `weierstrass` says what the sum of two points is, in x and y.
+
+use crate::{Base, Fp2};
+
+/// A point of y^2 = x^3 + 3 / (9 + u): x / z^2 and y / z^3, or infinity if z is 0
+#[derive(Clone, Copy)]
+pub struct G2 {
+    pub x: Fp2,
+    pub y: Fp2,
+    pub z: Fp2,
+}
+
+impl Base {
+    pub fn infinity_g2(&self) -> G2
+        ensures { specs.point2 result ≡ specs.infinity2 }
+    {
+        G2 { x: self.one2(), y: self.one2(), z: self.zero2() }
+    }
+
+    /// The point with these coordinates, or infinity
+    pub fn from_affine_g2(&self, p: Option<(Fp2, Fp2)>) -> G2
+        ensures { specs.point2 result ≡ specs.finite2 p }
+    {
+        match p {
+            Some((x, y)) => {
+                x.bounded();
+                y.bounded();
+                G2 { x, y, z: self.one2() }
+            }
+            None => self.infinity_g2(),
+        }
+    }
+
+    pub fn is_infinity_g2(&self, p: G2) -> bool
+        ensures { result ≡ true ↔ specs.point2 p ≡ specs.infinity2 }
+    {
+        self.is_zero2(p.z)
+    }
+
+    /// The coordinates, unless it is infinity. The inverse of z comes from a guess that is checked.
+    pub fn to_affine_from_g2(&self, p: G2, guess: Fp2) -> Option<(Fp2, Fp2)>
+        ensures { specs.finite2 result ≡ specs.point2 p }
+    {
+        if self.is_zero2(p.z) {
+            return None;
+        }
+        p.x.bounded();
+        p.y.bounded();
+        p.z.bounded();
+        let i = self.invert2_from(p.z, guess);
+        let ii = self.square2(i);
+        let iii = self.mul2(i, ii);
+        let x = self.mul2(p.x, ii);
+        let y = self.mul2(p.y, iii);
+        Some((x, y))
+    }
+
+    /// Twice a point
+    pub fn double_g2(&self, p: G2) -> G2
+        ensures { specs.point2 result ≡ specs.double2 specs.E2 (specs.point2 p) }
+    {
+        if self.is_zero2(p.z) {
+            return p;
+        }
+        p.x.bounded();
+        p.y.bounded();
+        p.z.bounded();
+        let xx = self.square2(p.x);
+        let x2 = self.add2(xx, xx);
+        let m = self.add2(x2, xx);
+        let yy = self.square2(p.y);
+        let t = self.mul2(p.x, yy);
+        let t2 = self.add2(t, t);
+        let s = self.add2(t2, t2);
+        let c = self.square2(yy);
+        let c2 = self.add2(c, c);
+        let c4 = self.add2(c2, c2);
+        let c8 = self.add2(c4, c4);
+        let mm = self.square2(m);
+        let s2 = self.add2(s, s);
+        let x = self.sub2(mm, s2);
+        let d = self.sub2(s, x);
+        let e = self.mul2(m, d);
+        let y = self.sub2(e, c8);
+        let w = self.mul2(p.y, p.z);
+        let z = self.add2(w, w);
+        x.bounded();
+        y.bounded();
+        z.bounded();
+        G2 { x, y, z }
+    }
+
+    /// The sum of any two points. They are brought to the same z: one is u / z^2 and s / z^3, and the other is h / z^2
+    /// and r / z^3 away.
+    pub fn add_g2(&self, p: G2, q: G2) -> G2
+        ensures { specs.point2 result ≡ specs.add2 specs.E2 (specs.point2 p) (specs.point2 q) }
+    {
+        if self.is_zero2(p.z) {
+            return q;
+        }
+        if self.is_zero2(q.z) {
+            return p;
+        }
+        p.x.bounded();
+        p.y.bounded();
+        p.z.bounded();
+        q.x.bounded();
+        q.y.bounded();
+        q.z.bounded();
+        let tt = self.square2(p.z);
+        let ttt = self.mul2(p.z, tt);
+        let oo = self.square2(q.z);
+        let ooo = self.mul2(q.z, oo);
+        let u = self.mul2(p.x, oo);
+        let s = self.mul2(p.y, ooo);
+        let u2 = self.mul2(q.x, tt);
+        let s2 = self.mul2(q.y, ttt);
+        let h = self.sub2(u2, u);
+        let r = self.sub2(s2, s);
+        if self.is_zero2(h) {
+            if self.is_zero2(r) {
+                return self.double_g2(p);
+            }
+            return self.infinity_g2();
+        }
+        let hh = self.square2(h);
+        let hhh = self.mul2(h, hh);
+        let v = self.mul2(u, hh);
+        let rr = self.square2(r);
+        let w = self.sub2(rr, hhh);
+        let v2 = self.add2(v, v);
+        let x = self.sub2(w, v2);
+        let d = self.sub2(v, x);
+        let e = self.mul2(r, d);
+        let f = self.mul2(s, hhh);
+        let y = self.sub2(e, f);
+        let zz = self.mul2(p.z, q.z);
+        let z = self.mul2(zz, h);
+        x.bounded();
+        y.bounded();
+        z.bounded();
+        G2 { x, y, z }
+    }
+}

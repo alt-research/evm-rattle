@@ -10,3 +10,4 @@ pub mod Quadratic
 pub mod Inverses
 pub mod Powers
 pub mod Cyclotomic
+pub mod Quotients

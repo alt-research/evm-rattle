@@ -953,3 +953,133 @@ fn frobeniuses()
         ],
     );
 }
+
+fn point_g1(c: [Limbs; 2]) -> G1
+    panics_only_if { ⊤ }
+{
+    G1::from_affine(Some((Fp::of(c[0]), Fp::of(c[1]))))
+}
+
+/// Whether a point has these coordinates. The guess of the inverse is wrong, so this tests that it is checked.
+fn is_g1(p: G1, c: [Limbs; 2]) -> bool
+    panics_only_if { ⊤ }
+{
+    match p.to_affine_from(Fp::zero()) {
+        Some((x, y)) => x.sub(Fp::of(c[0])).is_zero() && y.sub(Fp::of(c[1])).is_zero(),
+        None => false,
+    }
+}
+
+/// Adds a and b, whose sums are known.
+fn sums_g1(a: [Limbs; 2], b: [Limbs; 2], twice: [Limbs; 2], sum: [Limbs; 2], minus: [Limbs; 2])
+    panics_only_if { ⊤ }
+{
+    let (p, q, zero) = (point_g1(a), point_g1(b), G1::infinity());
+    let far = p.add(q);
+    assert!(is_g1(far, sum) && is_g1(q.add(p), sum));
+    assert!(is_g1(p.double(), twice) && is_g1(p.add(p), twice));
+    assert!(is_g1(p.add(zero), a) && is_g1(zero.add(p), a));
+    // The same with a z that isn't 1: `near` is b.
+    let opposite = point_g1(minus);
+    let near = far.add(opposite);
+    assert!(is_g1(near, b) && is_g1(near.add(p), sum) && is_g1(p.add(near), sum));
+    assert!(p.add(opposite).is_infinity() && zero.is_infinity() && zero.double().is_infinity() && !p.is_infinity());
+}
+
+#[test]
+fn known_g1()
+    panics_only_if { ⊤ }
+{
+    sums_g1(
+        [
+            Limbs::new(0xa575af0f18fb13dc, 0xa91a8c46e59a00dc, 0x36d8636b5fcc5ac7, 0x3cdc98ff707965e5, 0x4159aa33a98622da, 0x10e7791fb972fe01),
+            Limbs::new(0xfbf0bcd70d67c6e2, 0xbc40b4578b85cbaf, 0x3cd2501832ab5c4a, 0xb6b01cc6681e8a4c, 0x30c10512367494bf, 0x16ba437edcc6551e),
+        ],
+        [
+            Limbs::new(0x1b72cc2215a57793, 0x6263ee31e953a86d, 0x866816fd0826ce7b, 0x991224ec2a74beb2, 0x041314ca93e1fee0, 0x19cdf3807146e68e),
+            Limbs::new(0xe7da608505d48616, 0x22c9f5c77db40989, 0x35c0752ac9742b45, 0x41bfaf99f604d1f8, 0xf45c6e4fc2780554, 0x07481b1f261aabac),
+        ],
+        [
+            Limbs::new(0x125eb0539891aeed, 0x86bb00ebd0f90d4b, 0x2b596ab67f00e41c, 0x81dc43b00304015b, 0x577fefbedd61077a, 0x0f81da25ecf1c84b),
+            Limbs::new(0x39e4deb234bd9e19, 0xcd806fd31c3071b7, 0x1df7fd1c47b03181, 0x209a3af61147996c, 0x6d6ce37877b743fe, 0x11af629591ec8691),
+        ],
+        [
+            Limbs::new(0x08bb96f3c1c089d3, 0x7b45b008607b9a91, 0xe7f6946f85404362, 0x3c9d2b5f9bf2c7e2, 0x7fcbc9c420f5e315, 0x19bef05aaba1ea46),
+            Limbs::new(0x48c65e071bb54117, 0x3194ab53a998e48a, 0x1bd47cb562cc189b, 0x490dd10f27068d16, 0xa748a85e4e401fa0, 0x0adb3250ba142db6),
+        ],
+        [
+            Limbs::new(0xa575af0f18fb13dc, 0xa91a8c46e59a00dc, 0x36d8636b5fcc5ac7, 0x3cdc98ff707965e5, 0x4159aa33a98622da, 0x10e7791fb972fe01),
+            Limbs::new(0xbe0e4328f297e3c9, 0x626b4ba725ce344f, 0x2a5e8288c40599d9, 0xadc72ebe8b668873, 0x1a5aa2a40cd71817, 0x0346ce6b5cb9917c),
+        ],
+    );
+}
+
+fn point_g2(c: [Limbs; 4]) -> G2
+    panics_only_if { ⊤ }
+{
+    G2::from_affine(Some((Fp2::new(Fp::of(c[0]), Fp::of(c[1])), Fp2::new(Fp::of(c[2]), Fp::of(c[3])))))
+}
+
+/// Whether a point has these coordinates. The guess of the inverse is wrong, so this tests that it is checked.
+fn is_g2(p: G2, c: [Limbs; 4]) -> bool
+    panics_only_if { ⊤ }
+{
+    match p.to_affine_from(Fp2::zero()) {
+        Some((x, y)) => x.sub(Fp2::new(Fp::of(c[0]), Fp::of(c[1]))).is_zero() && y.sub(Fp2::new(Fp::of(c[2]), Fp::of(c[3]))).is_zero(),
+        None => false,
+    }
+}
+
+/// Adds a and b, whose sums are known.
+fn sums_g2(a: [Limbs; 4], b: [Limbs; 4], twice: [Limbs; 4], sum: [Limbs; 4], minus: [Limbs; 4])
+    panics_only_if { ⊤ }
+{
+    let (p, q, zero) = (point_g2(a), point_g2(b), G2::infinity());
+    let far = p.add(q);
+    assert!(is_g2(far, sum) && is_g2(q.add(p), sum));
+    assert!(is_g2(p.double(), twice) && is_g2(p.add(p), twice));
+    assert!(is_g2(p.add(zero), a) && is_g2(zero.add(p), a));
+    // The same with a z that isn't 1: `near` is b.
+    let opposite = point_g2(minus);
+    let near = far.add(opposite);
+    assert!(is_g2(near, b) && is_g2(near.add(p), sum) && is_g2(p.add(near), sum));
+    assert!(p.add(opposite).is_infinity() && zero.is_infinity() && zero.double().is_infinity() && !p.is_infinity());
+}
+
+#[test]
+fn known_g2()
+    panics_only_if { ⊤ }
+{
+    sums_g2(
+        [
+            Limbs::new(0x8eff3d1468df2688, 0xfcd14d683024b054, 0x62cb1ff49db6f004, 0xc0f1102378de1245, 0xe671a9f21d65028c, 0x0411a5de6730ffec),
+            Limbs::new(0xee9d7dc641a894d6, 0xf97096c5e9a1a770, 0xdd183baff112709c, 0x1d973363c1234a86, 0x3329db46608b6c12, 0x00fb837804dba821),
+            Limbs::new(0xfd947e7c6925fd14, 0xe0bdc4865cc2c4d0, 0x15eed416b4ef9938, 0x317360bac52f6aab, 0x75811ac084a7f814, 0x19b5e8f5d4a72f2b),
+            Limbs::new(0x3b893e1be5aa4986, 0xac2822b446f5b5de, 0xf925bd6662b4298b, 0xee4b953bffb8b8c7, 0xe62d11a254edd041, 0x093567b4228be17e),
+        ],
+        [
+            Limbs::new(0xd06011f6a6b1a5ff, 0xdd3bb8db3358693a, 0xf7314c6cf980fa23, 0x32d45643dc3aa03a, 0x6465ead9f5afc478, 0x018405e4b67f957b),
+            Limbs::new(0x7126d8b54d3f8393, 0x68117f3799c37f3f, 0xa6b16b0f4dc23543, 0x8bb09d3bae85b5ea, 0xa7f10774c55a9e83, 0x0c48e0d4f9404ae0),
+            Limbs::new(0xc07c538589860762, 0x36e77e1cf632c881, 0xcb50e615ec7f3466, 0x29b1790cd2c0d9c1, 0xc8ca471ce4ed40e7, 0x07e61f4ec5bc9e2c),
+            Limbs::new(0x5638ed74fb956881, 0x77401a3e8d04057e, 0xe18d3ee46d58ab7e, 0x93d9ad9e4e246dd6, 0x56fc5dfece21898a, 0x11dfaf9281901dd3),
+        ],
+        [
+            Limbs::new(0x8ae66e0dfce8f754, 0x9fa332bc63bd91d2, 0xe2a89107ec248bb3, 0xc60725886f925db0, 0x962be528e6a5cb65, 0x1796abe0d9e4a703),
+            Limbs::new(0x0dd57f79b1afa991, 0x92e3d3bf2f8a6b23, 0x2dd13c28eda41684, 0xb5547226e86f8e75, 0xfa1300048a0e6f1a, 0x0fb665f5a7559cb0),
+            Limbs::new(0xd63c25f6a735c35d, 0xef95bf82d328dc01, 0x898e6fd7affebc7a, 0xab1528abb7249e99, 0x6c9fdf35e54f74b4, 0x03422dbbe4a06a4c),
+            Limbs::new(0x543824953e7c1c17, 0x4e7532d98eb189fa, 0xdd95337cd2336d3c, 0x5c3c5a745f338278, 0xb3584a286191149f, 0x10aa5504b469427e),
+        ],
+        [
+            Limbs::new(0x86f3ef6a973a3ed7, 0xd2f9f06fb8c7fd15, 0x999d5e1a05c58144, 0x290ab9478e08ecd1, 0xc581788578379995, 0x0027513925b419f6),
+            Limbs::new(0x831cd9c578e893d0, 0x2c0202b7f6b25226, 0x8a81579dbce07dec, 0x9841b035f9d5ed93, 0x9ec7882e14083eac, 0x1292b2ce751f6f85),
+            Limbs::new(0xe0f65ba3ce7a153a, 0x09757aa29761160b, 0xee122f24c62f6a6e, 0x6f33970fd7eac448, 0x6209d52840250eea, 0x17f36da49414d770),
+            Limbs::new(0x18abaa5a0c2715bd, 0x20d5affe601757e3, 0x59c58e95ea62de08, 0x10e871ba72bbdefd, 0x79805751b183fb63, 0x086d471f958f3ff6),
+        ],
+        [
+            Limbs::new(0x8eff3d1468df2688, 0xfcd14d683024b054, 0x62cb1ff49db6f004, 0xc0f1102378de1245, 0xe671a9f21d65028c, 0x0411a5de6730ffec),
+            Limbs::new(0xee9d7dc641a894d6, 0xf97096c5e9a1a770, 0xdd183baff112709c, 0x1d973363c1234a86, 0x3329db46608b6c12, 0x00fb837804dba821),
+            Limbs::new(0xbc6a818396d9ad97, 0x3dee3b7854913b2e, 0x5141fe8a41c15ceb, 0x3303eaca2e55a814, 0xd59a8cf5bea3b4c3, 0x004b28f464d8b76e),
+            Limbs::new(0x7e75c1e41a556125, 0x7283dd4a6a5e4a21, 0x6e0b153a93fccc98, 0x762bb648f3cc59f7, 0x64ee9613ee5ddc95, 0x10cbaa3616f4051b),
+        ],
+    );
+}

@@ -1,0 +1,160 @@
+-- Dividing in the extension by a root of minus one, for a prime p where p % 4 is 3. This is `Division` for pairs.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from Rattle.field.specs use IsPrime, Two, conj2, minus, minus2, norm2, over, over2, plus, plus2, times, times2
+from Rattle.field.specs.Lemmas.Division use
+    minus-below, minus-self, minus-zero, nothing-times, over-below, over-times, plus-below, plus-minus, times-below,
+    times-cancel, times-zero
+from Rattle.field.specs.Lemmas.Quadratic use norm-zero
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from native.Nat use mod-eq_of_lt
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Base : ℕ → Type 0
+Base p = IsPrime p × (p % 4 ≡ 3)
+
+abbrev pub Small : ℕ → Two → Type 0
+Small p a = (a.0 < p) × (a.1 < p)
+
+abbrev pub nil : Two
+nil = (0, 0)
+
+pub both : {a b : Two} → a.0 ≡ b.0 → a.1 ≡ b.1 → a ≡ b
+both f g = λ i. (f i, g i)
+
+pub nil-or : (a : Two) → (a ≡ nil) ⊎ (a ≢ nil)
+nil-or a =
+    let first : (a.0 ≡ 0) ⊎ (a.0 ≢ 0) = omega only in
+    let second : (a.1 ≡ 0) ⊎ (a.1 ≢ 0) = omega only in
+    elim first [
+      | inl none ↦ elim second [
+        | inl none' ↦ inl (both none none')
+        | inr some ↦ inr (λ is. some (ap (λ t. t.1) is))
+      ]
+      | inr some ↦ inr (λ is. some (ap (λ t. t.0) is))
+    ]
+
+-- ---- Results are below p.
+
+pub plus2-below : (p : ℕ) (a b : Two) → 1 < p → Small p (plus2 p a b)
+plus2-below p a b large = (plus-below p _ _ large, plus-below p _ _ large)
+
+pub minus2-below : (p : ℕ) (a b : Two) → 1 < p → Small p (minus2 p a b)
+minus2-below p a b large = (minus-below p _ _ large, minus-below p _ _ large)
+
+pub times2-below : (p : ℕ) (a b : Two) → 1 < p → Small p (times2 p a b)
+times2-below p a b large = (minus-below p _ _ large, plus-below p _ _ large)
+
+pub over2-below : (p : ℕ) (a b : Two) → 1 < p → Small p (over2 p a b)
+over2-below p a b large = (over-below p _ _ large, over-below p _ _ large)
+
+-- ---- Sums and differences
+
+pub minus2-self : (p : ℕ) (a : Two) → Small p a → minus2 p a a ≡ nil
+minus2-self p a small = both (minus-self p a.0 small.0) (minus-self p a.1 small.1)
+
+pub minus2-zero : (p : ℕ) (a b : Two) → Small p a → Small p b → minus2 p a b ≡ nil → a ≡ b
+minus2-zero p a b small-a small-b none =
+    both (minus-zero p a.0 b.0 small-a.0 small-b.0 (ap (λ t. t.0) none))
+      (minus-zero p a.1 b.1 small-a.1 small-b.1 (ap (λ t. t.1) none))
+
+pub plus2-minus2 : (p : ℕ) (a b : Two) → Small p a → Small p b → plus2 p b (minus2 p a b) ≡ a
+plus2-minus2 p a b small-a small-b =
+    both (plus-minus p a.0 b.0 small-a.0 small-b.0) (plus-minus p a.1 b.1 small-a.1 small-b.1)
+
+-- ---- Products
+
+nought : (p n : ℕ) → n ≡ times p 0 0 → n ≡ 0
+nought p n is = is ∙ nothing-times p 0
+
+pub plus2-nothing : (p : ℕ) → 1 < p → plus2 p nil nil ≡ nil
+plus2-nothing p large =
+    both (nought p (plus p 0 0) (ring large (reify var) refl)) (nought p (plus p 0 0) (ring large (reify var) refl))
+
+pub times2-nothing : (p : ℕ) (a : Two) → 1 < p → times2 p a nil ≡ nil
+times2-nothing p a large =
+    both (nought p (times2 p a nil).0 (ring large (reify var) refl))
+      (nought p (times2 p a nil).1 (ring large (reify var) refl))
+
+pub nothing-times2 : (p : ℕ) (a : Two) → 1 < p → times2 p nil a ≡ nil
+nothing-times2 p a large =
+    both (nought p (times2 p nil a).0 (ring large (reify var) refl))
+      (nought p (times2 p nil a).1 (ring large (reify var) refl))
+
+unit : (p n : ℕ) → n < p → times p n 1 ≡ n
+unfolding times
+unit p n small = ap (λ it. it % p) (omega only) ∙ mod-eq_of_lt small
+
+pub times2-one : (p : ℕ) (a : Two) → 1 < p → Small p a → times2 p a (1, 0) ≡ a
+times2-one p a large small =
+    let first : (times2 p a (1, 0)).0 ≡ times p a.0 1 = ring large (reify var) refl in
+    let second : (times2 p a (1, 0)).1 ≡ times p a.1 1 = ring large (reify var) refl in
+    both (first ∙ unit p a.0 small.0) (second ∙ unit p a.1 small.1)
+
+-- ---- The norm, and quotients
+
+pub norm2-some : (p : ℕ) (a : Two) → Base p → Small p a → a ≢ nil → norm2 p a ≢ 0
+norm2-some p a base small some none =
+    let (first, second) = norm-zero p a.0 a.1 base.0 base.1 small.0 small.1 none in some (both first second)
+
+norm2-below : (p : ℕ) (a : Two) → 1 < p → norm2 p a < p
+norm2-below p a large = plus-below p _ _ large
+
+-- A product is 0 only if a factor is.
+pub times2-zero : (p : ℕ) (a b : Two) → Base p → Small p a → Small p b → times2 p a b ≡ nil → a ≢ nil → b ≡ nil
+times2-zero p a b base small-a small-b none some =
+    let large = base.0.0 in
+    let n = norm2 p a in
+    let back : times2 p (conj2 p a) (times2 p a b) ≡ nil =
+      ap (times2 p (conj2 p a)) none ∙ times2-nothing p (conj2 p a) large in
+    let first : times p n b.0 ≡ (times2 p (conj2 p a) (times2 p a b)).0 = ring large (reify var) refl in
+    let second : times p n b.1 ≡ (times2 p (conj2 p a) (times2 p a b)).1 = ring large (reify var) refl in
+    let some_n = norm2-some p a base small-a some in
+    both
+      (times-zero p n b.0 base.0 (norm2-below p a large) small-b.0 (first ∙ ap (λ t. t.0) back) some_n)
+      (times-zero p n b.1 base.0 (norm2-below p a large) small-b.1 (second ∙ ap (λ t. t.1) back) some_n)
+
+pub times2-some : (p : ℕ) (a b : Two) → Base p → Small p a → Small p b → a ≢ nil → b ≢ nil → times2 p a b ≢ nil
+times2-some p a b base small-a small-b some_a some_b none = some_b (times2-zero p a b base small-a small-b none some_a)
+
+pub over2-times : (p : ℕ) (a b : Two) → Base p → Small p a → Small p b → b ≢ nil → times2 p (over2 p a b) b ≡ a
+over2-times p a b base small-a small-b some =
+    let large = base.0.0 in
+    let n = norm2 p b in
+    let top = times2 p a (conj2 p b) in
+    let q = over2 p a b in
+    let some_n = norm2-some p b base small-b some in
+    let small-n = norm2-below p b large in
+    let small-top = times2-below p a (conj2 p b) large in
+    let whole : (times p q.0 n, times p q.1 n) ≡ top =
+      both (over-times p top.0 n base.0 small-top.0 small-n some_n)
+        (over-times p top.1 n base.0 small-top.1 small-n some_n) in
+    let first : times p (times2 p q b).0 n ≡ (times2 p (times p q.0 n, times p q.1 n) b).0 =
+      ring large (reify var) refl in
+    let second : times p (times2 p q b).1 n ≡ (times2 p (times p q.0 n, times p q.1 n) b).1 =
+      ring large (reify var) refl in
+    let first' : (times2 p top b).0 ≡ times p a.0 n = ring large (reify var) refl in
+    let second' : (times2 p top b).1 ≡ times p a.1 n = ring large (reify var) refl in
+    let small-product = times2-below p q b large in
+    both
+      (times-cancel p (times2 p q b).0 a.0 n base.0 small-product.0 small-a.0 small-n some_n
+        (first ∙ ap (λ t. (times2 p t b).0) whole ∙ first'))
+      (times-cancel p (times2 p q b).1 a.1 n base.0 small-product.1 small-a.1 small-n some_n
+        (second ∙ ap (λ t. (times2 p t b).1) whole ∙ second'))
+
+-- a / c is the only element whose product with c is a.
+pub over2-is : (p : ℕ) (a b c : Two) → Base p → Small p a → Small p b → Small p c → c ≢ nil → times2 p b c ≡ a
+    → over2 p a c ≡ b
+over2-is p a b c base small-a small-b small-c some is =
+    let large = base.0.0 in
+    let q = over2 p a c in
+    let same : times2 p q c ≡ times2 p b c = over2-times p a c base small-a small-c some ∙ sym is in
+    let first : (times2 p c (minus2 p q b)).0 ≡ (minus2 p (times2 p q c) (times2 p b c)).0 =
+      ring large (reify var) refl in
+    let second : (times2 p c (minus2 p q b)).1 ≡ (minus2 p (times2 p q c) (times2 p b c)).1 =
+      ring large (reify var) refl in
+    minus2-zero p q b (over2-below p a c large) small-b
+      (times2-zero p c (minus2 p q b) base small-c (minus2-below p q b large)
+        (both first second ∙ ap (λ t. minus2 p t (times2 p b c)) same
+          ∙ minus2-self p (times2 p b c) (times2-below p b c large)) some)

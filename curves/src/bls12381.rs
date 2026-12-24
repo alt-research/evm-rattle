@@ -6,8 +6,8 @@ use crate::constants::{G2_H_EFF, KZG_S_G2};
 use crate::field::{Arithmetic, Extension, Fe, Large, Prime, from_be_bytes, is_at_least, raw_sub};
 use crate::mapping;
 use crate::pairing::{Tower, Twelve};
-use crate::point::{Affine, Curve, Jacobian};
-use fp381::Fp;
+use crate::point::{Affine, Curve, Group, LargeG1, LargeG2};
+use fp381::{Fp, G1, G2};
 
 const ORDER: Fe = [
     0xffffffff00000001,
@@ -155,18 +155,18 @@ impl Bls12381 {
         Ok(Some((x, y)))
     }
 
-    fn write_g1(&self, p: &Jacobian<Fp>) -> Vec<u8> {
+    fn write_g1(&self, p: &G1) -> Vec<u8> {
         let mut out = vec![0u8; 128];
-        if let Some((x, y)) = self.g1().affine(p) {
+        if let Some((x, y)) = LargeG1.affine(p) {
             self.field.write(&x, &mut out[..64]);
             self.field.write(&y, &mut out[64..]);
         }
         out
     }
 
-    fn write_g2(&self, p: &Jacobian<[Fp; 2]>) -> Vec<u8> {
+    fn write_g2(&self, p: &G2) -> Vec<u8> {
         let mut out = vec![0u8; 256];
-        if let Some((x, y)) = self.g2().affine(p) {
+        if let Some((x, y)) = LargeG2.affine(p) {
             self.field.write(&x[0], &mut out[..64]);
             self.field.write(&x[1], &mut out[64..128]);
             self.field.write(&y[0], &mut out[128..192]);
@@ -175,18 +175,16 @@ impl Bls12381 {
         out
     }
 
-    fn check_order_g1(&self, p: &Jacobian<Fp>) -> Result<(), InvalidInput> {
-        let curve = self.g1();
-        if curve.is_infinity(&curve.mul(p, &ORDER[..4])) {
+    fn check_order_g1(&self, p: &G1) -> Result<(), InvalidInput> {
+        if LargeG1.is_infinity(&LargeG1.mul(p, &ORDER[..4])) {
             Ok(())
         } else {
             Err(InvalidInput)
         }
     }
 
-    fn check_order_g2(&self, p: &Jacobian<[Fp; 2]>) -> Result<(), InvalidInput> {
-        let curve = self.g2();
-        if curve.is_infinity(&curve.mul(p, &ORDER[..4])) {
+    fn check_order_g2(&self, p: &G2) -> Result<(), InvalidInput> {
+        if LargeG2.is_infinity(&LargeG2.mul(p, &ORDER[..4])) {
             Ok(())
         } else {
             Err(InvalidInput)
@@ -198,30 +196,27 @@ impl Bls12381 {
 
     /// Adds two points, in 256 bytes.
     pub fn g1_add(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
-        let curve = self.g1();
-        let p = curve.jacobian(&self.read_g1(&input[..128])?);
-        let q = curve.jacobian(&self.read_g1(&input[128..256])?);
-        Ok(self.write_g1(&curve.add(&p, &q)))
+        let p = LargeG1.jacobian(&self.read_g1(&input[..128])?);
+        let q = LargeG1.jacobian(&self.read_g1(&input[128..256])?);
+        Ok(self.write_g1(&LargeG1.add(&p, &q)))
     }
 
     /// Adds two points, in 512 bytes.
     pub fn g2_add(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
-        let curve = self.g2();
-        let p = curve.jacobian(&self.read_g2(&input[..256])?);
-        let q = curve.jacobian(&self.read_g2(&input[256..512])?);
-        Ok(self.write_g2(&curve.add(&p, &q)))
+        let p = LargeG2.jacobian(&self.read_g2(&input[..256])?);
+        let q = LargeG2.jacobian(&self.read_g2(&input[256..512])?);
+        Ok(self.write_g2(&LargeG2.add(&p, &q)))
     }
 
     /// Adds products of points and numbers, in 160 bytes each.
     pub fn g1_msm(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
-        let curve = self.g1();
-        let mut sum = curve.infinity();
+        let mut sum = LargeG1.infinity();
         let mut at = 0;
         while at < input.len() {
-            let p = curve.jacobian(&self.read_g1(&input[at..at + 128])?);
+            let p = LargeG1.jacobian(&self.read_g1(&input[at..at + 128])?);
             self.check_order_g1(&p)?;
             let scalar = from_be_bytes(&input[at + 128..at + 160]);
-            sum = curve.add(&sum, &curve.mul(&p, &scalar[..4]));
+            sum = LargeG1.add(&sum, &LargeG1.mul(&p, &scalar[..4]));
             at += 160;
         }
         Ok(self.write_g1(&sum))
@@ -229,14 +224,13 @@ impl Bls12381 {
 
     /// Adds products of points and numbers, in 288 bytes each.
     pub fn g2_msm(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
-        let curve = self.g2();
-        let mut sum = curve.infinity();
+        let mut sum = LargeG2.infinity();
         let mut at = 0;
         while at < input.len() {
-            let p = curve.jacobian(&self.read_g2(&input[at..at + 256])?);
+            let p = LargeG2.jacobian(&self.read_g2(&input[at..at + 256])?);
             self.check_order_g2(&p)?;
             let scalar = from_be_bytes(&input[at + 256..at + 288]);
-            sum = curve.add(&sum, &curve.mul(&p, &scalar[..4]));
+            sum = LargeG2.add(&sum, &LargeG2.mul(&p, &scalar[..4]));
             at += 288;
         }
         Ok(self.write_g2(&sum))
@@ -249,9 +243,9 @@ impl Bls12381 {
         let mut at = 0;
         while at < input.len() {
             let p = self.read_g1(&input[at..at + 128])?;
-            self.check_order_g1(&self.g1().jacobian(&p))?;
+            self.check_order_g1(&LargeG1.jacobian(&p))?;
             let q = self.read_g2(&input[at + 128..at + 384])?;
-            self.check_order_g2(&self.g2().jacobian(&q))?;
+            self.check_order_g2(&LargeG2.jacobian(&q))?;
             pairs.push((p, q));
             at += 384;
         }
@@ -260,17 +254,15 @@ impl Bls12381 {
 
     pub fn map_to_g1(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
         let u = self.read_field(&input[..64])?;
-        let curve = self.g1();
-        let point = curve.jacobian(&mapping::map_to_g1(&self.field, &u));
+        let point = LargeG1.jacobian(&mapping::map_to_g1(&self.field, &u));
         // 1 - x clears the cofactor.
-        Ok(self.write_g1(&curve.mul(&point, &[X + 1])))
+        Ok(self.write_g1(&LargeG1.mul(&point, &[X + 1])))
     }
 
     pub fn map_to_g2(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
         let u = self.read_extension(&input[..128])?;
-        let curve = self.g2();
-        let point = curve.jacobian(&mapping::map_to_g2(&self.ext, &u));
-        Ok(self.write_g2(&curve.mul(&point, &G2_H_EFF)))
+        let point = LargeG2.jacobian(&mapping::map_to_g2(&self.ext, &u));
+        Ok(self.write_g2(&LargeG2.mul(&point, &G2_H_EFF)))
     }
 
     /// Whether the product of the pairings is one, for points of the right
@@ -330,7 +322,7 @@ fn read_compressed(curves: &Bls12381, input: &[u8]) -> Result<Affine<Fp>, Invali
         y = field.neg(&y);
     }
     let point = Some((x, y));
-    curves.check_order_g1(&curve.jacobian(&point))?;
+    curves.check_order_g1(&LargeG1.jacobian(&point))?;
     Ok(point)
 }
 
@@ -357,7 +349,7 @@ pub fn verify_kzg_proof(
     let minus_y = minus_scalar(y)?;
 
     let (f, e) = (&curves.field, &curves.ext);
-    let (g1, g2) = (curves.g1(), curves.g2());
+    let (g1, g2) = (LargeG1, LargeG2);
     let convert = |point: &[Fe; 2]| [f.reduced(&point[0]), f.reduced(&point[1])];
     let generator1 = g1.jacobian(&Some((f.reduced(&G1_X), f.reduced(&G1_Y))));
     let generator2 = (convert(&G2_X), convert(&G2_Y));

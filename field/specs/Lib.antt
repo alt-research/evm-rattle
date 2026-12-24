@@ -9,7 +9,7 @@ pub mod Lemmas
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌
 from native.List use get_elem?
 from std.List use List
-from std.Logic use ◌⊎◌
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -101,6 +101,26 @@ abbrev pub times12 : ℕ → Two → Twelve → Twelve → Twelve
 times12 p xi a b =
   (plus6 p (times6 p xi a.0 b.0) (by-v p xi (times6 p xi a.1 b.1)),
    plus6 p (times6 p xi a.0 b.1) (times6 p xi a.1 b.0))
+
+-- ---- Inverses in the extensions. a times its adjugate is (norm6 a, 0, 0), and a times its conjugate is norm12 a,
+-- with no w. An element is invertible when its norm, down to degree 2, is not 0.
+
+abbrev pub adjugate6 : ℕ → Two → Six → Six
+adjugate6 p xi a =
+  (minus2 p (times2 p a.0 a.0) (times2 p xi (times2 p a.1 a.2)),
+   minus2 p (times2 p xi (times2 p a.2 a.2)) (times2 p a.0 a.1),
+   minus2 p (times2 p a.1 a.1) (times2 p a.0 a.2))
+
+abbrev pub norm6 : ℕ → Two → Six → Two
+norm6 p xi a =
+  plus2 p (times2 p a.0 (adjugate6 p xi a).0)
+    (times2 p xi (plus2 p (times2 p a.2 (adjugate6 p xi a).1) (times2 p a.1 (adjugate6 p xi a).2)))
+
+abbrev pub norm12 : ℕ → Two → Twelve → Six
+norm12 p xi a = minus6 p (times6 p xi a.0 a.0) (by-v p xi (times6 p xi a.1 a.1))
+
+abbrev pub nonzero2 : Two → Type 0
+nonzero2 a = (a.0 ≢ 0) ⊎ (a.1 ≢ 0)
 
 -- a / b modulo a prime p, by Fermat's little theorem. Dividing by 0 gives 0.
 unfoldable pub over : (p a b : ℕ) → ℕ

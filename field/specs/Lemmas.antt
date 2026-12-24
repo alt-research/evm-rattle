@@ -7,3 +7,4 @@ pub mod Ring
 pub mod Division
 pub mod Roots
 pub mod Quadratic
+pub mod Inverses

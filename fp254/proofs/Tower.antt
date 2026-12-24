@@ -7,10 +7,12 @@ mod Tower ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌<◌
 use Rattle.fp254.crate.needs as needs
-from Rattle.field.specs use minus, plus, times
+from Rattle.field.specs use
+    adjugate6, by-v, minus, minus6, nonzero2, norm6, norm12, plus, times, times2, times6, times12
+from Rattle.field.specs.Lemmas.Inverses use inverse6, inverse12
 from Rattle.field.specs.Lemmas.Ring use ring, var
-from Rattle.fp254.specs use P
-from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from Rattle.fp254.specs use P, XI, six, twelve
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 large : 1 < P
 large = omega
@@ -446,3 +448,59 @@ tower-impl-Base-mul12_by_line-returns known =
       grind_qf only (f-sa-00, f-sa-01, f-sa-10, f-sa-11, f-sa-20, f-sa-21, known.add2-sum.ensures.value, f-cross-00, f-cross-01, f-cross-10, f-cross-11, f-cross-20, f-cross-21, f-low-00, f-low-01, f-low-10, f-low-11, f-low-20, f-low-21, f-less-00, f-less-01, f-less-10, f-less-11, f-less-20, f-less-21, f-high-00, f-high-01, f-high-10, f-high-11, f-high-20, f-high-21, f-c1-00, f-c1-01, f-c1-10, f-c1-11, f-c1-20, f-c1-21) in
     let r121 : (minus P (minus P (plus P (plus P (plus P (times P (plus P a000 a100) 0) (times P (plus P a001 a101) 0)) (plus P (times P (plus P a010 a110) constant1) (times P (plus P a011 a111) constant0))) (plus P (times P (plus P a020 a120) (plus P height1 linear1)) (times P (plus P a021 a121) (plus P height0 linear0)))) (plus P (plus P (plus P (times P a000 0) (times P a001 0)) (plus P (times P a010 0) (times P a011 0))) (plus P (times P a020 height1) (times P a021 height0)))) (plus P (plus P (plus P (times P a100 0) (times P a101 0)) (plus P (times P a110 constant1) (times P a111 constant0))) (plus P (times P a120 linear1) (times P a121 linear0)))) ≡ (plus P (plus P (plus P (plus P (times P a000 0) (times P a001 0)) (plus P (times P a010 constant1) (times P a011 constant0))) (plus P (times P a020 linear1) (times P a021 linear0))) (plus P (plus P (plus P (times P a100 0) (times P a101 0)) (plus P (times P a110 0) (times P a111 0))) (plus P (times P a120 height1) (times P a121 height0)))) = ring large (reify var) refl in
     λ i. (((k000 i, k001 i), (k010 i, k011 i), (k020 i, k021 i)), (((k100 ∙ r100) i, (k101 ∙ r101) i), ((k110 ∙ r110) i, (k111 ∙ r111) i), ((k120 ∙ r120) i, (k121 ∙ r121) i)))
+
+pub tower-impl-Base-invert6-returns-clause-inverse {𝓁} : needs.tower-impl-Base-invert6-returns-clause-inverse-goal {𝓁}
+tower-impl-Base-invert6-returns-clause-inverse known nonzero =
+    let a00 = known.args.a.c0.c0 in
+    let a01 = known.args.a.c0.c1 in
+    let a10 = known.args.a.c1.c0 in
+    let a11 = known.args.a.c1.c1 in
+    let a20 = known.args.a.c2.c0 in
+    let a21 = known.args.a.c2.c1 in
+    let scale0 = known.invert2-scale.result.c0 in
+    let scale1 = known.invert2-scale.result.c1 in
+    let k00 : known.mul2-c0.result.c0 ≡ (minus P (times P (minus P (minus P (times P a00 a00) (times P a01 a01)) (minus P (times P 9 (minus P (times P a10 a20) (times P a11 a21))) (times P 1 (plus P (times P a10 a21) (times P a11 a20))))) scale0) (times P (minus P (plus P (times P a00 a01) (times P a01 a00)) (plus P (times P 9 (plus P (times P a10 a21) (times P a11 a20))) (times P 1 (minus P (times P a10 a20) (times P a11 a21))))) scale1)) =
+      grind_qf only (known.square2-q0.ensures.real, known.square2-q0.ensures.imaginary, known.mul2-m12.ensures.real, known.mul2-m12.ensures.imaginary, known.xi2-x12.ensures.value, known.sub2-t0.ensures.value, known.mul2-c0.ensures.real, known.mul2-c0.ensures.imaginary) in
+    let k01 : known.mul2-c0.result.c1 ≡ (plus P (times P (minus P (minus P (times P a00 a00) (times P a01 a01)) (minus P (times P 9 (minus P (times P a10 a20) (times P a11 a21))) (times P 1 (plus P (times P a10 a21) (times P a11 a20))))) scale1) (times P (minus P (plus P (times P a00 a01) (times P a01 a00)) (plus P (times P 9 (plus P (times P a10 a21) (times P a11 a20))) (times P 1 (minus P (times P a10 a20) (times P a11 a21))))) scale0)) =
+      grind_qf only (known.square2-q0.ensures.real, known.square2-q0.ensures.imaginary, known.mul2-m12.ensures.real, known.mul2-m12.ensures.imaginary, known.xi2-x12.ensures.value, known.sub2-t0.ensures.value, known.mul2-c0.ensures.real, known.mul2-c0.ensures.imaginary) in
+    let k10 : known.mul2-c1.result.c0 ≡ (minus P (times P (minus P (minus P (times P 9 (minus P (times P a20 a20) (times P a21 a21))) (times P 1 (plus P (times P a20 a21) (times P a21 a20)))) (minus P (times P a00 a10) (times P a01 a11))) scale0) (times P (minus P (plus P (times P 9 (plus P (times P a20 a21) (times P a21 a20))) (times P 1 (minus P (times P a20 a20) (times P a21 a21)))) (plus P (times P a00 a11) (times P a01 a10))) scale1)) =
+      grind_qf only (known.square2-q2.ensures.real, known.square2-q2.ensures.imaginary, known.xi2-x22.ensures.value, known.mul2-m01.ensures.real, known.mul2-m01.ensures.imaginary, known.sub2-t1.ensures.value, known.mul2-c1.ensures.real, known.mul2-c1.ensures.imaginary) in
+    let k11 : known.mul2-c1.result.c1 ≡ (plus P (times P (minus P (minus P (times P 9 (minus P (times P a20 a20) (times P a21 a21))) (times P 1 (plus P (times P a20 a21) (times P a21 a20)))) (minus P (times P a00 a10) (times P a01 a11))) scale1) (times P (minus P (plus P (times P 9 (plus P (times P a20 a21) (times P a21 a20))) (times P 1 (minus P (times P a20 a20) (times P a21 a21)))) (plus P (times P a00 a11) (times P a01 a10))) scale0)) =
+      grind_qf only (known.square2-q2.ensures.real, known.square2-q2.ensures.imaginary, known.xi2-x22.ensures.value, known.mul2-m01.ensures.real, known.mul2-m01.ensures.imaginary, known.sub2-t1.ensures.value, known.mul2-c1.ensures.real, known.mul2-c1.ensures.imaginary) in
+    let k20 : known.mul2-c2.result.c0 ≡ (minus P (times P (minus P (minus P (times P a10 a10) (times P a11 a11)) (minus P (times P a00 a20) (times P a01 a21))) scale0) (times P (minus P (plus P (times P a10 a11) (times P a11 a10)) (plus P (times P a00 a21) (times P a01 a20))) scale1)) =
+      grind_qf only (known.square2-q1.ensures.real, known.square2-q1.ensures.imaginary, known.mul2-m02.ensures.real, known.mul2-m02.ensures.imaginary, known.sub2-t2.ensures.value, known.mul2-c2.ensures.real, known.mul2-c2.ensures.imaginary) in
+    let k21 : known.mul2-c2.result.c1 ≡ (plus P (times P (minus P (minus P (times P a10 a10) (times P a11 a11)) (minus P (times P a00 a20) (times P a01 a21))) scale1) (times P (minus P (plus P (times P a10 a11) (times P a11 a10)) (plus P (times P a00 a21) (times P a01 a20))) scale0)) =
+      grind_qf only (known.square2-q1.ensures.real, known.square2-q1.ensures.imaginary, known.mul2-m02.ensures.real, known.mul2-m02.ensures.imaginary, known.sub2-t2.ensures.value, known.mul2-c2.ensures.real, known.mul2-c2.ensures.imaginary) in
+    let kn0 : known.add2-norm.result.c0 ≡ (plus P (minus P (times P a00 (minus P (minus P (times P a00 a00) (times P a01 a01)) (minus P (times P 9 (minus P (times P a10 a20) (times P a11 a21))) (times P 1 (plus P (times P a10 a21) (times P a11 a20)))))) (times P a01 (minus P (plus P (times P a00 a01) (times P a01 a00)) (plus P (times P 9 (plus P (times P a10 a21) (times P a11 a20))) (times P 1 (minus P (times P a10 a20) (times P a11 a21))))))) (minus P (times P 9 (plus P (minus P (times P a20 (minus P (minus P (times P 9 (minus P (times P a20 a20) (times P a21 a21))) (times P 1 (plus P (times P a20 a21) (times P a21 a20)))) (minus P (times P a00 a10) (times P a01 a11)))) (times P a21 (minus P (plus P (times P 9 (plus P (times P a20 a21) (times P a21 a20))) (times P 1 (minus P (times P a20 a20) (times P a21 a21)))) (plus P (times P a00 a11) (times P a01 a10))))) (minus P (times P a10 (minus P (minus P (times P a10 a10) (times P a11 a11)) (minus P (times P a00 a20) (times P a01 a21)))) (times P a11 (minus P (plus P (times P a10 a11) (times P a11 a10)) (plus P (times P a00 a21) (times P a01 a20))))))) (times P 1 (plus P (plus P (times P a20 (minus P (plus P (times P 9 (plus P (times P a20 a21) (times P a21 a20))) (times P 1 (minus P (times P a20 a20) (times P a21 a21)))) (plus P (times P a00 a11) (times P a01 a10)))) (times P a21 (minus P (minus P (times P 9 (minus P (times P a20 a20) (times P a21 a21))) (times P 1 (plus P (times P a20 a21) (times P a21 a20)))) (minus P (times P a00 a10) (times P a01 a11))))) (plus P (times P a10 (minus P (plus P (times P a10 a11) (times P a11 a10)) (plus P (times P a00 a21) (times P a01 a20)))) (times P a11 (minus P (minus P (times P a10 a10) (times P a11 a11)) (minus P (times P a00 a20) (times P a01 a21))))))))) =
+      grind_qf only (known.square2-q0.ensures.real, known.square2-q0.ensures.imaginary, known.mul2-m12.ensures.real, known.mul2-m12.ensures.imaginary, known.xi2-x12.ensures.value, known.sub2-t0.ensures.value, known.mul2-n0.ensures.real, known.mul2-n0.ensures.imaginary, known.square2-q2.ensures.real, known.square2-q2.ensures.imaginary, known.xi2-x22.ensures.value, known.mul2-m01.ensures.real, known.mul2-m01.ensures.imaginary, known.sub2-t1.ensures.value, known.mul2-n2.ensures.real, known.mul2-n2.ensures.imaginary, known.square2-q1.ensures.real, known.square2-q1.ensures.imaginary, known.mul2-m02.ensures.real, known.mul2-m02.ensures.imaginary, known.sub2-t2.ensures.value, known.mul2-n1.ensures.real, known.mul2-n1.ensures.imaginary, known.add2-n21.ensures.value, known.xi2-xn.ensures.value, known.add2-norm.ensures.value) in
+    let pn0 = kn0 in
+    let kn1 : known.add2-norm.result.c1 ≡ (plus P (plus P (times P a00 (minus P (plus P (times P a00 a01) (times P a01 a00)) (plus P (times P 9 (plus P (times P a10 a21) (times P a11 a20))) (times P 1 (minus P (times P a10 a20) (times P a11 a21)))))) (times P a01 (minus P (minus P (times P a00 a00) (times P a01 a01)) (minus P (times P 9 (minus P (times P a10 a20) (times P a11 a21))) (times P 1 (plus P (times P a10 a21) (times P a11 a20))))))) (plus P (times P 9 (plus P (plus P (times P a20 (minus P (plus P (times P 9 (plus P (times P a20 a21) (times P a21 a20))) (times P 1 (minus P (times P a20 a20) (times P a21 a21)))) (plus P (times P a00 a11) (times P a01 a10)))) (times P a21 (minus P (minus P (times P 9 (minus P (times P a20 a20) (times P a21 a21))) (times P 1 (plus P (times P a20 a21) (times P a21 a20)))) (minus P (times P a00 a10) (times P a01 a11))))) (plus P (times P a10 (minus P (plus P (times P a10 a11) (times P a11 a10)) (plus P (times P a00 a21) (times P a01 a20)))) (times P a11 (minus P (minus P (times P a10 a10) (times P a11 a11)) (minus P (times P a00 a20) (times P a01 a21))))))) (times P 1 (plus P (minus P (times P a20 (minus P (minus P (times P 9 (minus P (times P a20 a20) (times P a21 a21))) (times P 1 (plus P (times P a20 a21) (times P a21 a20)))) (minus P (times P a00 a10) (times P a01 a11)))) (times P a21 (minus P (plus P (times P 9 (plus P (times P a20 a21) (times P a21 a20))) (times P 1 (minus P (times P a20 a20) (times P a21 a21)))) (plus P (times P a00 a11) (times P a01 a10))))) (minus P (times P a10 (minus P (minus P (times P a10 a10) (times P a11 a11)) (minus P (times P a00 a20) (times P a01 a21)))) (times P a11 (minus P (plus P (times P a10 a11) (times P a11 a10)) (plus P (times P a00 a21) (times P a01 a20))))))))) =
+      grind_qf only (known.square2-q0.ensures.real, known.square2-q0.ensures.imaginary, known.mul2-m12.ensures.real, known.mul2-m12.ensures.imaginary, known.xi2-x12.ensures.value, known.sub2-t0.ensures.value, known.mul2-n0.ensures.real, known.mul2-n0.ensures.imaginary, known.square2-q2.ensures.real, known.square2-q2.ensures.imaginary, known.xi2-x22.ensures.value, known.mul2-m01.ensures.real, known.mul2-m01.ensures.imaginary, known.sub2-t1.ensures.value, known.mul2-n2.ensures.real, known.mul2-n2.ensures.imaginary, known.square2-q1.ensures.real, known.square2-q1.ensures.imaginary, known.mul2-m02.ensures.real, known.mul2-m02.ensures.imaginary, known.sub2-t2.ensures.value, known.mul2-n1.ensures.real, known.mul2-n1.ensures.imaginary, known.add2-n21.ensures.value, known.xi2-xn.ensures.value, known.add2-norm.ensures.value) in
+    let pn1 = kn1 in
+    let norm-is : (known.add2-norm.result.c0, known.add2-norm.result.c1) ≡ norm6 P XI ((a00, a01), (a10, a11), (a20, a21)) = λ i. (pn0 i, pn1 i) in
+    let have : nonzero2 (known.add2-norm.result.c0, known.add2-norm.result.c1) = subst nonzero2 (sym norm-is) nonzero in
+    let fact = known.invert2-scale.ensures.inverse have in
+    let units : times2 P (known.add2-norm.result.c0, known.add2-norm.result.c1) (scale0, scale1) ≡ (1, 0) = λ i. (fact.0 i, fact.1 i) in
+    let one : times2 P (norm6 P XI ((a00, a01), (a10, a11), (a20, a21))) (scale0, scale1) ≡ (1, 0) =
+      ap (λ n. times2 P n (scale0, scale1)) (sym norm-is) ∙ units in
+    let parts : ((known.mul2-c0.result.c0, known.mul2-c0.result.c1), (known.mul2-c1.result.c0, known.mul2-c1.result.c1), (known.mul2-c2.result.c0, known.mul2-c2.result.c1)) ≡ (times2 P (adjugate6 P XI ((a00, a01), (a10, a11), (a20, a21))).0 (scale0, scale1), times2 P (adjugate6 P XI ((a00, a01), (a10, a11), (a20, a21))).1 (scale0, scale1), times2 P (adjugate6 P XI ((a00, a01), (a10, a11), (a20, a21))).2 (scale0, scale1)) = λ i. ((k00 i, k01 i), (k10 i, k11 i), (k20 i, k21 i)) in
+    ap (λ r. times6 P XI ((a00, a01), (a10, a11), (a20, a21)) r) parts ∙ inverse6 P XI ((a00, a01), (a10, a11), (a20, a21)) (scale0, scale1) large ∙ ap (λ x. (x, (0, 0), (0, 0))) one
+
+pub tower-impl-Base-invert12-returns-clause-inverse {𝓁} : needs.tower-impl-Base-invert12-returns-clause-inverse-goal {𝓁}
+tower-impl-Base-invert12-returns-clause-inverse known nonzero =
+    let a = twelve known.args.a in
+    let norm-is : six known.sub6-norm.result ≡ norm12 P XI a =
+      known.sub6-norm.ensures.value
+      ∙ ap₂ (minus6 P) known.mul6-q0.ensures.value
+          (known.by_v6-shifted.ensures.value ∙ ap (by-v P XI) known.mul6-q1.ensures.value) in
+    let have : nonzero2 (norm6 P XI (six known.sub6-norm.result)) =
+      subst (λ x. nonzero2 (norm6 P XI x)) (sym norm-is) nonzero in
+    let t = six known.invert6-scale.result in
+    let one : times6 P XI (six known.sub6-norm.result) t ≡ ((1, 0), (0, 0), (0, 0)) =
+      known.invert6-scale.ensures.inverse have in
+    let parts : (six known.mul6-c0.result, six known.neg6-c1.result)
+        ≡ (times6 P XI a.0 t, minus6 P ((0, 0), (0, 0), (0, 0)) (times6 P XI a.1 t)) =
+      λ i. (known.mul6-c0.ensures.value i,
+            (known.neg6-c1.ensures.value ∙ ap (minus6 P ((0, 0), (0, 0), (0, 0))) known.mul6-m1.ensures.value) i) in
+    ap (times12 P XI a) parts ∙ inverse12 P XI a t large
+      ∙ ap (λ x. (x, ((0, 0), (0, 0), (0, 0)))) (ap (λ n. times6 P XI n t) (sym norm-is) ∙ one)

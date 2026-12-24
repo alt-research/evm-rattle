@@ -54,6 +54,53 @@ impl Base {
         Fp6 { c0: self.xi2(a.c2), c1: a.c0, c2: a.c1 }
     }
 
+    pub fn neg6(&self, a: Fp6) -> Fp6
+        ensures { specs.six result ≡ specs.minus6 specs.P ((0, 0), (0, 0), (0, 0)) (specs.six a) }
+    {
+        let c0 = Fp2 { c0: self.neg(a.c0.c0), c1: self.neg(a.c0.c1) };
+        let c1 = Fp2 { c0: self.neg(a.c1.c0), c1: self.neg(a.c1.c1) };
+        let c2 = Fp2 { c0: self.neg(a.c2.c0), c1: self.neg(a.c2.c1) };
+        Fp6 { c0, c1, c2 }
+    }
+
+    // tools/tower.py writes invert6 of Fp6 from here
+    /// The inverse, by one of degree 2: the adjugate t over the norm a0 t0 + xi (a2 t1 + a1 t2)
+    pub fn invert6(&self, a: Fp6) -> Fp6
+        ensures inverse {
+            specs.nonzero2 (specs.norm6 specs.P specs.XI (specs.six a))
+            → specs.times6 specs.P specs.XI (specs.six a) (specs.six result) ≡ ((1, 0), (0, 0), (0, 0))
+        }
+    {
+        let (a0, a1, a2) = (a.c0, a.c1, a.c2);
+        // t0 = a0 a0 - xi a1 a2
+        let q0 = self.square2(a0);
+        let m12 = self.mul2(a1, a2);
+        let x12 = self.xi2(m12);
+        let t0 = self.sub2(q0, x12);
+        // t1 = xi a2 a2 - a0 a1
+        let q2 = self.square2(a2);
+        let x22 = self.xi2(q2);
+        let m01 = self.mul2(a0, a1);
+        let t1 = self.sub2(x22, m01);
+        // t2 = a1 a1 - a0 a2
+        let q1 = self.square2(a1);
+        let m02 = self.mul2(a0, a2);
+        let t2 = self.sub2(q1, m02);
+        // the norm, a0 t0 + xi (a2 t1 + a1 t2), and its inverse
+        let n0 = self.mul2(a0, t0);
+        let n2 = self.mul2(a2, t1);
+        let n1 = self.mul2(a1, t2);
+        let n21 = self.add2(n2, n1);
+        let xn = self.xi2(n21);
+        let norm = self.add2(n0, xn);
+        let scale = self.invert2(norm);
+        let c0 = self.mul2(t0, scale);
+        let c1 = self.mul2(t1, scale);
+        let c2 = self.mul2(t2, scale);
+        Fp6 { c0, c1, c2 }
+    }
+    // to here
+
     // tools/tower.py writes mul6 of Fp6 from here
     /// By six products, as Karatsuba does
     pub fn mul6(&self, a: Fp6, b: Fp6) -> Fp6
@@ -171,6 +218,30 @@ impl Base {
         let less = self.sub6(cross, both);
         let c0 = self.sub6(less, vboth);
         let c1 = self.add6(both, both);
+        Fp12 { c0, c1 }
+    }
+    // to here
+
+    // tools/tower.py writes invert12 of Fp12 from here
+    /// The inverse, by one of degree 6: (a0 - a1 w) / (a0 a0 - v a1 a1)
+    pub fn invert12(&self, a: Fp12) -> Fp12
+        ensures inverse {
+            specs.nonzero2 (specs.norm6 specs.P specs.XI (specs.norm12 specs.P specs.XI (specs.twelve a)))
+            → specs.times12 specs.P specs.XI (specs.twelve a) (specs.twelve result)
+              ≡ (((1, 0), (0, 0), (0, 0)), ((0, 0), (0, 0), (0, 0)))
+        }
+    {
+        let (a0, a1) = (a.c0, a.c1);
+        // the norm, a0 a0 - v a1 a1, of degree 6, and its inverse
+        let q0 = self.mul6(a0, a0);
+        let q1 = self.mul6(a1, a1);
+        let shifted = self.by_v6(q1);
+        let norm = self.sub6(q0, shifted);
+        let scale = self.invert6(norm);
+        // (a0 - a1 w) / norm
+        let c0 = self.mul6(a0, scale);
+        let m1 = self.mul6(a1, scale);
+        let c1 = self.neg6(m1);
         Fp12 { c0, c1 }
     }
     // to here

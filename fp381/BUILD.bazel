@@ -6,6 +6,7 @@ rattle_library(
     deps = [
         "//field",
         "//weierstrass",
+        "//word",
         "@rattle//library/std",
     ],
 )

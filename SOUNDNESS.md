@@ -35,13 +35,13 @@ come to the same outcome, with the same frames and the same world. `Machine::cal
 `Machine::create` start a message as the specification says.
 
 **Precompiled contracts.** `precompiles/specs` has the price of all 18, and the sizes of
-input that they accept. For eleven of them it also says what they answer, and the code gives
+input that they accept. For thirteen of them it also says what they answer, and the code gives
 the same for every input and every amount of gas: `ECRECOVER` (SEC 1), SHA-256 (FIPS
 180-4), RIPEMD-160, the identity, modular exponentiation (EIP-198, with the prices of
-EIP-7883), addition and multiplication on BN254 (EIP-196), addition in both groups of
-BLS12-381 (EIP-2537), BLAKE2 (RFC 7693, EIP-152) and `P256VERIFY` (EIP-7951). For the other
-seven, which are pairings and the rest of BLS12-381, the proof says only this: the contract
-fails, or it leaves the gas that is left after its price.
+EIP-7883), addition and multiplication on BN254 (EIP-196), sums and sums of products in both
+groups of BLS12-381 (EIP-2537), BLAKE2 (RFC 7693, EIP-152) and `P256VERIFY` (EIP-7951). For
+the other five, which are pairings and maps to the curve BLS12-381, the proof says only this:
+the contract fails, or it leaves the gas that is left after its price.
 
 **Points of curves.** `weierstrass/specs` adds points by the rules of SEC 1. Its `Extension`
 has the same rules for coordinates in an extension of degree 2, where a quotient is the
@@ -58,7 +58,7 @@ behind them.
 
 **Whole messages.** When `precompiles::complete` returns, the specification can go from the
 start of the message to the same ending and the same world, in turns of the machine and
-answers of precompiled contracts. For the seven without a proof, the answer is any that fits
+answers of precompiled contracts. For the five without a proof, the answer is any that fits
 the price.
 
 **Whole transactions.** `transactions/specs` says which transactions are valid in a block,
@@ -154,7 +154,7 @@ The other direction is proved too. Where `Accepted` holds of a header and a worl
 `apply` returns, it gives that header and leaves that world, but for two exceptions, which
 `Is_left_out` in `whole/specs` names:
 
-- Running the block asks one of the seven contracts whose answers are left open. `Accepted` then
+- Running the block asks one of the five contracts whose answers are left open. `Accepted` then
   holds if any answers that fit the price lead to what the header says, so it can hold of a block
   that Ethereum refuses. What `apply` does then rests on `curves`, which is tested.
 - A unit of blob gas costs 2^192 wei or more, in this block or by the header before. The code
@@ -212,9 +212,9 @@ that ask something of the beacon chain (EIP-7002, EIP-7251), and in Amsterdam of
 (EIP-8282). When `execute_block` returns, it has refused the block or come to the outcome and
 the world that the specification gives. A single invalid transaction makes the block invalid.
 
-By this specification a block has one outcome and one world only, unless it asks one of the seven
+By this specification a block has one outcome and one world only, unless it asks one of the five
 contracts whose answers are left open. `execute_block` promises that too: whatever else the
-specification allows for the block is what it gave, or the block asks one of the seven.
+specification allows for the block is what it gave, or the block asks one of the five.
 `Leaves_open_block` in `blocks/specs/Openings.antt` says what asking one means: in the protocol's
 own calls, or in a transaction after others that ran as the specification says. So a block that
 asks none of them and is valid by the specification is never refused by `execute_block`, when that
@@ -261,7 +261,7 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 | Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 360,000 random transactions, 120,000 random blocks and 100,000 random messages gave the same result in both. So did Ethereum's official tests for Osaka, BPO1, BPO2 and Amsterdam: 31,521 transactions and 49,206 blocks, without [5,565 blocks](README.md#testing) that depend on what isn't here yet |
 | Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
 | Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
-| Do pairings and the contracts on BLS12-381 without a proof compute the right thing? | These seven contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. The sums, differences, products, inverses and square roots under them are proved, in `fp254` and `fp381`, and so is that both moduli are prime. So are the products, squares and inverses in the extensions by a root of minus one, and the products and squares of degree 12, which go by the extension of degree 6, also the products by the lines of Miller's loop. The inverses of degree 6 and 12 are proved to invert whenever the norm down to degree 2 isn't 0. That this holds for every element but 0, which needs xi to be no cube, isn't proved yet. The maps of Frobenius of degree 12 are proved to give the conjugate of each coefficient of w^k times xi^(k (p - 1) / 6), and each of those five constants is proved by computing it. That this is the power p isn't proved: it needs Fermat's little theorem in the extensions. The easy part of the final exponentiation is proved, for elements with such a norm, to land where the adjugate over the extension of degree 4 is the conjugate. That is how `field` defines the cyclotomic subgroup, and there the squares of Granger and Scott are proved to be the squares. Products and conjugates are proved to stay there, but no proof applies that to the powers in `curves` yet, which uses these squares on the strength of its tests. That the easy part is the power (p^6 - 1) (p^2 + 1) isn't proved either, for the same reason as for the power p. Sums and doubles of points are proved to follow the rules of SEC 1 for x and y, in both groups of BLS12-381 and in G2 of BN254, for any coordinates below the modulus, also at infinity and for a point and itself or its negative. That holds for one sum at a time. The check that a point is on its curve, and so the constant b, is proved for both groups of BLS12-381, where the two additions use it. `curves` still reads its points with a check of its own, which has no proof. For G2 of BN254 that check, and for all three groups multiples of a point and the check that it is in its subgroup, are in no contract yet. The rest of `curves` has no functional contracts either: the square roots in the extensions, multiples and pairings. It may panic as far as its proofs go |
+| Do pairings and the contracts on BLS12-381 without a proof compute the right thing? | These five contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. The sums, differences, products, inverses and square roots under them are proved, in `fp254` and `fp381`, and so is that both moduli are prime. So are the products, squares and inverses in the extensions by a root of minus one, and the products and squares of degree 12, which go by the extension of degree 6, also the products by the lines of Miller's loop. The inverses of degree 6 and 12 are proved to invert whenever the norm down to degree 2 isn't 0. That this holds for every element but 0, which needs xi to be no cube, isn't proved yet. The maps of Frobenius of degree 12 are proved to give the conjugate of each coefficient of w^k times xi^(k (p - 1) / 6), and each of those five constants is proved by computing it. That this is the power p isn't proved: it needs Fermat's little theorem in the extensions. The easy part of the final exponentiation is proved, for elements with such a norm, to land where the adjugate over the extension of degree 4 is the conjugate. That is how `field` defines the cyclotomic subgroup, and there the squares of Granger and Scott are proved to be the squares. Products and conjugates are proved to stay there, but no proof applies that to the powers in `curves` yet, which uses these squares on the strength of its tests. That the easy part is the power (p^6 - 1) (p^2 + 1) isn't proved either, for the same reason as for the power p. Sums and doubles of points are proved to follow the rules of SEC 1 for x and y, in both groups of BLS12-381 and in G2 of BN254, for any coordinates below the modulus, also at infinity and for a point and itself or its negative. For BLS12-381 multiples of a point are proved too, by doubling and adding along the binary digits, and so are the checks that a point is on its curve and in its subgroup, where the sums of products use them. `curves` still has its own code for all of these, without a proof. For G2 of BN254 they are in no contract yet. The rest of `curves` has no functional contracts either: the square roots in the extensions, multiples and pairings. It may panic as far as its proofs go |
 | Do several transactions in a row work? | `next_transaction` is proved. The official blocks and the random ones have several. Without the call of `next_transaction`, a fifth of the transactions in random blocks fail |
 | Does the block fit its header, with its roots, hashes and limits? | `whole::apply` checks all of that, and it is proved that a block which it accepts fits its header as `whole/specs` says: `chain` checks a header against its parent, `trie`, `receipts` and `state` give the roots and the filter that a header names, and `requests` the hash of the requests. It is also proved that it refuses no valid block, but for the two exceptions named above. That `whole/specs` says what execution-specs does is tested: all 54,705 official blocks from their bytes, of which 7,672 are invalid, and 109,410 with one bit changed, are judged as execution-specs judges them. |
 | Does whoever runs a block read its transactions with `signed`? | That is theirs to do. The official tests give the fields to `execute`, and `tests/decoding` compares the same transactions from their bytes |

@@ -1,0 +1,50 @@
+-- One more part of the input, for the sum of products in G2
+from RattleGenerated.Prelude use ThisTarget
+mod Sums ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
+use Rattle.bls12381.crate.needs as needs
+from Rattle.bls12381.specs use E2, decode2, encode2, factor, member2, pair_from, point2, products2
+from Rattle.weierstrass.specs.Extension use Point2, add2, multiple2
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+abbrev with : List ℕ → (parts at : ℕ) → (so_far : Point2) → Option Point2 → Option Point2
+with input parts at so_far point = elim point [
+    | none ↦ none
+    | some A ↦ products2 input parts (at + 288) (add2 E2 so_far (multiple2 E2 256 (factor input (at + 256)) A))
+  ]
+
+next : (input : List ℕ) (left parts at : ℕ) (so_far : Point2) (point : Option Point2) → left ≡ suc parts
+    → member2 (decode2 (pair_from input at) (pair_from input (at + 128))) ≡ point
+    → products2 input left at so_far ≡ with input parts at so_far point
+next input left parts at so_far point count is =
+    ap (λ it. products2 input it at so_far) count ∙ ap (with input parts at so_far) is
+
+abbrev written : Option Point2 → Option (List ℕ)
+written it = elim it [ none ↦ none | some A ↦ some (encode2 A) ]
+
+pub sum2-returns-in_err-a {𝓁} : needs.sum2-returns-in_err-a-goal {𝓁}
+sum2-returns-in_err-a known =
+    let left = known.loop-left.left in
+    let count : left ≡ suc (left - 1) = omega only known.loop-left-test.is in
+    let refused = next known.args.input.now left (left - 1) known.loop-left.at (point2 known.loop-left.sum) none count
+      (known.member2-a.ensures.none known.in_err-a.is) in
+    ap written (sym refused ∙ known.loop-left.invariant.1)
+
+pub sum2-loop-left-preserved {𝓁} : needs.sum2-loop-left-preserved-goal {𝓁}
+sum2-loop-left-preserved known =
+    let input = known.args.input.now in
+    let left = known.loop-left.left in
+    let at = known.loop-left.at in
+    let parts = known.left-2.result in
+    let so_far = point2 known.loop-left.sum in
+    let A = point2 known.in_ok-a.field-0 in
+    let count : left ≡ suc parts = omega only (known.loop-left-test.is, known.left-2.is) in
+    let taken = next input left parts at so_far (some A) count (known.member2-a.ensures.some _ known.in_ok-a.is) in
+    let more : point2 known.add-sum.result ≡ add2 E2 so_far (multiple2 E2 256 (factor input (at + 256)) A) =
+      known.add-sum.ensures.value
+      ∙ ap (add2 E2 so_far) (known.mul.ensures.value ∙ ap (λ k. multiple2 E2 256 k A) known.read-k.ensures.value) in
+    (omega only (known.loop-left.invariant.0, count, known.at.is),
+      ap₂ (products2 input parts) known.at.is more ∙ sym taken ∙ known.loop-left.invariant.1)

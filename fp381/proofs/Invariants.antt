@@ -1,9 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.fp381.crate.given use guess-guess-given, powers-impl-Fp-pow-given, powers-table-given
-from Rattle.fp381.specs use ArePowers, P, after, big
+from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.fp381.crate.given use
+    guess-guess-given, points-impl-G1-mul-given, points-impl-G2-mul-given, powers-impl-Fp-pow-given, powers-table-given
+from Rattle.fp381.specs use ArePowers, E1, E2, P, after, big, multiple, multiple2, point1, point2
 from native.List use length
 from std.Path use ◌≡◌
 
@@ -25,4 +26,18 @@ powers-impl-Fp-pow = record {
   loop-byte = λ now.
     ArePowers now.self 16 now.powers
     × ((n : ℕ) × (now.result ≡ now.self ^ n % P) × (after n now.byte-iterator ≡ big now.exponent.now));
+}
+
+abbrev pub points-impl-G1-mul {𝓁} : points-impl-G1-mul-given {𝓁, _}
+points-impl-G1-mul = record {
+  loop-left = λ now.
+    (now.left ≤ 256) × (point1 now.sum ≡ multiple E1 (256 - now.left) (now.k / 2 ^ now.left) (point1 now.self));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub points-impl-G2-mul {𝓁} : points-impl-G2-mul-given {𝓁, _}
+points-impl-G2-mul = record {
+  loop-left = λ now.
+    (now.left ≤ 256) × (point2 now.sum ≡ multiple2 E2 (256 - now.left) (now.k / 2 ^ now.left) (point2 now.self));
+  loop-left-measure = λ now. now.left;
 }

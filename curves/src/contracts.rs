@@ -30,8 +30,6 @@ pub fn evaluate_point(input: &[u8], digest: &[u8; 32]) -> Option<Vec<u8>> {
 pub fn output(address: u64, input: &[u8]) -> Option<Vec<u8>> {
     match address {
         0x08 => Some(boolean(Bn254::new().pairing(input).ok()?)),
-        0x0c => Bls12381::new().g1_msm(input).ok(),
-        0x0e => Bls12381::new().g2_msm(input).ok(),
         0x0f => Some(boolean(Bls12381::new().pairing(input).ok()?)),
         0x10 => Bls12381::new().map_to_g1(input).ok(),
         0x11 => Bls12381::new().map_to_g2(input).ok(),

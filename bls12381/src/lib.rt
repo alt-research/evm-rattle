@@ -1,4 +1,4 @@
-//! Adding points of both groups of BLS12-381
+//! Sums of points of both groups of BLS12-381, and of their multiples
 //!
 //! `specs/Lib.antt` says what the results are, after EIP-2537. Nothing here panics, and everything ends.
 
@@ -11,6 +11,10 @@ mod tests;
 
 use bytes::{read, write};
 use fp381::{Fp, Fp2, G1, G2};
+use word::U256;
+
+/// The order of both subgroups
+const ORDER: U256 = U256::new(0xffffffff00000001, 0x53bda402fffe5bfe, 0x3339d80809a1d805, 0x73eda753299d7d48);
 
 /// The point of G1 with the coordinates in the 128 bytes from `at` on, or nothing if there is no such point
 fn decode1(input: &[u8], at: usize) -> Option<G1>
@@ -102,4 +106,72 @@ pub fn add2(input: &[u8]) -> Option<[u8; 256]>
     let a = decode2(input, 0)?;
     let b = decode2(input, 256)?;
     Some(encode2(a.add(b)))
+}
+
+/// The point of G1 in the 128 bytes from `at` on, or nothing if there is none or it isn't in the subgroup
+fn member1(input: &[u8], at: usize) -> Option<G1>
+    requires { at + 128 ≤ length input.now }
+    ensures none {
+        result ≡ None → specs.member1 (specs.decode1 (specs.number_from input.now at) (specs.number_from input.now (at + 64))) ≡ None
+    }
+    ensures some {
+        (t : _) → result ≡ Some t
+        → specs.member1 (specs.decode1 (specs.number_from input.now at) (specs.number_from input.now (at + 64)))
+          ≡ Some (specs.point1 t)
+    }
+{
+    let a = decode1(input, at)?;
+    if a.mul(ORDER).is_infinity() { Some(a) } else { None }
+}
+
+/// BLS12_G1MSM: the sum of products of points and numbers, in 160 bytes each, or nothing if a point isn't one
+pub fn sum1(input: &[u8]) -> Option<[u8; 128]>
+    requires { length input.now % 160 ≡ 0 }
+    ensures { result ≡ specs.g1_msm input.now }
+{
+    let mut sum = G1::infinity();
+    let mut left = input.len() / 160;
+    let mut at = 0;
+    while left > 0 {
+        let a = member1(input, at)?;
+        let k = U256::read(input, at + 128);
+        sum = sum.add(a.mul(k));
+        at += 160;
+        left -= 1;
+    }
+    Some(encode1(sum))
+}
+
+/// The point of G2 in the 256 bytes from `at` on, or nothing if there is none or it isn't in the subgroup
+fn member2(input: &[u8], at: usize) -> Option<G2>
+    requires { at + 256 ≤ length input.now }
+    ensures none {
+        result ≡ None → specs.member2 (specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 128))) ≡ None
+    }
+    ensures some {
+        (t : _) → result ≡ Some t
+        → specs.member2 (specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 128)))
+          ≡ Some (specs.point2 t)
+    }
+{
+    let a = decode2(input, at)?;
+    if a.mul(ORDER).is_infinity() { Some(a) } else { None }
+}
+
+/// BLS12_G2MSM: the sum of products of points and numbers, in 288 bytes each, or nothing if a point isn't one
+pub fn sum2(input: &[u8]) -> Option<[u8; 256]>
+    requires { length input.now % 288 ≡ 0 }
+    ensures { result ≡ specs.g2_msm input.now }
+{
+    let mut sum = G2::infinity();
+    let mut left = input.len() / 288;
+    let mut at = 0;
+    while left > 0 {
+        let a = member2(input, at)?;
+        let k = U256::read(input, at + 256);
+        sum = sum.add(a.mul(k));
+        at += 288;
+        left -= 1;
+    }
+    Some(encode2(sum))
 }

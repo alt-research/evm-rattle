@@ -2,6 +2,7 @@
 //! end. `weierstrass` says what the sum of two points is, in x and y.
 
 use crate::{Fp, Fp2, Limbs};
+use word::U256;
 
 /// A point of y^2 = x^3 + 4: x / z^2 and y / z^3, or infinity if z is 0
 #[derive(Clone, Copy)]
@@ -162,6 +163,21 @@ impl G1 {
         y.bounded();
         z.bounded();
         G1 { x, y, z }
+    }
+
+    /// k times the point, with one double for each of 256 binary digits
+    pub fn mul(self, k: U256) -> G1
+        ensures { specs.point1 result ≡ specs.multiple specs.E1 256 k (specs.point1 self) }
+    {
+        let mut sum = G1::infinity();
+        let mut left = 256;
+        while left > 0 {
+            left -= 1;
+            let twice = sum.double();
+            let odd = k.shift_right(left).low_byte() % 2 == 1;
+            sum = if odd { twice.add(self) } else { twice };
+        }
+        sum
     }
 }
 
@@ -324,5 +340,20 @@ impl G2 {
         y.bounded();
         z.bounded();
         G2 { x, y, z }
+    }
+
+    /// k times the point, with one double for each of 256 binary digits
+    pub fn mul(self, k: U256) -> G2
+        ensures { specs.point2 result ≡ specs.multiple2 specs.E2 256 k (specs.point2 self) }
+    {
+        let mut sum = G2::infinity();
+        let mut left = 256;
+        while left > 0 {
+            left -= 1;
+            let twice = sum.double();
+            let odd = k.shift_right(left).low_byte() % 2 == 1;
+            sum = if odd { twice.add(self) } else { twice };
+        }
+        sum
     }
 }

@@ -1,6 +1,6 @@
 -- The formulas for points in Jacobian coordinates, against the rules for x and y
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.field.specs use IsModulus, IsPrime, minus, over, plus, times
 from Rattle.field.specs.Lemmas.Division use
     minus-below, minus-self, minus-zero, nothing-times, over-below, over-is, over-times, plus-below, plus-minus,
@@ -8,7 +8,7 @@ from Rattle.field.specs.Lemmas.Division use
 from Rattle.field.specs.Lemmas.Ring use ring, var
 from Rattle.weierstrass.specs use Curve, Point, add, affine, double, infinity, jacobian, multiple, third
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
-from native.Nat use mod-eq_of_lt, zero-mod
+from native.Nat use div-div-eq-div-mul, mod-eq_of_lt, pow-add, zero-mod
 from std.Bool use Bool, cond, false, true
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -572,3 +572,15 @@ multiple-infinity C (suc digits) k =
     same : (b : Bool) → cond {A = Point} b infinity infinity ≡ infinity
     same true = refl
     same false = refl
+
+-- What the loop over the binary digits does with one more
+pub multiple-next : (C : Curve) (k before left : ℕ) (P : Point) → before ≤ 256 → before ≡ left + 1
+    → multiple C (256 - left) (k / 2 ^ left) P
+      ≡ (let Q = double C (multiple C (256 - before) (k / 2 ^ before) P) in cond (eqb (k / 2 ^ left % 2) 0) Q (add C Q P))
+unfolding multiple
+multiple-next C k before left P most again =
+    let count : 256 - left ≡ suc (256 - before) = omega only (again, most) in
+    let half : k / 2 ^ left / 2 ≡ k / 2 ^ before =
+      div-div-eq-div-mul k (2 ^ left) 2 ∙ ap (λ it. k / it) (sym (ap (λ it. 2 ^ it) again ∙ pow-add 2 left 1)) in
+    ap (λ it. multiple C it (k / 2 ^ left) P) count
+    ∙ ap (λ it. let Q = double C (multiple C (256 - before) it P) in cond (eqb (k / 2 ^ left % 2) 0) Q (add C Q P)) half

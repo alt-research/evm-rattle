@@ -3,7 +3,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Bytes
+pub mod Sums
 pub from Bytes use *
+pub from Sums use *
 
 from Rattle.core.specs.Lemmas.Auto use auto
 

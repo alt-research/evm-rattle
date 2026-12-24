@@ -276,7 +276,7 @@ impl Bls12381 {
     /// Whether the product of the pairings is one, for points of the right
     /// order.
     fn product_is_one(&self, pairs: &[(Affine<Fp>, Affine<[Fp; 2]>)]) -> bool {
-        let tower = Tower::new(self.ext, self.ext.small(1, 1), self.g2().b);
+        let tower = Tower::new(self.ext, self.g2().b);
         let mut product = tower.one();
         for (p, q) in pairs {
             if let (Some(p), Some(q)) = (p, q) {

@@ -26,31 +26,12 @@ pub type TwistPoint<F> = (Two<F>, Two<F>);
 pub type Projective<F> = (Two<F>, Two<F>, Two<F>);
 
 impl<F: Prime> Tower<F> {
-    /// The tower over `ext`, where w^6 is `xi`, for a twist y^2 = x^3 + b
-    pub fn new(ext: Extension<F>, xi: Two<F>, b: Two<F>) -> Tower<F> {
-        // (p - 1) / 6, by dividing (p - 1) / 2 by three from the top.
-        let mut exponent = ext.base.exponent(-1, 1);
-        let mut rest = 0u128;
-        let mut i = 6;
-        while i > 0 {
-            i -= 1;
-            let current = rest << 64 | exponent[i] as u128;
-            exponent[i] = (current / 3) as u64;
-            rest = current % 3;
-        }
-        let step = ext.pow(&xi, &exponent);
-        let mut gamma = [ext.one(); 6];
-        i = 1;
-        while i < 6 {
-            gamma[i] = ext.mul(&gamma[i - 1], &step);
-            i += 1;
-        }
+    /// The tower over `ext`, for a twist y^2 = x^3 + b. The prime fixes xi, which is w^6, and the constants of
+    /// its maps of Frobenius: see `Prime::gammas`.
+    pub fn new(ext: Extension<F>, b: Two<F>) -> Tower<F> {
         let three_b = ext.add(&ext.add(&b, &b), &b);
-        Tower {
-            ext,
-            three_b,
-            gamma,
-        }
+        let gamma = ext.base.gammas();
+        Tower { ext, three_b, gamma }
     }
 
     pub fn one(&self) -> Twelve<F> {
@@ -79,16 +60,10 @@ impl<F: Prime> Tower<F> {
         out
     }
 
-    /// The power p.
+    /// The power p, by the tower above the quadratic extension. It is proved to conjugate each coefficient of w^k
+    /// and multiply it by xi^(k (p - 1) / 6).
     pub fn frobenius(&self, a: &Twelve<F>) -> Twelve<F> {
-        let e = &self.ext;
-        let mut out = *a;
-        let mut i = 0;
-        while i < 6 {
-            out[i] = e.mul(&e.conjugate(&a[i]), &self.gamma[i]);
-            i += 1;
-        }
-        out
+        self.ext.base.frobenius12(a)
     }
 
     /// The inverse, by the tower above the quadratic extension, whose inverses are proved

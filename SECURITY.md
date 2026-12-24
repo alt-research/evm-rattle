@@ -8,7 +8,7 @@ independent audit, and nothing should depend on it. The README's
 ## Reporting a vulnerability
 
 Please don't open a public issue. Use
-[GitHub's private form](https://github.com/jiayaoqijia/evm-rattle/security/advisories/new),
+[GitHub's private form](https://github.com/alt-research/evm-rattle/security/advisories/new),
 and say which crate and commit you looked at, how to reproduce the problem (the
 contract, its input and the gas, in hexadecimal), and what you expected instead.
 

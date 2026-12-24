@@ -1,7 +1,7 @@
 // The fields of the two primes, and their quadratic extensions.
 
-use fp254::Fp2 as Fp2_254;
-use fp381::Fp2;
+use fp254::{Fp12 as Fp12_254, Fp2 as Fp2_254, Fp6 as Fp6_254};
+use fp381::{Fp12, Fp2, Fp6};
 use word::U256;
 
 /// A number: six limbs, least significant first. Fields of 256 bits leave the
@@ -45,6 +45,10 @@ pub trait Prime: Arithmetic {
     fn square2(&self, a: &[Self::Element; 2]) -> [Self::Element; 2];
     /// The inverse of a0 + a1 u, or zero for zero
     fn invert2(&self, a: &[Self::Element; 2]) -> [Self::Element; 2];
+    /// The product of degree 12, of polynomials in w of degree five over the quadratic extension, where w^6 is
+    /// xi: 1 + u modulo the prime of BLS12-381, and 9 + u modulo that of BN254
+    fn mul12(&self, a: &[[Self::Element; 2]; 6], b: &[[Self::Element; 2]; 6]) -> [[Self::Element; 2]; 6];
+    fn square12(&self, a: &[[Self::Element; 2]; 6]) -> [[Self::Element; 2]; 6];
 
     fn small(&self, value: u64) -> Self::Element {
         self.reduced(&[value, 0, 0, 0, 0, 0])
@@ -321,9 +325,62 @@ impl Prime for Large {
         [result.c0, result.c1]
     }
 
+    fn mul12(&self, a: &[[fp381::Fp; 2]; 6], b: &[[fp381::Fp; 2]; 6]) -> [[fp381::Fp; 2]; 6] {
+        out_of_tower(&into_tower(a).mul(into_tower(b)))
+    }
+
+    fn square12(&self, a: &[[fp381::Fp; 2]; 6]) -> [[fp381::Fp; 2]; 6] {
+        out_of_tower(&into_tower(a).square())
+    }
+
     fn value(&self, a: &fp381::Fp) -> Fe {
         a.number().digits()
     }
+}
+
+// The tower has c0 + c1 w, where c0 and c1 are polynomials in v = w w. So w^i is v^(i / 2) w^(i % 2).
+fn into_tower(a: &[[fp381::Fp; 2]; 6]) -> Fp12 {
+    Fp12 {
+        c0: Fp6 { c0: Fp2::new(a[0][0], a[0][1]), c1: Fp2::new(a[2][0], a[2][1]), c2: Fp2::new(a[4][0], a[4][1]) },
+        c1: Fp6 { c0: Fp2::new(a[1][0], a[1][1]), c1: Fp2::new(a[3][0], a[3][1]), c2: Fp2::new(a[5][0], a[5][1]) },
+    }
+}
+
+fn out_of_tower(a: &Fp12) -> [[fp381::Fp; 2]; 6] {
+    [
+        [a.c0.c0.c0, a.c0.c0.c1],
+        [a.c1.c0.c0, a.c1.c0.c1],
+        [a.c0.c1.c0, a.c0.c1.c1],
+        [a.c1.c1.c0, a.c1.c1.c1],
+        [a.c0.c2.c0, a.c0.c2.c1],
+        [a.c1.c2.c0, a.c1.c2.c1],
+    ]
+}
+
+fn into_tower_254(a: &[[fp254::Fp; 2]; 6]) -> Fp12_254 {
+    Fp12_254 {
+        c0: Fp6_254 {
+            c0: Fp2_254 { c0: a[0][0], c1: a[0][1] },
+            c1: Fp2_254 { c0: a[2][0], c1: a[2][1] },
+            c2: Fp2_254 { c0: a[4][0], c1: a[4][1] },
+        },
+        c1: Fp6_254 {
+            c0: Fp2_254 { c0: a[1][0], c1: a[1][1] },
+            c1: Fp2_254 { c0: a[3][0], c1: a[3][1] },
+            c2: Fp2_254 { c0: a[5][0], c1: a[5][1] },
+        },
+    }
+}
+
+fn out_of_tower_254(a: &Fp12_254) -> [[fp254::Fp; 2]; 6] {
+    [
+        [a.c0.c0.c0, a.c0.c0.c1],
+        [a.c1.c0.c0, a.c1.c0.c1],
+        [a.c0.c1.c0, a.c0.c1.c1],
+        [a.c1.c1.c0, a.c1.c1.c1],
+        [a.c0.c2.c0, a.c0.c2.c1],
+        [a.c1.c2.c0, a.c1.c2.c1],
+    ]
 }
 
 impl Arithmetic for Small {
@@ -402,6 +459,14 @@ impl Prime for Small {
         let guess = Fp2_254 { c0: f.mul(a[0], inverse), c1: f.neg(f.mul(a[1], inverse)) };
         let result = f.invert2_from(Fp2_254 { c0: a[0], c1: a[1] }, guess);
         [result.c0, result.c1]
+    }
+
+    fn mul12(&self, a: &[[fp254::Fp; 2]; 6], b: &[[fp254::Fp; 2]; 6]) -> [[fp254::Fp; 2]; 6] {
+        out_of_tower_254(&self.base.mul12(into_tower_254(a), into_tower_254(b)))
+    }
+
+    fn square12(&self, a: &[[fp254::Fp; 2]; 6]) -> [[fp254::Fp; 2]; 6] {
+        out_of_tower_254(&self.base.square12(into_tower_254(a)))
     }
 
     fn value(&self, a: &fp254::Fp) -> Fe {

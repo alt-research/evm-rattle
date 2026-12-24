@@ -2,7 +2,9 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
 from Rattle.field.specs use value_in
-pub from Rattle.field.specs use minus, plus, times, times-imaginary, times-real
+pub from Rattle.field.specs use
+    by-v, minus, minus2, minus6, plus, plus2, plus6, times, times-imaginary, times-real, times2, times6, times12, Six, Twelve, Two
+from Rattle.fp381.types use quadratic-Fp2, tower-Fp6, tower-Fp12
 from native.Bool use eqb
 from std.Bool use Bool
 from native.List use get_elem?
@@ -12,6 +14,20 @@ from std.Path use ◌≡◌
 
 abbrev pub P : ℕ
 P = 4002409555221667393417789825735904156556882819939007885332058136124031650490837864442687629129015664037894272559787
+
+-- v^3 is xi, which is 1 + u
+abbrev pub XI : Two
+XI = (1, 1)
+
+-- The numbers that code holds in the extensions
+abbrev pub two : quadratic-Fp2 ℕ → Two
+two a = (a.c0, a.c1)
+
+abbrev pub six : tower-Fp6 ℕ → Six
+six a = (two a.c0, two a.c1, two a.c2)
+
+abbrev pub twelve : tower-Fp12 ℕ → Twelve
+twelve a = (six a.c0, six a.c1)
 
 -- Six digits of 64 bits, the lowest first
 abbrev pub number : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ

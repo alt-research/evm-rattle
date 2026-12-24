@@ -55,6 +55,53 @@ times-real p a b c d = minus p (times p a c) (times p b d)
 abbrev pub times-imaginary : (p a b c d : ℕ) → ℕ
 times-imaginary p a b c d = plus p (times p a d) (times p b c)
 
+-- ---- The extensions of degree 6 and 12, over that of degree 2
+--
+-- An element c0 + c1 u of the quadratic extension is the pair (c0, c1). One of degree 6 is a triple of them, for
+-- c0 + c1 v + c2 v^2, where v^3 is a fixed xi of the quadratic extension. One of degree 12 is a pair of those, for
+-- c0 + c1 w, where w w is v. Each product is that of the polynomials, where v^3 becomes xi and w w becomes v.
+
+abbrev pub Two : Type 0
+Two = ℕ × ℕ
+
+abbrev pub plus2 : ℕ → Two → Two → Two
+plus2 p a b = (plus p a.0 b.0, plus p a.1 b.1)
+
+abbrev pub minus2 : ℕ → Two → Two → Two
+minus2 p a b = (minus p a.0 b.0, minus p a.1 b.1)
+
+abbrev pub times2 : ℕ → Two → Two → Two
+times2 p a b = (times-real p a.0 a.1 b.0 b.1, times-imaginary p a.0 a.1 b.0 b.1)
+
+abbrev pub Six : Type 0
+Six = Two × Two × Two
+
+abbrev pub plus6 : ℕ → Six → Six → Six
+plus6 p a b = (plus2 p a.0 b.0, plus2 p a.1 b.1, plus2 p a.2 b.2)
+
+abbrev pub minus6 : ℕ → Six → Six → Six
+minus6 p a b = (minus2 p a.0 b.0, minus2 p a.1 b.1, minus2 p a.2 b.2)
+
+-- (a0 + a1 v + a2 v^2) (b0 + b1 v + b2 v^2), where v^3 is xi
+abbrev pub times6 : ℕ → Two → Six → Six → Six
+times6 p xi a b =
+  (plus2 p (times2 p a.0 b.0) (times2 p xi (plus2 p (times2 p a.1 b.2) (times2 p a.2 b.1))),
+   plus2 p (plus2 p (times2 p a.0 b.1) (times2 p a.1 b.0)) (times2 p xi (times2 p a.2 b.2)),
+   plus2 p (plus2 p (times2 p a.0 b.2) (times2 p a.1 b.1)) (times2 p a.2 b.0))
+
+-- v (c0 + c1 v + c2 v^2)
+abbrev pub by-v : ℕ → Two → Six → Six
+by-v p xi c = (times2 p xi c.2, c.0, c.1)
+
+abbrev pub Twelve : Type 0
+Twelve = Six × Six
+
+-- (a0 + a1 w) (b0 + b1 w), where w w is v
+abbrev pub times12 : ℕ → Two → Twelve → Twelve → Twelve
+times12 p xi a b =
+  (plus6 p (times6 p xi a.0 b.0) (by-v p xi (times6 p xi a.1 b.1)),
+   plus6 p (times6 p xi a.0 b.1) (times6 p xi a.1 b.0))
+
 -- a / b modulo a prime p, by Fermat's little theorem. Dividing by 0 gives 0.
 unfoldable pub over : (p a b : ℕ) → ℕ
 over p a b = a * b ^ (p - 2) % p

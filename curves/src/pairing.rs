@@ -93,36 +93,13 @@ impl<F: Prime> Tower<F> {
         out
     }
 
+    /// The product, by the tower above the quadratic extension, whose products are proved
     pub fn mul(&self, a: &Twelve<F>, b: &Twelve<F>) -> Twelve<F> {
-        let e = &self.ext;
-        let mut wide = [e.zero(); 11];
-        let mut i = 0;
-        while i < 6 {
-            let mut j = 0;
-            while j < 6 {
-                wide[i + j] = e.add(&wide[i + j], &e.mul(&a[i], &b[j]));
-                j += 1;
-            }
-            i += 1;
-        }
-        self.fold(&wide)
+        self.ext.base.mul12(a, b)
     }
 
     fn square(&self, a: &Twelve<F>) -> Twelve<F> {
-        let e = &self.ext;
-        let mut wide = [e.zero(); 11];
-        let mut i = 0;
-        while i < 6 {
-            wide[2 * i] = e.add(&wide[2 * i], &e.square(&a[i]));
-            let twice = e.add(&a[i], &a[i]);
-            let mut j = i + 1;
-            while j < 6 {
-                wide[i + j] = e.add(&wide[i + j], &e.mul(&twice, &a[j]));
-                j += 1;
-            }
-            i += 1;
-        }
-        self.fold(&wide)
+        self.ext.base.square12(a)
     }
 
     fn mul_line(&self, a: &Twelve<F>, line: &Line<F>) -> Twelve<F> {

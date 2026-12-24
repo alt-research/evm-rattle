@@ -1,0 +1,135 @@
+//! The extensions of degree 6 and 12 over the quadratic one, as the pairing needs them
+//!
+//! An `Fp6` is c0 + c1 v + c2 v^2, where v^3 is xi = 1 + u, and an `Fp12` is c0 + c1 w, where w w is v. A clause
+//! sees them as the tuples that `specs.six` and `specs.twelve` make.
+
+use crate::Fp2;
+
+/// c0 + c1 v + c2 v^2, where v^3 is 1 + u
+#[derive(Clone, Copy)]
+pub struct Fp6 {
+    pub c0: Fp2,
+    pub c1: Fp2,
+    pub c2: Fp2,
+}
+
+/// c0 + c1 w, where w w is v
+#[derive(Clone, Copy)]
+pub struct Fp12 {
+    pub c0: Fp6,
+    pub c1: Fp6,
+}
+
+impl Fp2 {
+    /// Times xi, which is 1 + u: (c0 - c1) + (c0 + c1) u
+    pub fn by_xi(self) -> Fp2
+        ensures {
+            result.c0 ≡ specs.times-real specs.P 1 1 self.c0 self.c1
+            × result.c1 ≡ specs.times-imaginary specs.P 1 1 self.c0 self.c1
+        }
+    {
+        Fp2 { c0: self.c0.sub(self.c1), c1: self.c0.add(self.c1) }
+    }
+}
+
+impl Fp6 {
+    pub fn add(self, other: Fp6) -> Fp6
+        ensures { specs.six result ≡ specs.plus6 specs.P (specs.six self) (specs.six other) }
+    {
+        Fp6 { c0: self.c0.add(other.c0), c1: self.c1.add(other.c1), c2: self.c2.add(other.c2) }
+    }
+
+    pub fn sub(self, other: Fp6) -> Fp6
+        ensures { specs.six result ≡ specs.minus6 specs.P (specs.six self) (specs.six other) }
+    {
+        Fp6 { c0: self.c0.sub(other.c0), c1: self.c1.sub(other.c1), c2: self.c2.sub(other.c2) }
+    }
+
+    /// Times v: each part moves up a power, and v^3 becomes xi.
+    pub fn by_v(self) -> Fp6
+        ensures { specs.six result ≡ specs.by-v specs.P specs.XI (specs.six self) }
+    {
+        Fp6 { c0: self.c2.by_xi(), c1: self.c0, c2: self.c1 }
+    }
+
+    // tools/tower.py writes mul of Fp6 from here
+    /// By six products, as Karatsuba does
+    pub fn mul(self, other: Fp6) -> Fp6
+        ensures { specs.six result ≡ specs.times6 specs.P specs.XI (specs.six self) (specs.six other) }
+    {
+        let (a0, a1, a2) = (self.c0, self.c1, self.c2);
+        let (b0, b1, b2) = (other.c0, other.c1, other.c2);
+        // v0, v1 and v2 are the products of the parts of the same power
+        let v0 = a0.mul(b0);
+        let v1 = a1.mul(b1);
+        let v2 = a2.mul(b2);
+        // c0 = v0 + xi ((a1 + a2) (b1 + b2) - v1 - v2)
+        let s12 = a1.add(a2);
+        let t12 = b1.add(b2);
+        let m12 = s12.mul(t12);
+        let d12 = m12.sub(v1);
+        let e12 = d12.sub(v2);
+        let x12 = e12.by_xi();
+        let c0 = v0.add(x12);
+        // c1 = (a0 + a1) (b0 + b1) - v0 - v1 + xi v2
+        let s01 = a0.add(a1);
+        let t01 = b0.add(b1);
+        let m01 = s01.mul(t01);
+        let d01 = m01.sub(v0);
+        let e01 = d01.sub(v1);
+        let x2 = v2.by_xi();
+        let c1 = e01.add(x2);
+        // c2 = (a0 + a2) (b0 + b2) - v0 - v2 + v1
+        let s02 = a0.add(a2);
+        let t02 = b0.add(b2);
+        let m02 = s02.mul(t02);
+        let d02 = m02.sub(v0);
+        let e02 = d02.sub(v2);
+        let c2 = e02.add(v1);
+        Fp6 { c0, c1, c2 }
+    }
+    // to here
+}
+
+impl Fp12 {
+    // tools/tower.py writes mul of Fp12 from here
+    /// By three products of degree 6, as Karatsuba does
+    pub fn mul(self, other: Fp12) -> Fp12
+        ensures { specs.twelve result ≡ specs.times12 specs.P specs.XI (specs.twelve self) (specs.twelve other) }
+    {
+        let (a0, a1) = (self.c0, self.c1);
+        let (b0, b1) = (other.c0, other.c1);
+        let low = a0.mul(b0);
+        let high = a1.mul(b1);
+        // c0 = low + v high
+        let shifted = high.by_v();
+        let c0 = low.add(shifted);
+        // c1 = (a0 + a1) (b0 + b1) - low - high
+        let sa = a0.add(a1);
+        let sb = b0.add(b1);
+        let cross = sa.mul(sb);
+        let less = cross.sub(low);
+        let c1 = less.sub(high);
+        Fp12 { c0, c1 }
+    }
+    // to here
+
+    // tools/tower.py writes square of Fp12 from here
+    /// By two products of degree 6: c0 + c1 w squared is (c0 + c1) (c0 + v c1) - c0 c1 - v c0 c1 + 2 c0 c1 w
+    pub fn square(self) -> Fp12
+        ensures { specs.twelve result ≡ specs.times12 specs.P specs.XI (specs.twelve self) (specs.twelve self) }
+    {
+        let (a0, a1) = (self.c0, self.c1);
+        let both = a0.mul(a1);
+        let shifted = a1.by_v();
+        let sa = a0.add(a1);
+        let sb = a0.add(shifted);
+        let cross = sa.mul(sb);
+        let vboth = both.by_v();
+        let less = cross.sub(both);
+        let c0 = less.sub(vboth);
+        let c1 = both.add(both);
+        Fp12 { c0, c1 }
+    }
+    // to here
+}

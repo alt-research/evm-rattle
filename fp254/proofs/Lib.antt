@@ -4,6 +4,8 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Quadratic
 pub from Quadratic use *
+pub mod Tower
+pub from Tower use *
 
 from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto

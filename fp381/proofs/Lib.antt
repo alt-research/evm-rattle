@@ -10,5 +10,7 @@ pub mod Powers
 pub from Powers use *
 pub mod Quadratic
 pub from Quadratic use *
+pub mod Tower
+pub from Tower use *
 
 pub ruleset default_tactic = auto

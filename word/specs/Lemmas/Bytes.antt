@@ -1,9 +1,10 @@
 -- Lists of bytes, and the numbers that they spell with the highest byte first
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from native.Bits use eq_of_test_bit-eq, test_bit-div-two-pow, test_bit-mod-two-pow
 from native.List use get_elem?, length, length-append, take, drop
-from native.Nat use div-eq_of_lt, mul-add-div_right, mul-le-mul_right, pow-add, pow-le-pow_right, pow-suc, pow-zero
+from native.Nat use div-div-eq-div-mul, div-eq_of_lt, mul-add-div_right, mul-le-mul_right, pow-add, pow-le-pow_right, pow-suc, pow-zero
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
@@ -64,3 +65,25 @@ number_front xs ys each =
     let some : 0 < 256 ^ length ys = power_above (length ys) in
     ap (λ it. it / 256 ^ length ys) (of_both xs ys) ∙ mul-add-div_right some (of_big_endian xs) (of_big_endian ys)
     ∙ ap (λ it. of_big_endian xs + it) (div-eq_of_lt (number_below ys each)) ∙ omega only
+
+-- ---- The bytes of a number, in two groups
+
+byte_below : (place width n : ℕ) → place + 8 ≤ width → n % 2 ^ width / 2 ^ place % 2 ^ 8 ≡ n / 2 ^ place % 2 ^ 8
+byte_below place width n inside = eq_of_test_bit-eq _ _ λ i.
+    grind_qf only (inside, test_bit-mod-two-pow 8 (n % 2 ^ width / 2 ^ place) i, test_bit-mod-two-pow 8 (n / 2 ^ place) i,
+      test_bit-div-two-pow place (n % 2 ^ width) i, test_bit-div-two-pow place n i, test_bit-mod-two-pow width n (place + i))
+
+-- The lowest bytes depend only on the lowest digits.
+pub digits_below : (count few n : ℕ) → count ≤ few → big_endian count (n % 2 ^ (8 * few)) ≡ big_endian count n
+digits_below zero _ _ _ = refl
+digits_below (suc count) few n inside =
+    ap₂ ◌∷◌ (byte_below (8 * count) (8 * few) n (omega only inside)) (digits_below count few n (omega only inside))
+
+pub digits_above : (count few n : ℕ) → big_endian (count + few) n ≡ big_endian count (n / 2 ^ (8 * few)) ++ big_endian few n
+digits_above zero few n = ap (λ it. big_endian it n) {x = 0 + few} {y = few} (omega only)
+digits_above (suc count) few n =
+    let next : suc count + few ≡ suc (count + few) = omega only in
+    let place : n / 2 ^ (8 * few) / 2 ^ (8 * count) ≡ n / 2 ^ (8 * (count + few)) =
+      div-div-eq-div-mul n (2 ^ (8 * few)) (2 ^ (8 * count)) ∙ ap (λ it. n / it) (sym (pow-add 2 (8 * few) (8 * count)))
+      ∙ ap (λ it. n / 2 ^ it) {y = 8 * (count + few)} (omega only) in
+    ap (λ it. big_endian it n) next ∙ ap₂ ◌∷◌ (ap (λ it. it % 256) (sym place)) (digits_above count few n)

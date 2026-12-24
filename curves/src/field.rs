@@ -304,8 +304,7 @@ impl Arithmetic for Large {
     }
 
     fn invert(&self, a: &fp381::Fp) -> fp381::Fp {
-        // The binary method is fast, and `invert_from` checks it.
-        a.invert_from(self.reduced(&plain_inverse(&self.value(a), &LARGE)))
+        a.inverse()
     }
 
     fn sqrt(&self, a: &fp381::Fp) -> Option<fp381::Fp> {
@@ -337,9 +336,7 @@ impl Prime for Large {
     }
 
     fn invert2(&self, a: &[fp381::Fp; 2]) -> [fp381::Fp; 2] {
-        let inverse = self.invert(&a[0].square().add(a[1].square()));
-        let guess = Fp2::new(a[0].mul(inverse), a[1].mul(inverse).neg());
-        let result = Fp2::new(a[0], a[1]).invert_from(guess);
+        let result = Fp2::new(a[0], a[1]).inverse();
         [result.c0, result.c1]
     }
 

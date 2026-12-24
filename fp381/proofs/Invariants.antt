@@ -2,10 +2,17 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.fp381.crate.given use powers-impl-Fp-pow-given, powers-table-given
+from Rattle.fp381.crate.given use guess-guess-given, powers-impl-Fp-pow-given, powers-table-given
 from Rattle.fp381.specs use ArePowers, P, after, big
 from native.List use length
 from std.Path use ◌≡◌
+
+-- The guess of an inverse is checked, so its loop only has to end.
+abbrev pub guess-guess {𝓁} : guess-guess-given {𝓁, _}
+guess-guess = record {
+  loop-left = λ now. now.left ≤ 1524;
+  loop-left-measure = λ now. now.left;
+}
 
 abbrev pub powers-table {𝓁} : powers-table-given {𝓁, _}
 powers-table = record {

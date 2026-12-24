@@ -365,6 +365,9 @@ fn powers_of(a: Limbs, inverse: Limbs, power: Limbs)
     assert!(x.invert().number().is(inverse));
     assert!(x.invert_from(Fp::zero()).number().is(inverse));
     assert!(x.invert_from(x.invert()).number().is(inverse));
+    assert!(x.inverse().number().is(inverse));
+    // A wrong guess would only cost time, so nothing else shows it.
+    assert!(guess::guess(a).is(inverse));
     assert!(x.pow(&[0x12, 0x34]).number().is(power));
     let square = x.square();
     match square.sqrt() {
@@ -382,7 +385,7 @@ fn powers_of(a: Limbs, inverse: Limbs, power: Limbs)
 fn powers()
     panics_only_if { ⊤ }
 {
-    assert!(Fp::zero().invert().is_zero());
+    assert!(Fp::zero().invert().is_zero() && Fp::zero().inverse().is_zero());
     powers_of(Limbs::new(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000), Limbs::new(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000), Limbs::new(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000));
     powers_of(Limbs::new(0x0000000000000002, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000), Limbs::new(0xdcff7fffffffd556, 0x0f55ffff58a9ffff, 0xb39869507b587b12, 0xb23ba5c279c2895f, 0x258dd3db21a5d66b, 0x0d0088f51cbff34d), Limbs::new(0x3b968e84aaab4dde, 0x19f858eef132e94f, 0x5fcaeb24d11b9115, 0xea9825aad7a9ec67, 0x8458fdd104ad51c2, 0x0caece5a68f1f82f));
     powers_of(Limbs::new(0xb9feffffffffaaaa, 0x1eabfffeb153ffff, 0x6730d2a0f6b0f624, 0x64774b84f38512bf, 0x4b1ba7b6434bacd7, 0x1a0111ea397fe69a), Limbs::new(0xb9feffffffffaaaa, 0x1eabfffeb153ffff, 0x6730d2a0f6b0f624, 0x64774b84f38512bf, 0x4b1ba7b6434bacd7, 0x1a0111ea397fe69a), Limbs::new(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000));
@@ -391,6 +394,17 @@ fn powers()
     powers_of(Limbs::new(0x89e7d15f17362f25, 0xe3eff9c0cf44dd3f, 0xa26b7f62b1852f27, 0x986e86cb0ab8ab67, 0x656abd72fb710734, 0x0e7eef15f6fa5db8), Limbs::new(0xb7e58f8b29f5da56, 0x9ceacc6fc33aeb54, 0x3a7f81c8fde2ed67, 0x13ca0e18606a8c9d, 0xaea4ad1f4ec8f296, 0x01401ccada048663), Limbs::new(0xaa945e3218d318af, 0x198ed2b7f153a70e, 0x2ff3c044384c162d, 0x2da1b2a04765d6bc, 0x1d656225b8fdd12d, 0x0dad554035f2d242));
     powers_of(Limbs::new(0xbd299753a7677796, 0xa66b0d389d95847e, 0x9f8558a628518867, 0xd4ea65d003d71684, 0x102b938b8743feb6, 0x0124114c0f3ebdd3), Limbs::new(0x8a93d4d45c6bdb94, 0xc5959c3ba91f5ee0, 0xa55a6153b2547e11, 0x154160ea3598ac1f, 0xc74597217aea98da, 0x009a1dc81572d18d), Limbs::new(0x91a79886dee2c38d, 0x8e19f92756b09829, 0xb7b9cb703e035fef, 0x453bd129b248373e, 0x963322bca9ac6ca1, 0x155235393cc9dda9));
     powers_of(Limbs::new(0xe12b2b8f30b17d0b, 0x998092253deffa38, 0xc7321cc007b37e14, 0x5387f61376c468ae, 0x97491e2370c6a5b8, 0x0640129dd7a94ded), Limbs::new(0xf205ff757cb1c5fa, 0x25d36e9af1dec1bc, 0x6f37819cfcd268eb, 0x3613c0b59cda62ad, 0x3150f0aecb267d29, 0x09940857298bba6b), Limbs::new(0xf16e60dcdf3aafb7, 0x1aedc9460dff8074, 0x9ccbbef1fc550892, 0xc4d40b794a54707f, 0xfeea2b17873c3cd2, 0x1901f1289fc23d54));
+}
+
+#[test]
+fn guesses()
+    panics_only_if { ⊤ }
+{
+    let mut x = Fp::of(Limbs::new(3, 0, 0, 0, 0, 0));
+    for _ in 0..500 {
+        assert!(guess::guess(x.number()).is(x.invert().number()));
+        x = x.square().add(Fp::one());
+    }
 }
 
 fn extension(a0: Limbs, a1: Limbs, b0: Limbs, b1: Limbs, m0: Limbs, m1: Limbs, s0: Limbs, s1: Limbs, i0: Limbs, i1: Limbs)
@@ -406,6 +420,7 @@ fn extension(a0: Limbs, a1: Limbs, b0: Limbs, b1: Limbs, m0: Limbs, m1: Limbs, s
     assert!(inverse.c0.number().is(i0) && inverse.c1.number().is(i1));
     assert!(a.invert_from(Fp2::zero()).is(inverse));
     assert!(a.invert_from(inverse).is(inverse));
+    assert!(a.inverse().is(inverse));
     assert!(a.mul(inverse).is(Fp2::one()));
 }
 
@@ -413,7 +428,7 @@ fn extension(a0: Limbs, a1: Limbs, b0: Limbs, b1: Limbs, m0: Limbs, m1: Limbs, s
 fn extensions()
     panics_only_if { ⊤ }
 {
-    assert!(Fp2::zero().invert().is_zero());
+    assert!(Fp2::zero().invert().is_zero() && Fp2::zero().inverse().is_zero());
     extension(
         Limbs::new(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
         Limbs::new(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),

@@ -5,17 +5,19 @@ mod Points ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
 use Rattle.fp381.crate.needs as needs
-from Rattle.field.specs use IsModulus, Two, times, times2
+from Rattle.field.specs use IsModulus, Two, plus, plus2, times, times2
 from Rattle.field.specs.Lemmas.Primes use prime-bls12-381-p
 from Rattle.field.specs.Lemmas.Quotients use Base, both, nil
+from Rattle.field.specs.Lemmas.Ring use ring, var
 from Rattle.fp381.specs use E1, E2, P, finite1, finite2, point1, point2, two
-from Rattle.weierstrass.specs use affine
-from Rattle.weierstrass.specs.Extension use affine2
+from Rattle.weierstrass.specs use affine, right_side
+from Rattle.weierstrass.specs.Extension use affine2, right_side2, same2
 from Rattle.weierstrass.specs.Lemmas.Formulas use
     as-jacobian, brought, chord-steps, divided, double-steps, sum-chord, sum-opposite, sum-tangent
 use Rattle.weierstrass.specs.Lemmas.Pairs as Pairs
 from Rattle.weierstrass.specs.Lemmas.Pairs use same2-is, same2-not
-from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use true, ◌&&◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
@@ -24,6 +26,16 @@ odd = omega
 
 base : Base P
 base = (prime-bls12-381-p, refl)
+
+yes : {a : ℕ} → a < P → ltb a P ≡ true
+yes small = (ltb-eq-true_iff _ _).1 small
+
+-- x^3, with an a that is 0
+flat : (p x : ℕ) → 1 < p → times p (plus p (times p x x) 0) x ≡ times p (times p x x) x
+flat p x large = ring large (reify var) refl
+
+flat2 : (p : ℕ) (x : Two) → 1 < p → times2 p (plus2 p (times2 p x x) nil) x ≡ times2 p (times2 p x x) x
+flat2 p x large = both (ring large (reify var) refl) (ring large (reify var) refl)
 
 -- A pair that isn't 0 has a part that isn't.
 some-part : (a : Two) → a ≢ nil → (a.0 ≢ 0) ⊎ (a.1 ≢ 0)
@@ -35,6 +47,19 @@ some-part a some =
     ]
 
 -- ---- G1
+
+pub points-impl-G1-contains-returns {𝓁} : needs.points-impl-G1-contains-returns-goal {𝓁}
+points-impl-G1-contains-returns known =
+    let x = known.args.x in
+    let y = known.args.y in
+    let of_four : known.of-four.result ≡ 4 = known.of-four.ensures.value ∙ ap (λ n. n % P) known.new.ensures.value in
+    let right : known.add-right.result ≡ right_side E1 x =
+      known.add-right.ensures.value
+      ∙ ap₂ (plus P)
+        (known.mul-xxx.ensures.value ∙ ap (λ it. times P it x) known.square-xx.ensures.value
+          ∙ sym (flat P x prime-bls12-381-p.0)) of_four in
+    known.is.ensures.value ∙ ap₂ eqb known.square-yy.ensures.value right
+    ∙ sym (ap₂ (λ s t. s && t && eqb (times P y y) (right_side E1 x)) (yes known.bounded.ensures.value) (yes known.bounded-2.ensures.value))
 
 pub points-impl-G1-from_affine-returns {𝓁} : needs.points-impl-G1-from_affine-returns-goal {𝓁}
 points-impl-G1-from_affine-returns known =
@@ -153,6 +178,22 @@ points-impl-G1-add-returns known =
       (known.mul-z.ensures.value ∙ ap (λ it. times P it known.sub-h.result) known.mul-zz.ensures.value)
 
 -- ---- G2
+
+pub points-impl-G2-contains-returns {𝓁} : needs.points-impl-G2-contains-returns-goal {𝓁}
+points-impl-G2-contains-returns known =
+    let x = two known.args.x in
+    let y = two known.args.y in
+    let of_four : known.of-four.result ≡ 4 = known.of-four.ensures.value ∙ ap (λ n. n % P) known.new.ensures.value in
+    let sides = known.new-2.ensures.value in
+    let right : two known.add-right.result ≡ right_side2 E2 x =
+      (both known.add-right.ensures.value.0 known.add-right.ensures.value.1)
+      ∙ ap₂ (plus2 P)
+        ((both known.mul-xxx.ensures.real known.mul-xxx.ensures.imaginary)
+          ∙ ap (λ it. times2 P it x) (both known.square-xx.ensures.real known.square-xx.ensures.imaginary) ∙ sym (flat2 P x base.0.0))
+        (both (sides.0 ∙ of_four) (sides.1 ∙ of_four)) in
+    known.is.ensures.value ∙ ap₂ same2 (both known.square-yy.ensures.real known.square-yy.ensures.imaginary) right
+    ∙ sym (ap₂ (λ s t. s && (t && same2 (times2 P y y) (right_side2 E2 x)))
+        (ap₂ ◌&&◌ (yes known.bounded.ensures.value.0) (yes known.bounded.ensures.value.1)) (ap₂ ◌&&◌ (yes known.bounded-2.ensures.value.0) (yes known.bounded-2.ensures.value.1)))
 
 pub points-impl-G2-from_affine-returns {𝓁} : needs.points-impl-G2-from_affine-returns-goal {𝓁}
 points-impl-G2-from_affine-returns known =

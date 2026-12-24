@@ -83,10 +83,7 @@ impl Group for LargeG1 {
     }
 
     fn affine(&self, p: &G1) -> Affine<fp381::Fp> {
-        if self.is_infinity(p) {
-            return None;
-        }
-        p.to_affine_from(Large.invert(&p.z))
+        p.to_affine()
     }
 
     fn double(&self, p: &G1) -> G1 {
@@ -115,11 +112,7 @@ impl Group for LargeG2 {
     }
 
     fn affine(&self, p: &G2) -> Affine<[fp381::Fp; 2]> {
-        if self.is_infinity(p) {
-            return None;
-        }
-        let guess = Large.invert2(&[p.z.c0, p.z.c1]);
-        let (x, y) = p.to_affine_from(Fp2::new(guess[0], guess[1]))?;
+        let (x, y) = p.to_affine()?;
         Some(([x.c0, x.c1], [y.c0, y.c1]))
     }
 

@@ -194,20 +194,6 @@ impl Bls12381 {
     // The precompiled contracts. Each takes input of a length that its caller
     // has checked.
 
-    /// Adds two points, in 256 bytes.
-    pub fn g1_add(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
-        let p = LargeG1.jacobian(&self.read_g1(&input[..128])?);
-        let q = LargeG1.jacobian(&self.read_g1(&input[128..256])?);
-        Ok(self.write_g1(&LargeG1.add(&p, &q)))
-    }
-
-    /// Adds two points, in 512 bytes.
-    pub fn g2_add(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
-        let p = LargeG2.jacobian(&self.read_g2(&input[..256])?);
-        let q = LargeG2.jacobian(&self.read_g2(&input[256..512])?);
-        Ok(self.write_g2(&LargeG2.add(&p, &q)))
-    }
-
     /// Adds products of points and numbers, in 160 bytes each.
     pub fn g1_msm(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
         let mut sum = LargeG1.infinity();

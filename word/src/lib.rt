@@ -38,6 +38,14 @@ impl U256 {
         U256 { w0, w1, w2, w3 }
     }
 
+    /// Its digits, the lowest first
+    #[inline]
+    pub fn digits(self) -> (u64, u64, u64, u64)
+        ensures { self ≡ specs.number result.0 result.1 result.2 result.3 }
+    {
+        (self.w0, self.w1, self.w2, self.w3)
+    }
+
     #[inline]
     pub const fn from_u64(n: u64) -> U256
         ensures { result ≡ n }

@@ -351,7 +351,7 @@ match apply(&mut world, &rules, &parent, hashes, &bytes) {
 
 - **`world`** is what the block before has left, with the system contracts, as for `execute_block`.
 - **What it accepts is proved valid**: `specs.Accepted` in `whole/specs/Lib.antt` holds of every header that it gives.
-  It is proved to accept every valid block too, with two exceptions: blocks that ask one of the nine contracts
+  It is proved to accept every valid block too, with two exceptions: blocks that ask one of the seven contracts
   without a proof, and blob gas at 2^192 wei or more.
 - **Which fork a block has** is yours to say: on mainnet the block's time decides it.
 

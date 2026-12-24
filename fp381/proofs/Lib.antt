@@ -6,6 +6,8 @@ from Rattle.core.specs.Lemmas.Auto use auto
 
 pub mod Arithmetic
 pub from Arithmetic use *
+pub mod Points
+pub from Points use *
 pub mod Powers
 pub from Powers use *
 pub mod Quadratic

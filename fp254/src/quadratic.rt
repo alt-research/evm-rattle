@@ -9,7 +9,36 @@ pub struct Fp2 {
     pub c1: Fp,
 }
 
+impl Fp2 {
+    /// Both parts are below P.
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now.c0 < specs.P × self.now.c1 < specs.P }
+    {
+        self.c0.bounded();
+        self.c1.bounded();
+    }
+}
+
 impl Base {
+    pub fn zero2(&self) -> Fp2
+        ensures { result.c0 ≡ 0 × result.c1 ≡ 0 }
+    {
+        Fp2 { c0: self.zero(), c1: self.zero() }
+    }
+
+    pub fn one2(&self) -> Fp2
+        ensures { result.c0 ≡ 1 × result.c1 ≡ 0 }
+    {
+        Fp2 { c0: self.one(), c1: self.zero() }
+    }
+
+    pub fn is_zero2(&self, a: Fp2) -> bool
+        ensures { result ≡ (eqb a.c0 0 && eqb a.c1 0) }
+    {
+        a.c0.is(self.zero()) && a.c1.is(self.zero())
+    }
+
     pub fn add2(&self, a: Fp2, b: Fp2) -> Fp2
         ensures { result.c0 ≡ specs.plus specs.P a.c0 b.c0 × result.c1 ≡ specs.plus specs.P a.c1 b.c1 }
     {

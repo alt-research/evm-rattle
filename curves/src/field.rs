@@ -247,7 +247,7 @@ const LARGE: Fe = [
 /// The field of BN254. Its sums, differences and products are proved, in `fp254` and `field`.
 #[derive(Clone, Copy)]
 pub struct Small {
-    base: fp254::Base,
+    pub base: fp254::Base,
 }
 
 /// The prime of BN254

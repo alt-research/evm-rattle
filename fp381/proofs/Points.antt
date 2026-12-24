@@ -1,0 +1,317 @@
+-- Points on the two curves of BLS12-381. The lemmas of `weierstrass` have the formulas. Here, each step of the code
+-- gives them its equation.
+from RattleGenerated.Prelude use ThisTarget
+mod Points ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+use Rattle.fp381.crate.needs as needs
+from Rattle.field.specs use IsModulus, Two, times, times2
+from Rattle.field.specs.Lemmas.Primes use prime-bls12-381-p
+from Rattle.field.specs.Lemmas.Quotients use Base, both, nil
+from Rattle.fp381.specs use E1, E2, P, finite1, finite2, point1, point2, two
+from Rattle.weierstrass.specs use affine
+from Rattle.weierstrass.specs.Extension use affine2
+from Rattle.weierstrass.specs.Lemmas.Formulas use
+    as-jacobian, brought, chord-steps, divided, double-steps, sum-chord, sum-opposite, sum-tangent
+use Rattle.weierstrass.specs.Lemmas.Pairs as Pairs
+from Rattle.weierstrass.specs.Lemmas.Pairs use same2-is, same2-not
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+odd : IsModulus P
+odd = omega
+
+base : Base P
+base = (prime-bls12-381-p, refl)
+
+-- A pair that isn't 0 has a part that isn't.
+some-part : (a : Two) → a ≢ nil → (a.0 ≢ 0) ⊎ (a.1 ≢ 0)
+some-part a some =
+    let cases : (a.0 ≡ 0) ⊎ (a.0 ≢ 0) = omega only in
+    elim cases [
+      | inl none ↦ inr (λ none'. some (both none none'))
+      | inr other ↦ inl other
+    ]
+
+-- ---- G1
+
+pub points-impl-G1-from_affine-returns {𝓁} : needs.points-impl-G1-from_affine-returns-goal {𝓁}
+points-impl-G1-from_affine-returns known =
+    elim known.match-p.branch [
+      | inl way ↦
+        let q = way.in-Some.field-0 in
+        ap point1 way.value-is
+        ∙ as-jacobian P q.0 q.1 way.one.result prime-bls12-381-p way.bounded.ensures.value
+            way.bounded-in-Some.ensures.value way.one.ensures.value
+        ∙ ap finite1 (sym way.in-Some.is)
+      | inr way ↦ ap point1 way.value-is ∙ way.infinity.ensures.value ∙ ap finite1 (sym way.in-None.is)
+    ]
+
+pub points-impl-G1-to_affine_from-returns {𝓁} : needs.points-impl-G1-to_affine_from-returns-goal {𝓁}
+points-impl-G1-to_affine_from-returns known =
+    let some = ((eqb-eq-false_iff _ _).0 (sym known.is_zero.ensures.value ∙ known.if-is_zero.is)) in
+    let i = known.invert_from-i.result in
+    let of_ii : known.square-ii.result ≡ times P i i = known.square-ii.ensures.value in
+    sym
+      (divided P known.args.self.x known.args.self.y known.args.self.z i prime-bls12-381-p
+          (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value) some
+          (known.invert_from-i.ensures.inverse some)
+        ∙ ap₂ affine
+          (sym (known.mul-x.ensures.value ∙ ap (times P known.args.self.x) of_ii))
+          (sym (known.mul-y.ensures.value
+            ∙ ap (times P known.args.self.y) (known.mul-iii.ensures.value ∙ ap (times P i) of_ii))))
+
+pub points-impl-G1-double-returns {𝓁} : needs.points-impl-G1-double-returns-goal {𝓁}
+points-impl-G1-double-returns known =
+    double-steps P E1.b known.args.self.x known.args.self.y known.args.self.z known.square-xx.result
+      known.add-x2.result known.add-m.result known.square-yy.result known.mul-t.result known.add-t2.result
+      known.add-s.result known.square-c.result known.add-c2.result known.add-c4.result known.add-c8.result
+      known.square-mm.result known.add-s2.result known.sub-x.result known.sub-d.result known.mul-e.result
+      known.sub-y.result known.mul-w.result known.add-z.result prime-bls12-381-p odd
+      (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+      (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+      known.square-xx.ensures.value known.add-x2.ensures.value known.add-m.ensures.value
+      known.square-yy.ensures.value known.mul-t.ensures.value known.add-t2.ensures.value
+      known.add-s.ensures.value known.square-c.ensures.value known.add-c2.ensures.value
+      known.add-c4.ensures.value known.add-c8.ensures.value known.square-mm.ensures.value
+      known.add-s2.ensures.value known.sub-x.ensures.value known.sub-d.ensures.value known.mul-e.ensures.value
+      known.sub-y.ensures.value known.mul-w.ensures.value known.add-z.ensures.value
+
+pub points-impl-G1-add-returns-then-is_zero-3 {𝓁} : needs.points-impl-G1-add-returns-then-is_zero-3-goal {𝓁}
+points-impl-G1-add-returns-then-is_zero-3 known =
+    let (of_u, of_s, of_h, of_r) =
+      brought P known.args.self.x known.args.self.y known.args.self.z known.args.other.x known.args.other.y
+        known.args.other.z known.square-tt.result known.mul-ttt.result known.square-oo.result
+        known.mul-ooo.result known.mul-u.result known.mul-s.result known.mul-u2.result known.mul-s2.result
+        known.sub-h.result known.sub-r.result known.square-tt.ensures.value known.mul-ttt.ensures.value
+        known.square-oo.ensures.value known.mul-ooo.ensures.value known.mul-u.ensures.value
+        known.mul-s.ensures.value known.mul-u2.ensures.value known.mul-s2.ensures.value
+        known.sub-h.ensures.value known.sub-r.ensures.value in
+    known.double.ensures.value
+    ∙ sym
+      (sum-tangent E1 known.args.self.x known.args.self.y known.args.self.z known.args.other.x
+        known.args.other.y known.args.other.z known.mul-u.result known.mul-s.result known.sub-h.result
+        known.sub-r.result prime-bls12-381-p
+        (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+        ((eqb-eq-false_iff _ _).0 (sym known.is_zero.ensures.value ∙ known.if-is_zero.is))
+        (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+        ((eqb-eq-false_iff _ _).0 (sym known.is_zero-2.ensures.value ∙ known.if-is_zero-2.is)) of_u of_s of_h
+        of_r ((eqb-eq-true_iff _ _).0 (sym known.is_zero-3.ensures.value ∙ known.if-is_zero-3.is))
+        ((eqb-eq-true_iff _ _).0 (sym known.is_zero-then-is_zero.ensures.value ∙ known.if-is_zero-then-is_zero.is)))
+
+pub points-impl-G1-add-returns-then-is_zero-4 {𝓁} : needs.points-impl-G1-add-returns-then-is_zero-4-goal {𝓁}
+points-impl-G1-add-returns-then-is_zero-4 known =
+    let (of_u, of_s, of_h, of_r) =
+      brought P known.args.self.x known.args.self.y known.args.self.z known.args.other.x known.args.other.y
+        known.args.other.z known.square-tt.result known.mul-ttt.result known.square-oo.result
+        known.mul-ooo.result known.mul-u.result known.mul-s.result known.mul-u2.result known.mul-s2.result
+        known.sub-h.result known.sub-r.result known.square-tt.ensures.value known.mul-ttt.ensures.value
+        known.square-oo.ensures.value known.mul-ooo.ensures.value known.mul-u.ensures.value
+        known.mul-s.ensures.value known.mul-u2.ensures.value known.mul-s2.ensures.value
+        known.sub-h.ensures.value known.sub-r.ensures.value in
+    known.infinity.ensures.value
+    ∙ sym
+      (sum-opposite E1 known.args.self.x known.args.self.y known.args.self.z known.args.other.x
+        known.args.other.y known.args.other.z known.mul-u.result known.mul-s.result known.sub-h.result
+        known.sub-r.result prime-bls12-381-p
+        (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+        ((eqb-eq-false_iff _ _).0 (sym known.is_zero.ensures.value ∙ known.if-is_zero.is))
+        (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+        ((eqb-eq-false_iff _ _).0 (sym known.is_zero-2.ensures.value ∙ known.if-is_zero-2.is)) of_u of_s of_h
+        of_r ((eqb-eq-true_iff _ _).0 (sym known.is_zero-3.ensures.value ∙ known.if-is_zero-3.is))
+        ((eqb-eq-false_iff _ _).0 (sym known.is_zero-then-is_zero.ensures.value ∙ known.if-is_zero-then-is_zero.is)))
+
+pub points-impl-G1-add-returns {𝓁} : needs.points-impl-G1-add-returns-goal {𝓁}
+points-impl-G1-add-returns known =
+    let (of_u, of_s, of_h, of_r) =
+      brought P known.args.self.x known.args.self.y known.args.self.z known.args.other.x known.args.other.y
+        known.args.other.z known.square-tt.result known.mul-ttt.result known.square-oo.result
+        known.mul-ooo.result known.mul-u.result known.mul-s.result known.mul-u2.result known.mul-s2.result
+        known.sub-h.result known.sub-r.result known.square-tt.ensures.value known.mul-ttt.ensures.value
+        known.square-oo.ensures.value known.mul-ooo.ensures.value known.mul-u.ensures.value
+        known.mul-s.ensures.value known.mul-u2.ensures.value known.mul-s2.ensures.value
+        known.sub-h.ensures.value known.sub-r.ensures.value in
+    let (of_x, of_y) =
+      chord-steps P known.mul-u.result known.mul-s.result known.sub-h.result known.sub-r.result
+        known.square-hh.result known.mul-hhh.result known.mul-v.result known.square-rr.result known.sub-q.result
+        known.add-v2.result known.sub-x.result known.sub-d.result known.mul-e.result known.mul-f.result
+        known.sub-y.result known.square-hh.ensures.value known.mul-hhh.ensures.value known.mul-v.ensures.value
+        known.square-rr.ensures.value known.sub-q.ensures.value known.add-v2.ensures.value
+        known.sub-x.ensures.value known.sub-d.ensures.value known.mul-e.ensures.value known.mul-f.ensures.value
+        known.sub-y.ensures.value in
+    sum-chord E1 known.args.self.x known.args.self.y known.args.self.z known.args.other.x known.args.other.y
+      known.args.other.z known.mul-u.result known.mul-s.result known.sub-h.result known.sub-r.result
+      prime-bls12-381-p
+      (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+      ((eqb-eq-false_iff _ _).0 (sym known.is_zero.ensures.value ∙ known.if-is_zero.is))
+      (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+      ((eqb-eq-false_iff _ _).0 (sym known.is_zero-2.ensures.value ∙ known.if-is_zero-2.is)) of_u of_s of_h of_r
+      known.sub-x.result known.sub-y.result known.mul-z.result
+      ((eqb-eq-false_iff _ _).0 (sym known.is_zero-3.ensures.value ∙ known.if-is_zero-3.is))
+      (known.bounded-7.ensures.value, known.bounded-8.ensures.value, known.bounded-9.ensures.value) of_x of_y
+      (known.mul-z.ensures.value ∙ ap (λ it. times P it known.sub-h.result) known.mul-zz.ensures.value)
+
+-- ---- G2
+
+pub points-impl-G2-from_affine-returns {𝓁} : needs.points-impl-G2-from_affine-returns-goal {𝓁}
+points-impl-G2-from_affine-returns known =
+    elim known.match-p.branch [
+      | inl way ↦
+        let q = way.in-Some.field-0 in
+        ap point2 way.value-is
+        ∙ Pairs.as-jacobian P (two q.0) (two q.1) (two way.one.result) base way.bounded.ensures.value
+            way.bounded-in-Some.ensures.value (both way.one.ensures.value.0 way.one.ensures.value.1)
+        ∙ ap finite2 (sym way.in-Some.is)
+      | inr way ↦ ap point2 way.value-is ∙ way.infinity.ensures.value ∙ ap finite2 (sym way.in-None.is)
+    ]
+
+pub points-impl-G2-to_affine_from-returns {𝓁} : needs.points-impl-G2-to_affine_from-returns-goal {𝓁}
+points-impl-G2-to_affine_from-returns known =
+    let some = (same2-not _ _ (sym known.is_zero.ensures.value ∙ known.if-is_zero.is)) in
+    let i = (two known.invert_from-i.result) in
+    let of_ii : (two known.square-ii.result) ≡ times2 P i i = (both known.square-ii.ensures.real known.square-ii.ensures.imaginary) in
+    sym
+      (Pairs.divided P (two known.args.self.x) (two known.args.self.y) (two known.args.self.z) i base
+          (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value) some
+          (let one = known.invert_from-i.ensures.inverse (some-part (two known.args.self.z) some) in both one.0 one.1)
+        ∙ ap₂ affine2
+          (sym ((both known.mul-x.ensures.real known.mul-x.ensures.imaginary) ∙ ap (times2 P (two known.args.self.x)) of_ii))
+          (sym ((both known.mul-y.ensures.real known.mul-y.ensures.imaginary)
+            ∙ ap (times2 P (two known.args.self.y)) ((both known.mul-iii.ensures.real known.mul-iii.ensures.imaginary) ∙ ap (times2 P i) of_ii))))
+
+pub points-impl-G2-double-returns {𝓁} : needs.points-impl-G2-double-returns-goal {𝓁}
+points-impl-G2-double-returns known =
+    Pairs.double-steps P E2.b (two known.args.self.x) (two known.args.self.y) (two known.args.self.z)
+      (two known.square-xx.result) (two known.add-x2.result) (two known.add-m.result)
+      (two known.square-yy.result) (two known.mul-t.result) (two known.add-t2.result) (two known.add-s.result)
+      (two known.square-c.result) (two known.add-c2.result) (two known.add-c4.result) (two known.add-c8.result)
+      (two known.square-mm.result) (two known.add-s2.result) (two known.sub-x.result) (two known.sub-d.result)
+      (two known.mul-e.result) (two known.sub-y.result) (two known.mul-w.result) (two known.add-z.result) base
+      (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+      (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+      (both known.square-xx.ensures.real known.square-xx.ensures.imaginary)
+      (both known.add-x2.ensures.value.0 known.add-x2.ensures.value.1)
+      (both known.add-m.ensures.value.0 known.add-m.ensures.value.1)
+      (both known.square-yy.ensures.real known.square-yy.ensures.imaginary)
+      (both known.mul-t.ensures.real known.mul-t.ensures.imaginary)
+      (both known.add-t2.ensures.value.0 known.add-t2.ensures.value.1)
+      (both known.add-s.ensures.value.0 known.add-s.ensures.value.1)
+      (both known.square-c.ensures.real known.square-c.ensures.imaginary)
+      (both known.add-c2.ensures.value.0 known.add-c2.ensures.value.1)
+      (both known.add-c4.ensures.value.0 known.add-c4.ensures.value.1)
+      (both known.add-c8.ensures.value.0 known.add-c8.ensures.value.1)
+      (both known.square-mm.ensures.real known.square-mm.ensures.imaginary)
+      (both known.add-s2.ensures.value.0 known.add-s2.ensures.value.1)
+      (both known.sub-x.ensures.value.0 known.sub-x.ensures.value.1)
+      (both known.sub-d.ensures.value.0 known.sub-d.ensures.value.1)
+      (both known.mul-e.ensures.real known.mul-e.ensures.imaginary)
+      (both known.sub-y.ensures.value.0 known.sub-y.ensures.value.1)
+      (both known.mul-w.ensures.real known.mul-w.ensures.imaginary)
+      (both known.add-z.ensures.value.0 known.add-z.ensures.value.1)
+
+pub points-impl-G2-add-returns-then-is_zero-3 {𝓁} : needs.points-impl-G2-add-returns-then-is_zero-3-goal {𝓁}
+points-impl-G2-add-returns-then-is_zero-3 known =
+    let (of_u, of_s, of_h, of_r) =
+      Pairs.brought P (two known.args.self.x) (two known.args.self.y) (two known.args.self.z)
+        (two known.args.other.x) (two known.args.other.y) (two known.args.other.z) (two known.square-tt.result)
+        (two known.mul-ttt.result) (two known.square-oo.result) (two known.mul-ooo.result)
+        (two known.mul-u.result) (two known.mul-s.result) (two known.mul-u2.result) (two known.mul-s2.result)
+        (two known.sub-h.result) (two known.sub-r.result)
+        (both known.square-tt.ensures.real known.square-tt.ensures.imaginary)
+        (both known.mul-ttt.ensures.real known.mul-ttt.ensures.imaginary)
+        (both known.square-oo.ensures.real known.square-oo.ensures.imaginary)
+        (both known.mul-ooo.ensures.real known.mul-ooo.ensures.imaginary)
+        (both known.mul-u.ensures.real known.mul-u.ensures.imaginary)
+        (both known.mul-s.ensures.real known.mul-s.ensures.imaginary)
+        (both known.mul-u2.ensures.real known.mul-u2.ensures.imaginary)
+        (both known.mul-s2.ensures.real known.mul-s2.ensures.imaginary)
+        (both known.sub-h.ensures.value.0 known.sub-h.ensures.value.1)
+        (both known.sub-r.ensures.value.0 known.sub-r.ensures.value.1) in
+    known.double.ensures.value
+    ∙ sym
+      (Pairs.sum-tangent E2 (two known.args.self.x) (two known.args.self.y) (two known.args.self.z)
+        (two known.args.other.x) (two known.args.other.y) (two known.args.other.z) (two known.mul-u.result)
+        (two known.mul-s.result) (two known.sub-h.result) (two known.sub-r.result) base
+        (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+        (same2-not _ _ (sym known.is_zero.ensures.value ∙ known.if-is_zero.is))
+        (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+        (same2-not _ _ (sym known.is_zero-2.ensures.value ∙ known.if-is_zero-2.is)) of_u of_s of_h of_r
+        (same2-is _ _ (sym known.is_zero-3.ensures.value ∙ known.if-is_zero-3.is))
+        (same2-is _ _ (sym known.is_zero-then-is_zero.ensures.value ∙ known.if-is_zero-then-is_zero.is)))
+
+pub points-impl-G2-add-returns-then-is_zero-4 {𝓁} : needs.points-impl-G2-add-returns-then-is_zero-4-goal {𝓁}
+points-impl-G2-add-returns-then-is_zero-4 known =
+    let (of_u, of_s, of_h, of_r) =
+      Pairs.brought P (two known.args.self.x) (two known.args.self.y) (two known.args.self.z)
+        (two known.args.other.x) (two known.args.other.y) (two known.args.other.z) (two known.square-tt.result)
+        (two known.mul-ttt.result) (two known.square-oo.result) (two known.mul-ooo.result)
+        (two known.mul-u.result) (two known.mul-s.result) (two known.mul-u2.result) (two known.mul-s2.result)
+        (two known.sub-h.result) (two known.sub-r.result)
+        (both known.square-tt.ensures.real known.square-tt.ensures.imaginary)
+        (both known.mul-ttt.ensures.real known.mul-ttt.ensures.imaginary)
+        (both known.square-oo.ensures.real known.square-oo.ensures.imaginary)
+        (both known.mul-ooo.ensures.real known.mul-ooo.ensures.imaginary)
+        (both known.mul-u.ensures.real known.mul-u.ensures.imaginary)
+        (both known.mul-s.ensures.real known.mul-s.ensures.imaginary)
+        (both known.mul-u2.ensures.real known.mul-u2.ensures.imaginary)
+        (both known.mul-s2.ensures.real known.mul-s2.ensures.imaginary)
+        (both known.sub-h.ensures.value.0 known.sub-h.ensures.value.1)
+        (both known.sub-r.ensures.value.0 known.sub-r.ensures.value.1) in
+    known.infinity.ensures.value
+    ∙ sym
+      (Pairs.sum-opposite E2 (two known.args.self.x) (two known.args.self.y) (two known.args.self.z)
+        (two known.args.other.x) (two known.args.other.y) (two known.args.other.z) (two known.mul-u.result)
+        (two known.mul-s.result) (two known.sub-h.result) (two known.sub-r.result) base
+        (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+        (same2-not _ _ (sym known.is_zero.ensures.value ∙ known.if-is_zero.is))
+        (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+        (same2-not _ _ (sym known.is_zero-2.ensures.value ∙ known.if-is_zero-2.is)) of_u of_s of_h of_r
+        (same2-is _ _ (sym known.is_zero-3.ensures.value ∙ known.if-is_zero-3.is))
+        (same2-not _ _ (sym known.is_zero-then-is_zero.ensures.value ∙ known.if-is_zero-then-is_zero.is)))
+
+pub points-impl-G2-add-returns {𝓁} : needs.points-impl-G2-add-returns-goal {𝓁}
+points-impl-G2-add-returns known =
+    let (of_u, of_s, of_h, of_r) =
+      Pairs.brought P (two known.args.self.x) (two known.args.self.y) (two known.args.self.z)
+        (two known.args.other.x) (two known.args.other.y) (two known.args.other.z) (two known.square-tt.result)
+        (two known.mul-ttt.result) (two known.square-oo.result) (two known.mul-ooo.result)
+        (two known.mul-u.result) (two known.mul-s.result) (two known.mul-u2.result) (two known.mul-s2.result)
+        (two known.sub-h.result) (two known.sub-r.result)
+        (both known.square-tt.ensures.real known.square-tt.ensures.imaginary)
+        (both known.mul-ttt.ensures.real known.mul-ttt.ensures.imaginary)
+        (both known.square-oo.ensures.real known.square-oo.ensures.imaginary)
+        (both known.mul-ooo.ensures.real known.mul-ooo.ensures.imaginary)
+        (both known.mul-u.ensures.real known.mul-u.ensures.imaginary)
+        (both known.mul-s.ensures.real known.mul-s.ensures.imaginary)
+        (both known.mul-u2.ensures.real known.mul-u2.ensures.imaginary)
+        (both known.mul-s2.ensures.real known.mul-s2.ensures.imaginary)
+        (both known.sub-h.ensures.value.0 known.sub-h.ensures.value.1)
+        (both known.sub-r.ensures.value.0 known.sub-r.ensures.value.1) in
+    let (of_x, of_y) =
+      Pairs.chord-steps P (two known.mul-u.result) (two known.mul-s.result) (two known.sub-h.result)
+        (two known.sub-r.result) (two known.square-hh.result) (two known.mul-hhh.result)
+        (two known.mul-v.result) (two known.square-rr.result) (two known.sub-q.result) (two known.add-v2.result)
+        (two known.sub-x.result) (two known.sub-d.result) (two known.mul-e.result) (two known.mul-f.result)
+        (two known.sub-y.result) (both known.square-hh.ensures.real known.square-hh.ensures.imaginary)
+        (both known.mul-hhh.ensures.real known.mul-hhh.ensures.imaginary)
+        (both known.mul-v.ensures.real known.mul-v.ensures.imaginary)
+        (both known.square-rr.ensures.real known.square-rr.ensures.imaginary)
+        (both known.sub-q.ensures.value.0 known.sub-q.ensures.value.1)
+        (both known.add-v2.ensures.value.0 known.add-v2.ensures.value.1)
+        (both known.sub-x.ensures.value.0 known.sub-x.ensures.value.1)
+        (both known.sub-d.ensures.value.0 known.sub-d.ensures.value.1)
+        (both known.mul-e.ensures.real known.mul-e.ensures.imaginary)
+        (both known.mul-f.ensures.real known.mul-f.ensures.imaginary)
+        (both known.sub-y.ensures.value.0 known.sub-y.ensures.value.1) in
+    Pairs.sum-chord E2 (two known.args.self.x) (two known.args.self.y) (two known.args.self.z)
+      (two known.args.other.x) (two known.args.other.y) (two known.args.other.z) (two known.mul-u.result)
+      (two known.mul-s.result) (two known.sub-h.result) (two known.sub-r.result) base
+      (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+      (same2-not _ _ (sym known.is_zero.ensures.value ∙ known.if-is_zero.is))
+      (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+      (same2-not _ _ (sym known.is_zero-2.ensures.value ∙ known.if-is_zero-2.is)) of_u of_s of_h of_r
+      (two known.sub-x.result) (two known.sub-y.result) (two known.mul-z.result)
+      (same2-not _ _ (sym known.is_zero-3.ensures.value ∙ known.if-is_zero-3.is))
+      (known.bounded-7.ensures.value, known.bounded-8.ensures.value, known.bounded-9.ensures.value) of_x of_y
+      ((both known.mul-z.ensures.real known.mul-z.ensures.imaginary) ∙ ap (λ it. times2 P it (two known.sub-h.result)) (both known.mul-zz.ensures.real known.mul-zz.ensures.imaginary))

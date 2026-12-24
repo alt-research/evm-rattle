@@ -2,6 +2,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Points
+pub from Points use *
 pub mod Quadratic
 pub from Quadratic use *
 pub mod Tower

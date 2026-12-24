@@ -488,6 +488,60 @@ divided p x y z i prime (small-x, small-y, small-z) some_z one =
     one-one : times p 1 1 ≡ 1
     one-one = sym (once p 1 prime.0)
 
+-- ---- The steps of code that computes these formulas on a curve where a is 0, one equation for each step
+
+pub double-steps : (p : ℕ) (b x y z xx x2 m yy t t2 s c c2 c4 c8 mm s2 x' d e y' w z' : ℕ)
+    → IsPrime p → IsModulus p → Inside p x y z → Inside p x' y' z'
+    → xx ≡ times p x x → x2 ≡ plus p xx xx → m ≡ plus p x2 xx
+    → yy ≡ times p y y → t ≡ times p x yy → t2 ≡ plus p t t → s ≡ plus p t2 t2
+    → c ≡ times p yy yy → c2 ≡ plus p c c → c4 ≡ plus p c2 c2 → c8 ≡ plus p c4 c4
+    → mm ≡ times p m m → s2 ≡ plus p s s → x' ≡ minus p mm s2
+    → d ≡ minus p s x' → e ≡ times p m d → y' ≡ minus p e c8
+    → w ≡ times p y z → z' ≡ plus p w w
+    → jacobian p x' y' z' ≡ double (record { p = p; a = 0; b = b }) (jacobian p x y z)
+double-steps p b x y z xx x2 m yy t t2 s c c2 c4 c8 mm s2 x' d e y' w z' prime odd inside result
+    is-xx is-x2 is-m is-yy is-t is-t2 is-s is-c is-c2 is-c4 is-c8 is-mm is-s2 is-x is-d is-e is-y is-w is-z =
+    let large = prime.0 in
+    let of_m : m ≡ top p 0 x z =
+      is-m ∙ ap₂ (plus p) (is-x2 ∙ ap₂ (plus p) is-xx is-xx) is-xx ∙ sym (top-flat p x z large) in
+    let of_t : t ≡ times p x (times p y y) = is-t ∙ ap (times p x) is-yy in
+    let of_t2 = is-t2 ∙ ap₂ (plus p) of_t of_t in
+    let of_s : s ≡ fourfold p x y = is-s ∙ ap₂ (plus p) of_t2 of_t2 in
+    let of_c : c ≡ times p (times p y y) (times p y y) = is-c ∙ ap₂ (times p) is-yy is-yy in
+    let of_c2 = is-c2 ∙ ap₂ (plus p) of_c of_c in
+    let of_c4 : c4 ≡ fourfold p (times p y y) y = is-c4 ∙ ap₂ (plus p) of_c2 of_c2 in
+    let of_x : x' ≡ double_x p (top p 0 x z) x y =
+      is-x ∙ ap₂ (minus p) (is-mm ∙ ap₂ (times p) of_m of_m) (is-s2 ∙ ap₂ (plus p) of_s of_s) in
+    let of_y : y' ≡ double_y p (top p 0 x z) x y =
+      is-y ∙ ap₂ (minus p) (is-e ∙ ap₂ (times p) of_m (is-d ∙ ap₂ (minus p) of_s of_x))
+        (is-c8 ∙ ap₂ (plus p) of_c4 of_c4) in
+    double-point (record { p = p; a = 0; b = b }) x y z x' y' z' prime odd (omega only prime.0) inside result of_x of_y
+      (is-z ∙ ap₂ (plus p) is-w is-w)
+
+-- What the steps before the tests make u, s, h and r
+pub brought : (p : ℕ) (x y z x' y' z' tt ttt oo ooo u s u2 s2 h r : ℕ)
+    → tt ≡ times p z z → ttt ≡ times p z tt → oo ≡ times p z' z' → ooo ≡ times p z' oo
+    → u ≡ times p x oo → s ≡ times p y ooo → u2 ≡ times p x' tt → s2 ≡ times p y' ttt
+    → h ≡ minus p u2 u → r ≡ minus p s2 s
+    → (u ≡ times p x (times p z' z')) × (s ≡ times p y (times p z' (times p z' z')))
+      × (h ≡ minus p (times p x' (times p z z)) u) × (r ≡ minus p (times p y' (times p z (times p z z))) s)
+brought p x y z x' y' z' tt ttt oo ooo u s u2 s2 h r is-tt is-ttt is-oo is-ooo is-u is-s is-u2 is-s2 is-h is-r =
+    (is-u ∙ ap (times p x) is-oo, is-s ∙ ap (times p y) (is-ooo ∙ ap (times p z') is-oo),
+      is-h ∙ ap (λ it. minus p it u) (is-u2 ∙ ap (times p x') is-tt),
+      is-r ∙ ap (λ it. minus p it s) (is-s2 ∙ ap (times p y') (is-ttt ∙ ap (times p z) is-tt)))
+
+-- And the steps after them
+pub chord-steps : (p : ℕ) (u s h r hh hhh v rr q v2 x d e f y : ℕ)
+    → hh ≡ times p h h → hhh ≡ times p h hh → v ≡ times p u hh → rr ≡ times p r r → q ≡ minus p rr hhh
+    → v2 ≡ plus p v v → x ≡ minus p q v2 → d ≡ minus p v x → e ≡ times p r d → f ≡ times p s hhh → y ≡ minus p e f
+    → (x ≡ chord_x p u h r) × (y ≡ chord_y p u s h r)
+chord-steps p u s h r hh hhh v rr q v2 x d e f y is-hh is-hhh is-v is-rr is-q is-v2 is-x is-d is-e is-f is-y =
+    let of_hhh : hhh ≡ times p h (times p h h) = is-hhh ∙ ap (times p h) is-hh in
+    let of_v : v ≡ times p u (times p h h) = is-v ∙ ap (times p u) is-hh in
+    let of_x : x ≡ chord_x p u h r =
+      is-x ∙ ap₂ (minus p) (is-q ∙ ap₂ (minus p) is-rr of_hhh) (is-v2 ∙ ap₂ (plus p) of_v of_v) in
+    (of_x, is-y ∙ ap₂ (minus p) (is-e ∙ ap (times p r) (is-d ∙ ap₂ (minus p) of_v of_x)) (is-f ∙ ap (times p s) of_hhh))
+
 -- ---- Multiples
 
 pub multiple-even : (C : Curve) (digits k : ℕ) (P : Point) → k % 2 ≡ 0

@@ -6,12 +6,14 @@ pub from Rattle.field.specs use
     adjugate6, adjugate12, by-v, conj2, conj12, cyclotomic, frobenius2, frobenius12, gamma, granger-scott, minus, minus2,
     minus6, nonzero2, norm6, norm12, plus, plus2, plus6, power2, sixth, times, times-imaginary, times-real, times2, times6,
     times12, Six, Twelve, Two
-from Rattle.fp381.types use quadratic-Fp2, tower-Fp6, tower-Fp12
+pub from Rattle.weierstrass.specs use Curve, Point, add, affine, double, infinity, jacobian
+pub from Rattle.weierstrass.specs.Extension use Curve2, Point2, add2, affine2, double2, infinity2, jacobian2
+from Rattle.fp381.types use points-G1, points-G2, quadratic-Fp2, tower-Fp6, tower-Fp12
 from native.Bool use eqb
 from std.Bool use Bool
 from native.List use get_elem?
 from std.List use List, [], ◌∷◌
-from std.Option use some
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 abbrev pub P : ℕ
@@ -34,6 +36,28 @@ six a = (two a.c0, two a.c1, two a.c2)
 
 abbrev pub twelve : tower-Fp12 ℕ → Twelve
 twelve a = (six a.c0, six a.c1)
+
+-- The curve of G1, y^2 = x^3 + 4, and that of G2, y^2 = x^3 + 4 (1 + u). EELS: bls12_381's b and b2, in py_ecc
+abbrev pub E1 : Curve
+E1 = record { p = P; a = 0; b = 4 }
+
+abbrev pub E2 : Curve2
+E2 = record { p = P; a = (0, 0); b = (4, 4) }
+
+-- The points that code holds with z, and with x and y alone, where None is infinity
+abbrev pub point1 : points-G1 ℕ → Point
+point1 t = jacobian P t.x t.y t.z
+
+abbrev pub point2 : points-G2 ℕ → Point2
+point2 t = jacobian2 P (two t.x) (two t.y) (two t.z)
+
+abbrev pub finite1 : Option (ℕ × ℕ) → Point
+finite1 none = infinity
+finite1 (some q) = affine q.0 q.1
+
+abbrev pub finite2 : Option (quadratic-Fp2 ℕ × quadratic-Fp2 ℕ) → Point2
+finite2 none = infinity2
+finite2 (some q) = affine2 (two q.0) (two q.1)
 
 -- Six digits of 64 bits, the lowest first
 abbrev pub number : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ

@@ -94,7 +94,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ A message with all its calls and creations is some number of the specification's steps, one after another | **Proved** |
 | ✅ Nine precompiled contracts, 0x01 to 0x07, 0x09 and 0x100, answer what our specification says, and all 18 take the gas that it says | **Proved** |
 | 🧪 The other nine, which are pairings and all of BLS12-381, compute the right thing | **Tested** against execution-specs, also with the official inputs |
-| ✅ The sums, differences, products, inverses and square roots under these nine, modulo the primes of BN254 and BLS12-381, are the right numbers, and both moduli are prime. So are the products, squares and inverses in the extensions by a root of minus one, and the products, squares, inverses and maps of Frobenius of degree 12 that the pairings use, by lines too. The easy part of the final exponentiation lands where the cheaper squares of its hard part are the squares | **Proved** |
+| ✅ The sums, differences, products, inverses and square roots under these nine, modulo the primes of BN254 and BLS12-381, are the right numbers, and both moduli are prime. So are the products, squares and inverses in the extensions by a root of minus one, and the products, squares, inverses and maps of Frobenius of degree 12 that the pairings use, by lines too. The easy part of the final exponentiation lands where the cheaper squares of its hard part are the squares. The sums and doubles of points in both groups of BLS12-381 and in G2 of BN254 follow the rules for x and y | **Proved** |
 | ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the nine contracts without a proof |
 | ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
 | ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more. A trie that takes changes one at a time, and hashes only what has changed, gives the same root | **Proved** |
@@ -399,9 +399,9 @@ flowchart LR
 | [`world/`](world) | Accounts, storage, logs and refunds, with checkpoints to return to |
 | [`evm/`](evm) | The stack, the opcodes, calls and creations, and the loop |
 | [`sha256/`](sha256), [`ripemd160/`](ripemd160), [`blake2/`](blake2), [`modexp/`](modexp) | What four of the precompiled contracts compute |
-| [`field/`](field), [`weierstrass/`](weierstrass) | Arithmetic modulo a prime, and the points of a curve over it |
+| [`field/`](field), [`weierstrass/`](weierstrass) | Arithmetic modulo a prime, and the points of a curve over it. The rules for points over an extension of degree 2 |
 | [`secp256k1/`](secp256k1), [`p256/`](p256), [`bn254/`](bn254) | What `ECRECOVER`, `P256VERIFY`, `ECADD` and `ECMUL` compute |
-| [`fp254/`](fp254), [`fp381/`](fp381) | Arithmetic modulo the primes of BN254 and BLS12-381, with inverses and square roots, and in their extensions of degree 2, 6 and 12, for the pairings |
+| [`fp254/`](fp254), [`fp381/`](fp381) | Arithmetic modulo the primes of BN254 and BLS12-381, with inverses and square roots, and in their extensions of degree 2, 6 and 12, for the pairings. Sums of points in G1 and G2 of BLS12-381, and in G2 of BN254 |
 | [`curves/`](curves) | Pairings, and the curve BLS12-381. Tested, not proved, but for the arithmetic of the two crates above |
 | [`precompiles/`](precompiles) | The precompiled contracts with their prices, and messages from start to end |
 | [`transactions/`](transactions) | Whole transactions: their checks, costs and fees |
@@ -429,6 +429,7 @@ flowchart BT
   world --> evm
   hashes["sha256, ripemd160,<br/>blake2, modexp, curves"] --> precompiles
   field --> primes["fp254, fp381"] --> hashes
+  weierstrass --> primes
   word --> field --> weierstrass --> points["secp256k1,<br/>p256, bn254"] --> precompiles
   evm --> precompiles
   precompiles --> transactions

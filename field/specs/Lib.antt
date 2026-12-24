@@ -220,6 +220,13 @@ frobenius2 p d a =
 unfoldable pub over : (p a b : ℕ) → ℕ
 over p a b = a * b ^ (p - 2) % p
 
+-- The norm of b.0 + b.1 u, and a / b: a times the conjugate of b, over that norm
+abbrev pub norm2 : ℕ → Two → ℕ
+norm2 p b = plus p (times p b.0 b.0) (times p b.1 b.1)
+
+abbrev pub over2 : ℕ → Two → Two → Two
+over2 p a b = let top = times2 p a (conj2 p b) in (over p top.0 (norm2 p b), over p top.1 (norm2 p b))
+
 -- What code keeps beside a modulus: minus its inverse modulo 2^64, and the forms of 1 and of 2^256.
 abbrev pub AreConstants : (p factor one square : ℕ) → Type 0
 AreConstants p factor one square =

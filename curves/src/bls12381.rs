@@ -109,118 +109,47 @@ impl Bls12381 {
         }
     }
 
-    // Encoding. A coordinate is 16 zero bytes and then 48 of its own.
-
-    fn read_field(&self, input: &[u8]) -> Result<Fp, InvalidInput> {
-        let mut i = 0;
-        while i < 16 {
-            if input[i] != 0 {
-                return Err(InvalidInput);
-            }
-            i += 1;
-        }
-        self.field.read(&input[16..64]).ok_or(InvalidInput)
-    }
-
-    fn read_extension(&self, input: &[u8]) -> Result<[Fp; 2], InvalidInput> {
-        Ok([
-            self.read_field(&input[..64])?,
-            self.read_field(&input[64..128])?,
-        ])
-    }
-
-    /// Reads a point of the curve from 128 bytes. It may have another order.
-    fn read_g1(&self, input: &[u8]) -> Result<Affine<Fp>, InvalidInput> {
-        let x = self.read_field(&input[..64])?;
-        let y = self.read_field(&input[64..128])?;
-        if x == self.field.zero() && y == self.field.zero() {
-            return Ok(None);
-        }
-        if !self.g1().contains(&x, &y) {
-            return Err(InvalidInput);
-        }
-        Ok(Some((x, y)))
-    }
-
-    /// Reads a point of the twist from 256 bytes. It may have another order.
-    fn read_g2(&self, input: &[u8]) -> Result<Affine<[Fp; 2]>, InvalidInput> {
-        let x = self.read_extension(&input[..128])?;
-        let y = self.read_extension(&input[128..256])?;
-        if x == self.ext.zero() && y == self.ext.zero() {
-            return Ok(None);
-        }
-        if !self.g2().contains(&x, &y) {
-            return Err(InvalidInput);
-        }
-        Ok(Some((x, y)))
-    }
-
-    fn write_g1(&self, p: &G1) -> Vec<u8> {
-        let mut out = vec![0u8; 128];
-        if let Some((x, y)) = LargeG1.affine(p) {
-            self.field.write(&x, &mut out[..64]);
-            self.field.write(&y, &mut out[64..]);
-        }
-        out
-    }
-
-    fn write_g2(&self, p: &G2) -> Vec<u8> {
-        let mut out = vec![0u8; 256];
-        if let Some((x, y)) = LargeG2.affine(p) {
-            self.field.write(&x[0], &mut out[..64]);
-            self.field.write(&x[1], &mut out[64..128]);
-            self.field.write(&y[0], &mut out[128..192]);
-            self.field.write(&y[1], &mut out[192..]);
-        }
-        out
-    }
-
-    fn check_order_g1(&self, p: &G1) -> Result<(), InvalidInput> {
-        if LargeG1.is_infinity(&LargeG1.mul(p, &ORDER[..4])) {
-            Ok(())
-        } else {
-            Err(InvalidInput)
-        }
-    }
-
-    fn check_order_g2(&self, p: &G2) -> Result<(), InvalidInput> {
-        if LargeG2.is_infinity(&LargeG2.mul(p, &ORDER[..4])) {
-            Ok(())
-        } else {
-            Err(InvalidInput)
-        }
-    }
-
     // The precompiled contracts. Each takes input of a length that its caller
     // has checked.
 
     /// Whether the product of the pairings of all pairs is one. Each pair has
     /// 384 bytes.
     pub fn pairing(&self, input: &[u8]) -> Result<bool, InvalidInput> {
+        if input.len() % 384 != 0 {
+            return Err(InvalidInput);
+        }
         let mut pairs = Vec::new();
-        let mut at = 0;
-        while at < input.len() {
-            let p = self.read_g1(&input[at..at + 128])?;
-            self.check_order_g1(&LargeG1.jacobian(&p))?;
-            let q = self.read_g2(&input[at + 128..at + 384])?;
-            self.check_order_g2(&LargeG2.jacobian(&q))?;
+        let mut rest = input;
+        while rest.len() >= 384 {
+            let p = bls12381::point1(rest, 0).ok_or(InvalidInput)?;
+            let q = bls12381::point2(rest, 128).ok_or(InvalidInput)?;
+            let q = match q {
+                Some((x, y)) => Some(([x.c0, x.c1], [y.c0, y.c1])),
+                None => None,
+            };
             pairs.push((p, q));
-            at += 384;
+            rest = &rest[384..];
         }
         Ok(self.product_is_one(&pairs))
     }
 
     pub fn map_to_g1(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
-        let u = self.read_field(&input[..64])?;
+        if input.len() != 64 {
+            return Err(InvalidInput);
+        }
+        let u = bls12381::read(input, 0).ok_or(InvalidInput)?;
         let point = LargeG1.jacobian(&mapping::map_to_g1(&self.field, &u));
         // 1 - x clears the cofactor.
-        Ok(self.write_g1(&LargeG1.mul(&point, &[X + 1])))
+        Ok(bls12381::encode1(LargeG1.mul(&point, &[X + 1])).to_vec())
     }
 
     pub fn map_to_g2(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
-        let u = self.read_extension(&input[..128])?;
+        if input.len() != 128 {
+            return Err(InvalidInput);
+        }
+        let u = [bls12381::read(input, 0).ok_or(InvalidInput)?, bls12381::read(input, 64).ok_or(InvalidInput)?];
         let point = LargeG2.jacobian(&mapping::map_to_g2(&self.ext, &u));
-        Ok(self.write_g2(&LargeG2.mul(&point, &G2_H_EFF)))
+        Ok(bls12381::encode2(LargeG2.mul(&point, &G2_H_EFF)).to_vec())
     }
 
     /// Whether the product of the pairings is one, for points of the right
@@ -280,8 +209,7 @@ fn read_compressed(curves: &Bls12381, input: &[u8]) -> Result<Affine<Fp>, Invali
         y = field.neg(&y);
     }
     let point = Some((x, y));
-    curves.check_order_g1(&LargeG1.jacobian(&point))?;
-    Ok(point)
+    if LargeG1.is_infinity(&LargeG1.mul(&LargeG1.jacobian(&point), &ORDER[..4])) { Ok(point) } else { Err(InvalidInput) }
 }
 
 /// Reads a number below the order of the groups, and gives the order minus that.

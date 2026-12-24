@@ -95,7 +95,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ A message with all its calls and creations is some number of the specification's steps, one after another | **Proved** |
 | ✅ Thirteen precompiled contracts, 0x01 to 0x07, 0x09, 0x0b to 0x0e and 0x100, answer what our specification says, and all 18 take the gas that it says | **Proved** |
 | 🧪 The other five, which are pairings and maps to the curve BLS12-381, compute the right thing | **Tested** against execution-specs, also with the official inputs |
-| ✅ The sums, differences, products, inverses and square roots under these five, modulo the primes of BN254 and BLS12-381, are the right numbers, and both moduli are prime. So are the products, squares and inverses in the extensions by a root of minus one, and the products, squares, inverses and maps of Frobenius of degree 12 that the pairings use, by lines too. The easy part of the final exponentiation lands where the cheaper squares of its hard part are the squares. The sums and doubles of points in both groups of BLS12-381 and in G2 of BN254 follow the rules for x and y, and the checks that a point is on its curve and in its subgroup are right for BLS12-381 | **Proved** |
+| ✅ The sums, differences, products, inverses and square roots under these five, modulo the primes of BN254 and BLS12-381, are the right numbers, and both moduli are prime. So are the products, squares and inverses in the extensions by a root of minus one, and the products, squares, inverses and maps of Frobenius of degree 12 that the pairings use, by lines too. The easy part of the final exponentiation lands where the cheaper squares of its hard part are the squares. The sums and doubles of points in both groups of BLS12-381 and in G2 of BN254 follow the rules for x and y, and so do their multiples. Both pairings check with proved code that the points of the input are on their curves and in their subgroups | **Proved** |
 | ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the five contracts without a proof |
 | ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
 | ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more. A trie that takes changes one at a time, and hashes only what has changed, gives the same root | **Proved** |
@@ -257,9 +257,9 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 23,000 lines of
-lemmas, for 16,000 lines of code with its tests and 6,000 of specification. The crate `curves`,
-2,400 lines, isn't counted, since only its safety is proved.
+Rattle's tactics close most goals by themselves. The rest took about 28,000 lines of
+lemmas, for 21,000 lines of code with its tests and 6,500 of specification. The crate `curves`,
+2,200 lines, isn't counted, since only its safety is proved.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
 a jump without its condition, a wrong rotation and a wrong padding byte in
@@ -404,7 +404,7 @@ flowchart LR
 | [`field/`](field), [`weierstrass/`](weierstrass) | Arithmetic modulo a prime, and the points of a curve over it. The rules for points over an extension of degree 2 |
 | [`secp256k1/`](secp256k1), [`p256/`](p256), [`bn254/`](bn254), [`bls12381/`](bls12381) | What `ECRECOVER`, `P256VERIFY`, `ECADD`, `ECMUL` and the sums on BLS12-381 compute |
 | [`fp254/`](fp254), [`fp381/`](fp381) | Arithmetic modulo the primes of BN254 and BLS12-381, with inverses and square roots, and in their extensions of degree 2, 6 and 12, for the pairings. Sums of points in G1 and G2 of BLS12-381, and in G2 of BN254 |
-| [`curves/`](curves) | Pairings, and maps to the curve BLS12-381. Tested, not proved, but for the arithmetic of the two crates above |
+| [`curves/`](curves) | Pairings, and maps to the curve BLS12-381. Tested, not proved, but for the arithmetic, and for the reading of a pairing's points |
 | [`precompiles/`](precompiles) | The precompiled contracts with their prices, and messages from start to end |
 | [`transactions/`](transactions) | Whole transactions: their checks, costs and fees |
 | [`rlp/`](rlp) | RLP, Ethereum's encoding: reading and writing strings, numbers and lists |
@@ -429,10 +429,11 @@ flowchart BT
   code --> world
   memory --> evm
   world --> evm
-  hashes["sha256, ripemd160,<br/>blake2, modexp, curves"] --> precompiles
-  field --> primes["fp254, fp381"] --> hashes
+  hashes["sha256, ripemd160,<br/>blake2, modexp"] --> precompiles
+  field --> primes["fp254, fp381"] --> points
   weierstrass --> primes
-  word --> field --> weierstrass --> points["secp256k1,<br/>p256, bn254"] --> precompiles
+  word --> field --> weierstrass --> points["secp256k1, p256,<br/>bn254, bls12381"] --> precompiles
+  points --> curves --> precompiles
   evm --> precompiles
   precompiles --> transactions
   transactions --> blocks --> official["tests/official"]

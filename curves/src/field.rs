@@ -82,21 +82,6 @@ pub trait Prime: Arithmetic {
         }
     }
 
-    /// Writes an element as a big-endian number that fills `out`.
-    fn write(&self, a: &Self::Element, out: &mut [u8]) {
-        let value = self.value(a);
-        let count = out.len();
-        let mut i = 0;
-        while i < count {
-            out[count - 1 - i] = if i < 48 {
-                (value[i / 8] >> (8 * (i % 8))) as u8
-            } else {
-                0
-            };
-            i += 1;
-        }
-    }
-
     /// `(modulus + add) / 2^shift`, for exponents.
     fn exponent(&self, add: i64, shift: u32) -> Fe {
         let mut small = FE_ZERO;

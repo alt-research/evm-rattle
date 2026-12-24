@@ -1,6 +1,7 @@
 //! Known results, which Python's integers gave
 
 use super::*;
+use fp254::{Base, Fp, Fp2};
 
 fn is(bytes: Option<[u8; 64]>, x: U256, y: U256) -> bool {
     match bytes {
@@ -291,4 +292,182 @@ fn no_points()
         U256::new(0x0000000000000003, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000),
     );
     assert!(product.is_none());
+}
+
+// ---- The points of a pairing
+
+fn joined(words: &[U256]) -> Vec<u8>
+    panics_only_if { ⊤ }
+{
+    // One byte before the point, to see that the place counts
+    let mut bytes = Vec::new();
+    bytes.push(7);
+    for word in words {
+        let mut part = [0; 32];
+        word.write(&mut part, 0);
+        bytes.extend_from_slice(&part);
+    }
+    bytes
+}
+
+fn first(words: [U256; 2]) -> Option<Option<(Fp, Fp)>>
+    panics_only_if { ⊤ }
+{
+    let input = joined(&words);
+    assert!(input.len() == 65);
+    point1(&Base::new(), &input, 1)
+}
+
+fn second(words: [U256; 4]) -> Option<Option<(Fp2, Fp2)>>
+    panics_only_if { ⊤ }
+{
+    let input = joined(&words);
+    assert!(input.len() == 129);
+    point2(&Base::new(), &input, 1)
+}
+
+fn is_first(words: [U256; 2]) -> bool
+    panics_only_if { ⊤ }
+{
+    let base = Base::new();
+    match first(words) {
+        Some(Some((x, y))) => base.number(x).is(&words[0]) && base.number(y).is(&words[1]),
+        _ => false,
+    }
+}
+
+/// The coefficient of u comes first in the words.
+fn is_second(words: [U256; 4]) -> bool
+    panics_only_if { ⊤ }
+{
+    let base = Base::new();
+    match second(words) {
+        Some(Some((x, y))) => {
+            base.number(x.c1).is(&words[0])
+                && base.number(x.c0).is(&words[1])
+                && base.number(y.c1).is(&words[2])
+                && base.number(y.c0).is(&words[3])
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn points_of_1()
+    panics_only_if { ⊤ }
+{
+    assert!(is_first([
+            U256::new(0x1, 0x0, 0x0, 0x0),
+            U256::new(0x2, 0x0, 0x0, 0x0),
+        ]));
+    assert!(is_first([
+            U256::new(0x5b240400c4f1cb05, 0x396905eba6a4e9f6, 0xff47e37176fd5e12, 0xd8aa67585e77872),
+            U256::new(0x9e77ec68563944d3, 0x9777284438fd6258, 0x22680dc6d0b85a45, 0x2ad220841c3e3232),
+        ]));
+    // Infinity
+    assert!(matches!(first([
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]), Some(None)));
+    // Off the curve, and the same point with P added to a coordinate
+    assert!(first([
+            U256::new(0x5b240400c4f1cb05, 0x396905eba6a4e9f6, 0xff47e37176fd5e12, 0xd8aa67585e77872),
+            U256::new(0x9e77ec68563944d4, 0x9777284438fd6258, 0x22680dc6d0b85a45, 0x2ad220841c3e3232),
+        ]).is_none());
+    assert!(first([
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x9e77ec68563944d3, 0x9777284438fd6258, 0x22680dc6d0b85a45, 0x2ad220841c3e3232),
+        ]).is_none());
+    assert!(first([
+            U256::new(0x3c208c16d87cfd48, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029),
+            U256::new(0x2, 0x0, 0x0, 0x0),
+        ]).is_none());
+    assert!(first([
+            U256::new(0x1, 0x0, 0x0, 0x0),
+            U256::new(0x3c208c16d87cfd49, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029),
+        ]).is_none());
+    assert!(first([
+            U256::new(0x3c208c16d87cfd47, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]).is_none());
+    assert!(first([
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x3c208c16d87cfd47, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029),
+        ]).is_none());
+}
+
+#[test]
+fn points_of_2()
+    panics_only_if { ⊤ }
+{
+    assert!(is_second([
+            U256::new(0x97e485b7aef312c2, 0xf1aa493335a9e712, 0x7260bfb731fb5d25, 0x198e9393920d483a),
+            U256::new(0x46debd5cd992f6ed, 0x674322d4f75edadd, 0x426a00665e5c4479, 0x1800deef121f1e76),
+            U256::new(0x55acdadcd122975b, 0xbc4b313370b38ef3, 0xec9e99ad690c3395, 0x90689d0585ff075),
+            U256::new(0x4ce6cc0166fa7daa, 0xe3d1e7690c43d37b, 0x4aab71808dcb408f, 0x12c85ea5db8c6deb),
+        ]));
+    assert!(is_second([
+            U256::new(0x5c7bd13056a949b5, 0x3aff699e8b5a8574, 0xbf36da512399c26d, 0x21f0d99d56177e05),
+            U256::new(0x80c4888b635428b3, 0x6efe1e2d50140cf8, 0xd5e7abc964131ae, 0x11370b03a9498921),
+            U256::new(0xfd66744064bbf160, 0x8386ef20cc4f2a55, 0x634bfe0ce37a1176, 0x27ce28a5bc45797f),
+            U256::new(0xed712ba77e222e28, 0x9a6d2225f671ba43, 0xb955289d1ae68d0c, 0x32d539315eb032d),
+        ]));
+    // Infinity
+    assert!(matches!(second([
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]), Some(None)));
+    // On the curve and outside the subgroup
+    assert!(second([
+            U256::new(0x3421ab8780caca22, 0xccb7827bf7e883bf, 0x998d20b5a382e8c3, 0x23284d47f2b4db88),
+            U256::new(0x3b1383b3f99a4911, 0xfa709fdcb8c41c42, 0x4e4cd245b2f6f30e, 0x136f670be76a23d6),
+            U256::new(0x76cfee7932b348f7, 0xea2f8f779f8ba6f9, 0x76c35b9cf1f71c85, 0x252e2bbc1f36e9a0),
+            U256::new(0x6fb488b0bec16611, 0x74d962b182714741, 0x79850df8c8d67e73, 0x131521b72396a4b4),
+        ]).is_none());
+    assert!(second([
+            U256::new(0xbb8bfb1fc474df46, 0x512fa901e113d9bc, 0x41fd90723e8a754, 0x2bce3215f0d0e4e3),
+            U256::new(0x796dd67ad3bc3087, 0xe77b96227e2919da, 0x501fc8e456a2ad7e, 0x115638f7439a42a3),
+            U256::new(0x2c27a225b8968f34, 0x35410083b60c6832, 0xb51c1a92cbd44c02, 0x1761a0ac7006dc8),
+            U256::new(0x5c5c11385895f57e, 0xa9809b6e97e889, 0xab59fddfde05f8c, 0x15e1c538f4b63677),
+        ]).is_none());
+    // The coefficient of u last
+    assert!(second([
+            U256::new(0x46debd5cd992f6ed, 0x674322d4f75edadd, 0x426a00665e5c4479, 0x1800deef121f1e76),
+            U256::new(0x97e485b7aef312c2, 0xf1aa493335a9e712, 0x7260bfb731fb5d25, 0x198e9393920d483a),
+            U256::new(0x4ce6cc0166fa7daa, 0xe3d1e7690c43d37b, 0x4aab71808dcb408f, 0x12c85ea5db8c6deb),
+            U256::new(0x55acdadcd122975b, 0xbc4b313370b38ef3, 0xec9e99ad690c3395, 0x90689d0585ff075),
+        ]).is_none());
+    // Off the curve, and the same point with P added to a coordinate
+    assert!(second([
+            U256::new(0x5c7bd13056a949b5, 0x3aff699e8b5a8574, 0xbf36da512399c26d, 0x21f0d99d56177e05),
+            U256::new(0x80c4888b635428b3, 0x6efe1e2d50140cf8, 0xd5e7abc964131ae, 0x11370b03a9498921),
+            U256::new(0xfd66744064bbf160, 0x8386ef20cc4f2a55, 0x634bfe0ce37a1176, 0x27ce28a5bc45797f),
+            U256::new(0xed712ba77e222e29, 0x9a6d2225f671ba43, 0xb955289d1ae68d0c, 0x32d539315eb032d),
+        ]).is_none());
+    assert!(second([
+            U256::new(0xd40511ce87701009, 0x892bb3c49e1bb19f, 0x2ab1056db37cb583, 0x49f2e206733ee864),
+            U256::new(0x46debd5cd992f6ed, 0x674322d4f75edadd, 0x426a00665e5c4479, 0x1800deef121f1e76),
+            U256::new(0x55acdadcd122975b, 0xbc4b313370b38ef3, 0xec9e99ad690c3395, 0x90689d0585ff075),
+            U256::new(0x4ce6cc0166fa7daa, 0xe3d1e7690c43d37b, 0x4aab71808dcb408f, 0x12c85ea5db8c6deb),
+        ]).is_none());
+    assert!(second([
+            U256::new(0x97e485b7aef312c2, 0xf1aa493335a9e712, 0x7260bfb731fb5d25, 0x198e9393920d483a),
+            U256::new(0x82ff4973b20ff434, 0xfec48d665fd0a56a, 0xfaba461cdfdd9cd6, 0x48652d61f350be9f),
+            U256::new(0x55acdadcd122975b, 0xbc4b313370b38ef3, 0xec9e99ad690c3395, 0x90689d0585ff075),
+            U256::new(0x4ce6cc0166fa7daa, 0xe3d1e7690c43d37b, 0x4aab71808dcb408f, 0x12c85ea5db8c6deb),
+        ]).is_none());
+    assert!(second([
+            U256::new(0x97e485b7aef312c2, 0xf1aa493335a9e712, 0x7260bfb731fb5d25, 0x198e9393920d483a),
+            U256::new(0x46debd5cd992f6ed, 0x674322d4f75edadd, 0x426a00665e5c4479, 0x1800deef121f1e76),
+            U256::new(0x91cd66f3a99f94a2, 0x53cc9bc4d9255980, 0xa4eedf63ea8d8bf3, 0x396ad8433991909f),
+            U256::new(0x4ce6cc0166fa7daa, 0xe3d1e7690c43d37b, 0x4aab71808dcb408f, 0x12c85ea5db8c6deb),
+        ]).is_none());
+    assert!(second([
+            U256::new(0x97e485b7aef312c2, 0xf1aa493335a9e712, 0x7260bfb731fb5d25, 0x198e9393920d483a),
+            U256::new(0x46debd5cd992f6ed, 0x674322d4f75edadd, 0x426a00665e5c4479, 0x1800deef121f1e76),
+            U256::new(0x55acdadcd122975b, 0xbc4b313370b38ef3, 0xec9e99ad690c3395, 0x90689d0585ff075),
+            U256::new(0x890758183f777af1, 0x7b5351fa74b59e08, 0x2fbb7370f4c98ed, 0x432cad18bcbe0e15),
+        ]).is_none());
 }

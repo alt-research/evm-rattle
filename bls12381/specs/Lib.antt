@@ -4,7 +4,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 from Rattle.field.specs use Two
-pub from Rattle.fp381.specs use E1, E2, P, point1, point2
+pub from Rattle.fp381.specs use E1, E2, P, finite1, finite2, point1, point2
 from Rattle.weierstrass.specs use Point, add, affine, infinity, is_on, multiple
 from Rattle.weierstrass.specs.Extension use Point2, add2, affine2, infinity2, is_on2, multiple2, same2
 from native.Bool use eqb, ltb

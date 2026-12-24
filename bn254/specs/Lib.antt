@@ -1,10 +1,14 @@
--- Adding and multiplying points of the curve BN254, as EIP-196 says. The names are those of EELS, where the curve is
--- alt_bn128.
+-- Adding and multiplying points of the curve BN254, as EIP-196 says, and reading the points of a pairing, as EIP-197
+-- says. The names are those of EELS, where the curve is alt_bn128.
 
-from Prim.Native.Nat use ℕ
-from Rattle.core.specs.Numbers.Bits use big_endian
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.field.specs use Two
+pub from Rattle.fp254.specs use E2, finite1, finite2, point2
 from Rattle.weierstrass.specs use Curve, Point, add, affine, infinity, is_on, multiple
+from Rattle.weierstrass.specs.Extension use Point2, affine2, infinity2, is_on2, multiple2, same2
 from native.Bool use eqb, ltb
+from native.List use drop, take
 from std.Bool use cond, ◌&&◌
 from std.List use List, ◌++◌
 from std.Option use Option, none, some
@@ -37,3 +41,26 @@ alt_bn128_add x1 y1 x2 y2 = elim (decode x1 y1) [
 
 abbrev pub alt_bn128_mul : (x y k : ℕ) → Option (List ℕ)
 alt_bn128_mul x y k = elim (decode x y) [ none ↦ none | some P ↦ some (encode (multiple curve 256 k P)) ]
+
+-- ---- The points of a pairing. A number has 32 bytes, and in the extension the coefficient of u comes first.
+
+abbrev pub number_from : List ℕ → (at : ℕ) → ℕ
+number_from bytes at = of_big_endian (take 32 (drop at bytes))
+
+abbrev pub pair_from : List ℕ → (at : ℕ) → Two
+pair_from bytes at = (number_from bytes (at + 32), number_from bytes at)
+
+-- EELS: bytes_to_g2
+abbrev pub decode2 : (x y : Two) → Option Point2
+decode2 x y =
+  cond ((ltb x.0 p && ltb x.1 p) && (ltb y.0 p && ltb y.1 p))
+    (cond (same2 x (0, 0) && same2 y (0, 0)) (some infinity2) (cond (is_on2 E2 x y) (some (affine2 x y)) none)) none
+
+-- The order of the groups of the pairing. EELS: alt_bn128's curve_order, in py_ecc
+abbrev pub ORDER : ℕ
+ORDER = 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+-- EELS: in alt_bn128_pairing_check, the order times the point has to be infinity.
+abbrev pub member2 : Option Point2 → Option Point2
+member2 none = none
+member2 (some A) = elim (multiple2 E2 256 ORDER A) [ infinity2 ↦ some A | affine2 _ _ ↦ none ]

@@ -3,15 +3,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Points ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 use Rattle.fp254.crate.needs as needs
-from Rattle.field.specs use Two, times2
+from Rattle.field.specs use Two, plus, plus2, times, times2
 from Rattle.field.specs.Lemmas.Primes use prime-bn254-p
-from Rattle.field.specs.Lemmas.Quotients use Base, both, nil
-from Rattle.fp254.specs use E2, P, finite2, point2, two
-from Rattle.weierstrass.specs.Extension use affine2
+from Rattle.field.specs.Lemmas.Quotients use Base, both, nil, over2-is
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from Rattle.fp254.specs use E1, E2, P, XI, finite2, point2, two
+from Rattle.weierstrass.specs use right_side
+from Rattle.weierstrass.specs.Extension use add2, affine2, double2, multiple2, right_side2, same2
 use Rattle.weierstrass.specs.Lemmas.Pairs as Pairs
 from Rattle.weierstrass.specs.Lemmas.Pairs use same2-is, same2-not
+from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, cond, not, true, ◌&&◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
@@ -188,3 +192,91 @@ points-impl-Base-add_g2-returns known =
       (same2-not _ _ (sym known.is_zero2-3.ensures.value ∙ known.if-is_zero2-3.is))
       (known.bounded-7.ensures.value, known.bounded-8.ensures.value, known.bounded-9.ensures.value) of_x of_y
       ((both known.mul2-z.ensures.real known.mul2-z.ensures.imaginary) ∙ ap (λ it. times2 P it (two known.sub2-h.result)) (both known.mul2-zz.ensures.real known.mul2-zz.ensures.imaginary))
+
+-- ---- The curve
+
+abbrev B0 : ℕ
+B0 = 19485874751759354771024239261021720505790618469301721065564631296452457478373
+
+abbrev B1 : ℕ
+B1 = 266929791119991161246907387137283842545076965332900288569378510910307636690
+
+-- 3 / (9 + u) is the number whose product with 9 + u is 3.
+constant : E2.b ≡ (B0, B1)
+unfolding Rattle.field.specs.minus Rattle.field.specs.plus Rattle.field.specs.times
+constant = over2-is P (3, 0) (B0, B1) XI base (omega only, omega only) (omega only, omega only) (omega only, omega only)
+    (λ none. absurd (omega only (ap (λ t. t.1) none))) refl
+
+yes : {a : ℕ} → a < P → ltb a P ≡ true
+yes small = (ltb-eq-true_iff _ _).1 small
+
+-- x^3, with an a that is 0
+flat : (p x : ℕ) → 1 < p → times p (plus p (times p x x) 0) x ≡ times p (times p x x) x
+flat p x large = ring large (reify var) refl
+
+flat2 : (p : ℕ) (x : Two) → 1 < p → times2 p (plus2 p (times2 p x x) nil) x ≡ times2 p (times2 p x x) x
+flat2 p x large = both (ring large (reify var) refl) (ring large (reify var) refl)
+
+pub points-impl-Base-contains_g1-returns {𝓁} : needs.points-impl-Base-contains_g1-returns-goal {𝓁}
+points-impl-Base-contains_g1-returns known =
+    let x = known.args.x in
+    let y = known.args.y in
+    let of_three : known.of-three.result ≡ 3 = known.of-three.ensures.value ∙ ap (λ n. n % P) known.new.ensures.value in
+    let right : known.add-right.result ≡ right_side E1 x =
+      known.add-right.ensures.value
+      ∙ ap₂ (plus P)
+        (known.mul-xxx.ensures.value ∙ ap (λ it. times P it x) known.mul-xx.ensures.value ∙ sym (flat P x base.0.0))
+        of_three in
+    known.is.ensures.value ∙ ap₂ eqb known.mul-yy.ensures.value right
+    ∙ sym (ap₂ (λ s t. s && t && eqb (times P y y) (right_side E1 x)) (yes known.bounded.ensures.value) (yes known.bounded-2.ensures.value))
+
+pub points-impl-Base-contains_g2-returns {𝓁} : needs.points-impl-Base-contains_g2-returns-goal {𝓁}
+points-impl-Base-contains_g2-returns known =
+    let x = two known.args.x in
+    let y = two known.args.y in
+    let right : two known.add2-right.result ≡ right_side2 E2 x =
+      (both known.add2-right.ensures.value.0 known.add2-right.ensures.value.1)
+      ∙ ap₂ (plus2 P)
+        ((both known.mul2-xxx.ensures.real known.mul2-xxx.ensures.imaginary)
+          ∙ ap (λ it. times2 P it x) (both known.square2-xx.ensures.real known.square2-xx.ensures.imaginary)
+          ∙ sym (flat2 P x base.0.0))
+        (both known.of-b0.ensures.value known.of-b1.ensures.value ∙ sym constant) in
+    known.is2.ensures.value ∙ ap₂ same2 (both known.square2-yy.ensures.real known.square2-yy.ensures.imaginary) right
+    ∙ sym (ap₂ (λ s t. s && (t && same2 (times2 P y y) (right_side2 E2 x)))
+        (ap₂ ◌&&◌ (yes known.bounded.ensures.value.0) (yes known.bounded.ensures.value.1))
+        (ap₂ ◌&&◌ (yes known.bounded-2.ensures.value.0) (yes known.bounded-2.ensures.value.1)))
+
+-- ---- Multiples
+
+-- Whether a binary digit is 1, as the code asks for it
+digit : (byte m : ℕ) (odd : Bool) → byte ≡ m % 256 → odd ≡ eqb (byte % 2) 1 → eqb (m % 2) 0 ≡ not odd
+digit byte m odd of_byte is = grind only (of_byte, is, eqb-eq-true_iff (m % 2) 0, eqb-eq-true_iff (byte % 2) 1)
+
+pub points-impl-Base-mul_g2-loop-left-init {𝓁} : needs.points-impl-Base-mul_g2-loop-left-init-goal {𝓁}
+points-impl-Base-mul_g2-loop-left-init known = (omega, known.infinity_g2-sum.ensures.value ∙ sym (Pairs.multiple2-none _ _ _))
+
+pub points-impl-Base-mul_g2-loop-left-preserved {𝓁} : needs.points-impl-Base-mul_g2-loop-left-preserved-goal {𝓁}
+points-impl-Base-mul_g2-loop-left-preserved known =
+    let T = point2 known.args.p in
+    let before = known.loop-left.left in
+    let left = known.left.result in
+    let m = known.args.k / 2 ^ left in
+    let (most, so_far) = known.loop-left.invariant in
+    let again : before ≡ left + 1 = omega only (known.left.is, known.loop-left-test.is) in
+    let twice : point2 known.double_g2-twice.result ≡ double2 E2 (multiple2 E2 (256 - before) (known.args.k / 2 ^ before) T) =
+      known.double_g2-twice.ensures.value ∙ ap (double2 E2) so_far in
+    let of_digit = digit known.low_byte.result m known.odd.result
+      (known.low_byte.ensures.value ∙ ap (λ it. it % 256) known.shift_right.ensures.value) known.odd.is in
+    let next = Pairs.multiple2-next E2 known.args.k before left T most again in
+    elim known.if-odd.branch [
+      | inl way ↦
+        (omega only (again, most),
+          ap point2 way.value-is ∙ way.add_g2-sum.ensures.value ∙ ap (λ it. add2 E2 it T) twice
+          ∙ sym (next ∙ ap (λ b. let Q = double2 E2 (multiple2 E2 (256 - before) (known.args.k / 2 ^ before) T) in cond b Q (add2 E2 Q T))
+              (of_digit ∙ ap not way.if-odd.is)))
+      | inr way ↦
+        (omega only (again, most),
+          ap point2 way.value-is ∙ twice
+          ∙ sym (next ∙ ap (λ b. let Q = double2 E2 (multiple2 E2 (256 - before) (known.args.k / 2 ^ before) T) in cond b Q (add2 E2 Q T))
+              (of_digit ∙ ap not way.if-odd.is)))
+    ]

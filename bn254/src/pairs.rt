@@ -1,0 +1,80 @@
+//! The points of a pairing, from their bytes, as EIP-197 says
+
+use crate::P;
+use fp254::{Base, Fp, Fp2};
+use word::U256;
+
+/// The order of both groups
+const ORDER: U256 = U256::new(0x43e1f593f0000001, 0x2833e84879b97091, 0xb85045b68181585d, 0x30644e72e131a029);
+
+/// The number in the 32 bytes from `at` on, or nothing if it isn't below P
+fn read(base: &Base, input: &[u8], at: usize) -> Option<Fp>
+    requires { at + 32 ≤ length input.now }
+    ensures none { result ≡ None → specs.p ≤ specs.number_from input.now at }
+    ensures some {
+        (a : ℕ) → result ≡ Some a → (a ≡ specs.number_from input.now at) × (specs.number_from input.now at < specs.p)
+    }
+{
+    let n = U256::read(input, at);
+    if n.is_below(P) { Some(base.of(n)) } else { None }
+}
+
+/// The coordinates of the point of G1 in the 64 bytes from `at` on, where `Some(None)` is infinity, or nothing if there
+/// is no such point
+pub fn point1(base: &Base, input: &[u8], at: usize) -> Option<Option<(Fp, Fp)>>
+    requires { at + 64 ≤ length input.now }
+    ensures none {
+        result ≡ None → specs.decode (specs.number_from input.now at) (specs.number_from input.now (at + 32)) ≡ None
+    }
+    ensures some {
+        (q : _) → result ≡ Some q
+        → specs.decode (specs.number_from input.now at) (specs.number_from input.now (at + 32)) ≡ Some (specs.finite1 q)
+    }
+{
+    let x = read(base, input, at)?;
+    let y = read(base, input, at + 32)?;
+    if x.is(base.zero()) && y.is(base.zero()) {
+        return Some(None);
+    }
+    if base.contains_g1(x, y) { Some(Some((x, y))) } else { None }
+}
+
+/// The same for the curve of G2, in 128 bytes
+fn decode2(base: &Base, input: &[u8], at: usize) -> Option<Option<(Fp2, Fp2)>>
+    requires { at + 128 ≤ length input.now }
+    ensures none {
+        result ≡ None → specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 64)) ≡ None
+    }
+    ensures some {
+        (q : _) → result ≡ Some q
+        → specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 64)) ≡ Some (specs.finite2 q)
+    }
+{
+    let x1 = read(base, input, at)?;
+    let x0 = read(base, input, at + 32)?;
+    let y1 = read(base, input, at + 64)?;
+    let y0 = read(base, input, at + 96)?;
+    let x = Fp2 { c0: x0, c1: x1 };
+    let y = Fp2 { c0: y0, c1: y1 };
+    if base.is_zero2(x) && base.is_zero2(y) {
+        return Some(None);
+    }
+    if base.contains_g2(x, y) { Some(Some((x, y))) } else { None }
+}
+
+/// The point of G2 in the 128 bytes from `at` on, or nothing if there is none or it isn't in the subgroup
+pub fn point2(base: &Base, input: &[u8], at: usize) -> Option<Option<(Fp2, Fp2)>>
+    requires { at + 128 ≤ length input.now }
+    ensures none {
+        result ≡ None → specs.member2 (specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 64))) ≡ None
+    }
+    ensures some {
+        (q : _) → result ≡ Some q
+        → specs.member2 (specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 64)))
+          ≡ Some (specs.finite2 q)
+    }
+{
+    let q = decode2(base, input, at)?;
+    let t = base.from_affine_g2(q);
+    if base.is_infinity_g2(base.mul_g2(t, ORDER)) { Some(q) } else { None }
+}

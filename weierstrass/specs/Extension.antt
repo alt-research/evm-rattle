@@ -2,7 +2,7 @@
 -- c0 + c1 u is a pair, and `field` says what the operations on pairs are. The groups G2 of the pairings are on such
 -- curves.
 
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌
 from Rattle.field.specs use Two, minus2, over2, plus2, times2
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, ◌&&◌
@@ -52,3 +52,9 @@ abbrev pub jacobian2 : (p : ℕ) (x y z : Two) → Point2
 jacobian2 p x y z =
   cond (same2 z (0, 0)) infinity2
     (affine2 (over2 p x (times2 p z z)) (over2 p y (times2 p z (times2 p z z))))
+
+-- k P, by the same steps as `multiple` for coordinates modulo p
+unfoldable pub multiple2 : Curve2 → (digits k : ℕ) → Point2 → Point2
+multiple2 _ zero _ _ = infinity2
+multiple2 C (suc digits) k P =
+  let Q = double2 C (multiple2 C digits (k / 2) P) in cond (eqb (k % 2) 0) Q (add2 C Q P)

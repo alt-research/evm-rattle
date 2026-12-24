@@ -260,7 +260,7 @@ Has_prices s = (0 < s.fraction) × (0 < s.most)
 abbrev pub Is_dear : chain.Schedule → (parent header : Header) → Type 0
 Is_dear s parent header = chain.Is_huge s parent.excess_blob_gas ⊎ chain.Is_huge s header.excess_blob_gas
 
--- That, or running the block asks one of the seven contracts whose answers are left open.
+-- That, or running the block asks one of the five contracts whose answers are left open.
 abbrev pub Is_left_out :
     Rules → (parent : Header) → (hashes : ℕ → Option ℕ) → (bytes : List ℕ) → World → Header → Type 0
 Is_left_out rules parent hashes bytes before header =

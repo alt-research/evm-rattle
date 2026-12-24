@@ -47,8 +47,8 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 > [!WARNING]
 > **This is an experiment, and not finished.** It runs whole blocks, with every
 > opcode and every precompiled contract, reads signed transactions, block headers and the parts of a block from their bytes, finds a block's deposits and hashes its requests, and computes the roots of
-> a block's lists, its receipts and the state, and checks a header against the one before it. One function, `whole::apply`, takes a block's bytes and checks all of it against its header: it is proved that every block that it accepts is valid by our specification of a block. It is also proved to accept every valid block, but for blocks that ask one of the seven contracts below that have no proof and for an absurd price of blobs. The contracts for pairings, and those for the curve
-> BLS12-381 but its two additions, are tested but not proved. Nobody has audited it, and Rattle is itself a research
+> a block's lists, its receipts and the state, and checks a header against the one before it. One function, `whole::apply`, takes a block's bytes and checks all of it against its header: it is proved that every block that it accepts is valid by our specification of a block. It is also proved to accept every valid block, but for blocks that ask one of the five contracts below that have no proof and for an absurd price of blobs. The contracts for pairings and for maps to
+> the curve BLS12-381 are tested but not proved. Nobody has audited it, and Rattle is itself a research
 > preview with known holes.
 
 ## Highlights
@@ -70,8 +70,8 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 - 🏁 **Passes Ethereum's official tests** for Osaka, BPO1, BPO2 and Amsterdam: 31,521 transactions
   and 49,206 whole blocks. From their bytes alone, all 54,705 blocks of these tests are judged as
   Ethereum judges them, the 7,672 invalid ones too.
-- 🧩 **All 18 precompiled contracts.** Eleven are proved: `ECRECOVER`, P-256 signatures,
-  addition and multiplication on BN254, addition in both groups of BLS12-381, SHA-256,
+- 🧩 **All 18 precompiled contracts.** Thirteen are proved: `ECRECOVER`, P-256 signatures,
+  addition and multiplication on BN254, sums and sums of products on BLS12-381, SHA-256,
   RIPEMD-160, modular exponentiation, BLAKE2 and the identity. The others are tested,
   with proved prices.
 - 📖 **A specification you can read.** 6,000 lines. Comments name the functions in
@@ -93,16 +93,16 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 |---|---|
 | ✅ Each opcode here does what our specification says, gas included, for every input | **Proved** |
 | ✅ A message with all its calls and creations is some number of the specification's steps, one after another | **Proved** |
-| ✅ Eleven precompiled contracts, 0x01 to 0x07, 0x09, 0x0b, 0x0d and 0x100, answer what our specification says, and all 18 take the gas that it says | **Proved** |
-| 🧪 The other seven, which are pairings and all of BLS12-381 but its additions, compute the right thing | **Tested** against execution-specs, also with the official inputs |
-| ✅ The sums, differences, products, inverses and square roots under these seven, modulo the primes of BN254 and BLS12-381, are the right numbers, and both moduli are prime. So are the products, squares and inverses in the extensions by a root of minus one, and the products, squares, inverses and maps of Frobenius of degree 12 that the pairings use, by lines too. The easy part of the final exponentiation lands where the cheaper squares of its hard part are the squares. The sums and doubles of points in both groups of BLS12-381 and in G2 of BN254 follow the rules for x and y, and the check that a point is on its curve is right for BLS12-381 | **Proved** |
-| ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the seven contracts without a proof |
+| ✅ Thirteen precompiled contracts, 0x01 to 0x07, 0x09, 0x0b to 0x0e and 0x100, answer what our specification says, and all 18 take the gas that it says | **Proved** |
+| 🧪 The other five, which are pairings and maps to the curve BLS12-381, compute the right thing | **Tested** against execution-specs, also with the official inputs |
+| ✅ The sums, differences, products, inverses and square roots under these five, modulo the primes of BN254 and BLS12-381, are the right numbers, and both moduli are prime. So are the products, squares and inverses in the extensions by a root of minus one, and the products, squares, inverses and maps of Frobenius of degree 12 that the pairings use, by lines too. The easy part of the final exponentiation lands where the cheaper squares of its hard part are the squares. The sums and doubles of points in both groups of BLS12-381 and in G2 of BN254 follow the rules for x and y, and the checks that a point is on its curve and in its subgroup are right for BLS12-381 | **Proved** |
+| ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the five contracts without a proof |
 | ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
 | ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more. A trie that takes changes one at a time, and hashes only what has changed, gives the same root | **Proved** |
 | ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
-| ✅ By our specification, a block has one outcome and one world only, unless it asks one of the seven contracts without a proof. So `execute_block` refuses no other valid block | **Proved** |
+| ✅ By our specification, a block has one outcome and one world only, unless it asks one of the five contracts without a proof. So `execute_block` refuses no other valid block | **Proved** |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
-| ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The seven contracts without a proof aren't covered | **Proved** |
+| ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The five contracts without a proof aren't covered | **Proved** |
 | ✅ By our specification, every message and every transaction comes to an outcome | **Proved** |
 | ✅ The programs have no undefined behaviour, down to the executable | **Proved** |
 | 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official tests and against execution-specs, and read beside it |
@@ -115,7 +115,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ Whether a header may follow the one before it, with its base fee, its gas limit and its excess blob gas, is what our specification says, wherever the check gives an answer | **Proved** |
 | 🧪 It gives an answer unless the price of blob gas or the base fee is far above any real one | **Tested** |
 | ✅ One function takes a block's bytes, and whatever it accepts is a valid block by our specification: the bytes are few enough and are a block, the header may follow the one before, each transaction is well signed, the block runs to an outcome, and the header names the gas, the roots, the filter and the hashes of that outcome | **Proved**, with the specification in [`whole/specs`](whole/specs/Lib.antt) |
-| ✅ That function accepts every valid block, with two exceptions: blocks that ask one of the seven contracts without a proof, and blob gas at 2^192 wei or more | **Proved**, for when it returns, and tested with every block of the official tests from its bytes, valid or not, and with one bit changed |
+| ✅ That function accepts every valid block, with two exceptions: blocks that ask one of the five contracts without a proof, and blob gas at 2^192 wei or more | **Proved**, for when it returns, and tested with every block of the official tests from its bytes, valid or not, and with one bit changed |
 | ✅ The bytes of a block's access list, whose hash the header names (EIP-7928), are what our specification says | **Proved** |
 
 [SOUNDNESS.md](SOUNDNESS.md) says what each of these is worth.
@@ -195,8 +195,8 @@ ended, 1124 gas used, 0 logs, output 0x00000000000000000000000000000000000000000
 | `0x06` `0x07` | BN254: addition and multiplication | ✅ | ✅ |
 | `0x08` | BN254: pairing | ✅ | 🧪 |
 | `0x0a` | KZG point evaluation | ✅ | 🧪 |
-| `0x0b` `0x0d` | BLS12-381: addition in G1 and G2 (EIP-2537) | ✅ | ✅ |
-| `0x0c` `0x0e` to `0x11` | BLS12-381: sums of products, pairing, maps to the curve (EIP-2537) | ✅ | 🧪 |
+| `0x0b` to `0x0e` | BLS12-381: sums, and sums of products, in G1 and G2 (EIP-2537) | ✅ | ✅ |
+| `0x0f` to `0x11` | BLS12-381: pairing, maps to the curve (EIP-2537) | ✅ | 🧪 |
 
 ✅ is proved, and 🧪 is tested. A contract of the second kind may fail, as far as the
 proofs go. If it doesn't, it took the right price.
@@ -402,9 +402,9 @@ flowchart LR
 | [`evm/`](evm) | The stack, the opcodes, calls and creations, and the loop |
 | [`sha256/`](sha256), [`ripemd160/`](ripemd160), [`blake2/`](blake2), [`modexp/`](modexp) | What four of the precompiled contracts compute |
 | [`field/`](field), [`weierstrass/`](weierstrass) | Arithmetic modulo a prime, and the points of a curve over it. The rules for points over an extension of degree 2 |
-| [`secp256k1/`](secp256k1), [`p256/`](p256), [`bn254/`](bn254), [`bls12381/`](bls12381) | What `ECRECOVER`, `P256VERIFY`, `ECADD`, `ECMUL`, `BLS12_G1ADD` and `BLS12_G2ADD` compute |
+| [`secp256k1/`](secp256k1), [`p256/`](p256), [`bn254/`](bn254), [`bls12381/`](bls12381) | What `ECRECOVER`, `P256VERIFY`, `ECADD`, `ECMUL` and the sums on BLS12-381 compute |
 | [`fp254/`](fp254), [`fp381/`](fp381) | Arithmetic modulo the primes of BN254 and BLS12-381, with inverses and square roots, and in their extensions of degree 2, 6 and 12, for the pairings. Sums of points in G1 and G2 of BLS12-381, and in G2 of BN254 |
-| [`curves/`](curves) | Pairings, and what is left of the curve BLS12-381. Tested, not proved, but for the arithmetic of the two crates above |
+| [`curves/`](curves) | Pairings, and maps to the curve BLS12-381. Tested, not proved, but for the arithmetic of the two crates above |
 | [`precompiles/`](precompiles) | The precompiled contracts with their prices, and messages from start to end |
 | [`transactions/`](transactions) | Whole transactions: their checks, costs and fees |
 | [`rlp/`](rlp) | RLP, Ethereum's encoding: reading and writing strings, numbers and lists |

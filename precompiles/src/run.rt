@@ -50,7 +50,9 @@ fn output(address: u64, input: &[u8]) -> Option<Vec<u8>>
     requires { address ≡ 0x05 → specs.is_too_long input.now ≡ false }
     requires { address ≡ 0x0a → length input.now ≡ 192 }
     requires { address ≡ 0x0b → length input.now ≡ 256 }
+    requires { address ≡ 0x0c → length input.now % 160 ≡ 0 }
     requires { address ≡ 0x0d → length input.now ≡ 512 }
+    requires { address ≡ 0x0e → length input.now % 288 ≡ 0 }
     ensures { specs.is_defined address ≡ true → result ≡ specs.output address input.now }
 {
     match address {
@@ -64,7 +66,9 @@ fn output(address: u64, input: &[u8]) -> Option<Vec<u8>>
         0x09 => Some(blake2f(input)?.to_vec()),
         0x0a => curves::evaluate_point(input, &sha256(&input[96..144])),
         0x0b => Some(bls12381::add1(input)?.to_vec()),
+        0x0c => Some(bls12381::sum1(input)?.to_vec()),
         0x0d => Some(bls12381::add2(input)?.to_vec()),
+        0x0e => Some(bls12381::sum2(input)?.to_vec()),
         0x100 => Some(signatures::p256verify(input)),
         _ => curves::output(address, input),
     }

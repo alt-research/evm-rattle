@@ -1,20 +1,20 @@
--- Adding points of BLS12-381, as EIP-2537 says. EELS: `bls12_381/__init__.py`, `bls12_381_g1.py` and
+-- Sums of points of BLS12-381, and of their multiples, as EIP-2537 says. EELS: `bls12_381/__init__.py`, `bls12_381_g1.py` and
 -- `bls12_381_g2.py`
 
-from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 from Rattle.field.specs use Two
 pub from Rattle.fp381.specs use E1, E2, P, point1, point2
-from Rattle.weierstrass.specs use Point, add, affine, infinity, is_on
-from Rattle.weierstrass.specs.Extension use Point2, add2, affine2, infinity2, is_on2, same2
+from Rattle.weierstrass.specs use Point, add, affine, infinity, is_on, multiple
+from Rattle.weierstrass.specs.Extension use Point2, add2, affine2, infinity2, is_on2, multiple2, same2
 from native.Bool use eqb, ltb
-from native.List use drop, take
+from native.List use drop, length, take
 from std.Bool use Bool, cond, ◌&&◌
 from std.List use List, ◌++◌
 from std.Option use Option, none, some
 
 -- ---- Encoding: a number modulo P has 64 bytes, and has to be below P. All coordinates 0 are infinity, and other
--- points have to be on the curve. For sums, nothing checks that they are in the subgroup.
+-- points have to be on the curve. For the sum of two points, nothing checks that they are in the subgroup.
 
 -- The number in the 64 bytes from `at` on
 abbrev pub number_from : List ℕ → (at : ℕ) → ℕ
@@ -67,3 +67,46 @@ g2_add input = elim (decode2 (pair_from input 0) (pair_from input 128)) [
         | some B ↦ some (encode2 (add2 E2 A B))
       ]
   ]
+
+-- ---- Sums of products: each part of the input has a point, which has to be in the subgroup, and a number of 32 bytes
+
+-- The order of both subgroups. EELS: curve_order, in py_ecc
+abbrev pub R : ℕ
+R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001
+
+-- EELS: subgroup_check, in bytes_to_g1 and bytes_to_g2. R times the point has to be infinity.
+abbrev pub member1 : Option Point → Option Point
+member1 none = none
+member1 (some A) = elim (multiple E1 256 R A) [ infinity ↦ some A | affine _ _ ↦ none ]
+
+abbrev pub member2 : Option Point2 → Option Point2
+member2 none = none
+member2 (some A) = elim (multiple2 E2 256 R A) [ infinity2 ↦ some A | affine2 _ _ ↦ none ]
+
+abbrev pub factor : List ℕ → (at : ℕ) → ℕ
+factor input at = of_big_endian (take 32 (drop at input))
+
+-- `so_far` and the products in the next parts, from `at` on
+abbrev pub products1 : List ℕ → (parts at : ℕ) → (so_far : Point) → Option Point
+products1 _ zero _ so_far = some so_far
+products1 input (suc parts) at so_far =
+  elim (member1 (decode1 (number_from input at) (number_from input (at + 64)))) [
+    | none ↦ none
+    | some A ↦ products1 input parts (at + 160) (add E1 so_far (multiple E1 256 (factor input (at + 128)) A))
+  ]
+
+abbrev pub products2 : List ℕ → (parts at : ℕ) → (so_far : Point2) → Option Point2
+products2 _ zero _ so_far = some so_far
+products2 input (suc parts) at so_far =
+  elim (member2 (decode2 (pair_from input at) (pair_from input (at + 128)))) [
+    | none ↦ none
+    | some A ↦ products2 input parts (at + 288) (add2 E2 so_far (multiple2 E2 256 (factor input (at + 256)) A))
+  ]
+
+-- EELS: bls12_g1_msm, for one or more parts of 160 bytes
+abbrev pub g1_msm : List ℕ → Option (List ℕ)
+g1_msm input = elim (products1 input (length input / 160) 0 infinity) [ none ↦ none | some A ↦ some (encode1 A) ]
+
+-- EELS: bls12_g2_msm, for one or more parts of 288 bytes
+abbrev pub g2_msm : List ℕ → Option (List ℕ)
+g2_msm input = elim (products2 input (length input / 288) 0 infinity2) [ none ↦ none | some A ↦ some (encode2 A) ]

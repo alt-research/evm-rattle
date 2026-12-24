@@ -1,8 +1,9 @@
 -- The precompiled contracts of the Osaka fork. EELS: `vm/precompiled_contracts`
 --
--- Eleven are defined here completely: ECRECOVER, SHA-256, RIPEMD-160, identity, modular exponentiation, addition and
--- multiplication on the curve BN254, addition in both groups of BLS12-381, BLAKE2 and P256VERIFY. For the others, which
--- are pairings and the rest of BLS12-381, this file has only the price and the sizes of input that they accept.
+-- Thirteen are defined here completely: ECRECOVER, SHA-256, RIPEMD-160, identity, modular exponentiation, addition and
+-- multiplication on the curve BN254, sums and sums of products in both groups of BLS12-381, BLAKE2 and P256VERIFY. For
+-- the others, which are pairings and maps to the curve BLS12-381, this file has only the price and the sizes of input
+-- that they accept.
 --
 -- A reviewer can skip `Lemmas`.
 
@@ -145,7 +146,9 @@ is_defined address =
     || (eqb address 0x05
     || (eqb address 0x06
     || (eqb address 0x07
-    || (eqb address 0x09 || (eqb address 0x0b || (eqb address 0x0d || eqb address 0x100)))))))))
+    || (eqb address 0x09
+    || (eqb address 0x0b
+    || (eqb address 0x0c || (eqb address 0x0d || (eqb address 0x0e || eqb address 0x100)))))))))))
 
 -- What such a contract answers once its price is paid, or nothing if it refuses the input
 abbrev pub output : (address : ℕ) → (input : List ℕ) → Option (List ℕ)
@@ -158,9 +161,11 @@ output address input =
     (cond (eqb address 0x06) (add_output input)
     (cond (eqb address 0x07) (mul_output input)
     (cond (eqb address 0x09) (blake2.blake2f input)
-    (cond (eqb address 0x0b) (bls12381.g1_add input) -- EIP-2537. The price has checked the size of these two.
+    (cond (eqb address 0x0b) (bls12381.g1_add input) -- EIP-2537. The price has checked the size of these four.
+    (cond (eqb address 0x0c) (bls12381.g1_msm input)
     (cond (eqb address 0x0d) (bls12381.g2_add input)
-    (some (p256verify_output input)))))))))))
+    (cond (eqb address 0x0e) (bls12381.g2_msm input)
+    (some (p256verify_output input)))))))))))))
 
 abbrev pub paid : (gas cost : ℕ) → Option (List ℕ) → Reply
 paid _ _ none = refused

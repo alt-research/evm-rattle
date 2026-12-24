@@ -1,0 +1,30 @@
+-- What the loops over the parts of the input keep: the products that are left, added to the sum so far, make the whole.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌/◌
+from Rattle.bls12381.crate.given use sum1-given, sum2-given
+from Rattle.bls12381.specs use point1, point2, products1, products2
+from Rattle.weierstrass.specs use infinity
+from Rattle.weierstrass.specs.Extension use infinity2
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub sum1 {𝓁} : sum1-given {𝓁, _}
+sum1 = record {
+  loop-left = λ now.
+    (now.at + 160 * now.left ≡ length now.input.now)
+    × (products1 now.input.now now.left now.at (point1 now.sum)
+      ≡ products1 now.input.now (length now.input.now / 160) 0 infinity);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub sum2 {𝓁} : sum2-given {𝓁, _}
+sum2 = record {
+  loop-left = λ now.
+    (now.at + 288 * now.left ≡ length now.input.now)
+    × (products2 now.input.now now.left now.at (point2 now.sum)
+      ≡ products2 now.input.now (length now.input.now / 288) 0 infinity2);
+  loop-left-measure = λ now. now.left;
+}

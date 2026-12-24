@@ -1,7 +1,7 @@
 -- The formulas for points in Jacobian coordinates, against the rules for x and y, with coordinates in a quadratic
 -- extension. This is `Formulas` for pairs. Each identity is two for `ring`, one for each part of a pair.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.field.specs use Two, minus2, over2, plus2, times2
 from Rattle.field.specs.Lemmas.Quotients use
     Base, Small, both, minus2-below, minus2-self, minus2-zero, nil, nil-or, nothing-times2, over2-below, over2-is,
@@ -9,8 +9,9 @@ from Rattle.field.specs.Lemmas.Quotients use
     times2-zero
 from Rattle.field.specs.Lemmas.Ring use ring, var
 from Rattle.weierstrass.specs.Extension use
-    Curve2, Point2, add2, affine2, double2, infinity2, jacobian2, same2, third2
+    Curve2, Point2, add2, affine2, double2, infinity2, jacobian2, multiple2, same2, third2
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use div-div-eq-div-mul, pow-add
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -542,3 +543,21 @@ chord-steps p u s h r hh hhh v rr q v2 x d e f y is-hh is-hhh is-v is-rr is-q is
     let of_x : x ≡ chord_x p u h r =
       is-x ∙ ap₂ (minus2 p) (is-q ∙ ap₂ (minus2 p) is-rr of_hhh) (is-v2 ∙ ap₂ (plus2 p) of_v of_v) in
     (of_x, is-y ∙ ap₂ (minus2 p) (is-e ∙ ap (times2 p r) (is-d ∙ ap₂ (minus2 p) of_v of_x)) (is-f ∙ ap (times2 p s) of_hhh))
+
+-- ---- Multiples
+
+pub multiple2-none : (C : Curve2) (k : ℕ) (P : Point2) → multiple2 C 0 k P ≡ infinity2
+unfolding multiple2
+multiple2-none C k P = refl
+
+-- What the loop over the binary digits does with one more
+pub multiple2-next : (C : Curve2) (k before left : ℕ) (P : Point2) → before ≤ 256 → before ≡ left + 1
+    → multiple2 C (256 - left) (k / 2 ^ left) P
+      ≡ (let Q = double2 C (multiple2 C (256 - before) (k / 2 ^ before) P) in cond (eqb (k / 2 ^ left % 2) 0) Q (add2 C Q P))
+unfolding multiple2
+multiple2-next C k before left P most again =
+    let count : 256 - left ≡ suc (256 - before) = omega only (again, most) in
+    let half : k / 2 ^ left / 2 ≡ k / 2 ^ before =
+      div-div-eq-div-mul k (2 ^ left) 2 ∙ ap (λ it. k / it) (sym (ap (λ it. 2 ^ it) again ∙ pow-add 2 left 1)) in
+    ap (λ it. multiple2 C it (k / 2 ^ left) P) count
+    ∙ ap (λ it. let Q = double2 C (multiple2 C (256 - before) it P) in cond (eqb (k / 2 ^ left % 2) 0) Q (add2 C Q P)) half

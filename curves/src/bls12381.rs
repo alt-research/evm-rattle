@@ -194,34 +194,6 @@ impl Bls12381 {
     // The precompiled contracts. Each takes input of a length that its caller
     // has checked.
 
-    /// Adds products of points and numbers, in 160 bytes each.
-    pub fn g1_msm(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
-        let mut sum = LargeG1.infinity();
-        let mut at = 0;
-        while at < input.len() {
-            let p = LargeG1.jacobian(&self.read_g1(&input[at..at + 128])?);
-            self.check_order_g1(&p)?;
-            let scalar = from_be_bytes(&input[at + 128..at + 160]);
-            sum = LargeG1.add(&sum, &LargeG1.mul(&p, &scalar[..4]));
-            at += 160;
-        }
-        Ok(self.write_g1(&sum))
-    }
-
-    /// Adds products of points and numbers, in 288 bytes each.
-    pub fn g2_msm(&self, input: &[u8]) -> Result<Vec<u8>, InvalidInput> {
-        let mut sum = LargeG2.infinity();
-        let mut at = 0;
-        while at < input.len() {
-            let p = LargeG2.jacobian(&self.read_g2(&input[at..at + 256])?);
-            self.check_order_g2(&p)?;
-            let scalar = from_be_bytes(&input[at + 256..at + 288]);
-            sum = LargeG2.add(&sum, &LargeG2.mul(&p, &scalar[..4]));
-            at += 288;
-        }
-        Ok(self.write_g2(&sum))
-    }
-
     /// Whether the product of the pairings of all pairs is one. Each pair has
     /// 384 bytes.
     pub fn pairing(&self, input: &[u8]) -> Result<bool, InvalidInput> {

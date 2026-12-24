@@ -1,7 +1,6 @@
 //! Known results, which Python's integers gave
 
 use super::*;
-use word::U256;
 
 /// The bytes of these words, the highest first
 fn joined(words: &[U256]) -> Vec<u8>
@@ -16,7 +15,7 @@ fn joined(words: &[U256]) -> Vec<u8>
     bytes
 }
 
-fn sum1(words: &[U256]) -> Option<Vec<u8>>
+fn added1(words: &[U256]) -> Option<Vec<u8>>
     panics_only_if { ⊤ }
 {
     let input = joined(words);
@@ -24,12 +23,28 @@ fn sum1(words: &[U256]) -> Option<Vec<u8>>
     Some(add1(&input)?.to_vec())
 }
 
-fn sum2(words: &[U256]) -> Option<Vec<u8>>
+fn added2(words: &[U256]) -> Option<Vec<u8>>
     panics_only_if { ⊤ }
 {
     let input = joined(words);
     assert!(input.len() == 512);
     Some(add2(&input)?.to_vec())
+}
+
+fn products1(words: &[U256]) -> Option<Vec<u8>>
+    panics_only_if { ⊤ }
+{
+    let input = joined(words);
+    assert!(input.len() % 160 == 0);
+    Some(sum1(&input)?.to_vec())
+}
+
+fn products2(words: &[U256]) -> Option<Vec<u8>>
+    panics_only_if { ⊤ }
+{
+    let input = joined(words);
+    assert!(input.len() % 288 == 0);
+    Some(sum2(&input)?.to_vec())
 }
 
 fn is(bytes: Option<Vec<u8>>, words: &[U256]) -> bool
@@ -45,7 +60,7 @@ fn sums1()
     panics_only_if { ⊤ }
 {
     // Two points
-    assert!(is(sum1(&[
+    assert!(is(added1(&[
             U256::new(0x5660fbb0f712aff8, 0x6f6b96eabe01757, 0x0, 0x0),
             U256::new(0x4d129a4d2e7b4932, 0x239ddfee5690295c, 0xa2d281af986ee961, 0xb39d96684891d0d1),
             U256::new(0x6e0d3fc362d5795c, 0x16c3b0b97d26fb62, 0x0, 0x0),
@@ -61,7 +76,7 @@ fn sums1()
             U256::new(0xde3c7a3eaf2f003f, 0xb8b2791fa5f0aa2, 0xedb039cc78299bac, 0xb1ad918e0fb6d3f5),
         ]));
     // The same point twice
-    assert!(is(sum1(&[
+    assert!(is(added1(&[
             U256::new(0x5660fbb0f712aff8, 0x6f6b96eabe01757, 0x0, 0x0),
             U256::new(0x4d129a4d2e7b4932, 0x239ddfee5690295c, 0xa2d281af986ee961, 0xb39d96684891d0d1),
             U256::new(0x6e0d3fc362d5795c, 0x16c3b0b97d26fb62, 0x0, 0x0),
@@ -77,7 +92,7 @@ fn sums1()
             U256::new(0xe7b9e51d0d7039cf, 0x6938c60f2e4521a6, 0x8e32fc5c5bdbf7df, 0x1f209846ed178b30),
         ]));
     // Opposite points
-    assert!(is(sum1(&[
+    assert!(is(added1(&[
             U256::new(0x5660fbb0f712aff8, 0x6f6b96eabe01757, 0x0, 0x0),
             U256::new(0x4d129a4d2e7b4932, 0x239ddfee5690295c, 0xa2d281af986ee961, 0xb39d96684891d0d1),
             U256::new(0x6e0d3fc362d5795c, 0x16c3b0b97d26fb62, 0x0, 0x0),
@@ -93,7 +108,7 @@ fn sums1()
             U256::new(0x0, 0x0, 0x0, 0x0),
         ]));
     // Infinity on the right
-    assert!(is(sum1(&[
+    assert!(is(added1(&[
             U256::new(0x5660fbb0f712aff8, 0x6f6b96eabe01757, 0x0, 0x0),
             U256::new(0x4d129a4d2e7b4932, 0x239ddfee5690295c, 0xa2d281af986ee961, 0xb39d96684891d0d1),
             U256::new(0x6e0d3fc362d5795c, 0x16c3b0b97d26fb62, 0x0, 0x0),
@@ -109,7 +124,7 @@ fn sums1()
             U256::new(0xf5f2385faea0e9e2, 0xe223fc94cb36555a, 0x9a4c2757a5146585, 0xbb134aca0bde44fc),
         ]));
     // Infinity on the left
-    assert!(is(sum1(&[
+    assert!(is(added1(&[
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
@@ -125,7 +140,7 @@ fn sums1()
             U256::new(0x82620ea04ac8f15a, 0x31baa0bf5e3c6eb4, 0x4f508133dfb48cf4, 0x2acba16b26abc99a),
         ]));
     // Infinity twice
-    assert!(is(sum1(&[
+    assert!(is(added1(&[
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
@@ -141,7 +156,7 @@ fn sums1()
             U256::new(0x0, 0x0, 0x0, 0x0),
         ]));
     // A point outside the subgroup, which EIP-2537 allows here
-    assert!(is(sum1(&[
+    assert!(is(added1(&[
             U256::new(0x5aa6c239ca5feb6d, 0x5b196d4054f84a6, 0x0, 0x0),
             U256::new(0x870e81d114a9a8cc, 0xdb1e2d82508c8e3b, 0xd4871e0d2710571b, 0x8aba4cd790260ac9),
             U256::new(0x6f6b5fafa320d59b, 0x6ba01fa60b2cc34, 0x0, 0x0),
@@ -163,7 +178,7 @@ fn refused1()
     panics_only_if { ⊤ }
 {
     // Off the curve, on the left
-    assert!(sum1(&[
+    assert!(added1(&[
             U256::new(0x5660fbb0f712aff8, 0x6f6b96eabe01757, 0x0, 0x0),
             U256::new(0x4d129a4d2e7b4932, 0x239ddfee5690295c, 0xa2d281af986ee961, 0xb39d96684891d0d1),
             U256::new(0x6e0d3fc362d5795c, 0x16c3b0b97d26fb62, 0x0, 0x0),
@@ -174,7 +189,7 @@ fn refused1()
             U256::new(0x82620ea04ac8f15a, 0x31baa0bf5e3c6eb4, 0x4f508133dfb48cf4, 0x2acba16b26abc99a),
         ]).is_none());
     // Off the curve, on the right
-    assert!(sum1(&[
+    assert!(added1(&[
             U256::new(0xa3511f079c8f4ca5, 0xaa64cf571d77886, 0x0, 0x0),
             U256::new(0x7370eb4ae823d7ba, 0xf85a8951e6bf6f5d, 0x1784cd5aa9f285ed, 0xf1067fc1a9363dfe),
             U256::new(0xb60c9dcfbcac85fc, 0x31113073e65051f, 0x0, 0x0),
@@ -185,7 +200,7 @@ fn refused1()
             U256::new(0xf5f2385faea0e9e3, 0xe223fc94cb36555a, 0x9a4c2757a5146585, 0xbb134aca0bde44fc),
         ]).is_none());
     // Only y is 0
-    assert!(sum1(&[
+    assert!(added1(&[
             U256::new(0x5660fbb0f712aff8, 0x6f6b96eabe01757, 0x0, 0x0),
             U256::new(0x4d129a4d2e7b4932, 0x239ddfee5690295c, 0xa2d281af986ee961, 0xb39d96684891d0d1),
             U256::new(0x0, 0x0, 0x0, 0x0),
@@ -196,7 +211,7 @@ fn refused1()
             U256::new(0x82620ea04ac8f15a, 0x31baa0bf5e3c6eb4, 0x4f508133dfb48cf4, 0x2acba16b26abc99a),
         ]).is_none());
     // Only x is 0
-    assert!(sum1(&[
+    assert!(added1(&[
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x6e0d3fc362d5795c, 0x16c3b0b97d26fb62, 0x0, 0x0),
@@ -207,7 +222,7 @@ fn refused1()
             U256::new(0x82620ea04ac8f15a, 0x31baa0bf5e3c6eb4, 0x4f508133dfb48cf4, 0x2acba16b26abc99a),
         ]).is_none());
     // The right point, but P is added to a part of x
-    assert!(sum1(&[
+    assert!(added1(&[
             U256::new(0xa17ca3673a5e5cd0, 0x20f7cb58e55ffdf1, 0x0, 0x0),
             U256::new(0x7119a4d2e7af3dd, 0x4249dfed07e4295c, 0xa0354508f1fdf85, 0x1814e1ed3c16e391),
             U256::new(0x6e0d3fc362d5795c, 0x16c3b0b97d26fb62, 0x0, 0x0),
@@ -218,7 +233,7 @@ fn refused1()
             U256::new(0x82620ea04ac8f15a, 0x31baa0bf5e3c6eb4, 0x4f508133dfb48cf4, 0x2acba16b26abc99a),
         ]).is_none());
     // The right point, but P is added to a part of y
-    assert!(sum1(&[
+    assert!(added1(&[
             U256::new(0x5660fbb0f712aff8, 0x6f6b96eabe01757, 0x0, 0x0),
             U256::new(0x4d129a4d2e7b4932, 0x239ddfee5690295c, 0xa2d281af986ee961, 0xb39d96684891d0d1),
             U256::new(0xb928e779a6212634, 0x30c4c2a3b6a6e1fc, 0x0, 0x0),
@@ -229,7 +244,7 @@ fn refused1()
             U256::new(0x82620ea04ac8f15a, 0x31baa0bf5e3c6eb4, 0x4f508133dfb48cf4, 0x2acba16b26abc99a),
         ]).is_none());
     // P in place of 0 in infinity
-    assert!(sum1(&[
+    assert!(added1(&[
             U256::new(0x4b1ba7b6434bacd7, 0x1a0111ea397fe69a, 0x0, 0x0),
             U256::new(0xb9feffffffffaaab, 0x1eabfffeb153ffff, 0x6730d2a0f6b0f624, 0x64774b84f38512bf),
             U256::new(0x0, 0x0, 0x0, 0x0),
@@ -240,7 +255,7 @@ fn refused1()
             U256::new(0x82620ea04ac8f15a, 0x31baa0bf5e3c6eb4, 0x4f508133dfb48cf4, 0x2acba16b26abc99a),
         ]).is_none());
     // Bit 384 of a number is set
-    assert!(sum1(&[
+    assert!(added1(&[
             U256::new(0x5660fbb0f712aff8, 0x6f6b96eabe01757, 0x0, 0x0),
             U256::new(0x4d129a4d2e7b4932, 0x239ddfee5690295c, 0xa2d281af986ee961, 0xb39d96684891d0d1),
             U256::new(0x6e0d3fc362d5795c, 0x16c3b0b97d26fb62, 0x0, 0x0),
@@ -251,7 +266,7 @@ fn refused1()
             U256::new(0x82620ea04ac8f15a, 0x31baa0bf5e3c6eb4, 0x4f508133dfb48cf4, 0x2acba16b26abc99a),
         ]).is_none());
     // Bit 511 of a number is set
-    assert!(sum1(&[
+    assert!(added1(&[
             U256::new(0x5660fbb0f712aff8, 0x6f6b96eabe01757, 0x0, 0x0),
             U256::new(0x4d129a4d2e7b4932, 0x239ddfee5690295c, 0xa2d281af986ee961, 0xb39d96684891d0d1),
             U256::new(0x6e0d3fc362d5795c, 0x16c3b0b97d26fb62, 0x0, 0x0),
@@ -268,7 +283,7 @@ fn sums2()
     panics_only_if { ⊤ }
 {
     // Two points
-    assert!(is(sum2(&[
+    assert!(is(added2(&[
             U256::new(0xec183dab0c0cc7ed, 0x1281bc954139db1d, 0x0, 0x0),
             U256::new(0x900c9454583cd476, 0x39243d46ab5da9b3, 0xa89d106ea4b3c609, 0x56cd8d83741dd09),
             U256::new(0x76f465718f83e159, 0x19c4b3b5c0541460, 0x0, 0x0),
@@ -296,7 +311,7 @@ fn sums2()
             U256::new(0xcb6b2bda0720d3fc, 0x9dd48e4f7387aee4, 0xcd9a966da5f7a95, 0xc751b01375930518),
         ]));
     // The same point twice
-    assert!(is(sum2(&[
+    assert!(is(added2(&[
             U256::new(0xec183dab0c0cc7ed, 0x1281bc954139db1d, 0x0, 0x0),
             U256::new(0x900c9454583cd476, 0x39243d46ab5da9b3, 0xa89d106ea4b3c609, 0x56cd8d83741dd09),
             U256::new(0x76f465718f83e159, 0x19c4b3b5c0541460, 0x0, 0x0),
@@ -324,7 +339,7 @@ fn sums2()
             U256::new(0x41b994d92272b1bd, 0x49eda6c78c94e9d7, 0x95311c08c94b26ef, 0x5271b4c24bfaf621),
         ]));
     // Opposite points
-    assert!(is(sum2(&[
+    assert!(is(added2(&[
             U256::new(0xec183dab0c0cc7ed, 0x1281bc954139db1d, 0x0, 0x0),
             U256::new(0x900c9454583cd476, 0x39243d46ab5da9b3, 0xa89d106ea4b3c609, 0x56cd8d83741dd09),
             U256::new(0x76f465718f83e159, 0x19c4b3b5c0541460, 0x0, 0x0),
@@ -352,7 +367,7 @@ fn sums2()
             U256::new(0x0, 0x0, 0x0, 0x0),
         ]));
     // Infinity on the right
-    assert!(is(sum2(&[
+    assert!(is(added2(&[
             U256::new(0xec183dab0c0cc7ed, 0x1281bc954139db1d, 0x0, 0x0),
             U256::new(0x900c9454583cd476, 0x39243d46ab5da9b3, 0xa89d106ea4b3c609, 0x56cd8d83741dd09),
             U256::new(0x76f465718f83e159, 0x19c4b3b5c0541460, 0x0, 0x0),
@@ -380,7 +395,7 @@ fn sums2()
             U256::new(0x352e65adc162d34b, 0xfdd6ffe37e87ff6a, 0x858fe1bdaf133a69, 0xd58ba0edf28d4466),
         ]));
     // Infinity on the left
-    assert!(is(sum2(&[
+    assert!(is(added2(&[
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
@@ -408,7 +423,7 @@ fn sums2()
             U256::new(0xe9232453be82d911, 0xaf6c60329e2df1df, 0x1685ef04c9ecca2c, 0xe1d6fe192f218a86),
         ]));
     // Infinity twice
-    assert!(is(sum2(&[
+    assert!(is(added2(&[
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
@@ -436,7 +451,7 @@ fn sums2()
             U256::new(0x0, 0x0, 0x0, 0x0),
         ]));
     // A point outside the subgroup, which EIP-2537 allows here
-    assert!(is(sum2(&[
+    assert!(is(added2(&[
             U256::new(0x933de6648a5dad0a, 0xa8e89e1f10e8159, 0x0, 0x0),
             U256::new(0x7f6db8d9a5297baa, 0xef51fd10a253f13b, 0xf600c156cca98ca5, 0xdf043a5216550415),
             U256::new(0xa6b18f29e54e0c6a, 0x18b8633e7bf6bee, 0x0, 0x0),
@@ -470,7 +485,7 @@ fn refused2()
     panics_only_if { ⊤ }
 {
     // Off the curve, on the left
-    assert!(sum2(&[
+    assert!(added2(&[
             U256::new(0xec183dab0c0cc7ed, 0x1281bc954139db1d, 0x0, 0x0),
             U256::new(0x900c9454583cd476, 0x39243d46ab5da9b3, 0xa89d106ea4b3c609, 0x56cd8d83741dd09),
             U256::new(0x76f465718f83e159, 0x19c4b3b5c0541460, 0x0, 0x0),
@@ -489,7 +504,7 @@ fn refused2()
             U256::new(0xe9232453be82d911, 0xaf6c60329e2df1df, 0x1685ef04c9ecca2c, 0xe1d6fe192f218a86),
         ]).is_none());
     // Off the curve, on the right
-    assert!(sum2(&[
+    assert!(added2(&[
             U256::new(0x3e9508f5791c4a11, 0x2dfe41cede5b17f, 0x0, 0x0),
             U256::new(0xfd4050b5c1d42031, 0x8d26bfa36dcca0f4, 0xe72c55cc32c62035, 0xfed2561843e37269),
             U256::new(0x94a6c4f57723a34b, 0x101f53e237aed02b, 0x0, 0x0),
@@ -508,7 +523,7 @@ fn refused2()
             U256::new(0x352e65adc162d34b, 0xfdd6ffe37e87ff6a, 0x858fe1bdaf133a69, 0xd58ba0edf28d4466),
         ]).is_none());
     // Only y is 0
-    assert!(sum2(&[
+    assert!(added2(&[
             U256::new(0xec183dab0c0cc7ed, 0x1281bc954139db1d, 0x0, 0x0),
             U256::new(0x900c9454583cd476, 0x39243d46ab5da9b3, 0xa89d106ea4b3c609, 0x56cd8d83741dd09),
             U256::new(0x76f465718f83e159, 0x19c4b3b5c0541460, 0x0, 0x0),
@@ -527,7 +542,7 @@ fn refused2()
             U256::new(0xe9232453be82d911, 0xaf6c60329e2df1df, 0x1685ef04c9ecca2c, 0xe1d6fe192f218a86),
         ]).is_none());
     // Only x is 0
-    assert!(sum2(&[
+    assert!(added2(&[
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
             U256::new(0x0, 0x0, 0x0, 0x0),
@@ -546,7 +561,7 @@ fn refused2()
             U256::new(0xe9232453be82d911, 0xaf6c60329e2df1df, 0x1685ef04c9ecca2c, 0xe1d6fe192f218a86),
         ]).is_none());
     // The right point, but P is added to a part of x
-    assert!(sum2(&[
+    assert!(added2(&[
             U256::new(0x3733e5614f5874c4, 0x2c82ce7f7ab9c1b8, 0x0, 0x0),
             U256::new(0x4a0b9454583c7f21, 0x57d03d455cb1a9b3, 0xfcde30f9b64bc2d, 0x69e4245d2ac6efc9),
             U256::new(0x76f465718f83e159, 0x19c4b3b5c0541460, 0x0, 0x0),
@@ -565,7 +580,7 @@ fn refused2()
             U256::new(0xe9232453be82d911, 0xaf6c60329e2df1df, 0x1685ef04c9ecca2c, 0xe1d6fe192f218a86),
         ]).is_none());
     // The right point, but P is added to a part of y
-    assert!(sum2(&[
+    assert!(added2(&[
             U256::new(0xec183dab0c0cc7ed, 0x1281bc954139db1d, 0x0, 0x0),
             U256::new(0x900c9454583cd476, 0x39243d46ab5da9b3, 0xa89d106ea4b3c609, 0x56cd8d83741dd09),
             U256::new(0x76f465718f83e159, 0x19c4b3b5c0541460, 0x0, 0x0),
@@ -584,7 +599,7 @@ fn refused2()
             U256::new(0xe9232453be82d911, 0xaf6c60329e2df1df, 0x1685ef04c9ecca2c, 0xe1d6fe192f218a86),
         ]).is_none());
     // P in place of 0 in infinity
-    assert!(sum2(&[
+    assert!(added2(&[
             U256::new(0x4b1ba7b6434bacd7, 0x1a0111ea397fe69a, 0x0, 0x0),
             U256::new(0xb9feffffffffaaab, 0x1eabfffeb153ffff, 0x6730d2a0f6b0f624, 0x64774b84f38512bf),
             U256::new(0x0, 0x0, 0x0, 0x0),
@@ -603,7 +618,7 @@ fn refused2()
             U256::new(0xe9232453be82d911, 0xaf6c60329e2df1df, 0x1685ef04c9ecca2c, 0xe1d6fe192f218a86),
         ]).is_none());
     // Bit 384 of a number is set
-    assert!(sum2(&[
+    assert!(added2(&[
             U256::new(0xec183dab0c0cc7ed, 0x1281bc954139db1d, 0x0, 0x0),
             U256::new(0x900c9454583cd476, 0x39243d46ab5da9b3, 0xa89d106ea4b3c609, 0x56cd8d83741dd09),
             U256::new(0x76f465718f83e159, 0x19c4b3b5c0541460, 0x0, 0x0),
@@ -622,7 +637,7 @@ fn refused2()
             U256::new(0xe9232453be82d911, 0xaf6c60329e2df1df, 0x1685ef04c9ecca2c, 0xe1d6fe192f218a86),
         ]).is_none());
     // Bit 511 of a number is set
-    assert!(sum2(&[
+    assert!(added2(&[
             U256::new(0xec183dab0c0cc7ed, 0x1281bc954139db1d, 0x0, 0x0),
             U256::new(0x900c9454583cd476, 0x39243d46ab5da9b3, 0xa89d106ea4b3c609, 0x56cd8d83741dd09),
             U256::new(0x76f465718f83e159, 0x19c4b3b5c0541460, 0x0, 0x0),
@@ -639,5 +654,523 @@ fn refused2()
             U256::new(0xa1bf56e4a89d9158, 0xfbd5615fda314502, 0x9f921c948f243074, 0xb16f7a2d5d8b6438),
             U256::new(0x2064c6f3cbac6644, 0x4814d967dfdd29b, 0x0, 0x8000000000000000),
             U256::new(0xe9232453be82d911, 0xaf6c60329e2df1df, 0x1685ef04c9ecca2c, 0xe1d6fe192f218a86),
+        ]).is_none());
+}
+
+#[test]
+fn products_of_1()
+    panics_only_if { ⊤ }
+{
+    // One product
+    assert!(is(products1(&[
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x64289af5c662e6df, 0x52fae7d7b076abd4, 0xc03165282a4e746f, 0x4543f7edc8f82dc),
+        ]), &[
+            U256::new(0x795c5c2e71a047fd, 0x15acd0b98dbcc99a, 0x0, 0x0),
+            U256::new(0x4c4bfa37e95402ab, 0x9168cf48f85f6dcc, 0xfccf8c09b3a96ed, 0xe08070cd220577b0),
+            U256::new(0xe91c3bac1285cdc1, 0x5a8a2e7ace1b234, 0x0, 0x0),
+            U256::new(0x6f3220cabc5b97e7, 0x6235fc85a1339de3, 0xf63f03e969f56905, 0xdf803cd8fd294322),
+        ]));
+    // Three products, one with a number above the order
+    assert!(is(products1(&[
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x1779c37d5e404ad4, 0x512bfb3ba7f703f9, 0x10bc1e6ddc6036fa, 0xad7912d3c1d82b1e),
+            U256::new(0x96de94a502c30fa1, 0x8801f6ba016e347, 0x0, 0x0),
+            U256::new(0xe829dbad25ec97bc, 0xe18790b7733625b3, 0x1b2326036b1c6d84, 0x186daec81abc5c49),
+            U256::new(0x13ede280329adb35, 0x13846d861696c6d5, 0x0, 0x0),
+            U256::new(0x2a921991995c3b2f, 0x8b0afae93b3bc68b, 0xb5b6f2c2b67a0e28, 0x34c09fafce23c5b9),
+            U256::new(0x64289af5c662e6df, 0x52fae7d7b076abd4, 0xc03165282a4e746f, 0x4543f7edc8f82dc),
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x5, 0x0, 0x0, 0x0),
+        ]), &[
+            U256::new(0xb0f882ec2e797608, 0x13ab3c32ac3a41a0, 0x0, 0x0),
+            U256::new(0x15f90a198710ebd1, 0x36de32f98cae2f3, 0x100babdeddec9baa, 0x5957109161f972f1),
+            U256::new(0x98751f43ec68424e, 0x132f687e2e52074, 0x0, 0x0),
+            U256::new(0xc5de7f5fe5698bc1, 0xfa25529e90b494fe, 0xa7877270a5ff0319, 0xdb01aa66b896dbbd),
+        ]));
+    // Times 0, 1 and 2
+    assert!(is(products1(&[
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x96de94a502c30fa1, 0x8801f6ba016e347, 0x0, 0x0),
+            U256::new(0xe829dbad25ec97bc, 0xe18790b7733625b3, 0x1b2326036b1c6d84, 0x186daec81abc5c49),
+            U256::new(0x13ede280329adb35, 0x13846d861696c6d5, 0x0, 0x0),
+            U256::new(0x2a921991995c3b2f, 0x8b0afae93b3bc68b, 0xb5b6f2c2b67a0e28, 0x34c09fafce23c5b9),
+            U256::new(0x1, 0x0, 0x0, 0x0),
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x2, 0x0, 0x0, 0x0),
+        ]), &[
+            U256::new(0x74d423f648b17ec3, 0x105d1c552dc8f86d, 0x0, 0x0),
+            U256::new(0xe671854256b51fab, 0x757e91ee10389965, 0xe8accabee49d2c91, 0x2cbbbe05229ac6da),
+            U256::new(0xfeb1eeb75f0e7544, 0x1655ec45d3d62e39, 0x0, 0x0),
+            U256::new(0xa7d4a94117243af, 0xc46bf150afba8f67, 0x8eeb555b1d31a691, 0xe4a72e025b89ab5b),
+        ]));
+    // Times the order
+    assert!(is(products1(&[
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0xffffffff00000001, 0x53bda402fffe5bfe, 0x3339d80809a1d805, 0x73eda753299d7d48),
+        ]), &[
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]));
+    // Times 2^256 - 1
+    assert!(is(products1(&[
+            U256::new(0x96de94a502c30fa1, 0x8801f6ba016e347, 0x0, 0x0),
+            U256::new(0xe829dbad25ec97bc, 0xe18790b7733625b3, 0x1b2326036b1c6d84, 0x186daec81abc5c49),
+            U256::new(0x13ede280329adb35, 0x13846d861696c6d5, 0x0, 0x0),
+            U256::new(0x2a921991995c3b2f, 0x8b0afae93b3bc68b, 0xb5b6f2c2b67a0e28, 0x34c09fafce23c5b9),
+            U256::new(0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff),
+        ]), &[
+            U256::new(0x58ca31b0c2e58a5a, 0x16b7482623eeed04, 0x0, 0x0),
+            U256::new(0xeb5413c046c1938b, 0xaa7d26ea248ba556, 0xa98a8e2a947f96ca, 0xcbadd735a295d4be),
+            U256::new(0x8af9b151b501a29e, 0xc7ee124a073ba49, 0x0, 0x0),
+            U256::new(0x4068f1ab6e902ea8, 0xd41918e896e1d241, 0x108b80dd39ca6d82, 0xe67f8091b2739f3d),
+        ]));
+    // Products that cancel
+    assert!(is(products1(&[
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x64289af5c662e6df, 0x52fae7d7b076abd4, 0xc03165282a4e746f, 0x4543f7edc8f82dc),
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x9bd76509399d1922, 0xc2bc2b4f87b02a, 0x730872dfdf536396, 0x6f9967d44d0dfa6b),
+        ]), &[
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]));
+    // Infinity among the points
+    assert!(is(products1(&[
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x1779c37d5e404ad4, 0x512bfb3ba7f703f9, 0x10bc1e6ddc6036fa, 0x2d7912d3c1d82b1e),
+            U256::new(0x96de94a502c30fa1, 0x8801f6ba016e347, 0x0, 0x0),
+            U256::new(0xe829dbad25ec97bc, 0xe18790b7733625b3, 0x1b2326036b1c6d84, 0x186daec81abc5c49),
+            U256::new(0x13ede280329adb35, 0x13846d861696c6d5, 0x0, 0x0),
+            U256::new(0x2a921991995c3b2f, 0x8b0afae93b3bc68b, 0xb5b6f2c2b67a0e28, 0x34c09fafce23c5b9),
+            U256::new(0x64289af5c662e6df, 0x52fae7d7b076abd4, 0xc03165282a4e746f, 0x4543f7edc8f82dc),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]), &[
+            U256::new(0x589fa906f9485d16, 0x127b61854bfe4575, 0x0, 0x0),
+            U256::new(0xbd898cc1964418d7, 0x394a8d90273b9d7a, 0x94d04e6778108602, 0x3765cd02bb10141c),
+            U256::new(0x6b6b32878de00a98, 0x17bbe1e9a6c16284, 0x0, 0x0),
+            U256::new(0xe351e107e28e1a19, 0x587730aa2990820d, 0x33e0f91b7dea615f, 0x461e34f7d6281b6e),
+        ]));
+    // Two equal products
+    assert!(is(products1(&[
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x64289af5c662e6df, 0x52fae7d7b076abd4, 0xc03165282a4e746f, 0x4543f7edc8f82dc),
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x64289af5c662e6df, 0x52fae7d7b076abd4, 0xc03165282a4e746f, 0x4543f7edc8f82dc),
+        ]), &[
+            U256::new(0x652e6adcfb5cd50f, 0xd770e632de48e82, 0x0, 0x0),
+            U256::new(0x698154f0f4033378, 0x450107f11f6c1413, 0x3b7ecc66eef902e, 0xa8c3c5247bb462d3),
+            U256::new(0x89b03ec2aea8a83b, 0x23c6e544cfe5404, 0x0, 0x0),
+            U256::new(0xe4699819a5feb66, 0x496cb74787ab3a3, 0xbf0ddab5ccc46274, 0x408ca850303c33b8),
+        ]));
+    // A point outside the subgroup
+    assert!(products1(&[
+            U256::new(0x87474aa27eeb3aa, 0xef343d71405b8f5, 0x0, 0x0),
+            U256::new(0xdd9618e21d30eb45, 0x1bddbcc5fd537308, 0x4e97ae2dcaa06652, 0xc9c09ca06b272d5b),
+            U256::new(0xbbd5187331616128, 0x1554dca470419a77, 0x0, 0x0),
+            U256::new(0x19dfad8058582f4a, 0x96aa811918d06248, 0x4c3e93570431d438, 0xa44e89d8b9302e58),
+            U256::new(0x64289af5c662e6df, 0x52fae7d7b076abd4, 0xc03165282a4e746f, 0x4543f7edc8f82dc),
+        ]).is_none());
+    // The same, times 0
+    assert!(products1(&[
+            U256::new(0x87474aa27eeb3aa, 0xef343d71405b8f5, 0x0, 0x0),
+            U256::new(0xdd9618e21d30eb45, 0x1bddbcc5fd537308, 0x4e97ae2dcaa06652, 0xc9c09ca06b272d5b),
+            U256::new(0xbbd5187331616128, 0x1554dca470419a77, 0x0, 0x0),
+            U256::new(0x19dfad8058582f4a, 0x96aa811918d06248, 0x4c3e93570431d438, 0xa44e89d8b9302e58),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]).is_none());
+    // The same, as the last of three
+    assert!(products1(&[
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x64289af5c662e6df, 0x52fae7d7b076abd4, 0xc03165282a4e746f, 0x4543f7edc8f82dc),
+            U256::new(0x96de94a502c30fa1, 0x8801f6ba016e347, 0x0, 0x0),
+            U256::new(0xe829dbad25ec97bc, 0xe18790b7733625b3, 0x1b2326036b1c6d84, 0x186daec81abc5c49),
+            U256::new(0x13ede280329adb35, 0x13846d861696c6d5, 0x0, 0x0),
+            U256::new(0x2a921991995c3b2f, 0x8b0afae93b3bc68b, 0xb5b6f2c2b67a0e28, 0x34c09fafce23c5b9),
+            U256::new(0x1, 0x0, 0x0, 0x0),
+            U256::new(0x87474aa27eeb3aa, 0xef343d71405b8f5, 0x0, 0x0),
+            U256::new(0xdd9618e21d30eb45, 0x1bddbcc5fd537308, 0x4e97ae2dcaa06652, 0xc9c09ca06b272d5b),
+            U256::new(0xbbd5187331616128, 0x1554dca470419a77, 0x0, 0x0),
+            U256::new(0x19dfad8058582f4a, 0x96aa811918d06248, 0x4c3e93570431d438, 0xa44e89d8b9302e58),
+            U256::new(0x1, 0x0, 0x0, 0x0),
+        ]).is_none());
+    // Off the curve, after a product
+    assert!(products1(&[
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa7, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x64289af5c662e6df, 0x52fae7d7b076abd4, 0xc03165282a4e746f, 0x4543f7edc8f82dc),
+            U256::new(0x83371dbb3dbfe032, 0x17a92a56a463a62, 0x0, 0x0),
+            U256::new(0x98bfd8e4fc69326c, 0x63ed7f9b6a9200a3, 0x75bb313752c0304, 0x2fca80374461d7dd),
+            U256::new(0x6e54fd1c89b73590, 0x137ec265610f44f8, 0x0, 0x0),
+            U256::new(0x34114308ca2e4fa8, 0x40b11b5a20b3d359, 0xa03e77ca41f739e5, 0xa95f07bbdbe19a2),
+            U256::new(0x1, 0x0, 0x0, 0x0),
+        ]).is_none());
+}
+
+#[test]
+fn products_of_2()
+    panics_only_if { ⊤ }
+{
+    // One product
+    assert!(is(products2(&[
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x1863728011f0a2aa, 0x1a251fde193194a1, 0x81ced9d370cb9783, 0x4a926469ab74cea7),
+        ]), &[
+            U256::new(0x6e99cb63537887cc, 0x6b77ed98592abbd, 0x0, 0x0),
+            U256::new(0xa1773200a9a2f745, 0x9fbdfe318f015cf, 0x17c2dd4cc8688241, 0x373f0dcea69ae1c),
+            U256::new(0x970f11b7b2d8722d, 0x790f96de4957352, 0x0, 0x0),
+            U256::new(0x863e96db8df1d995, 0xbe55ed041b686c18, 0x983a944b9bd9880a, 0xdf2c3e84ed3cb8ec),
+            U256::new(0x93e95447d1bd8c7, 0xf5ca62108a11e06, 0x0, 0x0),
+            U256::new(0xe0f8f90a4b2a9509, 0xdff9143755e712ab, 0x79e4f2db99302567, 0xaac13069b4f8b1b0),
+            U256::new(0x51d9b2f4db8ec19d, 0x15b90881a457c141, 0x0, 0x0),
+            U256::new(0xe567aae17a517b5, 0x3f19725e7fc1c220, 0xf3cf58c976fb9376, 0x59067064ff83bbb9),
+        ]));
+    // Three products, one with a number above the order
+    assert!(is(products2(&[
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x6cf979d6c39c184, 0xb3cedad25eb6b66, 0x18f2a52f537e6d59, 0xdd4dbdfdf01824ef),
+            U256::new(0x25b812f787652a84, 0x1314cb757a4e1b8e, 0x0, 0x0),
+            U256::new(0xd4e9fbbee16d2354, 0xab07983fd3b81b38, 0xa7cc5a1d0c2af73c, 0x8032933d77fbad77),
+            U256::new(0x28ee34dd85613e8e, 0x784e58013c43e4f, 0x0, 0x0),
+            U256::new(0x8ae61ff214a0c5dd, 0xfbbcbcb9873daae2, 0x9dd4cbc29d3c4128, 0x46ae9bb5eeae9564),
+            U256::new(0xa717129a2444fb75, 0x11fdb3c72ee7147d, 0x0, 0x0),
+            U256::new(0xa64205d6d26173c0, 0xae797163fb058f97, 0x9dd4eaaabe4483e2, 0x1eec67157da37f22),
+            U256::new(0xd43bb42a0a1e3a0e, 0x315420eac511bb2, 0x0, 0x0),
+            U256::new(0xf5c41977a949f57c, 0xe6678d40bbf62c5a, 0xe5c615fe6d96deee, 0x13d1d4b538df622f),
+            U256::new(0x1863728011f0a2aa, 0x1a251fde193194a1, 0x81ced9d370cb9783, 0x4a926469ab74cea7),
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x5, 0x0, 0x0, 0x0),
+        ]), &[
+            U256::new(0x9ebb2db6f0afcaff, 0xb6c8fe401b0c13c, 0x0, 0x0),
+            U256::new(0xcb09286c1bff797c, 0x73b687b936efc51d, 0xc96eca498c6528e1, 0x329f9451d5d80cdb),
+            U256::new(0x4845bc794afa4861, 0x10ed84f36eb8fdf8, 0x0, 0x0),
+            U256::new(0xc14064ec3033184a, 0xad1ff43401f4e6c6, 0x61479be41566693e, 0x56db9388738f249f),
+            U256::new(0x7bc779898d4d224f, 0x16a10de76d2f0d63, 0x0, 0x0),
+            U256::new(0x6e10289bf2665d4c, 0x6d9c6044c80779ee, 0xe4d3c1cac9087f76, 0x9354cb56dc90bf71),
+            U256::new(0xde54456592f736eb, 0x4fed342536611f0, 0x0, 0x0),
+            U256::new(0x16f6f7e62ae16d60, 0x588064712ea0c8a5, 0x2762a49bf487b2bf, 0x2e0b441cb19f502),
+        ]));
+    // Times 0, 1 and 2
+    assert!(is(products2(&[
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x25b812f787652a84, 0x1314cb757a4e1b8e, 0x0, 0x0),
+            U256::new(0xd4e9fbbee16d2354, 0xab07983fd3b81b38, 0xa7cc5a1d0c2af73c, 0x8032933d77fbad77),
+            U256::new(0x28ee34dd85613e8e, 0x784e58013c43e4f, 0x0, 0x0),
+            U256::new(0x8ae61ff214a0c5dd, 0xfbbcbcb9873daae2, 0x9dd4cbc29d3c4128, 0x46ae9bb5eeae9564),
+            U256::new(0xa717129a2444fb75, 0x11fdb3c72ee7147d, 0x0, 0x0),
+            U256::new(0xa64205d6d26173c0, 0xae797163fb058f97, 0x9dd4eaaabe4483e2, 0x1eec67157da37f22),
+            U256::new(0xd43bb42a0a1e3a0e, 0x315420eac511bb2, 0x0, 0x0),
+            U256::new(0xf5c41977a949f57c, 0xe6678d40bbf62c5a, 0xe5c615fe6d96deee, 0x13d1d4b538df622f),
+            U256::new(0x1, 0x0, 0x0, 0x0),
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x2, 0x0, 0x0, 0x0),
+        ]), &[
+            U256::new(0xba563273e974a6ad, 0x190762ff9f2b2a63, 0x0, 0x0),
+            U256::new(0x8d0a9a5ad03736e0, 0x6ed9f79aa2f6ee7d, 0x5479ca44a842b499, 0x3ae659af4de3a720),
+            U256::new(0xc75fa8dd052dd05e, 0x7e50c94ac9eead8, 0x0, 0x0),
+            U256::new(0x563ad9b4f0a6d8, 0xc5c995a3289d5863, 0x23d5bed3958e221, 0x5eb2048260283def),
+            U256::new(0x3cfaa31a400b78ae, 0xdfaf859d3f445f0, 0x0, 0x0),
+            U256::new(0x968a3e27840e6c60, 0x54db7af51924dc6a, 0x2dbd63a7acf8349b, 0x7f5d2684f83a7ae6),
+            U256::new(0x4200166740e46e91, 0x486c21385cd81e2, 0x0, 0x0),
+            U256::new(0x526953732ce256cf, 0xf0e27fd077e951ca, 0x76a5d985d1864659, 0x4ce3861823050be2),
+        ]));
+    // Times the order
+    assert!(is(products2(&[
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0xffffffff00000001, 0x53bda402fffe5bfe, 0x3339d80809a1d805, 0x73eda753299d7d48),
+        ]), &[
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]));
+    // Times 2^256 - 1
+    assert!(is(products2(&[
+            U256::new(0x25b812f787652a84, 0x1314cb757a4e1b8e, 0x0, 0x0),
+            U256::new(0xd4e9fbbee16d2354, 0xab07983fd3b81b38, 0xa7cc5a1d0c2af73c, 0x8032933d77fbad77),
+            U256::new(0x28ee34dd85613e8e, 0x784e58013c43e4f, 0x0, 0x0),
+            U256::new(0x8ae61ff214a0c5dd, 0xfbbcbcb9873daae2, 0x9dd4cbc29d3c4128, 0x46ae9bb5eeae9564),
+            U256::new(0xa717129a2444fb75, 0x11fdb3c72ee7147d, 0x0, 0x0),
+            U256::new(0xa64205d6d26173c0, 0xae797163fb058f97, 0x9dd4eaaabe4483e2, 0x1eec67157da37f22),
+            U256::new(0xd43bb42a0a1e3a0e, 0x315420eac511bb2, 0x0, 0x0),
+            U256::new(0xf5c41977a949f57c, 0xe6678d40bbf62c5a, 0xe5c615fe6d96deee, 0x13d1d4b538df622f),
+            U256::new(0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff),
+        ]), &[
+            U256::new(0xf58a30b4117f42c3, 0x18a2917c02f4f5b6, 0x0, 0x0),
+            U256::new(0x7d96e51a986a1b0f, 0xb4ce8cb7805aa253, 0x4e65f16851368db3, 0xc90f568889812596),
+            U256::new(0x932cb38c62f2e3e2, 0x16521a6cc35db59c, 0x0, 0x0),
+            U256::new(0x1470677913478554, 0xcde57322cbc8a90c, 0x64d8b9daeae73291, 0x43312c80a2d225f6),
+            U256::new(0xf4c5ea072b8b3e1f, 0x375876ed59b664a, 0x0, 0x0),
+            U256::new(0x572051824d994100, 0xbe8700202930812, 0xf202a61757113308, 0x1a89bca215b7ecdb),
+            U256::new(0x8e3fa66cbb55d56c, 0x118f411b3dcc76d8, 0x0, 0x0),
+            U256::new(0x67bdf9782333b562, 0x9ae37d9972083673, 0x8b91b7410414bc38, 0x3768b6e32fe5fd64),
+        ]));
+    // Products that cancel
+    assert!(is(products2(&[
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x1863728011f0a2aa, 0x1a251fde193194a1, 0x81ced9d370cb9783, 0x4a926469ab74cea7),
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0xe79c8d7eee0f5d57, 0x39988424e6ccc75d, 0xb16afe3498d64082, 0x295b42e97e28aea0),
+        ]), &[
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]));
+    // Infinity among the points
+    assert!(is(products2(&[
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x6cf979d6c39c184, 0xb3cedad25eb6b66, 0x18f2a52f537e6d59, 0xdd4dbdfdf01824ef),
+            U256::new(0x25b812f787652a84, 0x1314cb757a4e1b8e, 0x0, 0x0),
+            U256::new(0xd4e9fbbee16d2354, 0xab07983fd3b81b38, 0xa7cc5a1d0c2af73c, 0x8032933d77fbad77),
+            U256::new(0x28ee34dd85613e8e, 0x784e58013c43e4f, 0x0, 0x0),
+            U256::new(0x8ae61ff214a0c5dd, 0xfbbcbcb9873daae2, 0x9dd4cbc29d3c4128, 0x46ae9bb5eeae9564),
+            U256::new(0xa717129a2444fb75, 0x11fdb3c72ee7147d, 0x0, 0x0),
+            U256::new(0xa64205d6d26173c0, 0xae797163fb058f97, 0x9dd4eaaabe4483e2, 0x1eec67157da37f22),
+            U256::new(0xd43bb42a0a1e3a0e, 0x315420eac511bb2, 0x0, 0x0),
+            U256::new(0xf5c41977a949f57c, 0xe6678d40bbf62c5a, 0xe5c615fe6d96deee, 0x13d1d4b538df622f),
+            U256::new(0x1863728011f0a2aa, 0x1a251fde193194a1, 0x81ced9d370cb9783, 0x4a926469ab74cea7),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]), &[
+            U256::new(0x48dbec8a258aa416, 0xe54d6d985a50397, 0x0, 0x0),
+            U256::new(0x3942dde176f1eae9, 0x739fd1b3444d53f7, 0xca6cb7d65c21b1b2, 0xff25b920cf25f6ed),
+            U256::new(0xfde6ca8133dd79f9, 0x1316f0eb9d512435, 0x0, 0x0),
+            U256::new(0xb705e326fdbed143, 0x90539f68580bb2f3, 0x54b6503e1410005e, 0x1d40ebbadc94b706),
+            U256::new(0x5dd320556d43b85c, 0x162b8f335ea49edc, 0x0, 0x0),
+            U256::new(0xa71f70f6a9d5724, 0xc964466eb5604f74, 0x6e0cdc89a9989a82, 0x3c2eb209077e0b2b),
+            U256::new(0x613227f7aaca5049, 0x75398c45eb50f5c, 0x0, 0x0),
+            U256::new(0x140f42dd19f56957, 0xfa4c0d000946bd3c, 0xf1b9becff60ba4f8, 0xba48fceea83628f6),
+        ]));
+    // Two equal products
+    assert!(is(products2(&[
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x1863728011f0a2aa, 0x1a251fde193194a1, 0x81ced9d370cb9783, 0x4a926469ab74cea7),
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x1863728011f0a2aa, 0x1a251fde193194a1, 0x81ced9d370cb9783, 0x4a926469ab74cea7),
+        ]), &[
+            U256::new(0x2df03486bba22a2e, 0x3a61df5038a862a, 0x0, 0x0),
+            U256::new(0xa95ae3ce20aafc25, 0xf4f206910734e86c, 0xb0d3b685cc3d4670, 0x3dce42cbdf435fa0),
+            U256::new(0x73c643432e75b97a, 0x62cd0e732d48d25, 0x0, 0x0),
+            U256::new(0x72507a7999931414, 0xea95122781e914f2, 0x42933f544f1abb4b, 0xed4eae18041ddde5),
+            U256::new(0xe447805f74cf60f0, 0x22f24c307c8af47, 0x0, 0x0),
+            U256::new(0x750b12bcba0bb270, 0x7ede0c09f1bce861, 0xc47ca0b3ea00ccdb, 0xe97cddf303c96d62),
+            U256::new(0x9bce81790c5ef144, 0x14854ceb6b9d6c3c, 0x0, 0x0),
+            U256::new(0x62bd1555af655afd, 0xbd0d76cdb9ded627, 0xb3aebfaec8144fe6, 0x95534eca320c5613),
+        ]));
+    // A point outside the subgroup
+    assert!(products2(&[
+            U256::new(0x542e7f70a2514578, 0x174007e7d9478818, 0x0, 0x0),
+            U256::new(0x2d222e4fd05adcd, 0xe67423489a2071e4, 0xbe392b2e73dc9419, 0x1fd3964c49519d29),
+            U256::new(0x7cf1e4f89626a063, 0xa5d5bd8d63e22f5, 0x0, 0x0),
+            U256::new(0xf1466fbdfdd2d157, 0xf8daef724f66701e, 0xcea0c24cb09c3e17, 0x3d3c0ae648496e50),
+            U256::new(0xdd3f000b29959422, 0x67219c67faf2dee, 0x0, 0x0),
+            U256::new(0xe576f06a395b2efd, 0x846daadc8babc3f2, 0x661cb282f424c1d2, 0xfd4623b0df83bcf2),
+            U256::new(0x39d8faa074496df7, 0x12ada9cfe663d246, 0x0, 0x0),
+            U256::new(0x5347536086c3d2b6, 0x15a093c4dfdf8153, 0xa474612df1ffad63, 0x6cdbfa6ac88d6340),
+            U256::new(0x1863728011f0a2aa, 0x1a251fde193194a1, 0x81ced9d370cb9783, 0x4a926469ab74cea7),
+        ]).is_none());
+    // The same, times 0
+    assert!(products2(&[
+            U256::new(0x542e7f70a2514578, 0x174007e7d9478818, 0x0, 0x0),
+            U256::new(0x2d222e4fd05adcd, 0xe67423489a2071e4, 0xbe392b2e73dc9419, 0x1fd3964c49519d29),
+            U256::new(0x7cf1e4f89626a063, 0xa5d5bd8d63e22f5, 0x0, 0x0),
+            U256::new(0xf1466fbdfdd2d157, 0xf8daef724f66701e, 0xcea0c24cb09c3e17, 0x3d3c0ae648496e50),
+            U256::new(0xdd3f000b29959422, 0x67219c67faf2dee, 0x0, 0x0),
+            U256::new(0xe576f06a395b2efd, 0x846daadc8babc3f2, 0x661cb282f424c1d2, 0xfd4623b0df83bcf2),
+            U256::new(0x39d8faa074496df7, 0x12ada9cfe663d246, 0x0, 0x0),
+            U256::new(0x5347536086c3d2b6, 0x15a093c4dfdf8153, 0xa474612df1ffad63, 0x6cdbfa6ac88d6340),
+            U256::new(0x0, 0x0, 0x0, 0x0),
+        ]).is_none());
+    // The same, as the last of three
+    assert!(products2(&[
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x1863728011f0a2aa, 0x1a251fde193194a1, 0x81ced9d370cb9783, 0x4a926469ab74cea7),
+            U256::new(0x25b812f787652a84, 0x1314cb757a4e1b8e, 0x0, 0x0),
+            U256::new(0xd4e9fbbee16d2354, 0xab07983fd3b81b38, 0xa7cc5a1d0c2af73c, 0x8032933d77fbad77),
+            U256::new(0x28ee34dd85613e8e, 0x784e58013c43e4f, 0x0, 0x0),
+            U256::new(0x8ae61ff214a0c5dd, 0xfbbcbcb9873daae2, 0x9dd4cbc29d3c4128, 0x46ae9bb5eeae9564),
+            U256::new(0xa717129a2444fb75, 0x11fdb3c72ee7147d, 0x0, 0x0),
+            U256::new(0xa64205d6d26173c0, 0xae797163fb058f97, 0x9dd4eaaabe4483e2, 0x1eec67157da37f22),
+            U256::new(0xd43bb42a0a1e3a0e, 0x315420eac511bb2, 0x0, 0x0),
+            U256::new(0xf5c41977a949f57c, 0xe6678d40bbf62c5a, 0xe5c615fe6d96deee, 0x13d1d4b538df622f),
+            U256::new(0x1, 0x0, 0x0, 0x0),
+            U256::new(0x542e7f70a2514578, 0x174007e7d9478818, 0x0, 0x0),
+            U256::new(0x2d222e4fd05adcd, 0xe67423489a2071e4, 0xbe392b2e73dc9419, 0x1fd3964c49519d29),
+            U256::new(0x7cf1e4f89626a063, 0xa5d5bd8d63e22f5, 0x0, 0x0),
+            U256::new(0xf1466fbdfdd2d157, 0xf8daef724f66701e, 0xcea0c24cb09c3e17, 0x3d3c0ae648496e50),
+            U256::new(0xdd3f000b29959422, 0x67219c67faf2dee, 0x0, 0x0),
+            U256::new(0xe576f06a395b2efd, 0x846daadc8babc3f2, 0x661cb282f424c1d2, 0xfd4623b0df83bcf2),
+            U256::new(0x39d8faa074496df7, 0x12ada9cfe663d246, 0x0, 0x0),
+            U256::new(0x5347536086c3d2b6, 0x15a093c4dfdf8153, 0xa474612df1ffad63, 0x6cdbfa6ac88d6340),
+            U256::new(0x1, 0x0, 0x0, 0x0),
+        ]).is_none());
+    // Off the curve, after a product
+    assert!(products2(&[
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a846, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x1863728011f0a2aa, 0x1a251fde193194a1, 0x81ced9d370cb9783, 0x4a926469ab74cea7),
+            U256::new(0x58d7ad35470580ce, 0x7da5d20b76b7ff7, 0x0, 0x0),
+            U256::new(0x826bd07cf9edecd0, 0xcdba7ed785bed302, 0x3cd8ddcff172375e, 0x2aa46fcde444472f),
+            U256::new(0xe2ec5c33201330e2, 0x13f4bfb4da4fd0d1, 0x0, 0x0),
+            U256::new(0x990f9585b37a4135, 0x429859c5cddc20a8, 0x9c9796ae5c7a7393, 0x944b18745476d090),
+            U256::new(0x2e5c653a2b088226, 0xc30cfbac53eae60, 0x0, 0x0),
+            U256::new(0xe6fdfa60c351a847, 0xeeefa08af6ab905d, 0xfd5c9d3c969dc965, 0x17bc4a2b09a18297),
+            U256::new(0xdbf0fa0527ae4d8b, 0x31d91bb53e3f3ab, 0x0, 0x0),
+            U256::new(0xc3b3d67078771019, 0x8e106df905ae237a, 0x41d4ac0f6024e018, 0xac15d30e9aaa17ec),
+            U256::new(0x1, 0x0, 0x0, 0x0),
         ]).is_none());
 }

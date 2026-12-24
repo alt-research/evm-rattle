@@ -33,9 +33,15 @@ run-output-returns known is =
         way.value-is ∙ ap some (equal_clones _ _ way.to_vec-in_11.ensures.value) ∙ sym way.in_ok-add1.is
         ∙ way.add1.ensures.value ∙ moved 0x0b way.in_11.is
     | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦
+        way.value-is ∙ ap some (equal_clones _ _ way.to_vec-in_12.ensures.value) ∙ sym way.in_ok-sum1.is
+        ∙ way.sum1.ensures.value ∙ moved 0x0c way.in_12.is
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦
         way.value-is ∙ ap some (equal_clones _ _ way.to_vec-in_13.ensures.value) ∙ sym way.in_ok-add2.is
         ∙ way.add2.ensures.value ∙ moved 0x0d way.in_13.is
-    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦
+        way.value-is ∙ ap some (equal_clones _ _ way.to_vec-in_14.ensures.value) ∙ sym way.in_ok-sum2.is
+        ∙ way.sum2.ensures.value ∙ moved 0x0e way.in_14.is
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))) ↦
         way.value-is ∙ ap some way.p256verify.ensures.value ∙ moved 0x100 way.in_256.is
-    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))))) ↦ absurd (grind (is, way.in_default.is))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))))))) ↦ absurd (grind (is, way.in_default.is))
     ]

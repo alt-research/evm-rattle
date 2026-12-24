@@ -9,6 +9,9 @@ the steps (`grind_qf`), and then compares the normal forms of that and of the sp
 
 An inverse is proved otherwise: its product with the argument is one, by an identity of `field` and the clause of the
 inverse below it. This also writes those identities, in `field/specs/Lemmas/Inverses.antt`, as `ring` reads them.
+
+The maps of Frobenius, the power p^2, the conjugate and the easy part of the final exponentiation have their own
+writers, with their constants. The lemmas on the cyclotomic subgroup are in `field/specs/Lemmas/Cyclotomic.antt`.
 """
 
 import os
@@ -104,6 +107,9 @@ OPS = {
     "mul6_0": dict(kind="six", sem=lambda xi, x, b0: times6(xi, x, (b0, Z, Z))),
     "mul6_01": dict(kind="six", sem=lambda xi, x, b0, b1: times6(xi, x, (b0, b1, Z))),
     "mul6_1": dict(kind="six", sem=lambda xi, x, b1: times6(xi, x, (Z, b1, Z))),
+    # No step: a part of a value of degree 6, and a value of degree 6 from its three parts
+    "part": dict(kind="two", transparent=True),
+    "make6": dict(kind="six", transparent=True),
 }
 
 
@@ -326,6 +332,23 @@ FUNCTIONS = [
         ],
         out=["c0", "c1"],
     ),
+    dict(
+        kind="twelve",
+        name={"fp381": "cyclotomic_square", "fp254": "cyclotomic_square12"},
+        doc="The square, for elements of the cyclotomic subgroup, by nine squares of degree 2, as Granger and Scott\n"
+        "    /// do. Over y = w^3, A0 + A1 w + A2 w^2 squared is 3 A0^2 - 2 conj A0 + (3 y A2^2 + 2 conj A1) w\n"
+        "    /// + (3 A1^2 - 2 conj A2) w^2 there.",
+        inputs=[("a", "twelve")],
+        ensures="specs.granger-scott specs.P specs.XI {a}",
+        more=["ensures square {{\n            specs.cyclotomic specs.P specs.XI {a}\n"
+              "            → specs.twelve result ≡ specs.times12 specs.P specs.XI {a} {a}\n        }}"],
+        more_proofs=["""pub tower-impl-{owner}-{name}-returns-clause-square {{𝓁}} : needs.tower-impl-{owner}-{name}-returns-clause-square-goal {{𝓁}}
+tower-impl-{owner}-{name}-returns-clause-square known is =
+    {goal} known ∙ cyclotomic-square P XI (twelve known.args.{arg}) large is"""],
+        spec=lambda xi, v: granger_scott(xi, v["a"]),
+        steps=[('w0', 'part', 'a0', 0), ('w2', 'part', 'a0', 1), ('w4', 'part', 'a0', 2), ('w1', 'part', 'a1', 0), ('w3', 'part', 'a1', 1), ('w5', 'part', 'a1', 2), '(w0, w3)^2 by three squares', ('tw0', 'square', 'w0'), ('tw3', 'square', 'w3'), ('s0', 'add', 'w0', 'w3'), ('q0', 'square', 's0'), ('u0', 'sub', 'q0', 'tw0'), ('h0', 'sub', 'u0', 'tw3'), ('x0', 'by_xi', 'tw3'), ('l0', 'add', 'x0', 'tw0'), '3 A0^2 - 2 conj A0', ('e0', 'sub', 'l0', 'w0'), ('f0', 'add', 'e0', 'e0'), ('g0', 'add', 'f0', 'l0'), ('e3', 'add', 'h0', 'w3'), ('f3', 'add', 'e3', 'e3'), ('g3', 'add', 'f3', 'h0'), '(w2, w5)^2 by three squares', ('tw2', 'square', 'w2'), ('tw5', 'square', 'w5'), ('s2', 'add', 'w2', 'w5'), ('q2', 'square', 's2'), ('u2', 'sub', 'q2', 'tw2'), ('h2', 'sub', 'u2', 'tw5'), ('x2', 'by_xi', 'tw5'), ('l2', 'add', 'x2', 'tw2'), '3 y A2^2 + 2 conj A1', ('y2', 'by_xi', 'h2'), ('e1', 'add', 'y2', 'w1'), ('f1', 'add', 'e1', 'e1'), ('g1', 'add', 'f1', 'y2'), ('e4', 'sub', 'l2', 'w4'), ('f4', 'add', 'e4', 'e4'), ('g4', 'add', 'f4', 'l2'), '(w1, w4)^2 by three squares', ('tw1', 'square', 'w1'), ('tw4', 'square', 'w4'), ('s1', 'add', 'w1', 'w4'), ('q1', 'square', 's1'), ('u1', 'sub', 'q1', 'tw1'), ('h1', 'sub', 'u1', 'tw4'), ('x1', 'by_xi', 'tw4'), ('l1', 'add', 'x1', 'tw1'), '3 A1^2 - 2 conj A2', ('e2', 'sub', 'l1', 'w2'), ('f2', 'add', 'e2', 'e2'), ('g2', 'add', 'f2', 'l1'), ('e5', 'add', 'h1', 'w5'), ('f5', 'add', 'e5', 'e5'), ('g5', 'add', 'f5', 'h1'), ('c0', 'make6', 'g0', 'g2', 'g4'), ('c1', 'make6', 'g1', 'g3', 'g5')],
+        out=["c0", "c1"],
+    ),
 ]
 
 INVERSES = [
@@ -512,6 +535,115 @@ gamma-{k} = power2-fast {fuel} P XI ({k} * ((P - 1) / 6)) large (omega only) ∙
     return [(("twelve", "gammas"), code), (("twelve", name), "\n".join(lines))], proofs
 
 
+# ---- The power p^2, the conjugate, and the easy part of the final exponentiation. d is xi^((p^2 - 1) / 6), a root
+# of d^2 - d + 1 in the prime field, and the map p^2 multiplies the coefficient of w^k by d^k.
+
+def root_of(crate):
+    p = PRIMES[crate]
+    xi = tuple(int(x) for x in CRATES[crate]["xi"])
+    d = power_of(p, xi, (p * p - 1) // 6)
+    assert d[1] == 0 and (d[0] * d[0] - d[0] + 1) % p == 0
+    return d[0]
+
+
+def cyclotomic_functions(crate):
+    p = PRIMES[crate]
+    d = root_of(crate)
+    numbers = {1: d, 2: (d - 1) % p, 3: p - 1, 4: p - d, 5: (1 - d) % p}
+    texts = {1: "D", 2: "minus P D 1", 3: "minus P 0 1", 4: "minus P 0 D", 5: "minus P 1 D"}
+    digits = lambda n: ", ".join(f"0x{(n >> (64 * i)) & (2**64 - 1):016x}" for i in range(DIGITS[crate]))
+    small = crate == "fp254"
+    owner = "Base" if small else "Fp12"
+    number, of = ("U256::new", "self.of({})") if small else ("Limbs::new", "Fp::of({})")
+    names = dict(frobenius2="frobenius2_12" if small else "frobenius2", conjugate="conjugate12" if small else "conjugate",
+                 easy="easy_power12" if small else "easy_power", mul="mul12" if small else "mul",
+                 invert="invert12" if small else "invert", neg="neg6" if small else "neg")
+    arg = "a" if small else "self"
+    params = "&self, a: Fp12" if small else "self"
+    codes, proofs = {}, []
+
+    # the power p^2
+    lines = ["    /// The power p^2: the coefficient of w^k times d^k, where d is xi^((p^2 - 1) / 6), a root of d^2 - d + 1",
+             f"    pub fn {names['frobenius2']}({params}) -> Fp12",
+             f"        ensures {{ specs.twelve result ≡ specs.frobenius2 specs.P specs.D (specs.twelve {arg}) }}", "    {"]
+    for k in range(1, 6):
+        lines.append(f"        let n{k} = {number}({digits(numbers[k])});")
+        lines.append(f"        let e{k} = {of.format(f'n{k}')};")
+    proof = []
+    for k in range(1, 6):
+        proofs.append(f"""e{k}-is : {texts[k]} ≡ {numbers[k]}
+unfolding minus
+e{k}-is = refl""")
+        proof.append(f"    let c{k} : known.of-e{k}.result ≡ {texts[k]} =\n"
+                     f"      known.of-e{k}.ensures.value ∙ ap (λ n. n % P) known.new-n{k}.ensures.value ∙ sym e{k}-is in")
+    parts = {}
+    for i in range(2):
+        for j in range(3):
+            k = 2 * j + i
+            if k == 0:
+                continue
+            for h in range(2):
+                m = f"m{i}{j}{h}"
+                x = f"{arg}.c{i}.c{j}.c{h}"
+                lines.append(f"        let {m} = " + (f"self.mul({x}, e{k});" if small else f"{x}.mul(e{k});"))
+                atom = f"known.args.{x}"
+                proof.append(f"    let x{i}{j}{h} = {atom} in")
+                proof.append(f"    let r{i}{j}{h} : times P x{i}{j}{h} ({texts[k]}) ≡ times P ({texts[k]}) x{i}{j}{h} = ring large (reify var) refl in")
+                proof.append(f"    let p{i}{j}{h} = known.mul-{m}.ensures.value ∙ ap (times P x{i}{j}{h}) c{k} ∙ r{i}{j}{h} in")
+            parts[(i, j)] = f"Fp2 {{ c0: m{i}{j}0, c1: m{i}{j}1 }}"
+    parts[(0, 0)] = f"{arg}.c0.c0"
+    six = lambda i: "Fp6 { " + ", ".join(f"c{j}: {parts[(i, j)]}" for j in range(3)) + " }"
+    lines.append(f"        Fp12 {{ c0: {six(0)}, c1: {six(1)} }}")
+    lines.append("    }")
+    codes[("twelve", names["frobenius2"])] = "\n".join(lines)
+    goal = f"tower-impl-{owner}-{names['frobenius2']}-returns"
+    cell = lambda i, j: f"(known.args.{arg}.c0.c0.c0, known.args.{arg}.c0.c0.c1)" if (i, j) == (0, 0) else f"(p{i}{j}0 i, p{i}{j}1 i)"
+    tree = "(" + ", ".join("(" + ", ".join(cell(i, j) for j in range(3)) + ")" for i in range(2)) + ")"
+    proofs.append("\n".join([f"pub {goal} {{𝓁}} : needs.{goal}-goal {{𝓁}}", f"{goal} known ="] + proof + [f"    λ i. {tree}"]))
+
+    # the conjugate
+    negated = f"self.{names['neg']}({arg}.c1)" if small else "self.c1.neg()"
+    codes[("twelve", names["conjugate"])] = "\n".join([
+        "    /// The conjugate c0 - c1 w, which is the power p^6",
+        f"    pub fn {names['conjugate']}({params}) -> Fp12",
+        f"        ensures {{ specs.twelve result ≡ specs.conj12 specs.P (specs.twelve {arg}) }}", "    {",
+        f"        let c1 = {negated};", f"        Fp12 {{ c0: {arg}.c0, c1 }}", "    }"])
+    goal = f"tower-impl-{owner}-{names['conjugate']}-returns"
+    proofs.append(f"""pub {goal} {{𝓁}} : needs.{goal}-goal {{𝓁}}
+{goal} known = λ i. (six known.args.{arg}.c0, known.{names['neg']}-c1.ensures.value i)""")
+
+    # the easy part
+    call = (lambda f, *x: f"self.{names[f]}({', '.join(x)})") if small else (lambda f, x, *y: f"{x}.{names[f]}({', '.join(y)})")
+    codes[("twelve", names["easy"])] = "\n".join([
+        "    /// The power (p^6 - 1) (p^2 + 1), the easy part of the final exponentiation, which lands in the cyclotomic",
+        "    /// subgroup",
+        f"    pub fn {names['easy']}({params}) -> Fp12",
+        "        ensures cyclotomic {",
+        f"            specs.nonzero2 (specs.norm6 specs.P specs.XI (specs.norm12 specs.P specs.XI (specs.twelve {arg})))",
+        "            → specs.cyclotomic specs.P specs.XI (specs.twelve result)", "        }", "    {",
+        f"        let c = {call('conjugate', arg)};", f"        let i = {call('invert', arg)};",
+        f"        let first = {call('mul', 'c', 'i')};", f"        let moved = {call('frobenius2', 'first')};",
+        f"        let power = {call('mul', 'moved', 'first')};", "        power", "    }"])
+    goal = f"tower-impl-{owner}-{names['easy']}-returns-clause-cyclotomic"
+    proofs.append(f"""root : sixth P D
+unfolding plus minus times
+root = refl
+
+pub {goal} {{𝓁}} : needs.{goal}-goal {{𝓁}}
+{goal} known nonzero =
+    let a = twelve known.args.{arg} in
+    let i = twelve known.{names['invert']}-i.result in
+    let z = times12 P XI (conj12 P a) i in
+    let z-is : twelve known.{names['mul']}-first.result ≡ z =
+      known.{names['mul']}-first.ensures.value ∙ ap (λ t. times12 P XI t i) known.{names['conjugate']}-c.ensures.value in
+    let power-is : twelve known.{names['mul']}-power.result ≡ times12 P XI (frobenius2 P D z) z =
+      known.{names['mul']}-power.ensures.value
+      ∙ ap₂ (times12 P XI) (known.{names['frobenius2']}-moved.ensures.value ∙ ap (frobenius2 P D) z-is) z-is in
+    let unit = conj-over P XI a i large (known.{names['invert']}-i.ensures.inverse nonzero) in
+    subst (cyclotomic P XI) (sym power-is) (lands P XI D (conj12 P a) i large root unit)""")
+    return codes, proofs
+
+
 # ---- The identities that the inverses use, for any p and xi, written out for `ring`
 
 
@@ -588,6 +720,280 @@ nought p = zero-mod p
 """
 
 
+# ---- The cyclotomic subgroup: the square of Granger and Scott, and where the easy part of the final exponentiation
+# lands. These lemmas are for any p and xi, and those with the map p^2 for any root d of d^2 - d + 1.
+
+ONE12 = ((("1", "0"), Z, Z), (Z, Z, Z))
+
+
+def plus4(a, b):
+    return (plus2(a[0], b[0]), plus2(a[1], b[1]))
+
+
+def minus4(a, b):
+    return (minus2(a[0], b[0]), minus2(a[1], b[1]))
+
+
+def times4(xi, a, b):
+    return (plus2(times2(a[0], b[0]), times2(xi, times2(a[1], b[1]))), plus2(times2(a[0], b[1]), times2(a[1], b[0])))
+
+
+def by_y(xi, a):
+    return (times2(xi, a[1]), a[0])
+
+
+def conj4(a):
+    return (a[0], minus2(Z, a[1]))
+
+
+def from_cubic(a0, a1, a2):
+    return ((a0[0], a2[0], a1[1]), (a1[0], a0[1], a2[1]))
+
+
+def parts(a):
+    return (a[0][0], a[1][1]), (a[1][0], a[0][2]), (a[0][1], a[1][2])
+
+
+def adjugate12(xi, a):
+    a0, a1, a2 = parts(a)
+    return from_cubic(minus4(times4(xi, a0, a0), by_y(xi, times4(xi, a1, a2))),
+                      minus4(by_y(xi, times4(xi, a2, a2)), times4(xi, a0, a1)),
+                      minus4(times4(xi, a1, a1), times4(xi, a0, a2)))
+
+
+def conj12(a):
+    return (a[0], minus6((Z, Z, Z), a[1]))
+
+
+def granger_scott(xi, a):
+    a0, a1, a2 = parts(a)
+    thrice = lambda x: plus4(plus4(x, x), x)
+    twice = lambda x: plus4(x, x)
+    return from_cubic(minus4(thrice(times4(xi, a0, a0)), twice(conj4(a0))),
+                      plus4(thrice(by_y(xi, times4(xi, a2, a2))), twice(conj4(a1))),
+                      minus4(thrice(times4(xi, a1, a1)), twice(conj4(a2))))
+
+
+# d^n is c + s d, where d^2 is d - 1
+POWER_OF_D = {1: "d", 2: "(minus P d 1)", 3: "(minus P 0 1)", 4: "(minus P 0 d)", 5: "(minus P 1 d)"}
+S_OF_D = [0, 1, 1, 0, -1, -1]
+ROOT = "(plus P (minus P (times P d d) d) 1)"
+
+
+def sigma(m, a):
+    """The power p^(2 m), which takes w^k to d^(m k) w^k"""
+    def place(i, j):
+        n = m * (2 * j + i) % 6
+        x = a[i][j]
+        return x if n == 0 else (times(POWER_OF_D[n], x[0]), times(POWER_OF_D[n], x[1]))
+    return tuple(tuple(place(i, j) for j in range(3)) for i in range(2))
+
+
+def spec_by_place(place):
+    """An element of degree 12 of AnTT, by the text of each coefficient, where k is its power of w"""
+    return "(" + ", ".join("(" + ", ".join(place(f"a.{i}.{j}", 2 * j + i) for j in range(3)) + ")" for i in range(2)) + ")"
+
+
+def signed(sign, x):
+    return {0: "(0, 0)", 1: x, -1: f"minus2 p (0, 0) {x}"}[sign]
+
+
+def sigma_spec(m):
+    """sigma m as an abbreviation of AnTT"""
+    def place(x, k):
+        n = m * k % 6
+        return x if n == 0 else f"scale2 p {generic(POWER_OF_D[n])} {x}"
+    return f"abbrev sigma{m} : ℕ → ℕ → Twelve → Twelve\nsigma{m} p d a = {spec_by_place(place)}"
+
+
+def slope_spec(m):
+    """Each d^(m k) is c + s d. This has the s for its scalars, not the power."""
+    place = lambda x, k: signed(S_OF_D[m * k % 6], x)
+    return f"abbrev slope{m} : ℕ → Twelve → Twelve\nslope{m} p a = {spec_by_place(place)}"
+
+
+def cross_spec(m, n):
+    """d^(m k) d^(n k) is d^((m + n) k) plus the product of their s times the root"""
+    place = lambda x, k: signed(S_OF_D[m * k % 6] * S_OF_D[n * k % 6], x)
+    return f"abbrev cross{m}{n} : ℕ → Twelve → Twelve\ncross{m}{n} p a = {spec_by_place(place)}"
+
+
+def project(path):
+    return "".join(f".{i}" for i in path)
+
+
+def equation(name, binders, arguments, left, right, lhs, rhs, premise="", cofactor=None, hypothesis=None):
+    """A lemma left ≡ right whose twelve numbers `ring` proves one by one, reading through the definitions. lhs and rhs
+    are both sides as numbers written out, which only say how each is proved: two that are the same by refl, and a 0 or
+    a 1 through a product, since `ring` needs one.
+
+    With a cofactor q: by left ≡ right + root q, where the root is 0. With a hypothesis (is, x, y, shape), where is
+    proves x ≡ y: by left ≡ shape(x), and shape(y) ≡ right."""
+    given = " large" + (" root" if cofactor else "") + (" is" if hypothesis else "")
+    lines = [f"{name} : {binders} → 1 < p{premise}", f"    → {left}", f"      ≡ {right}",
+             f"{name.replace('pub ', '')} {arguments}{given} =", f"    let left = {left} in", f"    let right = {right} in"]
+    if cofactor:
+        lines.append(f"    let by = {cofactor} in")
+    by_ring = "= ring large (reify var) refl in"
+    proofs = []
+    for (path, x), (_, y) in zip(flat(lhs), flat(rhs)):
+        n, at = "".join(map(str, path)), project(path)
+        x, y = generic(x), generic(y)
+        if x == y:
+            proofs.append(f"left{at}")
+            continue
+        if cofactor or hypothesis:
+            if cofactor:
+                shape = lambda t: f"plus p right{at} (times p {t} by{at})"
+                before, after, step = generic(ROOT), "0", "root"
+            else:
+                shape = lambda t: f"plus p right{at} (plus p (minus p {t} ({hypothesis[2]}){at}) (minus p {t} ({hypothesis[2]}){at}))"
+                before, after = f"({hypothesis[1]}){at}", f"({hypothesis[2]}){at}"
+                step = f"(ap (λ t. t{at}) {hypothesis[0]})"
+            lines += [f"    let r{n} : left{at} ≡ {shape(before)} {by_ring}", f"    let s{n} = ap (λ t. {shape('t')}) {step} in",
+                      f"    let t{n} : {shape(after)} ≡ right{at} {by_ring}"]
+            proofs.append(f"(r{n} ∙ s{n} ∙ t{n}) i")
+        elif y in ("0", "1"):
+            lines.append(f"    let r{n} : left{at} ≡ times p {y} {y} {by_ring}")
+            proofs.append(f"(r{n} ∙ {'nought p' if y == '0' else 'unity p large'}) i")
+        else:
+            lines.append(f"    let r{n} : left{at} ≡ right{at} {by_ring}")
+            proofs.append(f"r{n} i")
+    lines.append(f"    λ i. {term(fill('twelve', proofs))}")
+    return "\n".join(lines)
+
+
+def write_cyclotomic():
+    xi = ("x0", "x1")
+    names = lambda letter: fill("twelve", [f"{letter}{''.join(map(str, path))}" for path, _ in flat(blank("twelve"))])
+    a, b, c, e = names("a"), names("b"), names("c"), names("e")
+    product = lambda x, y: times12(xi, x, y)
+    over = "(p : ℕ) (xi : Two)"
+    out = [
+        equation("adjugate-times", f"{over} (a b : Twelve)", "p xi a b", "adjugate12 p xi (times12 p xi a b)",
+                 "times12 p xi (adjugate12 p xi a) (adjugate12 p xi b)",
+                 adjugate12(xi, product(a, b)), product(adjugate12(xi, a), adjugate12(xi, b))),
+        equation("conj-times", f"{over} (a b : Twelve)", "p xi a b", "conj12 p (times12 p xi a b)",
+                 "times12 p xi (conj12 p a) (conj12 p b)", conj12(product(a, b)), product(conj12(a), conj12(b))),
+        equation("adjugate-conj", f"{over} (a : Twelve)", "p xi a", "adjugate12 p xi (conj12 p a)",
+                 "conj12 p (adjugate12 p xi a)", adjugate12(xi, conj12(a)), conj12(adjugate12(xi, a))),
+        equation("swap", f"{over} (a b c e : Twelve)", "p xi a b c e",
+                 "times12 p xi (times12 p xi a b) (times12 p xi c e)", "times12 p xi (times12 p xi e a) (times12 p xi c b)",
+                 product(product(a, b), product(c, e)), product(product(e, a), product(c, b))),
+        equation("times-one", f"{over} (a b : Twelve)", "p xi a b", "times12 p xi (times12 p xi a b) one12",
+                 "times12 p xi a b", product(product(a, b), ONE12), product(a, b)),
+        equation("sigma3-conj", "(p d : ℕ) (a : Twelve)", "p d a", "sigma3 p d a", "conj12 p a", sigma(3, a), conj12(a)),
+        equation("quotient", f"{over} (a b : Twelve)", "p xi a b",
+                 "times12 p xi (times12 p xi (conj12 p a) b) (conj12 p (times12 p xi (conj12 p a) b))",
+                 "times12 p xi (conj12 p (times12 p xi a b)) (times12 p xi a b)",
+                 product(product(conj12(a), b), conj12(product(conj12(a), b))), product(conj12(product(a, b)), product(a, b))),
+        equation("one-quotient", over, "p xi", "times12 p xi (conj12 p one12) one12", "one12",
+                 product(conj12(ONE12), ONE12), ONE12),
+        equation("adjugate-sigma", f"{over} (d : ℕ) (a : Twelve)", "p xi d a", "times12 p xi (sigma2 p d a) (sigma4 p d a)",
+                 "adjugate12 p xi a", product(sigma(2, a), sigma(4, a)), adjugate12(xi, a),
+                 premise=" → sixth p d", cofactor="times12 p xi (slope2 p a) (slope4 p a)"),
+        equation("sigma2-times", f"{over} (d : ℕ) (a b : Twelve)", "p xi d a b",
+                 "times12 p xi (sigma2 p d a) (sigma2 p d b)", "sigma2 p d (times12 p xi a b)",
+                 product(sigma(2, a), sigma(2, b)), sigma(2, product(a, b)),
+                 premise=" → sixth p d", cofactor="times12 p xi (slope2 p a) (slope2 p b)")]
+    name_of = {1: "frobenius2", 2: "sigma2", 3: "sigma3", 4: "sigma4", 5: "sigma5"}
+    z = product(a, b)
+    for m, n in COMPOSED:
+        out.append(equation(f"compose{m}{n}", f"{over} (d : ℕ) (a b : Twelve)", "p xi d a b",
+                            f"{name_of[m]} p d ({name_of[n]} p d (times12 p xi a b))",
+                            f"{name_of[m + n]} p d (times12 p xi a b)", sigma(m, sigma(n, z)), sigma(m + n, z),
+                            premise=" → sixth p d", cofactor=f"cross{m}{n} p (times12 p xi a b)"))
+    out.append(equation("sigma2-one", "(p d : ℕ)", "p d", "sigma2 p d one12", "one12", sigma(2, ONE12), ONE12))
+    out.append(equation("pub cyclotomic-square", f"{over} (a : Twelve)", "p xi a", "granger-scott p xi a",
+                        "times12 p xi a a", granger_scott(xi, a), product(a, a), premise=" → cyclotomic p xi a",
+                        hypothesis=("is", "adjugate12 p xi a", "conj12 p a")))
+    return out
+
+
+# The pairs of powers whose composition the landing proof uses
+COMPOSED = ((2, 1), (4, 1), (2, 3), (3, 1))
+
+CYCLOTOMIC_TAIL = """pub cyclotomic-times : (p : ℕ) (xi : Two) (a b : Twelve) → 1 < p → cyclotomic p xi a → cyclotomic p xi b
+    → cyclotomic p xi (times12 p xi a b)
+cyclotomic-times p xi a b large is-a is-b =
+    adjugate-times p xi a b large ∙ ap₂ (times12 p xi) is-a is-b ∙ sym (conj-times p xi a b large)
+
+pub cyclotomic-conj : (p : ℕ) (xi : Two) (a : Twelve) → 1 < p → cyclotomic p xi a → cyclotomic p xi (conj12 p a)
+cyclotomic-conj p xi a large is = adjugate-conj p xi a large ∙ ap (conj12 p) is
+
+-- If a times b is 1, then the conjugate of a, times b, is an element of norm 1 down to degree 6. Times its power p^2,
+-- that lands in the cyclotomic subgroup.
+pub conj-over : (p : ℕ) (xi : Two) (a b : Twelve) → 1 < p → times12 p xi a b ≡ one12
+    → times12 p xi (times12 p xi (conj12 p a) b) (conj12 p (times12 p xi (conj12 p a) b)) ≡ one12
+conj-over p xi a b large inverse =
+    quotient p xi a b large ∙ ap (λ t. times12 p xi (conj12 p t) t) inverse ∙ one-quotient p xi large
+
+pub lands : (p : ℕ) (xi : Two) (d : ℕ) (a b : Twelve) → 1 < p → sixth p d
+    → times12 p xi (times12 p xi a b) (conj12 p (times12 p xi a b)) ≡ one12
+    → cyclotomic p xi (times12 p xi (frobenius2 p d (times12 p xi a b)) (times12 p xi a b))
+lands p xi d a b large root unit =
+    let z = times12 p xi a b in
+    let s = frobenius2 p d z in
+    let ones : times12 p xi (sigma2 p d z) (sigma5 p d z) ≡ one12 =
+      ap (times12 p xi (sigma2 p d z)) (sym (compose23 p xi d a b large root))
+      ∙ ap (λ t. times12 p xi (sigma2 p d z) (sigma2 p d t)) (sigma3-conj p d z large)
+      ∙ sigma2-times p xi d z (conj12 p z) large root
+      ∙ ap (sigma2 p d) unit
+      ∙ sigma2-one p d large in
+    let left : adjugate12 p xi (times12 p xi s z) ≡ times12 p xi (sigma4 p d z) (sigma3 p d z) =
+      adjugate-times p xi s z large
+      ∙ ap₂ (times12 p xi) (sym (adjugate-sigma p xi d s large root)) (sym (adjugate-sigma p xi d z large root))
+      ∙ ap₂ (λ x y. times12 p xi (times12 p xi x y) (times12 p xi (sigma2 p d z) (sigma4 p d z)))
+          (compose21 p xi d a b large root) (compose41 p xi d a b large root)
+      ∙ swap p xi (sigma3 p d z) (sigma5 p d z) (sigma2 p d z) (sigma4 p d z) large
+      ∙ ap (times12 p xi (times12 p xi (sigma4 p d z) (sigma3 p d z))) ones
+      ∙ times-one p xi (sigma4 p d z) (sigma3 p d z) large in
+    let right : conj12 p (times12 p xi s z) ≡ times12 p xi (sigma4 p d z) (sigma3 p d z) =
+      conj-times p xi s z large
+      ∙ ap₂ (times12 p xi) (sym (sigma3-conj p d s large)) (sym (sigma3-conj p d z large))
+      ∙ ap (λ t. times12 p xi t (sigma3 p d z)) (compose31 p xi d a b large root) in
+    left ∙ sym right
+"""
+
+CYCLOTOMIC_HEAD = """-- The cyclotomic subgroup of degree 12, where the final exponentiation of the pairings squares by the formula of
+-- Granger and Scott. Its elements have their adjugate over the extension of degree 4 for their conjugate, and so does
+-- a product of them, and a conjugate. The easy part of the final exponentiation lands there: an element of norm 1
+-- down to degree 6, times its power p^2. That map multiplies the coefficient of w^k by d^k for a root d of
+-- d^2 - d + 1. All are for any p and xi. tools/tower.py writes this file, and `ring` proves each number.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.field.specs use
+    adjugate12, conj12, cyclotomic, frobenius2, granger-scott, minus, minus2, plus, scale2, sixth, times, times12, Twelve,
+    Two
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from native.Nat use mod-eq_of_lt, zero-mod
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+nought : (p : ℕ) → times p 0 0 ≡ 0
+unfolding times
+nought p = zero-mod p
+
+unity : (p : ℕ) → 1 < p → times p 1 1 ≡ 1
+unfolding times
+unity p large = mod-eq_of_lt large
+
+abbrev one12 : Twelve
+one12 = (((1, 0), (0, 0), (0, 0)), ((0, 0), (0, 0), (0, 0)))
+
+"""
+
+
+def write_cyclotomic_file():
+    body = write_cyclotomic()
+    sigmas = "\n\n".join([sigma_spec(m) for m in (2, 3, 4, 5)] + [
+        "-- Each d^(m k) is c + s d for small numbers c and s. slope m has the s in the place of d^(m k). The product of\n"
+        "-- d^(m k) and d^(n k) is d^((m + n) k) plus the product of their s times the root d^2 - d + 1, and cross m n has\n"
+        "-- those products."]
+        + [slope_spec(m) for m in (2, 4)] + [cross_spec(m, n) for m, n in COMPOSED])
+    with open(os.path.join("field", "specs", "Lemmas", "Cyclotomic.antt"), "w") as out:
+        out.write(CYCLOTOMIC_HEAD + sigmas + "\n\n" + "\n\n".join(body) + "\n\n" + CYCLOTOMIC_TAIL)
+
+
 def term(value):
     """A value as a term of AnTT"""
     return value if isinstance(value, str) else "(" + ", ".join(term(part) for part in value) + ")"
@@ -642,6 +1048,8 @@ def write_function(crate, f):
         lines += ["        ensures inverse {", f"            {given}", f"            → {then}", "        }"]
     else:
         lines.append(f"        ensures {{ specs.{kind} result ≡ {ensures} }}")
+    for clause in f.get("more", []):
+        lines.append("        " + clause.format(**{letter: f"(specs.{k} {args[letter]})" for letter, k in f["inputs"]}))
     lines.append("    {")
     for letter, k in f["inputs"]:
         if k == kind:
@@ -653,7 +1061,12 @@ def write_function(crate, f):
             lines.append(f"        // {step}")
             continue
         target, op, *operands = step
-        lines.append(f"        let {target} = {c['call'][op].format(*operands)};")
+        if op == "part":
+            lines.append(f"        let {target} = {operands[0]}.c{operands[1]};")
+        elif op == "make6":
+            lines.append(f"        let {target} = Fp6 {{ c0: {operands[0]}, c1: {operands[1]}, c2: {operands[2]} }};")
+        else:
+            lines.append(f"        let {target} = {c['call'][op].format(*operands)};")
     lines.append(f"        {own} {{ {', '.join(f['out'])} }}")
     lines.append("    }")
     code = "\n".join(lines)
@@ -685,6 +1098,17 @@ def write_function(crate, f):
     for step in [x for x in f["steps"] if not isinstance(x, str)]:
         target, op, *operands = step
         o = OPS[op]
+        if op == "part":
+            parent = values[operands[0]]
+            values[target] = dict(kind="two", atoms=parent["atoms"][operands[1]],
+                                  expansion=parent["expansion"][operands[1]], facts=list(parent["facts"]))
+            continue
+        if op == "make6":
+            ins = [values[x] for x in operands]
+            values[target] = dict(kind="six", atoms=tuple(v["atoms"] for v in ins),
+                                  expansion=tuple(v["expansion"] for v in ins),
+                                  facts=list(dict.fromkeys(x for v in ins for x in v["facts"])))
+            continue
         ident = f"{c['step'][op]}-{target}"
         if o.get("opaque"):
             enter(target, "two", [f"known.{ident}.result.c{j}" for j in range(2)], [f"{target}{j}" for j in range(2)])
@@ -737,6 +1161,9 @@ def write_function(crate, f):
     proof = [f"pub {goal} {{𝓁}} : needs.{goal}-goal {{𝓁}}", f"{goal} known ="]
     proof += shorts + lets + steps
     proof.append(f"    λ i. {tree(blank(kind), iter(paths))}")
+    for more in f.get("more_proofs", []):
+        proof.append("")
+        proof.append(more.format(owner=owner, name=name, goal=goal, arg=args[f["inputs"][0][0]]))
     return code, "\n".join(proof)
 
 
@@ -778,6 +1205,7 @@ def inverse_proof(crate, f, owner, name, values, whole, shorts, lets, steps, pat
 
 def main():
     write_identities()
+    write_cyclotomic_file()
     for crate in CRATES:
         codes = {}
         proofs = [CRATES[crate]["by_xi"]]
@@ -789,6 +1217,9 @@ def main():
         codes[key] = code
         proofs.append(proof)
         made, more = frobenius(crate)
+        codes.update(made)
+        proofs += more
+        made, more = cyclotomic_functions(crate)
         codes.update(made)
         proofs += more
         head = PROOF_HEAD.format(crate=crate)
@@ -817,11 +1248,13 @@ mod Tower ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌
 use Rattle.{crate}.crate.needs as needs
 from Rattle.field.specs use
-    adjugate6, by-v, conj2, gamma, minus, minus6, nonzero2, norm6, norm12, plus, times, times2, times6, times12
+    adjugate6, by-v, conj2, conj12, cyclotomic, frobenius2, gamma, minus, minus6, nonzero2, norm6, norm12, plus, sixth,
+    times, times2, times6, times12
+from Rattle.field.specs.Lemmas.Cyclotomic use conj-over, cyclotomic-square, lands
 from Rattle.field.specs.Lemmas.Inverses use inverse6, inverse12
 from Rattle.field.specs.Lemmas.Powers use power2-by, power2-fast
 from Rattle.field.specs.Lemmas.Ring use ring, var
-from Rattle.{crate}.specs use P, XI, six, twelve, two
+from Rattle.{crate}.specs use D, P, XI, six, twelve, two
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 large : 1 < P

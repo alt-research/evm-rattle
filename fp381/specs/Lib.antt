@@ -3,8 +3,9 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
 from Rattle.field.specs use value_in
 pub from Rattle.field.specs use
-    adjugate6, by-v, conj2, frobenius12, gamma, minus, minus2, minus6, nonzero2, norm6, norm12, plus, plus2, plus6, power2,
-    times, times-imaginary, times-real, times2, times6, times12, Six, Twelve, Two
+    adjugate6, adjugate12, by-v, conj2, conj12, cyclotomic, frobenius2, frobenius12, gamma, granger-scott, minus, minus2,
+    minus6, nonzero2, norm6, norm12, plus, plus2, plus6, power2, sixth, times, times-imaginary, times-real, times2, times6,
+    times12, Six, Twelve, Two
 from Rattle.fp381.types use quadratic-Fp2, tower-Fp6, tower-Fp12
 from native.Bool use eqb
 from std.Bool use Bool
@@ -19,6 +20,10 @@ P = 4002409555221667393417789825735904156556882819939007885332058136124031650490
 -- v^3 is xi, which is 1 + u
 abbrev pub XI : Two
 XI = (1, 1)
+
+-- xi^((p^2 - 1) / 6), a root of d^2 - d + 1: the power p^2 multiplies the coefficient of w^k by D^k
+abbrev pub D : ℕ
+D = 793479390729215512621379701633421447060886740281060493010456487427281649075476305620758731620351
 
 -- The numbers that code holds in the extensions
 abbrev pub two : quadratic-Fp2 ℕ → Two

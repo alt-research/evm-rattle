@@ -809,6 +809,21 @@ fn frobenius_of(a: [Limbs; 12], power: [Limbs; 12])
     for i in 0..12 {
         assert!(both[i].is(each[i]));
     }
+    // The power p^2 is the power p twice.
+    let twice = numbers12(x.frobenius().frobenius());
+    let at_once = numbers12(x.frobenius2());
+    // What the easy power gives is where the square of Granger and Scott is the square.
+    let easy = x.easy_power();
+    let first = x.conjugate().mul(x.invert());
+    let by_hand = numbers12(first.frobenius().frobenius().mul(first));
+    let squared = numbers12(easy.cyclotomic_square());
+    let square = numbers12(easy.square());
+    let easy_is = numbers12(easy);
+    for i in 0..12 {
+        assert!(twice[i].is(at_once[i]));
+        assert!(easy_is[i].is(by_hand[i]));
+        assert!(squared[i].is(square[i]));
+    }
 }
 
 // The power p, from the plain product of polynomials in w, where w^6 is 1 + u, by squaring and multiplying. The first

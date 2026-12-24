@@ -144,6 +144,78 @@ frobenius12 p xi a =
    (times2 p (conj2 p a.1.0) (gamma p xi 1), times2 p (conj2 p a.1.1) (gamma p xi 3),
     times2 p (conj2 p a.1.2) (gamma p xi 5)))
 
+-- ---- The cyclotomic subgroup, where the final exponentiation of the pairings squares. Over the extension of degree 4
+-- by y = w^3, where y y is xi, an element of degree 12 is A0 + A1 w + A2 w^2, where Ak is ak + a(k+3) y for its
+-- coefficient ai of w^i. Its adjugate there, times it, is its norm down to degree 4, and its conjugate times it is its
+-- norm down to degree 6. Both norms are 1 in the cyclotomic subgroup, so the adjugate is the conjugate there.
+
+abbrev pub Four : Type 0
+Four = Two × Two
+
+abbrev pub plus4 : ℕ → Four → Four → Four
+plus4 p a b = (plus2 p a.0 b.0, plus2 p a.1 b.1)
+
+abbrev pub minus4 : ℕ → Four → Four → Four
+minus4 p a b = (minus2 p a.0 b.0, minus2 p a.1 b.1)
+
+abbrev pub times4 : ℕ → Two → Four → Four → Four
+times4 p xi a b = (plus2 p (times2 p a.0 b.0) (times2 p xi (times2 p a.1 b.1)), plus2 p (times2 p a.0 b.1) (times2 p a.1 b.0))
+
+abbrev pub by-y : ℕ → Two → Four → Four
+by-y p xi a = (times2 p xi a.1, a.0)
+
+abbrev pub conj4 : ℕ → Four → Four
+conj4 p a = (a.0, minus2 p (0, 0) a.1)
+
+-- A0 + A1 w + A2 w^2 as an element of degree 12, and its parts
+abbrev pub from-cubic : Four → Four → Four → Twelve
+from-cubic a0 a1 a2 = ((a0.0, a2.0, a1.1), (a1.0, a0.1, a2.1))
+
+abbrev pub part0 : Twelve → Four
+part0 a = (a.0.0, a.1.1)
+
+abbrev pub part1 : Twelve → Four
+part1 a = (a.1.0, a.0.2)
+
+abbrev pub part2 : Twelve → Four
+part2 a = (a.0.1, a.1.2)
+
+abbrev pub adjugate12 : ℕ → Two → Twelve → Twelve
+adjugate12 p xi a =
+  from-cubic (minus4 p (times4 p xi (part0 a) (part0 a)) (by-y p xi (times4 p xi (part1 a) (part2 a))))
+    (minus4 p (by-y p xi (times4 p xi (part2 a) (part2 a))) (times4 p xi (part0 a) (part1 a)))
+    (minus4 p (times4 p xi (part1 a) (part1 a)) (times4 p xi (part0 a) (part2 a)))
+
+abbrev pub conj12 : ℕ → Twelve → Twelve
+conj12 p a = (a.0, minus6 p ((0, 0), (0, 0), (0, 0)) a.1)
+
+abbrev pub cyclotomic : ℕ → Two → Twelve → Type 0
+cyclotomic p xi a = adjugate12 p xi a ≡ conj12 p a
+
+-- The square of Granger and Scott: 3 A0^2 - 2 conj A0, 3 y A2^2 + 2 conj A1 and 3 A1^2 - 2 conj A2
+abbrev pub granger-scott : ℕ → Two → Twelve → Twelve
+granger-scott p xi a =
+  from-cubic
+    (minus4 p (plus4 p (plus4 p (times4 p xi (part0 a) (part0 a)) (times4 p xi (part0 a) (part0 a)))
+        (times4 p xi (part0 a) (part0 a))) (plus4 p (conj4 p (part0 a)) (conj4 p (part0 a))))
+    (plus4 p (plus4 p (plus4 p (by-y p xi (times4 p xi (part2 a) (part2 a))) (by-y p xi (times4 p xi (part2 a) (part2 a))))
+        (by-y p xi (times4 p xi (part2 a) (part2 a)))) (plus4 p (conj4 p (part1 a)) (conj4 p (part1 a))))
+    (minus4 p (plus4 p (plus4 p (times4 p xi (part1 a) (part1 a)) (times4 p xi (part1 a) (part1 a)))
+        (times4 p xi (part1 a) (part1 a))) (plus4 p (conj4 p (part2 a)) (conj4 p (part2 a))))
+
+-- The power p^2, where d is a root of d^2 - d + 1, so a sixth root of 1: it takes w^k to d^k w^k, with d^2 = d - 1,
+-- d^3 = -1, d^4 = -d and d^5 = 1 - d.
+abbrev pub sixth : ℕ → ℕ → Type 0
+sixth p d = plus p (minus p (times p d d) d) 1 ≡ 0
+
+abbrev pub scale2 : ℕ → ℕ → Two → Two
+scale2 p e a = (times p e a.0, times p e a.1)
+
+abbrev pub frobenius2 : ℕ → ℕ → Twelve → Twelve
+frobenius2 p d a =
+  ((a.0.0, scale2 p (minus p d 1) a.0.1, scale2 p (minus p 0 d) a.0.2),
+   (scale2 p d a.1.0, scale2 p (minus p 0 1) a.1.1, scale2 p (minus p 1 d) a.1.2))
+
 -- a / b modulo a prime p, by Fermat's little theorem. Dividing by 0 gives 0.
 unfoldable pub over : (p a b : ℕ) → ℕ
 over p a b = a * b ^ (p - 2) % p

@@ -1,0 +1,517 @@
+-- The cyclotomic subgroup of degree 12, where the final exponentiation of the pairings squares by the formula of
+-- Granger and Scott. Its elements have their adjugate over the extension of degree 4 for their conjugate, and so does
+-- a product of them, and a conjugate. The easy part of the final exponentiation lands there: an element of norm 1
+-- down to degree 6, times its power p^2. That map multiplies the coefficient of w^k by d^k for a root d of
+-- d^2 - d + 1. All are for any p and xi. tools/tower.py writes this file, and `ring` proves each number.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.field.specs use
+    adjugate12, conj12, cyclotomic, frobenius2, granger-scott, minus, minus2, plus, scale2, sixth, times, times12, Twelve,
+    Two
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from native.Nat use mod-eq_of_lt, zero-mod
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+nought : (p : ℕ) → times p 0 0 ≡ 0
+unfolding times
+nought p = zero-mod p
+
+unity : (p : ℕ) → 1 < p → times p 1 1 ≡ 1
+unfolding times
+unity p large = mod-eq_of_lt large
+
+abbrev one12 : Twelve
+one12 = (((1, 0), (0, 0), (0, 0)), ((0, 0), (0, 0), (0, 0)))
+
+abbrev sigma2 : ℕ → ℕ → Twelve → Twelve
+sigma2 p d a = ((a.0.0, scale2 p (minus p 0 d) a.0.1, scale2 p (minus p d 1) a.0.2), (scale2 p (minus p d 1) a.1.0, a.1.1, scale2 p (minus p 0 d) a.1.2))
+
+abbrev sigma3 : ℕ → ℕ → Twelve → Twelve
+sigma3 p d a = ((a.0.0, a.0.1, a.0.2), (scale2 p (minus p 0 1) a.1.0, scale2 p (minus p 0 1) a.1.1, scale2 p (minus p 0 1) a.1.2))
+
+abbrev sigma4 : ℕ → ℕ → Twelve → Twelve
+sigma4 p d a = ((a.0.0, scale2 p (minus p d 1) a.0.1, scale2 p (minus p 0 d) a.0.2), (scale2 p (minus p 0 d) a.1.0, a.1.1, scale2 p (minus p d 1) a.1.2))
+
+abbrev sigma5 : ℕ → ℕ → Twelve → Twelve
+sigma5 p d a = ((a.0.0, scale2 p (minus p 0 d) a.0.1, scale2 p (minus p d 1) a.0.2), (scale2 p (minus p 1 d) a.1.0, scale2 p (minus p 0 1) a.1.1, scale2 p d a.1.2))
+
+-- Each d^(m k) is c + s d for small numbers c and s. slope m has the s in the place of d^(m k). The product of
+-- d^(m k) and d^(n k) is d^((m + n) k) plus the product of their s times the root d^2 - d + 1, and cross m n has
+-- those products.
+
+abbrev slope2 : ℕ → Twelve → Twelve
+slope2 p a = (((0, 0), minus2 p (0, 0) a.0.1, a.0.2), (a.1.0, (0, 0), minus2 p (0, 0) a.1.2))
+
+abbrev slope4 : ℕ → Twelve → Twelve
+slope4 p a = (((0, 0), a.0.1, minus2 p (0, 0) a.0.2), (minus2 p (0, 0) a.1.0, (0, 0), a.1.2))
+
+abbrev cross21 : ℕ → Twelve → Twelve
+cross21 p a = (((0, 0), minus2 p (0, 0) a.0.1, minus2 p (0, 0) a.0.2), (a.1.0, (0, 0), a.1.2))
+
+abbrev cross41 : ℕ → Twelve → Twelve
+cross41 p a = (((0, 0), a.0.1, a.0.2), (minus2 p (0, 0) a.1.0, (0, 0), minus2 p (0, 0) a.1.2))
+
+abbrev cross23 : ℕ → Twelve → Twelve
+cross23 p a = (((0, 0), (0, 0), (0, 0)), ((0, 0), (0, 0), (0, 0)))
+
+abbrev cross31 : ℕ → Twelve → Twelve
+cross31 p a = (((0, 0), (0, 0), (0, 0)), ((0, 0), (0, 0), (0, 0)))
+
+adjugate-times : (p : ℕ) (xi : Two) (a b : Twelve) → 1 < p
+    → adjugate12 p xi (times12 p xi a b)
+      ≡ times12 p xi (adjugate12 p xi a) (adjugate12 p xi b)
+adjugate-times p xi a b large =
+    let left = adjugate12 p xi (times12 p xi a b) in
+    let right = times12 p xi (adjugate12 p xi a) (adjugate12 p xi b) in
+    let r000 : left.0.0.0 ≡ right.0.0.0 = ring large (reify var) refl in
+    let r001 : left.0.0.1 ≡ right.0.0.1 = ring large (reify var) refl in
+    let r010 : left.0.1.0 ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((r000 i, r001 i), (r010 i, r011 i), (r020 i, r021 i)), ((r100 i, r101 i), (r110 i, r111 i), (r120 i, r121 i)))
+
+conj-times : (p : ℕ) (xi : Two) (a b : Twelve) → 1 < p
+    → conj12 p (times12 p xi a b)
+      ≡ times12 p xi (conj12 p a) (conj12 p b)
+conj-times p xi a b large =
+    let left = conj12 p (times12 p xi a b) in
+    let right = times12 p xi (conj12 p a) (conj12 p b) in
+    let r000 : left.0.0.0 ≡ right.0.0.0 = ring large (reify var) refl in
+    let r001 : left.0.0.1 ≡ right.0.0.1 = ring large (reify var) refl in
+    let r010 : left.0.1.0 ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((r000 i, r001 i), (r010 i, r011 i), (r020 i, r021 i)), ((r100 i, r101 i), (r110 i, r111 i), (r120 i, r121 i)))
+
+adjugate-conj : (p : ℕ) (xi : Two) (a : Twelve) → 1 < p
+    → adjugate12 p xi (conj12 p a)
+      ≡ conj12 p (adjugate12 p xi a)
+adjugate-conj p xi a large =
+    let left = adjugate12 p xi (conj12 p a) in
+    let right = conj12 p (adjugate12 p xi a) in
+    let r000 : left.0.0.0 ≡ right.0.0.0 = ring large (reify var) refl in
+    let r001 : left.0.0.1 ≡ right.0.0.1 = ring large (reify var) refl in
+    let r010 : left.0.1.0 ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((r000 i, r001 i), (r010 i, r011 i), (r020 i, r021 i)), ((r100 i, r101 i), (r110 i, r111 i), (r120 i, r121 i)))
+
+swap : (p : ℕ) (xi : Two) (a b c e : Twelve) → 1 < p
+    → times12 p xi (times12 p xi a b) (times12 p xi c e)
+      ≡ times12 p xi (times12 p xi e a) (times12 p xi c b)
+swap p xi a b c e large =
+    let left = times12 p xi (times12 p xi a b) (times12 p xi c e) in
+    let right = times12 p xi (times12 p xi e a) (times12 p xi c b) in
+    let r000 : left.0.0.0 ≡ right.0.0.0 = ring large (reify var) refl in
+    let r001 : left.0.0.1 ≡ right.0.0.1 = ring large (reify var) refl in
+    let r010 : left.0.1.0 ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((r000 i, r001 i), (r010 i, r011 i), (r020 i, r021 i)), ((r100 i, r101 i), (r110 i, r111 i), (r120 i, r121 i)))
+
+times-one : (p : ℕ) (xi : Two) (a b : Twelve) → 1 < p
+    → times12 p xi (times12 p xi a b) one12
+      ≡ times12 p xi a b
+times-one p xi a b large =
+    let left = times12 p xi (times12 p xi a b) one12 in
+    let right = times12 p xi a b in
+    let r000 : left.0.0.0 ≡ right.0.0.0 = ring large (reify var) refl in
+    let r001 : left.0.0.1 ≡ right.0.0.1 = ring large (reify var) refl in
+    let r010 : left.0.1.0 ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((r000 i, r001 i), (r010 i, r011 i), (r020 i, r021 i)), ((r100 i, r101 i), (r110 i, r111 i), (r120 i, r121 i)))
+
+sigma3-conj : (p d : ℕ) (a : Twelve) → 1 < p
+    → sigma3 p d a
+      ≡ conj12 p a
+sigma3-conj p d a large =
+    let left = sigma3 p d a in
+    let right = conj12 p a in
+    let r100 : left.1.0.0 ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((left.0.0.0, left.0.0.1), (left.0.1.0, left.0.1.1), (left.0.2.0, left.0.2.1)), ((r100 i, r101 i), (r110 i, r111 i), (r120 i, r121 i)))
+
+quotient : (p : ℕ) (xi : Two) (a b : Twelve) → 1 < p
+    → times12 p xi (times12 p xi (conj12 p a) b) (conj12 p (times12 p xi (conj12 p a) b))
+      ≡ times12 p xi (conj12 p (times12 p xi a b)) (times12 p xi a b)
+quotient p xi a b large =
+    let left = times12 p xi (times12 p xi (conj12 p a) b) (conj12 p (times12 p xi (conj12 p a) b)) in
+    let right = times12 p xi (conj12 p (times12 p xi a b)) (times12 p xi a b) in
+    let r000 : left.0.0.0 ≡ right.0.0.0 = ring large (reify var) refl in
+    let r001 : left.0.0.1 ≡ right.0.0.1 = ring large (reify var) refl in
+    let r010 : left.0.1.0 ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((r000 i, r001 i), (r010 i, r011 i), (r020 i, r021 i)), ((r100 i, r101 i), (r110 i, r111 i), (r120 i, r121 i)))
+
+one-quotient : (p : ℕ) (xi : Two) → 1 < p
+    → times12 p xi (conj12 p one12) one12
+      ≡ one12
+one-quotient p xi large =
+    let left = times12 p xi (conj12 p one12) one12 in
+    let right = one12 in
+    let r000 : left.0.0.0 ≡ times p 1 1 = ring large (reify var) refl in
+    let r001 : left.0.0.1 ≡ times p 0 0 = ring large (reify var) refl in
+    let r010 : left.0.1.0 ≡ times p 0 0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ times p 0 0 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ times p 0 0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ times p 0 0 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ times p 0 0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ times p 0 0 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ times p 0 0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ times p 0 0 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ times p 0 0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ times p 0 0 = ring large (reify var) refl in
+    λ i. ((((r000 ∙ unity p large) i, (r001 ∙ nought p) i), ((r010 ∙ nought p) i, (r011 ∙ nought p) i), ((r020 ∙ nought p) i, (r021 ∙ nought p) i)), (((r100 ∙ nought p) i, (r101 ∙ nought p) i), ((r110 ∙ nought p) i, (r111 ∙ nought p) i), ((r120 ∙ nought p) i, (r121 ∙ nought p) i)))
+
+adjugate-sigma : (p : ℕ) (xi : Two) (d : ℕ) (a : Twelve) → 1 < p → sixth p d
+    → times12 p xi (sigma2 p d a) (sigma4 p d a)
+      ≡ adjugate12 p xi a
+adjugate-sigma p xi d a large root =
+    let left = times12 p xi (sigma2 p d a) (sigma4 p d a) in
+    let right = adjugate12 p xi a in
+    let by = times12 p xi (slope2 p a) (slope4 p a) in
+    let r000 : left.0.0.0 ≡ plus p right.0.0.0 (times p (plus p (minus p (times p d d) d) 1) by.0.0.0) = ring large (reify var) refl in
+    let s000 = ap (λ t. plus p right.0.0.0 (times p t by.0.0.0)) root in
+    let t000 : plus p right.0.0.0 (times p 0 by.0.0.0) ≡ right.0.0.0 = ring large (reify var) refl in
+    let r001 : left.0.0.1 ≡ plus p right.0.0.1 (times p (plus p (minus p (times p d d) d) 1) by.0.0.1) = ring large (reify var) refl in
+    let s001 = ap (λ t. plus p right.0.0.1 (times p t by.0.0.1)) root in
+    let t001 : plus p right.0.0.1 (times p 0 by.0.0.1) ≡ right.0.0.1 = ring large (reify var) refl in
+    let r010 : left.0.1.0 ≡ plus p right.0.1.0 (times p (plus p (minus p (times p d d) d) 1) by.0.1.0) = ring large (reify var) refl in
+    let s010 = ap (λ t. plus p right.0.1.0 (times p t by.0.1.0)) root in
+    let t010 : plus p right.0.1.0 (times p 0 by.0.1.0) ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ plus p right.0.1.1 (times p (plus p (minus p (times p d d) d) 1) by.0.1.1) = ring large (reify var) refl in
+    let s011 = ap (λ t. plus p right.0.1.1 (times p t by.0.1.1)) root in
+    let t011 : plus p right.0.1.1 (times p 0 by.0.1.1) ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ plus p right.0.2.0 (times p (plus p (minus p (times p d d) d) 1) by.0.2.0) = ring large (reify var) refl in
+    let s020 = ap (λ t. plus p right.0.2.0 (times p t by.0.2.0)) root in
+    let t020 : plus p right.0.2.0 (times p 0 by.0.2.0) ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ plus p right.0.2.1 (times p (plus p (minus p (times p d d) d) 1) by.0.2.1) = ring large (reify var) refl in
+    let s021 = ap (λ t. plus p right.0.2.1 (times p t by.0.2.1)) root in
+    let t021 : plus p right.0.2.1 (times p 0 by.0.2.1) ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ plus p right.1.0.0 (times p (plus p (minus p (times p d d) d) 1) by.1.0.0) = ring large (reify var) refl in
+    let s100 = ap (λ t. plus p right.1.0.0 (times p t by.1.0.0)) root in
+    let t100 : plus p right.1.0.0 (times p 0 by.1.0.0) ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ plus p right.1.0.1 (times p (plus p (minus p (times p d d) d) 1) by.1.0.1) = ring large (reify var) refl in
+    let s101 = ap (λ t. plus p right.1.0.1 (times p t by.1.0.1)) root in
+    let t101 : plus p right.1.0.1 (times p 0 by.1.0.1) ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ plus p right.1.1.0 (times p (plus p (minus p (times p d d) d) 1) by.1.1.0) = ring large (reify var) refl in
+    let s110 = ap (λ t. plus p right.1.1.0 (times p t by.1.1.0)) root in
+    let t110 : plus p right.1.1.0 (times p 0 by.1.1.0) ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ plus p right.1.1.1 (times p (plus p (minus p (times p d d) d) 1) by.1.1.1) = ring large (reify var) refl in
+    let s111 = ap (λ t. plus p right.1.1.1 (times p t by.1.1.1)) root in
+    let t111 : plus p right.1.1.1 (times p 0 by.1.1.1) ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ plus p right.1.2.0 (times p (plus p (minus p (times p d d) d) 1) by.1.2.0) = ring large (reify var) refl in
+    let s120 = ap (λ t. plus p right.1.2.0 (times p t by.1.2.0)) root in
+    let t120 : plus p right.1.2.0 (times p 0 by.1.2.0) ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ plus p right.1.2.1 (times p (plus p (minus p (times p d d) d) 1) by.1.2.1) = ring large (reify var) refl in
+    let s121 = ap (λ t. plus p right.1.2.1 (times p t by.1.2.1)) root in
+    let t121 : plus p right.1.2.1 (times p 0 by.1.2.1) ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. ((((r000 ∙ s000 ∙ t000) i, (r001 ∙ s001 ∙ t001) i), ((r010 ∙ s010 ∙ t010) i, (r011 ∙ s011 ∙ t011) i), ((r020 ∙ s020 ∙ t020) i, (r021 ∙ s021 ∙ t021) i)), (((r100 ∙ s100 ∙ t100) i, (r101 ∙ s101 ∙ t101) i), ((r110 ∙ s110 ∙ t110) i, (r111 ∙ s111 ∙ t111) i), ((r120 ∙ s120 ∙ t120) i, (r121 ∙ s121 ∙ t121) i)))
+
+sigma2-times : (p : ℕ) (xi : Two) (d : ℕ) (a b : Twelve) → 1 < p → sixth p d
+    → times12 p xi (sigma2 p d a) (sigma2 p d b)
+      ≡ sigma2 p d (times12 p xi a b)
+sigma2-times p xi d a b large root =
+    let left = times12 p xi (sigma2 p d a) (sigma2 p d b) in
+    let right = sigma2 p d (times12 p xi a b) in
+    let by = times12 p xi (slope2 p a) (slope2 p b) in
+    let r000 : left.0.0.0 ≡ plus p right.0.0.0 (times p (plus p (minus p (times p d d) d) 1) by.0.0.0) = ring large (reify var) refl in
+    let s000 = ap (λ t. plus p right.0.0.0 (times p t by.0.0.0)) root in
+    let t000 : plus p right.0.0.0 (times p 0 by.0.0.0) ≡ right.0.0.0 = ring large (reify var) refl in
+    let r001 : left.0.0.1 ≡ plus p right.0.0.1 (times p (plus p (minus p (times p d d) d) 1) by.0.0.1) = ring large (reify var) refl in
+    let s001 = ap (λ t. plus p right.0.0.1 (times p t by.0.0.1)) root in
+    let t001 : plus p right.0.0.1 (times p 0 by.0.0.1) ≡ right.0.0.1 = ring large (reify var) refl in
+    let r010 : left.0.1.0 ≡ plus p right.0.1.0 (times p (plus p (minus p (times p d d) d) 1) by.0.1.0) = ring large (reify var) refl in
+    let s010 = ap (λ t. plus p right.0.1.0 (times p t by.0.1.0)) root in
+    let t010 : plus p right.0.1.0 (times p 0 by.0.1.0) ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ plus p right.0.1.1 (times p (plus p (minus p (times p d d) d) 1) by.0.1.1) = ring large (reify var) refl in
+    let s011 = ap (λ t. plus p right.0.1.1 (times p t by.0.1.1)) root in
+    let t011 : plus p right.0.1.1 (times p 0 by.0.1.1) ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ plus p right.0.2.0 (times p (plus p (minus p (times p d d) d) 1) by.0.2.0) = ring large (reify var) refl in
+    let s020 = ap (λ t. plus p right.0.2.0 (times p t by.0.2.0)) root in
+    let t020 : plus p right.0.2.0 (times p 0 by.0.2.0) ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ plus p right.0.2.1 (times p (plus p (minus p (times p d d) d) 1) by.0.2.1) = ring large (reify var) refl in
+    let s021 = ap (λ t. plus p right.0.2.1 (times p t by.0.2.1)) root in
+    let t021 : plus p right.0.2.1 (times p 0 by.0.2.1) ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ plus p right.1.0.0 (times p (plus p (minus p (times p d d) d) 1) by.1.0.0) = ring large (reify var) refl in
+    let s100 = ap (λ t. plus p right.1.0.0 (times p t by.1.0.0)) root in
+    let t100 : plus p right.1.0.0 (times p 0 by.1.0.0) ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ plus p right.1.0.1 (times p (plus p (minus p (times p d d) d) 1) by.1.0.1) = ring large (reify var) refl in
+    let s101 = ap (λ t. plus p right.1.0.1 (times p t by.1.0.1)) root in
+    let t101 : plus p right.1.0.1 (times p 0 by.1.0.1) ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ plus p right.1.1.0 (times p (plus p (minus p (times p d d) d) 1) by.1.1.0) = ring large (reify var) refl in
+    let s110 = ap (λ t. plus p right.1.1.0 (times p t by.1.1.0)) root in
+    let t110 : plus p right.1.1.0 (times p 0 by.1.1.0) ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ plus p right.1.1.1 (times p (plus p (minus p (times p d d) d) 1) by.1.1.1) = ring large (reify var) refl in
+    let s111 = ap (λ t. plus p right.1.1.1 (times p t by.1.1.1)) root in
+    let t111 : plus p right.1.1.1 (times p 0 by.1.1.1) ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ plus p right.1.2.0 (times p (plus p (minus p (times p d d) d) 1) by.1.2.0) = ring large (reify var) refl in
+    let s120 = ap (λ t. plus p right.1.2.0 (times p t by.1.2.0)) root in
+    let t120 : plus p right.1.2.0 (times p 0 by.1.2.0) ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ plus p right.1.2.1 (times p (plus p (minus p (times p d d) d) 1) by.1.2.1) = ring large (reify var) refl in
+    let s121 = ap (λ t. plus p right.1.2.1 (times p t by.1.2.1)) root in
+    let t121 : plus p right.1.2.1 (times p 0 by.1.2.1) ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. ((((r000 ∙ s000 ∙ t000) i, (r001 ∙ s001 ∙ t001) i), ((r010 ∙ s010 ∙ t010) i, (r011 ∙ s011 ∙ t011) i), ((r020 ∙ s020 ∙ t020) i, (r021 ∙ s021 ∙ t021) i)), (((r100 ∙ s100 ∙ t100) i, (r101 ∙ s101 ∙ t101) i), ((r110 ∙ s110 ∙ t110) i, (r111 ∙ s111 ∙ t111) i), ((r120 ∙ s120 ∙ t120) i, (r121 ∙ s121 ∙ t121) i)))
+
+compose21 : (p : ℕ) (xi : Two) (d : ℕ) (a b : Twelve) → 1 < p → sixth p d
+    → sigma2 p d (frobenius2 p d (times12 p xi a b))
+      ≡ sigma3 p d (times12 p xi a b)
+compose21 p xi d a b large root =
+    let left = sigma2 p d (frobenius2 p d (times12 p xi a b)) in
+    let right = sigma3 p d (times12 p xi a b) in
+    let by = cross21 p (times12 p xi a b) in
+    let r010 : left.0.1.0 ≡ plus p right.0.1.0 (times p (plus p (minus p (times p d d) d) 1) by.0.1.0) = ring large (reify var) refl in
+    let s010 = ap (λ t. plus p right.0.1.0 (times p t by.0.1.0)) root in
+    let t010 : plus p right.0.1.0 (times p 0 by.0.1.0) ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ plus p right.0.1.1 (times p (plus p (minus p (times p d d) d) 1) by.0.1.1) = ring large (reify var) refl in
+    let s011 = ap (λ t. plus p right.0.1.1 (times p t by.0.1.1)) root in
+    let t011 : plus p right.0.1.1 (times p 0 by.0.1.1) ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ plus p right.0.2.0 (times p (plus p (minus p (times p d d) d) 1) by.0.2.0) = ring large (reify var) refl in
+    let s020 = ap (λ t. plus p right.0.2.0 (times p t by.0.2.0)) root in
+    let t020 : plus p right.0.2.0 (times p 0 by.0.2.0) ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ plus p right.0.2.1 (times p (plus p (minus p (times p d d) d) 1) by.0.2.1) = ring large (reify var) refl in
+    let s021 = ap (λ t. plus p right.0.2.1 (times p t by.0.2.1)) root in
+    let t021 : plus p right.0.2.1 (times p 0 by.0.2.1) ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ plus p right.1.0.0 (times p (plus p (minus p (times p d d) d) 1) by.1.0.0) = ring large (reify var) refl in
+    let s100 = ap (λ t. plus p right.1.0.0 (times p t by.1.0.0)) root in
+    let t100 : plus p right.1.0.0 (times p 0 by.1.0.0) ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ plus p right.1.0.1 (times p (plus p (minus p (times p d d) d) 1) by.1.0.1) = ring large (reify var) refl in
+    let s101 = ap (λ t. plus p right.1.0.1 (times p t by.1.0.1)) root in
+    let t101 : plus p right.1.0.1 (times p 0 by.1.0.1) ≡ right.1.0.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ plus p right.1.2.0 (times p (plus p (minus p (times p d d) d) 1) by.1.2.0) = ring large (reify var) refl in
+    let s120 = ap (λ t. plus p right.1.2.0 (times p t by.1.2.0)) root in
+    let t120 : plus p right.1.2.0 (times p 0 by.1.2.0) ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ plus p right.1.2.1 (times p (plus p (minus p (times p d d) d) 1) by.1.2.1) = ring large (reify var) refl in
+    let s121 = ap (λ t. plus p right.1.2.1 (times p t by.1.2.1)) root in
+    let t121 : plus p right.1.2.1 (times p 0 by.1.2.1) ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((left.0.0.0, left.0.0.1), ((r010 ∙ s010 ∙ t010) i, (r011 ∙ s011 ∙ t011) i), ((r020 ∙ s020 ∙ t020) i, (r021 ∙ s021 ∙ t021) i)), (((r100 ∙ s100 ∙ t100) i, (r101 ∙ s101 ∙ t101) i), (left.1.1.0, left.1.1.1), ((r120 ∙ s120 ∙ t120) i, (r121 ∙ s121 ∙ t121) i)))
+
+compose41 : (p : ℕ) (xi : Two) (d : ℕ) (a b : Twelve) → 1 < p → sixth p d
+    → sigma4 p d (frobenius2 p d (times12 p xi a b))
+      ≡ sigma5 p d (times12 p xi a b)
+compose41 p xi d a b large root =
+    let left = sigma4 p d (frobenius2 p d (times12 p xi a b)) in
+    let right = sigma5 p d (times12 p xi a b) in
+    let by = cross41 p (times12 p xi a b) in
+    let r010 : left.0.1.0 ≡ plus p right.0.1.0 (times p (plus p (minus p (times p d d) d) 1) by.0.1.0) = ring large (reify var) refl in
+    let s010 = ap (λ t. plus p right.0.1.0 (times p t by.0.1.0)) root in
+    let t010 : plus p right.0.1.0 (times p 0 by.0.1.0) ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ plus p right.0.1.1 (times p (plus p (minus p (times p d d) d) 1) by.0.1.1) = ring large (reify var) refl in
+    let s011 = ap (λ t. plus p right.0.1.1 (times p t by.0.1.1)) root in
+    let t011 : plus p right.0.1.1 (times p 0 by.0.1.1) ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ plus p right.0.2.0 (times p (plus p (minus p (times p d d) d) 1) by.0.2.0) = ring large (reify var) refl in
+    let s020 = ap (λ t. plus p right.0.2.0 (times p t by.0.2.0)) root in
+    let t020 : plus p right.0.2.0 (times p 0 by.0.2.0) ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ plus p right.0.2.1 (times p (plus p (minus p (times p d d) d) 1) by.0.2.1) = ring large (reify var) refl in
+    let s021 = ap (λ t. plus p right.0.2.1 (times p t by.0.2.1)) root in
+    let t021 : plus p right.0.2.1 (times p 0 by.0.2.1) ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ plus p right.1.0.0 (times p (plus p (minus p (times p d d) d) 1) by.1.0.0) = ring large (reify var) refl in
+    let s100 = ap (λ t. plus p right.1.0.0 (times p t by.1.0.0)) root in
+    let t100 : plus p right.1.0.0 (times p 0 by.1.0.0) ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ plus p right.1.0.1 (times p (plus p (minus p (times p d d) d) 1) by.1.0.1) = ring large (reify var) refl in
+    let s101 = ap (λ t. plus p right.1.0.1 (times p t by.1.0.1)) root in
+    let t101 : plus p right.1.0.1 (times p 0 by.1.0.1) ≡ right.1.0.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ plus p right.1.2.0 (times p (plus p (minus p (times p d d) d) 1) by.1.2.0) = ring large (reify var) refl in
+    let s120 = ap (λ t. plus p right.1.2.0 (times p t by.1.2.0)) root in
+    let t120 : plus p right.1.2.0 (times p 0 by.1.2.0) ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ plus p right.1.2.1 (times p (plus p (minus p (times p d d) d) 1) by.1.2.1) = ring large (reify var) refl in
+    let s121 = ap (λ t. plus p right.1.2.1 (times p t by.1.2.1)) root in
+    let t121 : plus p right.1.2.1 (times p 0 by.1.2.1) ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((left.0.0.0, left.0.0.1), ((r010 ∙ s010 ∙ t010) i, (r011 ∙ s011 ∙ t011) i), ((r020 ∙ s020 ∙ t020) i, (r021 ∙ s021 ∙ t021) i)), (((r100 ∙ s100 ∙ t100) i, (r101 ∙ s101 ∙ t101) i), (left.1.1.0, left.1.1.1), ((r120 ∙ s120 ∙ t120) i, (r121 ∙ s121 ∙ t121) i)))
+
+compose23 : (p : ℕ) (xi : Two) (d : ℕ) (a b : Twelve) → 1 < p → sixth p d
+    → sigma2 p d (sigma3 p d (times12 p xi a b))
+      ≡ sigma5 p d (times12 p xi a b)
+compose23 p xi d a b large root =
+    let left = sigma2 p d (sigma3 p d (times12 p xi a b)) in
+    let right = sigma5 p d (times12 p xi a b) in
+    let by = cross23 p (times12 p xi a b) in
+    let r100 : left.1.0.0 ≡ plus p right.1.0.0 (times p (plus p (minus p (times p d d) d) 1) by.1.0.0) = ring large (reify var) refl in
+    let s100 = ap (λ t. plus p right.1.0.0 (times p t by.1.0.0)) root in
+    let t100 : plus p right.1.0.0 (times p 0 by.1.0.0) ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ plus p right.1.0.1 (times p (plus p (minus p (times p d d) d) 1) by.1.0.1) = ring large (reify var) refl in
+    let s101 = ap (λ t. plus p right.1.0.1 (times p t by.1.0.1)) root in
+    let t101 : plus p right.1.0.1 (times p 0 by.1.0.1) ≡ right.1.0.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ plus p right.1.2.0 (times p (plus p (minus p (times p d d) d) 1) by.1.2.0) = ring large (reify var) refl in
+    let s120 = ap (λ t. plus p right.1.2.0 (times p t by.1.2.0)) root in
+    let t120 : plus p right.1.2.0 (times p 0 by.1.2.0) ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ plus p right.1.2.1 (times p (plus p (minus p (times p d d) d) 1) by.1.2.1) = ring large (reify var) refl in
+    let s121 = ap (λ t. plus p right.1.2.1 (times p t by.1.2.1)) root in
+    let t121 : plus p right.1.2.1 (times p 0 by.1.2.1) ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((left.0.0.0, left.0.0.1), (left.0.1.0, left.0.1.1), (left.0.2.0, left.0.2.1)), (((r100 ∙ s100 ∙ t100) i, (r101 ∙ s101 ∙ t101) i), (left.1.1.0, left.1.1.1), ((r120 ∙ s120 ∙ t120) i, (r121 ∙ s121 ∙ t121) i)))
+
+compose31 : (p : ℕ) (xi : Two) (d : ℕ) (a b : Twelve) → 1 < p → sixth p d
+    → sigma3 p d (frobenius2 p d (times12 p xi a b))
+      ≡ sigma4 p d (times12 p xi a b)
+compose31 p xi d a b large root =
+    let left = sigma3 p d (frobenius2 p d (times12 p xi a b)) in
+    let right = sigma4 p d (times12 p xi a b) in
+    let by = cross31 p (times12 p xi a b) in
+    let r100 : left.1.0.0 ≡ plus p right.1.0.0 (times p (plus p (minus p (times p d d) d) 1) by.1.0.0) = ring large (reify var) refl in
+    let s100 = ap (λ t. plus p right.1.0.0 (times p t by.1.0.0)) root in
+    let t100 : plus p right.1.0.0 (times p 0 by.1.0.0) ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ plus p right.1.0.1 (times p (plus p (minus p (times p d d) d) 1) by.1.0.1) = ring large (reify var) refl in
+    let s101 = ap (λ t. plus p right.1.0.1 (times p t by.1.0.1)) root in
+    let t101 : plus p right.1.0.1 (times p 0 by.1.0.1) ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ plus p right.1.1.0 (times p (plus p (minus p (times p d d) d) 1) by.1.1.0) = ring large (reify var) refl in
+    let s110 = ap (λ t. plus p right.1.1.0 (times p t by.1.1.0)) root in
+    let t110 : plus p right.1.1.0 (times p 0 by.1.1.0) ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ plus p right.1.1.1 (times p (plus p (minus p (times p d d) d) 1) by.1.1.1) = ring large (reify var) refl in
+    let s111 = ap (λ t. plus p right.1.1.1 (times p t by.1.1.1)) root in
+    let t111 : plus p right.1.1.1 (times p 0 by.1.1.1) ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ plus p right.1.2.0 (times p (plus p (minus p (times p d d) d) 1) by.1.2.0) = ring large (reify var) refl in
+    let s120 = ap (λ t. plus p right.1.2.0 (times p t by.1.2.0)) root in
+    let t120 : plus p right.1.2.0 (times p 0 by.1.2.0) ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ plus p right.1.2.1 (times p (plus p (minus p (times p d d) d) 1) by.1.2.1) = ring large (reify var) refl in
+    let s121 = ap (λ t. plus p right.1.2.1 (times p t by.1.2.1)) root in
+    let t121 : plus p right.1.2.1 (times p 0 by.1.2.1) ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. (((left.0.0.0, left.0.0.1), (left.0.1.0, left.0.1.1), (left.0.2.0, left.0.2.1)), (((r100 ∙ s100 ∙ t100) i, (r101 ∙ s101 ∙ t101) i), ((r110 ∙ s110 ∙ t110) i, (r111 ∙ s111 ∙ t111) i), ((r120 ∙ s120 ∙ t120) i, (r121 ∙ s121 ∙ t121) i)))
+
+sigma2-one : (p d : ℕ) → 1 < p
+    → sigma2 p d one12
+      ≡ one12
+sigma2-one p d large =
+    let left = sigma2 p d one12 in
+    let right = one12 in
+    let r010 : left.0.1.0 ≡ times p 0 0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ times p 0 0 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ times p 0 0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ times p 0 0 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ times p 0 0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ times p 0 0 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ times p 0 0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ times p 0 0 = ring large (reify var) refl in
+    λ i. (((left.0.0.0, left.0.0.1), ((r010 ∙ nought p) i, (r011 ∙ nought p) i), ((r020 ∙ nought p) i, (r021 ∙ nought p) i)), (((r100 ∙ nought p) i, (r101 ∙ nought p) i), (left.1.1.0, left.1.1.1), ((r120 ∙ nought p) i, (r121 ∙ nought p) i)))
+
+pub cyclotomic-square : (p : ℕ) (xi : Two) (a : Twelve) → 1 < p → cyclotomic p xi a
+    → granger-scott p xi a
+      ≡ times12 p xi a a
+cyclotomic-square p xi a large is =
+    let left = granger-scott p xi a in
+    let right = times12 p xi a a in
+    let r000 : left.0.0.0 ≡ plus p right.0.0.0 (plus p (minus p (adjugate12 p xi a).0.0.0 (conj12 p a).0.0.0) (minus p (adjugate12 p xi a).0.0.0 (conj12 p a).0.0.0)) = ring large (reify var) refl in
+    let s000 = ap (λ t. plus p right.0.0.0 (plus p (minus p t (conj12 p a).0.0.0) (minus p t (conj12 p a).0.0.0))) (ap (λ t. t.0.0.0) is) in
+    let t000 : plus p right.0.0.0 (plus p (minus p (conj12 p a).0.0.0 (conj12 p a).0.0.0) (minus p (conj12 p a).0.0.0 (conj12 p a).0.0.0)) ≡ right.0.0.0 = ring large (reify var) refl in
+    let r001 : left.0.0.1 ≡ plus p right.0.0.1 (plus p (minus p (adjugate12 p xi a).0.0.1 (conj12 p a).0.0.1) (minus p (adjugate12 p xi a).0.0.1 (conj12 p a).0.0.1)) = ring large (reify var) refl in
+    let s001 = ap (λ t. plus p right.0.0.1 (plus p (minus p t (conj12 p a).0.0.1) (minus p t (conj12 p a).0.0.1))) (ap (λ t. t.0.0.1) is) in
+    let t001 : plus p right.0.0.1 (plus p (minus p (conj12 p a).0.0.1 (conj12 p a).0.0.1) (minus p (conj12 p a).0.0.1 (conj12 p a).0.0.1)) ≡ right.0.0.1 = ring large (reify var) refl in
+    let r010 : left.0.1.0 ≡ plus p right.0.1.0 (plus p (minus p (adjugate12 p xi a).0.1.0 (conj12 p a).0.1.0) (minus p (adjugate12 p xi a).0.1.0 (conj12 p a).0.1.0)) = ring large (reify var) refl in
+    let s010 = ap (λ t. plus p right.0.1.0 (plus p (minus p t (conj12 p a).0.1.0) (minus p t (conj12 p a).0.1.0))) (ap (λ t. t.0.1.0) is) in
+    let t010 : plus p right.0.1.0 (plus p (minus p (conj12 p a).0.1.0 (conj12 p a).0.1.0) (minus p (conj12 p a).0.1.0 (conj12 p a).0.1.0)) ≡ right.0.1.0 = ring large (reify var) refl in
+    let r011 : left.0.1.1 ≡ plus p right.0.1.1 (plus p (minus p (adjugate12 p xi a).0.1.1 (conj12 p a).0.1.1) (minus p (adjugate12 p xi a).0.1.1 (conj12 p a).0.1.1)) = ring large (reify var) refl in
+    let s011 = ap (λ t. plus p right.0.1.1 (plus p (minus p t (conj12 p a).0.1.1) (minus p t (conj12 p a).0.1.1))) (ap (λ t. t.0.1.1) is) in
+    let t011 : plus p right.0.1.1 (plus p (minus p (conj12 p a).0.1.1 (conj12 p a).0.1.1) (minus p (conj12 p a).0.1.1 (conj12 p a).0.1.1)) ≡ right.0.1.1 = ring large (reify var) refl in
+    let r020 : left.0.2.0 ≡ plus p right.0.2.0 (plus p (minus p (adjugate12 p xi a).0.2.0 (conj12 p a).0.2.0) (minus p (adjugate12 p xi a).0.2.0 (conj12 p a).0.2.0)) = ring large (reify var) refl in
+    let s020 = ap (λ t. plus p right.0.2.0 (plus p (minus p t (conj12 p a).0.2.0) (minus p t (conj12 p a).0.2.0))) (ap (λ t. t.0.2.0) is) in
+    let t020 : plus p right.0.2.0 (plus p (minus p (conj12 p a).0.2.0 (conj12 p a).0.2.0) (minus p (conj12 p a).0.2.0 (conj12 p a).0.2.0)) ≡ right.0.2.0 = ring large (reify var) refl in
+    let r021 : left.0.2.1 ≡ plus p right.0.2.1 (plus p (minus p (adjugate12 p xi a).0.2.1 (conj12 p a).0.2.1) (minus p (adjugate12 p xi a).0.2.1 (conj12 p a).0.2.1)) = ring large (reify var) refl in
+    let s021 = ap (λ t. plus p right.0.2.1 (plus p (minus p t (conj12 p a).0.2.1) (minus p t (conj12 p a).0.2.1))) (ap (λ t. t.0.2.1) is) in
+    let t021 : plus p right.0.2.1 (plus p (minus p (conj12 p a).0.2.1 (conj12 p a).0.2.1) (minus p (conj12 p a).0.2.1 (conj12 p a).0.2.1)) ≡ right.0.2.1 = ring large (reify var) refl in
+    let r100 : left.1.0.0 ≡ plus p right.1.0.0 (plus p (minus p (adjugate12 p xi a).1.0.0 (conj12 p a).1.0.0) (minus p (adjugate12 p xi a).1.0.0 (conj12 p a).1.0.0)) = ring large (reify var) refl in
+    let s100 = ap (λ t. plus p right.1.0.0 (plus p (minus p t (conj12 p a).1.0.0) (minus p t (conj12 p a).1.0.0))) (ap (λ t. t.1.0.0) is) in
+    let t100 : plus p right.1.0.0 (plus p (minus p (conj12 p a).1.0.0 (conj12 p a).1.0.0) (minus p (conj12 p a).1.0.0 (conj12 p a).1.0.0)) ≡ right.1.0.0 = ring large (reify var) refl in
+    let r101 : left.1.0.1 ≡ plus p right.1.0.1 (plus p (minus p (adjugate12 p xi a).1.0.1 (conj12 p a).1.0.1) (minus p (adjugate12 p xi a).1.0.1 (conj12 p a).1.0.1)) = ring large (reify var) refl in
+    let s101 = ap (λ t. plus p right.1.0.1 (plus p (minus p t (conj12 p a).1.0.1) (minus p t (conj12 p a).1.0.1))) (ap (λ t. t.1.0.1) is) in
+    let t101 : plus p right.1.0.1 (plus p (minus p (conj12 p a).1.0.1 (conj12 p a).1.0.1) (minus p (conj12 p a).1.0.1 (conj12 p a).1.0.1)) ≡ right.1.0.1 = ring large (reify var) refl in
+    let r110 : left.1.1.0 ≡ plus p right.1.1.0 (plus p (minus p (adjugate12 p xi a).1.1.0 (conj12 p a).1.1.0) (minus p (adjugate12 p xi a).1.1.0 (conj12 p a).1.1.0)) = ring large (reify var) refl in
+    let s110 = ap (λ t. plus p right.1.1.0 (plus p (minus p t (conj12 p a).1.1.0) (minus p t (conj12 p a).1.1.0))) (ap (λ t. t.1.1.0) is) in
+    let t110 : plus p right.1.1.0 (plus p (minus p (conj12 p a).1.1.0 (conj12 p a).1.1.0) (minus p (conj12 p a).1.1.0 (conj12 p a).1.1.0)) ≡ right.1.1.0 = ring large (reify var) refl in
+    let r111 : left.1.1.1 ≡ plus p right.1.1.1 (plus p (minus p (adjugate12 p xi a).1.1.1 (conj12 p a).1.1.1) (minus p (adjugate12 p xi a).1.1.1 (conj12 p a).1.1.1)) = ring large (reify var) refl in
+    let s111 = ap (λ t. plus p right.1.1.1 (plus p (minus p t (conj12 p a).1.1.1) (minus p t (conj12 p a).1.1.1))) (ap (λ t. t.1.1.1) is) in
+    let t111 : plus p right.1.1.1 (plus p (minus p (conj12 p a).1.1.1 (conj12 p a).1.1.1) (minus p (conj12 p a).1.1.1 (conj12 p a).1.1.1)) ≡ right.1.1.1 = ring large (reify var) refl in
+    let r120 : left.1.2.0 ≡ plus p right.1.2.0 (plus p (minus p (adjugate12 p xi a).1.2.0 (conj12 p a).1.2.0) (minus p (adjugate12 p xi a).1.2.0 (conj12 p a).1.2.0)) = ring large (reify var) refl in
+    let s120 = ap (λ t. plus p right.1.2.0 (plus p (minus p t (conj12 p a).1.2.0) (minus p t (conj12 p a).1.2.0))) (ap (λ t. t.1.2.0) is) in
+    let t120 : plus p right.1.2.0 (plus p (minus p (conj12 p a).1.2.0 (conj12 p a).1.2.0) (minus p (conj12 p a).1.2.0 (conj12 p a).1.2.0)) ≡ right.1.2.0 = ring large (reify var) refl in
+    let r121 : left.1.2.1 ≡ plus p right.1.2.1 (plus p (minus p (adjugate12 p xi a).1.2.1 (conj12 p a).1.2.1) (minus p (adjugate12 p xi a).1.2.1 (conj12 p a).1.2.1)) = ring large (reify var) refl in
+    let s121 = ap (λ t. plus p right.1.2.1 (plus p (minus p t (conj12 p a).1.2.1) (minus p t (conj12 p a).1.2.1))) (ap (λ t. t.1.2.1) is) in
+    let t121 : plus p right.1.2.1 (plus p (minus p (conj12 p a).1.2.1 (conj12 p a).1.2.1) (minus p (conj12 p a).1.2.1 (conj12 p a).1.2.1)) ≡ right.1.2.1 = ring large (reify var) refl in
+    λ i. ((((r000 ∙ s000 ∙ t000) i, (r001 ∙ s001 ∙ t001) i), ((r010 ∙ s010 ∙ t010) i, (r011 ∙ s011 ∙ t011) i), ((r020 ∙ s020 ∙ t020) i, (r021 ∙ s021 ∙ t021) i)), (((r100 ∙ s100 ∙ t100) i, (r101 ∙ s101 ∙ t101) i), ((r110 ∙ s110 ∙ t110) i, (r111 ∙ s111 ∙ t111) i), ((r120 ∙ s120 ∙ t120) i, (r121 ∙ s121 ∙ t121) i)))
+
+pub cyclotomic-times : (p : ℕ) (xi : Two) (a b : Twelve) → 1 < p → cyclotomic p xi a → cyclotomic p xi b
+    → cyclotomic p xi (times12 p xi a b)
+cyclotomic-times p xi a b large is-a is-b =
+    adjugate-times p xi a b large ∙ ap₂ (times12 p xi) is-a is-b ∙ sym (conj-times p xi a b large)
+
+pub cyclotomic-conj : (p : ℕ) (xi : Two) (a : Twelve) → 1 < p → cyclotomic p xi a → cyclotomic p xi (conj12 p a)
+cyclotomic-conj p xi a large is = adjugate-conj p xi a large ∙ ap (conj12 p) is
+
+-- If a times b is 1, then the conjugate of a, times b, is an element of norm 1 down to degree 6. Times its power p^2,
+-- that lands in the cyclotomic subgroup.
+pub conj-over : (p : ℕ) (xi : Two) (a b : Twelve) → 1 < p → times12 p xi a b ≡ one12
+    → times12 p xi (times12 p xi (conj12 p a) b) (conj12 p (times12 p xi (conj12 p a) b)) ≡ one12
+conj-over p xi a b large inverse =
+    quotient p xi a b large ∙ ap (λ t. times12 p xi (conj12 p t) t) inverse ∙ one-quotient p xi large
+
+pub lands : (p : ℕ) (xi : Two) (d : ℕ) (a b : Twelve) → 1 < p → sixth p d
+    → times12 p xi (times12 p xi a b) (conj12 p (times12 p xi a b)) ≡ one12
+    → cyclotomic p xi (times12 p xi (frobenius2 p d (times12 p xi a b)) (times12 p xi a b))
+lands p xi d a b large root unit =
+    let z = times12 p xi a b in
+    let s = frobenius2 p d z in
+    let ones : times12 p xi (sigma2 p d z) (sigma5 p d z) ≡ one12 =
+      ap (times12 p xi (sigma2 p d z)) (sym (compose23 p xi d a b large root))
+      ∙ ap (λ t. times12 p xi (sigma2 p d z) (sigma2 p d t)) (sigma3-conj p d z large)
+      ∙ sigma2-times p xi d z (conj12 p z) large root
+      ∙ ap (sigma2 p d) unit
+      ∙ sigma2-one p d large in
+    let left : adjugate12 p xi (times12 p xi s z) ≡ times12 p xi (sigma4 p d z) (sigma3 p d z) =
+      adjugate-times p xi s z large
+      ∙ ap₂ (times12 p xi) (sym (adjugate-sigma p xi d s large root)) (sym (adjugate-sigma p xi d z large root))
+      ∙ ap₂ (λ x y. times12 p xi (times12 p xi x y) (times12 p xi (sigma2 p d z) (sigma4 p d z)))
+          (compose21 p xi d a b large root) (compose41 p xi d a b large root)
+      ∙ swap p xi (sigma3 p d z) (sigma5 p d z) (sigma2 p d z) (sigma4 p d z) large
+      ∙ ap (times12 p xi (times12 p xi (sigma4 p d z) (sigma3 p d z))) ones
+      ∙ times-one p xi (sigma4 p d z) (sigma3 p d z) large in
+    let right : conj12 p (times12 p xi s z) ≡ times12 p xi (sigma4 p d z) (sigma3 p d z) =
+      conj-times p xi s z large
+      ∙ ap₂ (times12 p xi) (sym (sigma3-conj p d s large)) (sym (sigma3-conj p d z large))
+      ∙ ap (λ t. times12 p xi t (sigma3 p d z)) (compose31 p xi d a b large root) in
+    left ∙ sym right

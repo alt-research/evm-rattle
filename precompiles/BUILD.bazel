@@ -5,6 +5,7 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "//blake2",
+        "//bls12381",
         "//bn254",
         "//curves",
         "//evm",

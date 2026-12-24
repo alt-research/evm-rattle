@@ -4,7 +4,7 @@
 
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.field.specs use Two, minus2, over2, plus2, times2
-from native.Bool use eqb
+from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, ◌&&◌
 from std.Path use ◌≡◌
 
@@ -23,6 +23,11 @@ same2 a b = eqb a.0 b.0 && eqb a.1 b.1
 -- x^3 + a x + b
 abbrev pub right_side2 : Curve2 → Two → Two
 right_side2 C x = plus2 C.p (times2 C.p (plus2 C.p (times2 C.p x x) C.a) x) C.b
+
+-- Whether the coordinates are below p and satisfy the equation of the curve
+abbrev pub is_on2 : Curve2 → (x y : Two) → Bool
+is_on2 C x y =
+  (ltb x.0 C.p && ltb x.1 C.p) && ((ltb y.0 C.p && ltb y.1 C.p) && same2 (times2 C.p y y) (right_side2 C x))
 
 abbrev pub third2 : (p : ℕ) (slope x1 y1 x2 : Two) → Point2
 third2 p slope x1 y1 x2 =

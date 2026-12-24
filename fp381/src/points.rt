@@ -1,7 +1,7 @@
 //! Points on the two curves of BLS12-381. Code holds a point as x / z^2 and y / z^3, so that it divides only once, at the
 //! end. `weierstrass` says what the sum of two points is, in x and y.
 
-use crate::{Fp, Fp2};
+use crate::{Fp, Fp2, Limbs};
 
 /// A point of y^2 = x^3 + 4: x / z^2 and y / z^3, or infinity if z is 0
 #[derive(Clone, Copy)]
@@ -16,6 +16,20 @@ impl G1 {
         ensures { specs.point1 result ≡ specs.infinity }
     {
         G1 { x: Fp::one(), y: Fp::one(), z: Fp::zero() }
+    }
+
+    /// Whether these are the coordinates of a point on the curve
+    pub fn contains(x: Fp, y: Fp) -> bool
+        ensures { result ≡ specs.is_on specs.E1 x y }
+    {
+        x.bounded();
+        y.bounded();
+        let xx = x.square();
+        let xxx = xx.mul(x);
+        let four = Fp::of(Limbs::new(4, 0, 0, 0, 0, 0));
+        let right = xxx.add(four);
+        let yy = y.square();
+        yy.is(right)
     }
 
     /// The point with these coordinates, or infinity
@@ -54,6 +68,13 @@ impl G1 {
         let x = self.x.mul(ii);
         let y = self.y.mul(iii);
         Some((x, y))
+    }
+
+    /// The coordinates, unless it is infinity
+    pub fn to_affine(self) -> Option<(Fp, Fp)>
+        ensures { specs.finite1 result ≡ specs.point1 self }
+    {
+        if self.z.is_zero() { None } else { self.to_affine_from(self.z.inverse()) }
     }
 
     /// Twice a point
@@ -159,6 +180,20 @@ impl G2 {
         G2 { x: Fp2::one(), y: Fp2::one(), z: Fp2::zero() }
     }
 
+    /// Whether these are the coordinates of a point on the curve
+    pub fn contains(x: Fp2, y: Fp2) -> bool
+        ensures { result ≡ specs.is_on2 specs.E2 (specs.two x) (specs.two y) }
+    {
+        x.bounded();
+        y.bounded();
+        let xx = x.square();
+        let xxx = xx.mul(x);
+        let four = Fp::of(Limbs::new(4, 0, 0, 0, 0, 0));
+        let right = xxx.add(Fp2::new(four, four));
+        let yy = y.square();
+        yy.is(right)
+    }
+
     /// The point with these coordinates, or infinity
     pub fn from_affine(p: Option<(Fp2, Fp2)>) -> G2
         ensures { specs.point2 result ≡ specs.finite2 p }
@@ -195,6 +230,13 @@ impl G2 {
         let x = self.x.mul(ii);
         let y = self.y.mul(iii);
         Some((x, y))
+    }
+
+    /// The coordinates, unless it is infinity
+    pub fn to_affine(self) -> Option<(Fp2, Fp2)>
+        ensures { specs.finite2 result ≡ specs.point2 self }
+    {
+        if self.z.is_zero() { None } else { self.to_affine_from(self.z.inverse()) }
     }
 
     /// Twice a point

@@ -5,6 +5,7 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod guess;
 mod limbs;
 mod points;
 mod powers;
@@ -174,6 +175,16 @@ impl Fp {
         ensures { result ≡ n % specs.P }
     {
         Fp { form: halve(SQUARE, n) }
+    }
+
+    /// The element that is a number, or nothing if the number isn't below P
+    pub fn checked(n: Limbs) -> Option<Fp>
+        ensures none { result ≡ None → specs.P ≤ n }
+        ensures some { (a : ℕ) → result ≡ Some a → (a ≡ n) × (n < specs.P) }
+    {
+        let (less, is_large) = n.plus(GAP);
+        less.bounded();
+        if is_large { None } else { Some(Fp::of(n)) }
     }
 
     /// The number below P that an element is

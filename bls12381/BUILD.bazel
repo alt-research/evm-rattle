@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "bls12381",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//field",
+        "//fp381",
+        "//weierstrass",
+        "//word",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "bls12381_test",
+    size = "small",
+    crate = ":bls12381",
+)

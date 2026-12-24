@@ -2,43 +2,23 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Bytes ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 use Rattle.word.crate.needs as needs
 from Rattle.word.specs use number
-from Rattle.word.specs.Lemmas.Bytes use of_both
-from native.Bits use eq_of_test_bit-eq, test_bit-div-two-pow, test_bit-mod-two-pow
-from native.List use drop, length, length-append, take, drop-drop, drop-append, take-add, take_left, drop_left, length-take_of_le, take-append-drop
-from native.Nat use div-div-eq-div-mul, pow-add
-from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.word.specs.Lemmas.Bytes use digits_above, digits_below, of_both
+from native.List use drop, length, length-append, take, drop-drop, take-add, take_left, drop_left, length-take_of_le, take-append-drop
+from std.List use List, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
 
 -- ---- The digits of a number are the groups of its bytes
-
-byte_below : (place n : ℕ) → place + 8 ≤ 64 → n % 2 ^ 64 / 2 ^ place % 2 ^ 8 ≡ n / 2 ^ place % 2 ^ 8
-byte_below place n inside = eq_of_test_bit-eq _ _ λ i.
-    grind_qf only (inside, test_bit-mod-two-pow 8 (n % 2 ^ 64 / 2 ^ place) i, test_bit-mod-two-pow 8 (n / 2 ^ place) i,
-      test_bit-div-two-pow place (n % 2 ^ 64) i, test_bit-div-two-pow place n i, test_bit-mod-two-pow 64 n (place + i))
-
-below : (count n : ℕ) → count ≤ 8 → big_endian count (n % 2 ^ 64) ≡ big_endian count n
-below zero _ _ = refl
-below (suc count) n few = ap₂ ◌∷◌ (byte_below (8 * count) n (omega only few)) (below count n (omega only few))
-
-above : (count n : ℕ) → big_endian (count + 8) n ≡ big_endian count (n / 2 ^ 64) ++ big_endian 8 n
-above zero _ = refl
-above (suc count) n =
-    let next : suc count + 8 ≡ suc (count + 8) = omega only in
-    let place : n / 2 ^ 64 / 2 ^ (8 * count) ≡ n / 2 ^ (8 * (count + 8)) =
-      div-div-eq-div-mul n (2 ^ 64) (2 ^ (8 * count)) ∙ ap (λ it. n / it) (sym (pow-add 2 64 (8 * count)))
-      ∙ ap (λ it. n / 2 ^ it) {y = 8 * (count + 8)} (omega only) in
-    ap (λ it. big_endian it n) next ∙ ap₂ ◌∷◌ (ap (λ it. it % 256) (sym place)) (above count n)
 
 lowest_group : (count l h : ℕ) → l < 2 ^ 64 → big_endian (count + 8) (l + 2 ^ 64 * h) ≡ big_endian count h ++ big_endian 8 l
 lowest_group count l h fits =
     let n = l + 2 ^ 64 * h in
     let top : n / 2 ^ 64 ≡ h = omega only fits in
     let bottom : n % 2 ^ 64 ≡ l = omega only fits in
-    above count n ∙ ap₂ ◌++◌ (ap (big_endian count) top) (sym (below 8 n (omega only)) ∙ ap (big_endian 8) bottom)
+    digits_above count 8 n ∙ ap₂ ◌++◌ (ap (big_endian count) top) (sym (digits_below 8 8 n (omega only)) ∙ ap (big_endian 8) bottom)
 
 pub groups : (a b c d : ℕ)
     → a < 2 ^ 64

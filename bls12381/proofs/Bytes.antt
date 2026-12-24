@@ -1,0 +1,128 @@
+-- A number's 64 bytes are those of two words.
+from RattleGenerated.Prelude use ThisTarget
+mod Bytes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.bls12381.crate.needs as needs
+from Rattle.bls12381.specs use P, number_from
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.fp381.specs use digits
+from Rattle.word.specs.Lemmas.Bytes use digits_above, digits_below, of_both
+from native.List use
+    drop, drop-drop, drop_left, get_elem?, length, length-append, length-drop, length-take_of_le, take, take-add,
+    take_left
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Reading
+
+joined : (bytes : List ℕ) (at : ℕ) → at + 64 ≤ length bytes
+    → number_from bytes at
+      ≡ of_big_endian (take 32 (drop at bytes)) * 2 ^ 256 + of_big_endian (take 32 (drop (at + 32) bytes))
+joined bytes at inside =
+    let front = take 32 (drop at bytes) in
+    let back = take 32 (drop (at + 32) bytes) in
+    let size : length back ≡ 32 =
+      length-take_of_le 32 (drop (at + 32) bytes) (omega only (length-drop (at + 32) bytes, inside)) in
+    ap of_big_endian (take-add 32 32 (drop at bytes) ∙ ap (λ it. front ++ take 32 it) (drop-drop 32 at bytes))
+    ∙ of_both front back
+    ∙ ap (λ n. of_big_endian front * 256 ^ n + of_big_endian back) size
+
+pub bytes-read-returns-then-h3-ne0-clause-none {𝓁} : needs.bytes-read-returns-then-h3-ne0-clause-none-goal {𝓁}
+bytes-read-returns-then-h3-ne0-clause-none known _ =
+    let whole = joined known.args.bytes.now known.args.at known.requires in
+    let high = sym known.read.ensures.value ∙ known.digits-h0.ensures.value in
+    elim known.after-if-h2-ne0-2.branch [
+      | inl way ↦ omega only (whole, high, way.if-h2-ne0.is)
+      | inr way ↦ omega only (whole, high, way.if-h3-ne0.is)
+    ]
+
+pub bytes-read-returns-clause-none {𝓁} : needs.bytes-read-returns-clause-none-goal {𝓁}
+bytes-read-returns-clause-none known is =
+    let whole = joined known.args.bytes.now known.args.at known.requires in
+    let high = sym known.read.ensures.value ∙ known.digits-h0.ensures.value in
+    let low = sym known.read-2.ensures.value ∙ known.digits-l0.ensures.value in
+    omega only (whole, high, low, known.if-h2-ne0.is, known.if-h3-ne0.is, known.new.ensures.value,
+      known.checked.ensures.none is)
+
+pub bytes-read-returns-clause-some {𝓁} : needs.bytes-read-returns-clause-some-goal {𝓁}
+bytes-read-returns-clause-some known a is =
+    let whole = joined known.args.bytes.now known.args.at known.requires in
+    let high = sym known.read.ensures.value ∙ known.digits-h0.ensures.value in
+    let low = sym known.read-2.ensures.value ∙ known.digits-l0.ensures.value in
+    let same : known.new.result ≡ number_from known.args.bytes.now known.args.at =
+      omega only (whole, high, low, known.if-h2-ne0.is, known.if-h3-ne0.is, known.new.ensures.value) in
+    let (value, small) = known.checked.ensures.some a is in
+    (value ∙ same, omega only (small, same))
+
+-- ---- Writing
+
+big_endian_length : (count n : ℕ) → length (big_endian count n) ≡ count
+big_endian_length zero _ = refl
+big_endian_length (suc count) n = ap suc (big_endian_length count n)
+
+two_words : (h l : ℕ) → l < 2 ^ 256 → big_endian 64 (l + 2 ^ 256 * h) ≡ big_endian 32 h ++ big_endian 32 l
+two_words h l fits =
+    let n = l + 2 ^ 256 * h in
+    let top : n / 2 ^ 256 ≡ h = omega only fits in
+    let bottom : n % 2 ^ 256 ≡ l = omega only fits in
+    digits_above 32 32 n
+    ∙ ap₂ ◌++◌ (ap (big_endian 32) top) (sym (digits_below 32 32 n (omega only)) ∙ ap (big_endian 32) bottom)
+
+-- Two writes, one after the other
+write_both : (old now then first second : List ℕ) (at : ℕ) → at + 64 ≤ length old → length first ≡ 32
+    → now ≡ take at old ++ first ++ drop (at + 32) old
+    → then ≡ take (at + 32) now ++ second ++ drop (at + 32 + 32) now
+    → then ≡ take at old ++ (first ++ second) ++ drop (at + 64) old
+write_both old now then first second at inside size is next =
+    let front = take at old ++ first in
+    let rest = drop (at + 32) old in
+    let long : length front ≡ at + 32 =
+      omega only (length-append (take at old) first, length-take_of_le at old (omega only inside), size) in
+    let before : take (at + 32) now ≡ front =
+      ap (take (at + 32)) is ∙ ap (λ it. take it (front ++ rest)) (sym long) ∙ take_left front rest in
+    let after : drop (at + 32) now ≡ rest =
+      ap (drop (at + 32)) is ∙ ap (λ it. drop it (front ++ rest)) (sym long) ∙ drop_left front rest in
+    let last : drop (at + 32 + 32) now ≡ drop (at + 64) old =
+      sym (drop-drop 32 (at + 32) now) ∙ ap (drop 32) after ∙ drop-drop 32 (at + 32) old
+      ∙ ap (λ it. drop it old) {x = at + 32 + 32} {y = at + 64} (omega only) in
+    next ∙ ap₂ (λ a c. a ++ second ++ c) before last
+    ∙ ap (λ it. it ++ drop (at + 64) old) (append_assoc (take at old) first second)
+
+-- What a list of digits spells from place i on
+next_digit : (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ some v
+    → digits (drop i xs) ≡ v + 2 ^ 64 * digits (drop (suc i) xs)
+next_digit [] zero v is = absurd (none-ne-some v is)
+next_digit [] (suc _) v is = absurd (none-ne-some v is)
+next_digit (x ∷ xs) zero v is = ap (λ it. it + 2 ^ 64 * digits xs) (some-injective x v is)
+next_digit (_ ∷ xs) (suc i) v is = next_digit xs i v is
+
+no_digits : (xs : List ℕ) (i : ℕ) → length xs ≤ i → digits (drop i xs) ≡ 0
+no_digits [] zero _ = refl
+no_digits [] (suc _) _ = refl
+no_digits (_ ∷ xs) zero few = absurd (omega only few)
+no_digits (_ ∷ xs) (suc i) few = no_digits xs i (omega only few)
+
+pub bytes-write-returns {𝓁} : needs.bytes-write-returns-goal {𝓁}
+bytes-write-returns known =
+    let old = known.args.bytes.old in
+    let at = known.args.at in
+    let xs = known.digits-l0.result in
+    let h = known.new.result in
+    let l = known.new-2.result in
+    let spelled : digits xs ≡ l + 2 ^ 256 * h =
+      omega only (next_digit xs 0 _ known.element-value.is, next_digit xs 1 _ known.element-value-2.is,
+        next_digit xs 2 _ known.element-value-3.is, next_digit xs 3 _ known.element-value-4.is,
+        next_digit xs 4 _ known.element-value-5.is, next_digit xs 5 _ known.element-value-6.is,
+        no_digits xs 6 (omega only known.digits-l0.range-length), known.new.ensures.value, known.new-2.ensures.value) in
+    let fits : l < 2 ^ 256 =
+      omega only (known.new-2.ensures.value, known.ranges-l0.l0, known.ranges-l1.l1, known.ranges-l2.l2,
+        known.ranges-l3.l3) in
+    let whole : known.args.a ≡ l + 2 ^ 256 * h =
+      sym known.number.ensures.value ∙ sym known.digits-l0.ensures.value ∙ spelled in
+    known.end-bytes
+    ∙ write_both old known.borrow-write.new known.borrow-write-2.new (big_endian 32 h) (big_endian 32 l) at
+        known.requires (big_endian_length 32 h) known.write.ensures.value known.write-2.ensures.value
+    ∙ ap (λ it. take at old ++ it ++ drop (at + 64) old) (sym (ap (big_endian 64) whole ∙ two_words h l fits))

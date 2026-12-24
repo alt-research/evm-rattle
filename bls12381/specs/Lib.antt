@@ -1,0 +1,69 @@
+-- Adding points of BLS12-381, as EIP-2537 says. EELS: `bls12_381/__init__.py`, `bls12_381_g1.py` and
+-- `bls12_381_g2.py`
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.field.specs use Two
+pub from Rattle.fp381.specs use E1, E2, P, point1, point2
+from Rattle.weierstrass.specs use Point, add, affine, infinity, is_on
+from Rattle.weierstrass.specs.Extension use Point2, add2, affine2, infinity2, is_on2, same2
+from native.Bool use eqb, ltb
+from native.List use drop, take
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+
+-- ---- Encoding: a number modulo P has 64 bytes, and has to be below P. All coordinates 0 are infinity, and other
+-- points have to be on the curve. For sums, nothing checks that they are in the subgroup.
+
+-- The number in the 64 bytes from `at` on
+abbrev pub number_from : List ℕ → (at : ℕ) → ℕ
+number_from bytes at = of_big_endian (take 64 (drop at bytes))
+
+-- Two such numbers one after the other: c0, and then c1
+abbrev pub pair_from : List ℕ → (at : ℕ) → Two
+pair_from bytes at = (number_from bytes at, number_from bytes (at + 64))
+
+-- EELS: bytes_to_g1, without the check of the subgroup
+abbrev pub decode1 : (x y : ℕ) → Option Point
+decode1 x y =
+  cond (ltb x P && ltb y P)
+    (cond (eqb x 0 && eqb y 0) (some infinity) (cond (is_on E1 x y) (some (affine x y)) none)) none
+
+-- EELS: bytes_to_g2, without the check of the subgroup
+abbrev pub decode2 : (x y : Two) → Option Point2
+decode2 x y =
+  cond ((ltb x.0 P && ltb x.1 P) && (ltb y.0 P && ltb y.1 P))
+    (cond (same2 x (0, 0) && same2 y (0, 0)) (some infinity2) (cond (is_on2 E2 x y) (some (affine2 x y)) none)) none
+
+-- EELS: g1_to_bytes
+abbrev pub encode1 : Point → List ℕ
+encode1 infinity = big_endian 64 0 ++ big_endian 64 0
+encode1 (affine x y) = big_endian 64 x ++ big_endian 64 y
+
+-- EELS: g2_to_bytes
+abbrev pub encode2 : Point2 → List ℕ
+encode2 infinity2 = (big_endian 64 0 ++ big_endian 64 0) ++ (big_endian 64 0 ++ big_endian 64 0)
+encode2 (affine2 x y) = (big_endian 64 x.0 ++ big_endian 64 x.1) ++ (big_endian 64 y.0 ++ big_endian 64 y.1)
+
+-- ---- The two contracts, for two points in 256 and in 512 bytes
+
+-- EELS: bls12_g1_add
+abbrev pub g1_add : List ℕ → Option (List ℕ)
+g1_add input = elim (decode1 (number_from input 0) (number_from input 64)) [
+    | none ↦ none
+    | some A ↦ elim (decode1 (number_from input 128) (number_from input 192)) [
+        | none ↦ none
+        | some B ↦ some (encode1 (add E1 A B))
+      ]
+  ]
+
+-- EELS: bls12_g2_add
+abbrev pub g2_add : List ℕ → Option (List ℕ)
+g2_add input = elim (decode2 (pair_from input 0) (pair_from input 128)) [
+    | none ↦ none
+    | some A ↦ elim (decode2 (pair_from input 256) (pair_from input 384)) [
+        | none ↦ none
+        | some B ↦ some (encode2 (add2 E2 A B))
+      ]
+  ]

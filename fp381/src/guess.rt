@@ -1,0 +1,97 @@
+//! The inverse by Euclid's algorithm, with halving for dividing. It is faster than a power. Nothing here says that the
+//! result is right: `inverse` checks it, and falls back on the power.
+
+use crate::{Fp, Fp2, Limbs, MODULUS};
+
+/// Each step halves one of two numbers below 2^381, or makes one even for the next step. So 4 * 381 steps are enough.
+const STEPS: u32 = 1524;
+
+/// Half of a number that has one more binary digit above it
+#[inline]
+fn half(a: Limbs, above: bool) -> Limbs {
+    let top = if above { 0x8000000000000000 } else { 0 };
+    Limbs {
+        w0: a.w0 >> 1 | a.w1 << 63,
+        w1: a.w1 >> 1 | a.w2 << 63,
+        w2: a.w2 >> 1 | a.w3 << 63,
+        w3: a.w3 >> 1 | a.w4 << 63,
+        w4: a.w4 >> 1 | a.w5 << 63,
+        w5: a.w5 >> 1 | top,
+    }
+}
+
+/// Half of a number below P, modulo P
+#[inline]
+fn halved(a: Limbs) -> Limbs {
+    if a.w0 % 2 == 0 {
+        half(a, false)
+    } else {
+        let (sum, carry) = a.plus(MODULUS);
+        half(sum, carry)
+    }
+}
+
+/// a - b modulo P, for numbers below it
+#[inline]
+fn apart(a: Limbs, b: Limbs) -> Limbs {
+    let (difference, below) = a.minus(b);
+    if below { difference.plus(MODULUS).0 } else { difference }
+}
+
+/// Most likely the inverse of a number below P. The loop keeps `u` as `x a` and `v` as `y a` modulo P.
+pub(crate) fn guess(a: Limbs) -> Limbs {
+    let (mut u, mut v) = (a, MODULUS);
+    let (mut x, mut y) = (Limbs::new(1, 0, 0, 0, 0, 0), Limbs::new(0, 0, 0, 0, 0, 0));
+    let one = x;
+    let mut left = STEPS;
+    while left > 0 {
+        left -= 1;
+        if u.w0 % 2 == 0 {
+            u = half(u, false);
+            x = halved(x);
+        } else if v.w0 % 2 == 0 {
+            v = half(v, false);
+            y = halved(y);
+        } else if u.is(one) {
+            return x;
+        } else if v.is(one) {
+            return y;
+        } else {
+            let (difference, below) = u.minus(v);
+            if below {
+                v = v.minus(u).0;
+                y = apart(y, x);
+            } else {
+                u = difference;
+                x = apart(x, y);
+            }
+        }
+    }
+    x
+}
+
+impl Fp {
+    /// The inverse. 0 has none, and gives 0.
+    pub fn inverse(self) -> Fp
+        ensures inverse { self ≢ 0 → specs.times specs.P self result ≡ 1 }
+    {
+        if self.is_zero() { self } else { self.invert_from(Fp::of(guess(self.number()))) }
+    }
+}
+
+impl Fp2 {
+    /// The inverse. 0 has none, and gives 0.
+    pub fn inverse(self) -> Fp2
+        ensures inverse {
+            (self.c0 ≢ 0 ⊎ self.c1 ≢ 0)
+            → (specs.times-real specs.P self.c0 self.c1 result.c0 result.c1 ≡ 1)
+              × (specs.times-imaginary specs.P self.c0 self.c1 result.c0 result.c1 ≡ 0)
+        }
+    {
+        if self.is_zero() {
+            return self;
+        }
+        let norm = self.c0.square().add(self.c1.square()).inverse();
+        self.invert_from(Fp2::new(self.c0.mul(norm), self.c1.mul(norm).neg()))
+    }
+}

@@ -1,0 +1,10 @@
+-- The default tactic, and the goals that it leaves
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Bytes
+pub from Bytes use *
+
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub ruleset default_tactic = auto

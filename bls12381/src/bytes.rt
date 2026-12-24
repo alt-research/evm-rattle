@@ -1,0 +1,32 @@
+//! Numbers modulo P as 64 bytes, the highest first
+
+use fp381::{Fp, Limbs};
+use word::U256;
+
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian };
+
+/// The number in the 64 bytes from `at` on, or nothing if it isn't below P
+pub fn read(bytes: &[u8], at: usize) -> Option<Fp>
+    requires { at + 64 ≤ length bytes.now }
+    ensures none { result ≡ None → specs.P ≤ specs.number_from bytes.now at }
+    ensures some {
+        (a : ℕ) → result ≡ Some a → (a ≡ specs.number_from bytes.now at) × (specs.number_from bytes.now at < specs.P)
+    }
+{
+    let (h0, h1, h2, h3) = U256::read(bytes, at).digits();
+    let (l0, l1, l2, l3) = U256::read(bytes, at + 32).digits();
+    if h2 != 0 || h3 != 0 {
+        return None;
+    }
+    Fp::checked(Limbs::new(l0, l1, l2, l3, h0, h1))
+}
+
+/// Writes a number's 64 bytes from `at` on.
+pub fn write(a: Fp, bytes: &mut [u8], at: usize)
+    requires { at + 64 ≤ length bytes.old }
+    ensures { bytes.new ≡ take at bytes.old ++ big_endian 64 a ++ drop (at + 64) bytes.old }
+{
+    let [l0, l1, l2, l3, h0, h1] = a.number().digits();
+    U256::new(h0, h1, 0, 0).write(bytes, at);
+    U256::new(l0, l1, l2, l3).write(bytes, at + 32);
+}

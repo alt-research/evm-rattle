@@ -1,0 +1,105 @@
+//! Adding points of both groups of BLS12-381
+//!
+//! `specs/Lib.antt` says what the results are, after EIP-2537. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod bytes;
+#[cfg(test)]
+mod tests;
+
+use bytes::{read, write};
+use fp381::{Fp, Fp2, G1, G2};
+
+/// The point of G1 with the coordinates in the 128 bytes from `at` on, or nothing if there is no such point
+fn decode1(input: &[u8], at: usize) -> Option<G1>
+    requires { at + 128 ≤ length input.now }
+    ensures none {
+        result ≡ None → specs.decode1 (specs.number_from input.now at) (specs.number_from input.now (at + 64)) ≡ None
+    }
+    ensures some {
+        (t : _) → result ≡ Some t
+        → specs.decode1 (specs.number_from input.now at) (specs.number_from input.now (at + 64)) ≡ Some (specs.point1 t)
+    }
+{
+    let x = read(input, at)?;
+    let y = read(input, at + 64)?;
+    if x.is_zero() && y.is_zero() {
+        return Some(G1::infinity());
+    }
+    if G1::contains(x, y) { Some(G1::from_affine(Some((x, y)))) } else { None }
+}
+
+/// The same for G2, in 256 bytes
+fn decode2(input: &[u8], at: usize) -> Option<G2>
+    requires { at + 256 ≤ length input.now }
+    ensures none {
+        result ≡ None → specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 128)) ≡ None
+    }
+    ensures some {
+        (t : _) → result ≡ Some t
+        → specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 128)) ≡ Some (specs.point2 t)
+    }
+{
+    let x0 = read(input, at)?;
+    let x1 = read(input, at + 64)?;
+    let y0 = read(input, at + 128)?;
+    let y1 = read(input, at + 192)?;
+    let x = Fp2::new(x0, x1);
+    let y = Fp2::new(y0, y1);
+    if x.is_zero() && y.is_zero() {
+        return Some(G2::infinity());
+    }
+    if G2::contains(x, y) { Some(G2::from_affine(Some((x, y)))) } else { None }
+}
+
+/// A point's coordinates in 128 bytes, which are all 0 for infinity
+fn encode1(t: G1) -> [u8; 128]
+    ensures { result ≡ specs.encode1 (specs.point1 t) }
+{
+    let (x, y) = match t.to_affine() {
+        Some(q) => q,
+        None => (Fp::zero(), Fp::zero()),
+    };
+    let mut bytes = [0; 128];
+    write(x, &mut bytes, 0);
+    write(y, &mut bytes, 64);
+    bytes
+}
+
+/// The same for G2, in 256 bytes
+fn encode2(t: G2) -> [u8; 256]
+    ensures { result ≡ specs.encode2 (specs.point2 t) }
+{
+    let (x, y) = match t.to_affine() {
+        Some(q) => q,
+        None => (Fp2::zero(), Fp2::zero()),
+    };
+    let mut bytes = [0; 256];
+    write(x.c0, &mut bytes, 0);
+    write(x.c1, &mut bytes, 64);
+    write(y.c0, &mut bytes, 128);
+    write(y.c1, &mut bytes, 192);
+    bytes
+}
+
+/// BLS12_G1ADD: the sum of two points of G1, or nothing if one isn't a point
+pub fn add1(input: &[u8]) -> Option<[u8; 128]>
+    requires { length input.now ≡ 256 }
+    ensures { result ≡ specs.g1_add input.now }
+{
+    let a = decode1(input, 0)?;
+    let b = decode1(input, 128)?;
+    Some(encode1(a.add(b)))
+}
+
+/// BLS12_G2ADD: the sum of two points of G2, or nothing if one isn't a point
+pub fn add2(input: &[u8]) -> Option<[u8; 256]>
+    requires { length input.now ≡ 512 }
+    ensures { result ≡ specs.g2_add input.now }
+{
+    let a = decode2(input, 0)?;
+    let b = decode2(input, 256)?;
+    Some(encode2(a.add(b)))
+}

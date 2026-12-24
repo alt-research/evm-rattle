@@ -6,6 +6,7 @@
 #![total]
 
 mod limbs;
+mod powers;
 #[cfg(test)]
 mod tests;
 

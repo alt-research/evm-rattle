@@ -1,0 +1,115 @@
+-- Powers of an element, from squares and a table, and the inverse and square roots as two of them
+from RattleGenerated.Prelude use ThisTarget
+mod Powers ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.fp381.crate.needs as needs
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from Rattle.field.specs.Lemmas.Fermat use inverse
+from Rattle.field.specs.Lemmas.Primes use prime-bls12-381-p
+from Rattle.field.specs.Lemmas.Roots use root-found
+from Rattle.field.specs use times
+from Rattle.fp381.specs use ArePowers, P, after, big
+from native.Bool use eqb
+from native.List use get_elem?, length, length-replicate, length-set, replicate, set
+from native.Nat use mod-eq_of_lt, mod-mul-mod, mul-mod, pow-add, pow-suc, pow-zero
+from std.Bool use false, true
+from std.List use List, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some_inj
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+power-mul : (a m n x y : ℕ) → x ≡ a ^ m % P → y ≡ a ^ n % P → times P x y ≡ a ^ (m + n) % P
+unfolding times
+power-mul a m n x y of_x of_y =
+    ap₂ (λ s t. s * t % P) of_x of_y ∙ sym (mul-mod (a ^ m) (a ^ n) P) ∙ ap (λ it. it % P) (sym (pow-add a m n))
+
+-- a^1, also for an a that isn't below P
+power-next : (a m x : ℕ) → x ≡ a ^ m % P → times P x a ≡ a ^ (m + 1) % P
+unfolding times
+power-next a m x of_x =
+    ap (λ it. it * a % P) of_x ∙ mod-mul-mod (a ^ m) a P
+    ∙ ap (λ it. it % P) (sym (pow-suc a m) ∙ ap (λ it. a ^ it) {x = suc m} (omega only))
+
+-- Four squares
+sixteenth : (a m x y z w : ℕ) → x ≡ a ^ m % P → y ≡ times P x x → z ≡ times P y y → w ≡ times P z z
+    → (v : ℕ) → v ≡ times P w w → v ≡ a ^ (16 * m) % P
+sixteenth a m x y z w of_x of_y of_z of_w v of_v =
+    let two = of_y ∙ power-mul a m m x x of_x of_x in
+    let four = of_z ∙ power-mul a (m + m) (m + m) y y two two in
+    let eight = of_w ∙ power-mul a (m + m + (m + m)) (m + m + (m + m)) z z four four in
+    of_v ∙ power-mul a (m + m + (m + m) + (m + m + (m + m))) (m + m + (m + m) + (m + m + (m + m))) w w eight eight
+    ∙ ap (λ it. a ^ it % P) (omega only)
+
+pub powers-table-loop-i-init {𝓁} : needs.powers-table-loop-i-init-goal {𝓁}
+powers-table-loop-i-init known =
+    let a = known.args.a in
+    (omega, omega, length-replicate 16 known.one.result, λ i below.
+      let none : i ≡ 0 = omega only below in
+      at_replicate 16 i known.one.result (omega only below)
+      ∙ ap some (known.one.ensures.value ∙ sym (mod-eq_of_lt {n = 1} {m = P} (omega only))
+        ∙ ap (λ it. it % P) (sym (pow-zero a) ∙ ap (λ it. a ^ it) (sym none))))
+
+pub powers-table-loop-i-preserved {𝓁} : needs.powers-table-loop-i-preserved-goal {𝓁}
+powers-table-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let a = known.args.a in
+    let powers = known.loop-i.powers in
+    let new = known.mul-powers.result in
+    let (least, _, size, each) = known.loop-i.invariant in
+    let inside : i < length powers = omega only (size, known.loop-i-test.is) in
+    let last : known.element-powers.value ≡ a ^ (i - 1) % P =
+      some_inj.0 (sym known.element-powers.is ∙ each (i - 1) (omega only least)) in
+    let next : ArePowers a (i + 1) (set powers i new) = λ j below.
+      let cases : (j < i) ⊎ (j ≡ i) = omega only below in
+      elim cases [
+        | inl before ↦ at_set_other powers i j new (λ e. absurd (omega only (e, before))) ∙ each j before
+        | inr same ↦
+          ap (get_elem? (set powers i new)) same ∙ at_set_same powers i new inside
+          ∙ ap some (known.mul-powers.ensures.value ∙ power-next a (i - 1) _ last
+            ∙ ap (λ it. a ^ it % P) (omega only (same, least)))
+      ] in
+    (omega only (known.i.is, least), omega only (known.i.is, known.loop-i-test.is),
+      length-set powers i new ∙ size, rw known.i.is next)
+
+pub powers-impl-Fp-pow-loop-byte-preserved {𝓁} : needs.powers-impl-Fp-pow-loop-byte-preserved-goal {𝓁}
+powers-impl-Fp-pow-loop-byte-preserved known =
+    let a = known.args.self in
+    let b = known.in-Some.field-0.now in
+    let (powers, (n, so_far, rest)) = known.loop-byte.invariant in
+    let bytes : known.loop-byte.byte-iterator ≡ b ∷ known.borrow-next.new =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let high : known.element-powers.value ≡ a ^ (b / 16) % P =
+      some_inj.0 (sym known.element-powers.is ∙ powers (b / 16) (omega only known.ranges-byte.byte)) in
+    let low : known.element-powers-2.value ≡ a ^ (b % 16) % P =
+      some_inj.0 (sym known.element-powers-2.is ∙ powers (b % 16) (omega only)) in
+    let first = sixteenth a n _ _ _ _ so_far known.square.ensures.value known.square-2.ensures.value
+      known.square-3.ensures.value _ known.square-high.ensures.value in
+    let middle = known.mul-middle.ensures.value ∙ power-mul a (16 * n) (b / 16) _ _ first high in
+    let second = sixteenth a (16 * n + b / 16) _ _ _ _ middle known.square-4.ensures.value known.square-5.ensures.value
+      known.square-6.ensures.value _ known.square-low.ensures.value in
+    let whole = known.mul-result.ensures.value ∙ power-mul a (16 * (16 * n + b / 16)) (b % 16) _ _ second low
+      ∙ ap (λ it. a ^ it % P) {y = n * 256 + b} (omega only) in
+    (powers, (n * 256 + b, whole, sym (ap (after n) bytes) ∙ rest))
+
+pub powers-impl-Fp-invert-returns-clause-inverse {𝓁} : needs.powers-impl-Fp-invert-returns-clause-inverse-goal {𝓁}
+unfolding times
+powers-impl-Fp-invert-returns-clause-inverse known some_a =
+    let a = known.args.self in
+    let is : known.pow.result ≡ a ^ (P - 2) % P = known.pow.ensures.value in
+    ap (λ it. a * it % P) is
+    ∙ inverse P a prime-bls12-381-p (λ none. some_a (sym (mod-eq_of_lt known.bounded.ensures.value) ∙ none))
+
+-- If there is a root, the power is one, and the check finds it.
+pub powers-impl-Fp-sqrt-returns-clause-none {𝓁} : needs.powers-impl-Fp-sqrt-returns-clause-none-goal {𝓁}
+powers-impl-Fp-sqrt-returns-clause-none known nothing w is_root =
+    let c = known.args.self in
+    let root : known.pow-root.result ≡ c ^ ((P + 1) / 4) % P = known.pow-root.ensures.value in
+    let squared : known.square.result ≡ c =
+      known.square.ensures.value ∙ ap (λ it. times P it it) root ∙ root-found P c w prime-bls12-381-p refl is_root in
+    let yes : known.is.result ≡ true = known.is.ensures.value ∙ ap (λ it. eqb it c) squared ∙ grind in
+    elim known.if-is.branch [
+      | inl way ↦ absurd (grind_qf only (nothing, way.value-is))
+      | inr way ↦ absurd (grind_qf only (yes, way.if-is.is))
+    ]

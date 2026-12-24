@@ -7,6 +7,7 @@ use word::U256;
 pub type Fe = [u64; 6];
 
 pub const FE_ZERO: Fe = [0; 6];
+const FE_ONE: Fe = [1, 0, 0, 0, 0, 0];
 
 /// What point arithmetic needs of a field.
 pub trait Arithmetic {
@@ -89,29 +90,6 @@ pub trait Prime: Arithmetic {
         is_at_least(&self.value(a), &self.exponent(1, 1))
     }
 
-    /// `a` to the power of a little-endian number.
-    fn pow(&self, a: &Self::Element, exponent: &[u64]) -> Self::Element {
-        let mut result = self.one();
-        let mut i = 64 * exponent.len();
-        while i > 0 {
-            i -= 1;
-            result = self.mul(&result, &result);
-            if (exponent[i / 64] >> (i % 64)) & 1 == 1 {
-                result = self.mul(&result, a);
-            }
-        }
-        result
-    }
-
-    /// Either square root, if there is one.
-    fn root(&self, a: &Self::Element) -> Option<Self::Element> {
-        let root = self.pow(a, &self.exponent(1, 2));
-        if self.mul(&root, &root) == *a {
-            Some(root)
-        } else {
-            None
-        }
-    }
 }
 
 pub fn is_at_least(a: &Fe, b: &Fe) -> bool {
@@ -163,8 +141,6 @@ fn half(a: &Fe, carry: bool) -> Fe {
     }
     out
 }
-
-const FE_ONE: Fe = [1, 0, 0, 0, 0, 0];
 
 /// `a - b` modulo the modulus, of two numbers below it
 fn apart(a: &Fe, b: &Fe, modulus: &Fe) -> Fe {
@@ -294,11 +270,12 @@ impl Arithmetic for Large {
     }
 
     fn invert(&self, a: &fp381::Fp) -> fp381::Fp {
-        self.reduced(&plain_inverse(&self.value(a), &LARGE))
+        // The binary method is fast, and `invert_from` checks it.
+        a.invert_from(self.reduced(&plain_inverse(&self.value(a), &LARGE)))
     }
 
     fn sqrt(&self, a: &fp381::Fp) -> Option<fp381::Fp> {
-        self.root(a)
+        a.sqrt()
     }
 
     fn is_odd(&self, a: &fp381::Fp) -> bool {
@@ -354,11 +331,12 @@ impl Arithmetic for Small {
     }
 
     fn invert(&self, a: &fp254::Fp) -> fp254::Fp {
-        self.reduced(&plain_inverse(&self.value(a), &SMALL))
+        // The binary method is fast, and `invert_from` checks it.
+        self.base.invert_from(*a, self.reduced(&plain_inverse(&self.value(a), &SMALL)))
     }
 
     fn sqrt(&self, a: &fp254::Fp) -> Option<fp254::Fp> {
-        self.root(a)
+        self.base.sqrt(*a)
     }
 
     fn is_odd(&self, a: &fp254::Fp) -> bool {

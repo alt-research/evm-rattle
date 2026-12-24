@@ -77,3 +77,39 @@ fn known()
         U256::new(0x730d401897cb7abd, 0x039fbaf0fdfaa138, 0xb4ed9748f3a0b8c8, 0x224c555694d7294c),
     );
 }
+
+fn powers_of(a: U256, inverse: U256, power: U256)
+    panics_only_if { ⊤ }
+{
+    let f = Base::new();
+    let x = f.of(a);
+    assert!(f.number(f.invert(x)).is(&inverse));
+    assert!(f.number(f.invert_from(x, f.zero())).is(&inverse));
+    let square = f.mul(x, x);
+    match f.sqrt(square) {
+        Some(root) => assert!(f.mul(root, root) == square),
+        None => panic!(),
+    }
+    // Minus a square isn't one, since P % 4 is 3.
+    match f.sqrt(f.neg(square)) {
+        Some(_) => panic!(),
+        None => {}
+    }
+    let _ = power;
+}
+
+#[test]
+fn powers()
+    panics_only_if { ⊤ }
+{
+    let f = Base::new();
+    assert!(f.number(f.invert(f.zero())).is_zero());
+    powers_of(U256::new(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000), U256::new(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000), U256::new(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000));
+    powers_of(U256::new(0x0000000000000002, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000), U256::new(0x9e10460b6c3e7ea4, 0xcbc0b548b438e546, 0xdc2822db40c0ac2e, 0x183227397098d014), U256::new(0x12677f36f393bcd6, 0xe0722207e6fcd98f, 0xe602284321efc7d1, 0x07c1736beb467074));
+    powers_of(U256::new(0x3c208c16d87cfd46, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029), U256::new(0x3c208c16d87cfd46, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029), U256::new(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000));
+    powers_of(U256::new(0x3bd0334684e55160, 0x4b4d8474a3ea284d, 0x012d0ea67ff12229, 0x057074b7a9964aef), U256::new(0xab554e7568c91744, 0x708853259d6fd783, 0xd439f35234ece601, 0x2d3fb0e42919d76e), U256::new(0x84d9aa267ba1747f, 0x77b3b322e8e63071, 0x9914d05d75035b05, 0x198b450950a4a1a2));
+    powers_of(U256::new(0x154cd2aad7185dda, 0x4105cca7b53302fc, 0xc20ba2c250b601fc, 0x20d31a1e3acb6266), U256::new(0xdfa5c48c7d82d8c7, 0x03f744f6a5aa0ddb, 0x26fd4b8aa4acba88, 0x0fcce5449a0c3dd7), U256::new(0xbd18557cf3d2487b, 0xaa4142c85ef0a41d, 0x247bee4635061d7b, 0x2e33048f97bcec29));
+    powers_of(U256::new(0x079dd25a49fe85b0, 0x902a174f11fa2ac0, 0x1ba1192ec42b7170, 0x06e63ef966809a11), U256::new(0xf01f1a360a2c65e1, 0x33b36ae0f01c3573, 0x6914608c009b43f7, 0x0a1df60635ee70ae), U256::new(0x167dd287108ac5b8, 0x2e5905d74d9358c4, 0xc6ee36be793eb7be, 0x224f9a5312a40085));
+    powers_of(U256::new(0x4a789cb3d8b9b45c, 0x111b8aaa62f28d1a, 0x0452ef05f542441d, 0x2bd55c3bd8e94b15), U256::new(0x97800e6f4318d23c, 0xd16787ff7e41c867, 0xa7441cb468ca505b, 0x2f8062cd4ec0e002), U256::new(0x2452502732ae1e31, 0xdfab62104e468e8b, 0x8f6d00bb01b089f4, 0x02682e4159f14051));
+    powers_of(U256::new(0x36a80bdf0023b682, 0xed52a24135b00a54, 0x0d650372e90794df, 0x180796d178511608), U256::new(0x8822ad54e6c46af2, 0x75bc012a2c1c04da, 0x1e35e9792616d120, 0x1dfae143d846815b), U256::new(0x48833d3aae6d3434, 0x566ca2918f6ffabd, 0x37a697b3d0f65ac5, 0x0074dfed33143acc));
+}

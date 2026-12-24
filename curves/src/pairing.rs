@@ -113,7 +113,7 @@ impl<F: Prime> Tower<F> {
         let mut wide = [e.zero(); 11];
         let mut i = 0;
         while i < 6 {
-            wide[2 * i] = e.add(&wide[2 * i], &e.mul(&a[i], &a[i]));
+            wide[2 * i] = e.add(&wide[2 * i], &e.square(&a[i]));
             let twice = e.add(&a[i], &a[i]);
             let mut j = i + 1;
             while j < 6 {
@@ -171,9 +171,9 @@ impl<F: Prime> Tower<F> {
         let conjugate = self.conjugate(a);
         let norm = self.mul(a, &conjugate);
         let (x, y, z) = (&norm[0], &norm[2], &norm[4]);
-        let t0 = e.sub(&e.mul(x, x), &e.mul(&self.xi, &e.mul(y, z)));
-        let t1 = e.sub(&e.mul(&self.xi, &e.mul(z, z)), &e.mul(x, y));
-        let t2 = e.sub(&e.mul(y, y), &e.mul(x, z));
+        let t0 = e.sub(&e.square(x), &e.mul(&self.xi, &e.mul(y, z)));
+        let t1 = e.sub(&e.mul(&self.xi, &e.square(z)), &e.mul(x, y));
+        let t2 = e.sub(&e.square(y), &e.mul(x, z));
         let cross = e.add(&e.mul(z, &t1), &e.mul(y, &t2));
         let scale = e.invert(&e.add(&e.mul(x, &t0), &e.mul(&self.xi, &cross)));
         let zero = e.zero();
@@ -229,9 +229,9 @@ impl<F: Prime> Tower<F> {
     pub fn double_step(&self, f: &Twelve<F>, t: &mut Projective<F>, p: &(F::Element, F::Element)) -> Twelve<F> {
         let e = &self.ext;
         let (x, y, z) = (&t.0, &t.1, &t.2);
-        let yy = e.mul(y, y);
-        let zz = e.mul(z, z);
-        let xx = e.mul(x, x);
+        let yy = e.square(y);
+        let zz = e.square(z);
+        let xx = e.square(x);
         let yz = e.mul(y, z);
         let ez = e.mul(&self.three_b, &zz);
         let fz = e.add(&e.add(&ez, &ez), &ez);
@@ -243,7 +243,7 @@ impl<F: Prime> Tower<F> {
         );
         let xy = e.mul(x, y);
         let sum = e.add(&yy, &fz);
-        let ee = e.mul(&ez, &ez);
+        let ee = e.square(&ez);
         let four = e.add(&e.add(&ee, &ee), &e.add(&ee, &ee));
         let twelve = e.add(&e.add(&four, &four), &four);
         let cube = e.mul(&yy, &yz);
@@ -251,7 +251,7 @@ impl<F: Prime> Tower<F> {
         let four_cubes = e.add(&two_cubes, &two_cubes);
         *t = (
             e.mul(&e.add(&xy, &xy), &e.sub(&yy, &fz)),
-            e.sub(&e.mul(&sum, &sum), &twelve),
+            e.sub(&e.square(&sum), &twelve),
             e.add(&four_cubes, &four_cubes),
         );
         self.mul_line(f, &line)
@@ -270,8 +270,8 @@ impl<F: Prime> Tower<F> {
             e.neg(&e.scale(&theta, &p.0)),
             e.scale(&lambda, &p.1),
         );
-        let c = e.mul(&theta, &theta);
-        let d = e.mul(&lambda, &lambda);
+        let c = e.square(&theta);
+        let d = e.square(&lambda);
         let cube = e.mul(&lambda, &d);
         let g = e.mul(x, &d);
         let h = e.sub(&e.add(&cube, &e.mul(z, &c)), &e.add(&g, &g));

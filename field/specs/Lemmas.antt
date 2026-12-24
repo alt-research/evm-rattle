@@ -6,3 +6,4 @@ pub mod Primes
 pub mod Ring
 pub mod Division
 pub mod Roots
+pub mod Quadratic

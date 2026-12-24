@@ -48,6 +48,13 @@ minus p a b = (a + (p - b % p)) % p
 unfoldable pub times : (p a b : ℕ) → ℕ
 times p a b = a * b % p
 
+-- The two parts of (a + b u) (c + d u) modulo p, where u u is minus one
+abbrev pub times-real : (p a b c d : ℕ) → ℕ
+times-real p a b c d = minus p (times p a c) (times p b d)
+
+abbrev pub times-imaginary : (p a b c d : ℕ) → ℕ
+times-imaginary p a b c d = plus p (times p a d) (times p b c)
+
 -- a / b modulo a prime p, by Fermat's little theorem. Dividing by 0 gives 0.
 unfoldable pub over : (p a b : ℕ) → ℕ
 over p a b = a * b ^ (p - 2) % p

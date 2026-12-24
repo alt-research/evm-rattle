@@ -1,0 +1,70 @@
+//! The numbers modulo P with a root u of minus one: c0 + c1 u, as the pairing needs them
+
+use crate::{Base, Fp};
+
+/// c0 + c1 u, where u u is minus one
+#[derive(Clone, Copy)]
+pub struct Fp2 {
+    pub c0: Fp,
+    pub c1: Fp,
+}
+
+impl Base {
+    pub fn add2(&self, a: Fp2, b: Fp2) -> Fp2
+        ensures { result.c0 ≡ specs.plus specs.P a.c0 b.c0 × result.c1 ≡ specs.plus specs.P a.c1 b.c1 }
+    {
+        Fp2 { c0: self.add(a.c0, b.c0), c1: self.add(a.c1, b.c1) }
+    }
+
+    pub fn sub2(&self, a: Fp2, b: Fp2) -> Fp2
+        ensures { result.c0 ≡ specs.minus specs.P a.c0 b.c0 × result.c1 ≡ specs.minus specs.P a.c1 b.c1 }
+    {
+        Fp2 { c0: self.sub(a.c0, b.c0), c1: self.sub(a.c1, b.c1) }
+    }
+
+    /// By three products, as Karatsuba does
+    pub fn mul2(&self, a: Fp2, b: Fp2) -> Fp2
+        ensures real { result.c0 ≡ specs.times-real specs.P a.c0 a.c1 b.c0 b.c1 }
+        ensures imaginary { result.c1 ≡ specs.times-imaginary specs.P a.c0 a.c1 b.c0 b.c1 }
+    {
+        let low = self.mul(a.c0, b.c0);
+        let high = self.mul(a.c1, b.c1);
+        let cross = self.mul(self.add(a.c0, a.c1), self.add(b.c0, b.c1));
+        Fp2 { c0: self.sub(low, high), c1: self.sub(self.sub(cross, low), high) }
+    }
+
+    /// By two products: (c0 + c1) (c0 - c1) and 2 c0 c1
+    pub fn square2(&self, a: Fp2) -> Fp2
+        ensures real { result.c0 ≡ specs.times-real specs.P a.c0 a.c1 a.c0 a.c1 }
+        ensures imaginary { result.c1 ≡ specs.times-imaginary specs.P a.c0 a.c1 a.c0 a.c1 }
+    {
+        let product = self.mul(a.c0, a.c1);
+        Fp2 { c0: self.mul(self.add(a.c0, a.c1), self.sub(a.c0, a.c1)), c1: self.add(product, product) }
+    }
+
+    /// The inverse, from a guess that is checked. A wrong guess costs the time of `invert2`.
+    pub fn invert2_from(&self, a: Fp2, guess: Fp2) -> Fp2
+        ensures inverse {
+            (a.c0 ≢ 0 ⊎ a.c1 ≢ 0)
+            → (specs.times-real specs.P a.c0 a.c1 result.c0 result.c1 ≡ 1)
+              × (specs.times-imaginary specs.P a.c0 a.c1 result.c0 result.c1 ≡ 0)
+        }
+    {
+        let product = self.mul2(a, guess);
+        if product.c0.is(self.one()) && product.c1.is(self.zero()) { guess } else { self.invert2(a) }
+    }
+
+    /// The inverse: the conjugate over the norm c0 c0 + c1 c1. 0 has none, and gives 0.
+    pub fn invert2(&self, a: Fp2) -> Fp2
+        ensures inverse {
+            (a.c0 ≢ 0 ⊎ a.c1 ≢ 0)
+            → (specs.times-real specs.P a.c0 a.c1 result.c0 result.c1 ≡ 1)
+              × (specs.times-imaginary specs.P a.c0 a.c1 result.c0 result.c1 ≡ 0)
+        }
+    {
+        a.c0.bounded();
+        a.c1.bounded();
+        let inverse = self.invert(self.add(self.mul(a.c0, a.c0), self.mul(a.c1, a.c1)));
+        Fp2 { c0: self.mul(a.c0, inverse), c1: self.neg(self.mul(a.c1, inverse)) }
+    }
+}

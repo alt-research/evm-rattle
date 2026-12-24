@@ -1,0 +1,102 @@
+-- The extension of the numbers modulo a prime p by a root u of minus one, which needs p % 4 to be 3
+--
+-- There, a + b u is 0 only if a and b are: its norm a a + b b is 0 only then.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.field.specs use IsPrime, minus, over, plus, times
+from Rattle.field.specs.Lemmas.Division use over-below, over-times, plus-below, times-below, times-some, times-zero
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from Rattle.field.specs.Lemmas.Roots use root-found
+from native.Nat use mod-eq_of_lt, mod-mul-mod, pow-suc, pow-zero
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+minus-one : (p : ℕ) → 1 < p → minus p 0 1 ≡ p - 1
+unfolding minus
+minus-one p large =
+    ap (λ it. (0 + (p - it)) % p) (mod-eq_of_lt {n = 1} {m = p} large)
+    ∙ ap (λ it. it % p) (omega only) ∙ mod-eq_of_lt {n = p - 1} {m = p} (omega only large)
+
+one-one : (p : ℕ) → 1 < p → times p 1 1 ≡ 1
+unfolding times
+one-one p large = mod-eq_of_lt {n = 1} {m = p} large
+
+-- Minus one, squared
+pub minus-one-square : (p : ℕ) → 1 < p → times p (p - 1) (p - 1) ≡ 1
+minus-one-square p large =
+    let squared : times p (minus p 0 1) (minus p 0 1) ≡ times p 1 1 = ring large (reify var) refl in
+    ap (λ it. times p it it) (sym (minus-one p large)) ∙ squared ∙ one-one p large
+
+-- The powers of minus one are one and minus one.
+minus-one-powers : (p k : ℕ) → 1 < p → ((p - 1) ^ k % p ≡ 1) ⊎ ((p - 1) ^ k % p ≡ p - 1)
+unfolding times
+minus-one-powers p zero large = inl (ap (λ it. it % p) (pow-zero (p - 1)) ∙ mod-eq_of_lt {n = 1} {m = p} large)
+minus-one-powers p (suc k) large =
+    let step : (p - 1) ^ suc k % p ≡ (p - 1) ^ k % p * (p - 1) % p =
+      ap (λ it. it % p) (pow-suc (p - 1) k) ∙ sym (mod-mul-mod ((p - 1) ^ k) (p - 1) p) in
+    elim (minus-one-powers p k large) [
+      | inl one ↦ inr (step ∙ ap (λ it. it * (p - 1) % p) one ∙ ap (λ it. it % p) (omega only)
+          ∙ mod-eq_of_lt {n = p - 1} {m = p} (omega only large))
+      | inr minus ↦ inl (step ∙ ap (λ it. it * (p - 1) % p) minus ∙ minus-one-square p large)
+    ]
+
+-- Minus one has no square root.
+pub no-root-of-minus-one : (p w : ℕ) → IsPrime p → p % 4 ≡ 3 → times p w w ≢ p - 1
+unfolding times
+no-root-of-minus-one p w prime three is =
+    let large : 1 < p = prime.0 in
+    let found = root-found p (p - 1) w prime three is in
+    let one : 1 ≡ p - 1 = elim (minus-one-powers p ((p + 1) / 4) large) [
+      | inl unit ↦ sym (ap (λ it. it * it % p) unit ∙ mod-eq_of_lt {n = 1} {m = p} large) ∙ found
+      | inr minus ↦ sym (ap (λ it. it * it % p) minus ∙ minus-one-square p large) ∙ found
+    ] in
+    absurd (omega only (one, three))
+
+-- A number below p whose square is 0 is 0.
+square-zero : (p a : ℕ) → IsPrime p → a < p → times p a a ≡ 0 → a ≡ 0
+square-zero p a prime small none =
+    let cases : (a ≡ 0) ⊎ (0 < a) = omega in
+    elim cases [
+      | inl nought ↦ nought
+      | inr some ↦ times-zero p a a prime small small none (λ e. absurd (omega only (e, some)))
+    ]
+
+-- x + 1 is 0 only for minus one.
+plus-one-zero : (p x : ℕ) → x < p → plus p x 1 ≡ 0 → x ≡ p - 1
+unfolding plus
+plus-one-zero p x small none =
+    let cases : (x + 1 < p) ⊎ (x + 1 ≡ p) = omega only small in
+    elim cases [
+      | inl below ↦ absurd (omega only (sym (mod-eq_of_lt below) ∙ none))
+      | inr whole ↦ omega only whole
+    ]
+
+-- The norm of a + b u is 0 only if a and b are.
+pub norm-zero : (p a b : ℕ) → IsPrime p → p % 4 ≡ 3 → a < p → b < p
+    → plus p (times p a a) (times p b b) ≡ 0 → (a ≡ 0) × (b ≡ 0)
+norm-zero p a b prime three small-a small-b none =
+    let large : 1 < p = prime.0 in
+    let cases : (b ≡ 0) ⊎ (0 < b) = omega in
+    elim cases [
+      | inl nought ↦
+        let flat : plus p (times p a a) (times p 0 0) ≡ times p (times p a a) 1 = ring large (reify var) refl in
+        let unit : times p a a ≡ times p (times p a a) 1 = ring large (reify var) refl in
+        let square : times p a a ≡ 0 =
+          unit ∙ sym flat ∙ ap (λ it. plus p (times p a a) (times p it it)) (sym nought) ∙ none in
+        (square-zero p a prime small-a square, nought)
+      | inr some ↦
+        let some_b : b ≢ 0 = λ e. absurd (omega only (e, some)) in
+        let w = over p a b in
+        let back : times p w b ≡ a = over-times p a b prime small-a small-b some_b in
+        let expanded : plus p (times p (times p w b) (times p w b)) (times p b b)
+            ≡ times p (times p b b) (plus p (times p w w) 1) = ring large (reify var) refl in
+        let factored : plus p (times p a a) (times p b b) ≡ times p (times p b b) (plus p (times p w w) 1) =
+          ap (λ it. plus p (times p it it) (times p b b)) (sym back) ∙ expanded in
+        let below-b : times p b b < p = times-below p b b large in
+        let below-w : plus p (times p w w) 1 < p = plus-below p (times p w w) 1 large in
+        let rest : plus p (times p w w) 1 ≡ 0 =
+          times-zero p (times p b b) (plus p (times p w w) 1) prime below-b below-w (sym factored ∙ none)
+            (times-some p b b prime small-b small-b some_b some_b) in
+        absurd (no-root-of-minus-one p w prime three
+          (plus-one-zero p (times p w w) (times-below p w w large) rest))
+    ]

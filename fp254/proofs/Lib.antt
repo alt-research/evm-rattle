@@ -2,12 +2,16 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Quadratic
+pub from Quadratic use *
+
 from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.field.specs use IsModulus, IsPrime, times
 use Rattle.field.specs as field
 from Rattle.field.specs.Lemmas.Primes use prime-bn254-p
 from Rattle.field.specs.Lemmas.Roots use root-found
+from Rattle.field.specs.Lemmas.Forms use form-below
 from Rattle.field.specs.Lemmas.Montgomery use value-eqb
 use Rattle.fp254.crate.needs as needs
 from Rattle.fp254.specs use P
@@ -59,3 +63,7 @@ impl-Base-sqrt-returns-clause-none known nothing w is_root =
       | inl way ↦ absurd (grind_qf only (nothing, way.value-is))
       | inr way ↦ absurd (grind_qf only (yes, way.if-is.is))
     ]
+
+pub impl-Fp-bounded-returns {𝓁} : needs.impl-Fp-bounded-returns-goal {𝓁}
+unfolding field.value field.value_in
+impl-Fp-bounded-returns known = rw known.fields_of-self.is (form-below 256 P known.fields_of-self.form odd)

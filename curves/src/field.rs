@@ -1,5 +1,7 @@
 // The fields of the two primes, and their quadratic extensions.
 
+use fp254::Fp2 as Fp2_254;
+use fp381::Fp2;
 use word::U256;
 
 /// A number: six limbs, least significant first. Fields of 256 bits leave the
@@ -19,6 +21,7 @@ pub trait Arithmetic {
     fn sub(&self, a: &Self::Element, b: &Self::Element) -> Self::Element;
     fn mul(&self, a: &Self::Element, b: &Self::Element) -> Self::Element;
     fn neg(&self, a: &Self::Element) -> Self::Element;
+    fn square(&self, a: &Self::Element) -> Self::Element;
     /// The inverse, or zero for zero.
     fn invert(&self, a: &Self::Element) -> Self::Element;
     /// Either square root, if there is one. The modulus has to be 3 modulo 4.
@@ -37,6 +40,11 @@ pub trait Prime: Arithmetic {
     fn reduced(&self, value: &Fe) -> Self::Element;
     /// The number that an element stands for
     fn value(&self, a: &Self::Element) -> Fe;
+    /// (a0 + a1 u) (b0 + b1 u), where u u is minus one
+    fn mul2(&self, a: &[Self::Element; 2], b: &[Self::Element; 2]) -> [Self::Element; 2];
+    fn square2(&self, a: &[Self::Element; 2]) -> [Self::Element; 2];
+    /// The inverse of a0 + a1 u, or zero for zero
+    fn invert2(&self, a: &[Self::Element; 2]) -> [Self::Element; 2];
 
     fn small(&self, value: u64) -> Self::Element {
         self.reduced(&[value, 0, 0, 0, 0, 0])
@@ -265,6 +273,10 @@ impl Arithmetic for Large {
     }
 
     #[inline]
+    fn square(&self, a: &fp381::Fp) -> fp381::Fp {
+        a.square()
+    }
+
     fn neg(&self, a: &fp381::Fp) -> fp381::Fp {
         a.neg()
     }
@@ -290,6 +302,23 @@ impl Prime for Large {
 
     fn reduced(&self, value: &Fe) -> fp381::Fp {
         fp381::Fp::of(fp381::Limbs::of(value))
+    }
+
+    fn mul2(&self, a: &[fp381::Fp; 2], b: &[fp381::Fp; 2]) -> [fp381::Fp; 2] {
+        let product = Fp2::new(a[0], a[1]).mul(Fp2::new(b[0], b[1]));
+        [product.c0, product.c1]
+    }
+
+    fn square2(&self, a: &[fp381::Fp; 2]) -> [fp381::Fp; 2] {
+        let square = Fp2::new(a[0], a[1]).square();
+        [square.c0, square.c1]
+    }
+
+    fn invert2(&self, a: &[fp381::Fp; 2]) -> [fp381::Fp; 2] {
+        let inverse = self.invert(&a[0].square().add(a[1].square()));
+        let guess = Fp2::new(a[0].mul(inverse), a[1].mul(inverse).neg());
+        let result = Fp2::new(a[0], a[1]).invert_from(guess);
+        [result.c0, result.c1]
     }
 
     fn value(&self, a: &fp381::Fp) -> Fe {
@@ -326,6 +355,10 @@ impl Arithmetic for Small {
     }
 
     #[inline]
+    fn square(&self, a: &fp254::Fp) -> fp254::Fp {
+        self.base.mul(*a, *a)
+    }
+
     fn neg(&self, a: &fp254::Fp) -> fp254::Fp {
         self.base.neg(*a)
     }
@@ -351,6 +384,24 @@ impl Prime for Small {
 
     fn reduced(&self, value: &Fe) -> fp254::Fp {
         self.base.of(U256::new(value[0], value[1], value[2], value[3]))
+    }
+
+    fn mul2(&self, a: &[fp254::Fp; 2], b: &[fp254::Fp; 2]) -> [fp254::Fp; 2] {
+        let product = self.base.mul2(Fp2_254 { c0: a[0], c1: a[1] }, Fp2_254 { c0: b[0], c1: b[1] });
+        [product.c0, product.c1]
+    }
+
+    fn square2(&self, a: &[fp254::Fp; 2]) -> [fp254::Fp; 2] {
+        let square = self.base.square2(Fp2_254 { c0: a[0], c1: a[1] });
+        [square.c0, square.c1]
+    }
+
+    fn invert2(&self, a: &[fp254::Fp; 2]) -> [fp254::Fp; 2] {
+        let f = &self.base;
+        let inverse = self.invert(&f.add(f.mul(a[0], a[0]), f.mul(a[1], a[1])));
+        let guess = Fp2_254 { c0: f.mul(a[0], inverse), c1: f.neg(f.mul(a[1], inverse)) };
+        let result = f.invert2_from(Fp2_254 { c0: a[0], c1: a[1] }, guess);
+        [result.c0, result.c1]
     }
 
     fn value(&self, a: &fp254::Fp) -> Fe {
@@ -395,7 +446,7 @@ impl<F: Prime> Extension<F> {
         let mut i = 64 * exponent.len();
         while i > 0 {
             i -= 1;
-            result = self.mul(&result, &result);
+            result = self.square(&result);
             if (exponent[i / 64] >> (i % 64)) & 1 == 1 {
                 result = self.mul(&result, a);
             }
@@ -424,18 +475,15 @@ impl<F: Prime> Arithmetic for Extension<F> {
     }
 
     fn mul(&self, a: &[F::Element; 2], b: &[F::Element; 2]) -> [F::Element; 2] {
-        let f = &self.base;
-        let low = f.mul(&a[0], &b[0]);
-        let high = f.mul(&a[1], &b[1]);
-        let cross = f.mul(&f.add(&a[0], &a[1]), &f.add(&b[0], &b[1]));
-        [f.sub(&low, &high), f.sub(&f.sub(&cross, &low), &high)]
+        self.base.mul2(a, b)
+    }
+
+    fn square(&self, a: &[F::Element; 2]) -> [F::Element; 2] {
+        self.base.square2(a)
     }
 
     fn invert(&self, a: &[F::Element; 2]) -> [F::Element; 2] {
-        let f = &self.base;
-        let norm = f.add(&f.mul(&a[0], &a[0]), &f.mul(&a[1], &a[1]));
-        let inverse = f.invert(&norm);
-        [f.mul(&a[0], &inverse), f.neg(&f.mul(&a[1], &inverse))]
+        self.base.invert2(a)
     }
 
     fn neg(&self, a: &[F::Element; 2]) -> [F::Element; 2] {
@@ -456,7 +504,7 @@ impl<F: Prime> Arithmetic for Extension<F> {
             let shifted = self.add(&self.one(), &alpha);
             self.mul(&self.pow(&shifted, &base.exponent(-1, 1)), &start)
         };
-        if self.mul(&root, &root) == *a {
+        if self.square(&root) == *a {
             Some(root)
         } else {
             None

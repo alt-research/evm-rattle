@@ -7,10 +7,12 @@
 
 mod limbs;
 mod powers;
+mod quadratic;
 #[cfg(test)]
 mod tests;
 
 pub use limbs::Limbs;
+pub use quadratic::Fp2;
 
 use std::marker::Model;
 

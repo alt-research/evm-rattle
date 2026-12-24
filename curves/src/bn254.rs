@@ -4,15 +4,8 @@
 use crate::InvalidInput;
 use crate::field::{Arithmetic, Extension, Prime, Small};
 use crate::pairing::{Tower, Twelve};
-use crate::point::{Affine, Curve, Group, SmallG2};
+use crate::point::Curve;
 use fp254::Fp;
-
-const ORDER: [u64; 4] = [
-    0x43e1f593f0000001,
-    0x2833e84879b97091,
-    0xb85045b68181585d,
-    0x30644e72e131a029,
-];
 
 /// The curve's parameter u: the prime and the order are polynomials in it.
 const U: u64 = 4965661367192848881;
@@ -40,14 +33,6 @@ impl Bn254 {
         }
     }
 
-    fn g1(&self) -> Curve<'_, Small> {
-        Curve {
-            field: &self.field,
-            a: self.field.zero(),
-            b: self.field.small(3),
-        }
-    }
-
     /// The twist, with b = 3 / (9 + u).
     fn g2(&self) -> Curve<'_, Extension<Small>> {
         let e = &self.ext;
@@ -58,58 +43,24 @@ impl Bn254 {
         }
     }
 
-    /// Reads 64 bytes.
-    fn read_g1(&self, input: &[u8]) -> Result<Affine<Fp>, InvalidInput> {
-        let x = self.field.read(&input[..32]).ok_or(InvalidInput)?;
-        let y = self.field.read(&input[32..64]).ok_or(InvalidInput)?;
-        if x == self.field.zero() && y == self.field.zero() {
-            return Ok(None);
-        }
-        if !self.g1().contains(&x, &y) {
-            return Err(InvalidInput);
-        }
-        Ok(Some((x, y)))
-    }
-
-    fn read_extension(&self, input: &[u8]) -> Result<[Fp; 2], InvalidInput> {
-        // The imaginary part comes first.
-        let c1 = self.field.read(&input[..32]).ok_or(InvalidInput)?;
-        let c0 = self.field.read(&input[32..64]).ok_or(InvalidInput)?;
-        Ok([c0, c1])
-    }
-
-    /// Reads 128 bytes, and checks that the point has the right order.
-    fn read_g2(&self, input: &[u8]) -> Result<Affine<[Fp; 2]>, InvalidInput> {
-        let x = self.read_extension(&input[..64])?;
-        let y = self.read_extension(&input[64..128])?;
-        if x == self.ext.zero() && y == self.ext.zero() {
-            return Ok(None);
-        }
-        if !self.g2().contains(&x, &y) {
-            return Err(InvalidInput);
-        }
-        let group = SmallG2(self.field);
-        let point = group.jacobian(&Some((x, y)));
-        if !group.is_infinity(&group.mul(&point, &ORDER)) {
-            return Err(InvalidInput);
-        }
-        Ok(Some((x, y)))
-    }
-
     /// Whether the product of the pairings of all pairs is one. Each pair has
     /// 192 bytes.
     pub fn pairing(&self, input: &[u8]) -> Result<bool, InvalidInput> {
+        if input.len() % 192 != 0 {
+            return Err(InvalidInput);
+        }
         let e = &self.ext;
         let tower = Tower::new(self.ext, self.g2().b);
         let mut product = tower.one();
-        let mut at = 0;
-        while at < input.len() {
-            let p = self.read_g1(&input[at..at + 64])?;
-            let q = self.read_g2(&input[at + 64..at + 192])?;
-            at += 192;
-            let (Some(p), Some(q)) = (p, q) else {
+        let mut rest = input;
+        while rest.len() >= 192 {
+            let p = bn254::point1(&self.field.base, rest, 0).ok_or(InvalidInput)?;
+            let q = bn254::point2(&self.field.base, rest, 64).ok_or(InvalidInput)?;
+            rest = &rest[192..];
+            let (Some(p), Some((x, y))) = (p, q) else {
                 continue;
             };
+            let q = ([x.c0, x.c1], [y.c0, y.c1]);
             let (mut f, mut t) = tower.miller_loop(LOOP_COUNT, &q, &p);
             // Two more steps, with q to the powers p and -p^2.
             let frobenius = |point: &([Fp; 2], [Fp; 2])| {

@@ -1,7 +1,12 @@
 //! Points on the curve of G2 of BN254. Code holds a point as x / z^2 and y / z^3, so that it divides only once, at the
 //! end. `weierstrass` says what the sum of two points is, in x and y.
 
-use crate::{Base, Fp2};
+use crate::{Base, Fp, Fp2};
+use word::U256;
+
+/// 3 / (9 + u), the constant of the curve
+const B0: U256 = U256::new(0x3267e6dc24a138e5, 0xb5b4c5e559dbefa3, 0x81be18991be06ac3, 0x2b149d40ceb8aaae);
+const B1: U256 = U256::new(0xe4a2bd0685c315d2, 0xa74fa084e52d1852, 0xcd2cafadeed8fdf4, 0x009713b03af0fed4);
 
 /// A point of y^2 = x^3 + 3 / (9 + u): x / z^2 and y / z^3, or infinity if z is 0
 #[derive(Clone, Copy)]
@@ -16,6 +21,35 @@ impl Base {
         ensures { specs.point2 result ≡ specs.infinity2 }
     {
         G2 { x: self.one2(), y: self.one2(), z: self.zero2() }
+    }
+
+    /// Whether these are the coordinates of a point on the curve of G1, y^2 = x^3 + 3
+    pub fn contains_g1(&self, x: Fp, y: Fp) -> bool
+        ensures { result ≡ specs.is_on specs.E1 x y }
+    {
+        x.bounded();
+        y.bounded();
+        let xx = self.mul(x, x);
+        let xxx = self.mul(xx, x);
+        let three = self.of(U256::new(3, 0, 0, 0));
+        let right = self.add(xxx, three);
+        let yy = self.mul(y, y);
+        yy.is(right)
+    }
+
+    /// Whether these are the coordinates of a point on the curve
+    pub fn contains_g2(&self, x: Fp2, y: Fp2) -> bool
+        ensures { result ≡ specs.is_on2 specs.E2 (specs.two x) (specs.two y) }
+    {
+        x.bounded();
+        y.bounded();
+        let xx = self.square2(x);
+        let xxx = self.mul2(xx, x);
+        let b0 = self.of(B0);
+        let b1 = self.of(B1);
+        let right = self.add2(xxx, Fp2 { c0: b0, c1: b1 });
+        let yy = self.square2(y);
+        self.is2(yy, right)
     }
 
     /// The point with these coordinates, or infinity
@@ -141,5 +175,20 @@ impl Base {
         y.bounded();
         z.bounded();
         G2 { x, y, z }
+    }
+
+    /// k times the point, with one double for each of 256 binary digits
+    pub fn mul_g2(&self, p: G2, k: U256) -> G2
+        ensures { specs.point2 result ≡ specs.multiple2 specs.E2 256 k (specs.point2 p) }
+    {
+        let mut sum = self.infinity_g2();
+        let mut left = 256;
+        while left > 0 {
+            left -= 1;
+            let twice = self.double_g2(sum);
+            let odd = k.shift_right(left).low_byte() % 2 == 1;
+            sum = if odd { self.add_g2(twice, p) } else { twice };
+        }
+        sum
     }
 }

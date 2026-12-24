@@ -9,41 +9,44 @@ mod bytes;
 #[cfg(test)]
 mod tests;
 
-use bytes::{read, write};
+pub use bytes::read;
+
+use bytes::write;
 use fp381::{Fp, Fp2, G1, G2};
 use word::U256;
 
 /// The order of both subgroups
 const ORDER: U256 = U256::new(0xffffffff00000001, 0x53bda402fffe5bfe, 0x3339d80809a1d805, 0x73eda753299d7d48);
 
-/// The point of G1 with the coordinates in the 128 bytes from `at` on, or nothing if there is no such point
-fn decode1(input: &[u8], at: usize) -> Option<G1>
+/// The coordinates of the point in the 128 bytes from `at` on, where `Some(None)` is infinity, or nothing if there is no
+/// such point on the curve of G1
+fn decode1(input: &[u8], at: usize) -> Option<Option<(Fp, Fp)>>
     requires { at + 128 ≤ length input.now }
     ensures none {
         result ≡ None → specs.decode1 (specs.number_from input.now at) (specs.number_from input.now (at + 64)) ≡ None
     }
     ensures some {
-        (t : _) → result ≡ Some t
-        → specs.decode1 (specs.number_from input.now at) (specs.number_from input.now (at + 64)) ≡ Some (specs.point1 t)
+        (q : _) → result ≡ Some q
+        → specs.decode1 (specs.number_from input.now at) (specs.number_from input.now (at + 64)) ≡ Some (specs.finite1 q)
     }
 {
     let x = read(input, at)?;
     let y = read(input, at + 64)?;
     if x.is_zero() && y.is_zero() {
-        return Some(G1::infinity());
+        return Some(None);
     }
-    if G1::contains(x, y) { Some(G1::from_affine(Some((x, y)))) } else { None }
+    if G1::contains(x, y) { Some(Some((x, y))) } else { None }
 }
 
 /// The same for G2, in 256 bytes
-fn decode2(input: &[u8], at: usize) -> Option<G2>
+fn decode2(input: &[u8], at: usize) -> Option<Option<(Fp2, Fp2)>>
     requires { at + 256 ≤ length input.now }
     ensures none {
         result ≡ None → specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 128)) ≡ None
     }
     ensures some {
-        (t : _) → result ≡ Some t
-        → specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 128)) ≡ Some (specs.point2 t)
+        (q : _) → result ≡ Some q
+        → specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 128)) ≡ Some (specs.finite2 q)
     }
 {
     let x0 = read(input, at)?;
@@ -53,13 +56,13 @@ fn decode2(input: &[u8], at: usize) -> Option<G2>
     let x = Fp2::new(x0, x1);
     let y = Fp2::new(y0, y1);
     if x.is_zero() && y.is_zero() {
-        return Some(G2::infinity());
+        return Some(None);
     }
-    if G2::contains(x, y) { Some(G2::from_affine(Some((x, y)))) } else { None }
+    if G2::contains(x, y) { Some(Some((x, y))) } else { None }
 }
 
 /// A point's coordinates in 128 bytes, which are all 0 for infinity
-fn encode1(t: G1) -> [u8; 128]
+pub fn encode1(t: G1) -> [u8; 128]
     ensures { result ≡ specs.encode1 (specs.point1 t) }
 {
     let (x, y) = match t.to_affine() {
@@ -73,7 +76,7 @@ fn encode1(t: G1) -> [u8; 128]
 }
 
 /// The same for G2, in 256 bytes
-fn encode2(t: G2) -> [u8; 256]
+pub fn encode2(t: G2) -> [u8; 256]
     ensures { result ≡ specs.encode2 (specs.point2 t) }
 {
     let (x, y) = match t.to_affine() {
@@ -93,8 +96,8 @@ pub fn add1(input: &[u8]) -> Option<[u8; 128]>
     requires { length input.now ≡ 256 }
     ensures { result ≡ specs.g1_add input.now }
 {
-    let a = decode1(input, 0)?;
-    let b = decode1(input, 128)?;
+    let a = G1::from_affine(decode1(input, 0)?);
+    let b = G1::from_affine(decode1(input, 128)?);
     Some(encode1(a.add(b)))
 }
 
@@ -103,25 +106,26 @@ pub fn add2(input: &[u8]) -> Option<[u8; 256]>
     requires { length input.now ≡ 512 }
     ensures { result ≡ specs.g2_add input.now }
 {
-    let a = decode2(input, 0)?;
-    let b = decode2(input, 256)?;
+    let a = G2::from_affine(decode2(input, 0)?);
+    let b = G2::from_affine(decode2(input, 256)?);
     Some(encode2(a.add(b)))
 }
 
-/// The point of G1 in the 128 bytes from `at` on, or nothing if there is none or it isn't in the subgroup
-fn member1(input: &[u8], at: usize) -> Option<G1>
+/// The coordinates of the point of G1 in the 128 bytes from `at` on, where `Some(None)` is infinity, or nothing if there
+/// is no point there, or one that isn't in the subgroup
+pub fn point1(input: &[u8], at: usize) -> Option<Option<(Fp, Fp)>>
     requires { at + 128 ≤ length input.now }
     ensures none {
         result ≡ None → specs.member1 (specs.decode1 (specs.number_from input.now at) (specs.number_from input.now (at + 64))) ≡ None
     }
     ensures some {
-        (t : _) → result ≡ Some t
+        (q : _) → result ≡ Some q
         → specs.member1 (specs.decode1 (specs.number_from input.now at) (specs.number_from input.now (at + 64)))
-          ≡ Some (specs.point1 t)
+          ≡ Some (specs.finite1 q)
     }
 {
-    let a = decode1(input, at)?;
-    if a.mul(ORDER).is_infinity() { Some(a) } else { None }
+    let q = decode1(input, at)?;
+    if G1::from_affine(q).mul(ORDER).is_infinity() { Some(q) } else { None }
 }
 
 /// BLS12_G1MSM: the sum of products of points and numbers, in 160 bytes each, or nothing if a point isn't one
@@ -133,7 +137,8 @@ pub fn sum1(input: &[u8]) -> Option<[u8; 128]>
     let mut left = input.len() / 160;
     let mut at = 0;
     while left > 0 {
-        let a = member1(input, at)?;
+        let q = point1(input, at)?;
+        let a = G1::from_affine(q);
         let k = U256::read(input, at + 128);
         sum = sum.add(a.mul(k));
         at += 160;
@@ -142,20 +147,20 @@ pub fn sum1(input: &[u8]) -> Option<[u8; 128]>
     Some(encode1(sum))
 }
 
-/// The point of G2 in the 256 bytes from `at` on, or nothing if there is none or it isn't in the subgroup
-fn member2(input: &[u8], at: usize) -> Option<G2>
+/// The same for G2, in 256 bytes
+pub fn point2(input: &[u8], at: usize) -> Option<Option<(Fp2, Fp2)>>
     requires { at + 256 ≤ length input.now }
     ensures none {
         result ≡ None → specs.member2 (specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 128))) ≡ None
     }
     ensures some {
-        (t : _) → result ≡ Some t
+        (q : _) → result ≡ Some q
         → specs.member2 (specs.decode2 (specs.pair_from input.now at) (specs.pair_from input.now (at + 128)))
-          ≡ Some (specs.point2 t)
+          ≡ Some (specs.finite2 q)
     }
 {
-    let a = decode2(input, at)?;
-    if a.mul(ORDER).is_infinity() { Some(a) } else { None }
+    let q = decode2(input, at)?;
+    if G2::from_affine(q).mul(ORDER).is_infinity() { Some(q) } else { None }
 }
 
 /// BLS12_G2MSM: the sum of products of points and numbers, in 288 bytes each, or nothing if a point isn't one
@@ -167,7 +172,8 @@ pub fn sum2(input: &[u8]) -> Option<[u8; 256]>
     let mut left = input.len() / 288;
     let mut at = 0;
     while left > 0 {
-        let a = member2(input, at)?;
+        let q = point2(input, at)?;
+        let a = G2::from_affine(q);
         let k = U256::read(input, at + 256);
         sum = sum.add(a.mul(k));
         at += 288;

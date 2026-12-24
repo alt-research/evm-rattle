@@ -39,6 +39,13 @@ impl Base {
         a.c0.is(self.zero()) && a.c1.is(self.zero())
     }
 
+    #[inline]
+    pub fn is2(&self, a: Fp2, b: Fp2) -> bool
+        ensures { result ≡ specs.same2 (specs.two a) (specs.two b) }
+    {
+        a.c0.is(b.c0) && a.c1.is(b.c1)
+    }
+
     pub fn add2(&self, a: Fp2, b: Fp2) -> Fp2
         ensures { result.c0 ≡ specs.plus specs.P a.c0 b.c0 × result.c1 ≡ specs.plus specs.P a.c1 b.c1 }
     {

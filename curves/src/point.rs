@@ -1,6 +1,6 @@
 // Points of short Weierstrass curves, y^2 = x^3 + a x + b, over any field.
 
-use crate::field::{Arithmetic, Large, Prime, Small};
+use crate::field::Arithmetic;
 use fp381::{Fp2, G1, G2};
 
 /// A point in affine coordinates, or `None` at infinity.
@@ -14,11 +14,6 @@ pub struct Curve<'a, F: Arithmetic> {
 }
 
 impl<'a, F: Arithmetic> Curve<'a, F> {
-    pub fn contains(&self, x: &F::Element, y: &F::Element) -> bool {
-        let f = self.field;
-        f.square(y) == self.right_side(x)
-    }
-
     /// `x^3 + a x + b`.
     pub fn right_side(&self, x: &F::Element) -> F::Element {
         let f = self.field;
@@ -27,7 +22,7 @@ impl<'a, F: Arithmetic> Curve<'a, F> {
     }
 }
 
-/// A group of points. `fp381` and `fp254` have the sums and the proofs, for curves where a is 0.
+/// A group of points. `fp381` has the sums and the proofs, for curves where a is 0.
 pub trait Group {
     type Element: Copy;
     type Point: Copy;
@@ -61,10 +56,6 @@ pub struct LargeG1;
 /// G2 of BLS12-381
 #[derive(Clone, Copy)]
 pub struct LargeG2;
-
-/// G2 of BN254
-#[derive(Clone, Copy)]
-pub struct SmallG2(pub Small);
 
 impl Group for LargeG1 {
     type Element = fp381::Fp;
@@ -122,40 +113,5 @@ impl Group for LargeG2 {
 
     fn add(&self, p: &G2, q: &G2) -> G2 {
         p.add(*q)
-    }
-}
-
-impl Group for SmallG2 {
-    type Element = [fp254::Fp; 2];
-    type Point = fp254::G2;
-
-    fn infinity(&self) -> fp254::G2 {
-        self.0.base.infinity_g2()
-    }
-
-    fn is_infinity(&self, p: &fp254::G2) -> bool {
-        self.0.base.is_infinity_g2(*p)
-    }
-
-    fn jacobian(&self, p: &Affine<[fp254::Fp; 2]>) -> fp254::G2 {
-        let part = |a: [fp254::Fp; 2]| fp254::Fp2 { c0: a[0], c1: a[1] };
-        self.0.base.from_affine_g2(p.map(|(x, y)| (part(x), part(y))))
-    }
-
-    fn affine(&self, p: &fp254::G2) -> Affine<[fp254::Fp; 2]> {
-        if self.is_infinity(p) {
-            return None;
-        }
-        let guess = self.0.invert2(&[p.z.c0, p.z.c1]);
-        let (x, y) = self.0.base.to_affine_from_g2(*p, fp254::Fp2 { c0: guess[0], c1: guess[1] })?;
-        Some(([x.c0, x.c1], [y.c0, y.c1]))
-    }
-
-    fn double(&self, p: &fp254::G2) -> fp254::G2 {
-        self.0.base.double_g2(*p)
-    }
-
-    fn add(&self, p: &fp254::G2, q: &fp254::G2) -> fp254::G2 {
-        self.0.base.add_g2(*p, *q)
     }
 }

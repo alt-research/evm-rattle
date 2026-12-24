@@ -1,12 +1,15 @@
-//! Adding and multiplying points of the curve BN254, which is also called alt_bn128
+//! Adding and multiplying points of the curve BN254, which is also called alt_bn128, and reading those of a pairing
 //!
-//! `specs/Lib.antt` says what the results are, after EIP-196. Nothing here panics, and everything ends.
+//! `specs/Lib.antt` says what the results are, after EIP-196 and EIP-197. Nothing here panics, and everything ends.
 
 #![targets("x86_64-linux")]
 #![total]
 
+mod pairs;
 #[cfg(test)]
 mod tests;
+
+pub use pairs::{point1, point2};
 
 use field::Field;
 use weierstrass::{Affine, Curve, Jacobian};

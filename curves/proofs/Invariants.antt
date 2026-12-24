@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ⊤
+from Rattle.curves.crate.given use bls12381-impl-Bls12381-pairing-given, bn254-impl-Bn254-pairing-given
+
+-- The test of each loop says that a whole pair of points is left.
+abbrev pub bls12381-impl-Bls12381-pairing {𝓁} : bls12381-impl-Bls12381-pairing-given {𝓁, _}
+bls12381-impl-Bls12381-pairing = record { loop-rest = λ _. ⊤; }
+
+abbrev pub bn254-impl-Bn254-pairing {𝓁} : bn254-impl-Bn254-pairing-given {𝓁, _}
+bn254-impl-Bn254-pairing = record { loop-rest = λ _. ⊤; }

@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.fp254.crate.given use points-impl-Base-mul_g2-given
+from Rattle.fp254.specs use E2, multiple2, point2
+from std.Path use ◌≡◌
+
+abbrev pub points-impl-Base-mul_g2 {𝓁} : points-impl-Base-mul_g2-given {𝓁, _}
+points-impl-Base-mul_g2 = record {
+  loop-left = λ now.
+    (now.left ≤ 256) × (point2 now.sum ≡ multiple2 E2 (256 - now.left) (now.k / 2 ^ now.left) (point2 now.p));
+  loop-left-measure = λ now. now.left;
+}

@@ -5,7 +5,9 @@ pub from Rattle.field.specs use
     adjugate6, adjugate12, by-v, conj2, conj12, cyclotomic, frobenius2, frobenius12, gamma, granger-scott, minus, minus2,
     minus6, nonzero2, norm6, norm12, plus, plus2, plus6, power2, sixth, times, times-imaginary, times-real, times2, times6,
     times12, Six, Twelve, Two
-pub from Rattle.weierstrass.specs.Extension use Curve2, Point2, add2, affine2, double2, infinity2, jacobian2
+pub from Rattle.weierstrass.specs use Curve, Point, affine, infinity, is_on
+pub from Rattle.weierstrass.specs.Extension use
+    Curve2, Point2, add2, affine2, double2, infinity2, is_on2, jacobian2, multiple2, same2
 from Rattle.fp254.types use points-G2, quadratic-Fp2, tower-Fp6, tower-Fp12
 from Rattle.field.specs use over2
 use Rattle.field.specs as field
@@ -34,6 +36,10 @@ six a = (two a.c0, two a.c1, two a.c2)
 abbrev pub twelve : tower-Fp12 ℕ → Twelve
 twelve a = (six a.c0, six a.c1)
 
+-- The curve of G1, y^2 = x^3 + 3. EELS: alt_bn128's b, in py_ecc
+abbrev pub E1 : Curve
+E1 = record { p = P; a = 0; b = 3 }
+
 -- The curve of G2, y^2 = x^3 + 3 / (9 + u). EELS: alt_bn128's b2, in py_ecc
 abbrev pub E2 : Curve2
 E2 = record { p = P; a = (0, 0); b = over2 P (3, 0) XI }
@@ -41,6 +47,10 @@ E2 = record { p = P; a = (0, 0); b = over2 P (3, 0) XI }
 -- The points that code holds with z, and with x and y alone, where None is infinity
 abbrev pub point2 : points-G2 ℕ → Point2
 point2 t = jacobian2 P (two t.x) (two t.y) (two t.z)
+
+abbrev pub finite1 : Option (ℕ × ℕ) → Point
+finite1 none = infinity
+finite1 (some q) = affine q.0 q.1
 
 abbrev pub finite2 : Option (quadratic-Fp2 ℕ × quadratic-Fp2 ℕ) → Point2
 finite2 none = infinity2

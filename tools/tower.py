@@ -416,6 +416,102 @@ def inverse12(crate):
     return ("twelve", n["name"]), code, proof
 
 
+# ---- The maps of Frobenius. gamma k is xi^(k (p - 1) / 6), and the code makes it from its numbers. A proof checks
+# each by computing it, square by square, as `power2-by` of field does.
+
+PRIMES = dict(
+    fp381=0x1A0111EA397FE69A4B1BA7B6434BACD764774B84F38512BF6730D2A0F6B0F6241EABFFFEB153FFFFB9FEFFFFFFFFAAAB,
+    fp254=21888242871839275222246405745257275088696311157297823662689037894645226208583,
+)
+DIGITS = dict(fp381=6, fp254=4)
+WORDS = ["one", "two", "three", "four", "five"]
+
+
+def power_of(p, a, e):
+    result = (1, 0)
+    while e:
+        if e & 1:
+            result = ((result[0] * a[0] - result[1] * a[1]) % p, (result[0] * a[1] + result[1] * a[0]) % p)
+        a = ((a[0] * a[0] - a[1] * a[1]) % p, 2 * a[0] * a[1] % p)
+        e >>= 1
+    return result
+
+
+def frobenius(crate):
+    c = CRATES[crate]
+    p = PRIMES[crate]
+    xi = tuple(int(x) for x in c["xi"])
+    fuel = 64 * DIGITS[crate]
+    gammas = {k: power_of(p, xi, k * ((p - 1) // 6)) for k in range(1, 6)}
+    digits = lambda n: ", ".join(f"0x{(n >> (64 * i)) & (2**64 - 1):016x}" for i in range(DIGITS[crate]))
+    if crate == "fp381":
+        head, number, of, owner, step = "pub fn gammas() -> Gammas", "Limbs::new", "Fp::of({})", "Fp12", "of"
+    else:
+        head, number, of, owner, step = "pub fn gammas(&self) -> Gammas", "U256::new", "self.of({})", "Base", "of"
+    lines = ["    /// gamma k for k from 1 to 5, from its numbers", f"    {head}"]
+    lines += [f"        ensures {WORDS[k - 1]} {{ specs.two result.g{k} ≡ specs.gamma specs.P specs.XI {k} }}" for k in gammas]
+    lines.append("    {")
+    for k, g in gammas.items():
+        for j in range(2):
+            lines.append(f"        let n{k}{j} = {number}({digits(g[j])});")
+            lines.append(f"        let e{k}{j} = {of.format(f'n{k}{j}')};")
+    lines.append("        Gammas {")
+    lines += [f"            g{k}: Fp2 {{ c0: e{k}0, c1: e{k}1 }}," for k in gammas]
+    lines += ["        }", "    }"]
+    code = "\n".join(lines)
+    proofs = []
+    for k, g in gammas.items():
+        word = WORDS[k - 1]
+        proofs.append(f"""computed-{k} : power2-by {fuel} P XI ({k} * ((P - 1) / 6)) (1, 0) ≡ ({g[0]}, {g[1]})
+unfolding power2-by minus plus times
+computed-{k} = refl
+
+gamma-{k} : gamma P XI {k} ≡ ({g[0]}, {g[1]})
+gamma-{k} = power2-fast {fuel} P XI ({k} * ((P - 1) / 6)) large (omega only) ∙ computed-{k}""")
+        goal = f"tower-impl-{owner}-gammas-returns-clause-{word}"
+        numbers = [f"    let c{j} : known.{step}-e{k}{j}.result ≡ {g[j]} =\n"
+                   f"      known.{step}-e{k}{j}.ensures.value ∙ ap (λ n. n % P) known.new-n{k}{j}.ensures.value in"
+                   for j in range(2)]
+        proofs.append("\n".join([f"pub {goal} {{𝓁}} : needs.{goal}-goal {{𝓁}}", f"{goal} known ="] + numbers
+                                + [f"    (λ i. (c0 i, c1 i)) ∙ sym gamma-{k}"]))
+
+    # the map: the coefficient of w^k, which is part i and place j for k = 2 j + i, conjugated and times gamma k
+    if crate == "fp381":
+        name, params, arg, conj, mul = "frobenius", "self", "self", "{}.conjugate()", "{}.mul({})"
+        gam, steps = "Fp12::gammas()", dict(conj="conjugate", mul="mul")
+    else:
+        name, params, arg, conj, mul = "frobenius12", "&self, a: Fp12", "a", "self.conjugate2({})", "self.mul2({}, {})"
+        gam, steps = "self.gammas()", dict(conj="conjugate2", mul="mul2")
+    lines = ["    /// The power p: the coefficient of w^k conjugated, times gamma k", f"    pub fn {name}({params}) -> Fp12",
+             f"        ensures {{ specs.twelve result ≡ specs.frobenius12 specs.P specs.XI (specs.twelve {arg}) }}", "    {",
+             f"        let g = {gam};", f"        let (a0, a1) = ({arg}.c0, {arg}.c1);"]
+    paths = {}
+    proof = []
+    for i in range(2):
+        for j in range(3):
+            k = 2 * j + i
+            part = f"known.args.{arg}.c{i}.c{j}"
+            if k == 0:
+                lines.append(f"        let c00 = {conj.format('a0.c0')};")
+                proof.append(f"    let p00 : two known.{steps['conj']}-c00.result ≡ conj2 P (two {part}) =\n"
+                             f"      λ i. (known.{steps['conj']}-c00.ensures.value.0 i, known.{steps['conj']}-c00.ensures.value.1 i) in")
+                continue
+            lines.append(f"        let x{i}{j} = {conj.format(f'a{i}.c{j}')};")
+            lines.append(f"        let c{i}{j} = {mul.format(f'x{i}{j}', f'g.g{k}')};")
+            x, m = f"known.{steps['conj']}-x{i}{j}", f"known.{steps['mul']}-c{i}{j}"
+            proof.append(f"    let x{i}{j} : two {x}.result ≡ conj2 P (two {part}) =\n"
+                         f"      λ i. ({x}.ensures.value.0 i, {x}.ensures.value.1 i) in")
+            proof.append(f"    let m{i}{j} : two {m}.result ≡ times2 P (two {x}.result) (two known.gammas-g.result.g{k}) =\n"
+                         f"      λ i. ({m}.ensures.real i, {m}.ensures.imaginary i) in")
+            proof.append(f"    let p{i}{j} = m{i}{j} ∙ ap₂ (times2 P) x{i}{j} known.gammas-g.ensures.{WORDS[k - 1]} in")
+    lines.append("        Fp12 { c0: Fp6 { c0: c00, c1: c01, c2: c02 }, c1: Fp6 { c0: c10, c1: c11, c2: c12 } }")
+    lines.append("    }")
+    goal = f"tower-impl-{owner}-{name}-returns"
+    proofs.append("\n".join([f"pub {goal} {{𝓁}} : needs.{goal}-goal {{𝓁}}", f"{goal} known ="] + proof
+                            + ["    λ i. ((p00 i, p01 i, p02 i), (p10 i, p11 i, p12 i))"]))
+    return [(("twelve", "gammas"), code), (("twelve", name), "\n".join(lines))], proofs
+
+
 # ---- The identities that the inverses use, for any p and xi, written out for `ring`
 
 
@@ -692,6 +788,9 @@ def main():
         key, code, proof = inverse12(crate)
         codes[key] = code
         proofs.append(proof)
+        made, more = frobenius(crate)
+        codes.update(made)
+        proofs += more
         head = PROOF_HEAD.format(crate=crate)
         with open(os.path.join(crate, "proofs", "Tower.antt"), "w") as out:
             out.write(head + "\n\n".join(proofs) + "\n")
@@ -707,20 +806,22 @@ def main():
             out.write(text)
 
 
-PROOF_HEAD = """-- Products in the extensions of degree 6 and 12. tools/tower.py writes this file, and the bodies in src/tower.rt.
+PROOF_HEAD = """-- Products, inverses and maps of Frobenius in the extensions of degree 6 and 12. tools/tower.py writes this file, and
+-- the bodies in src/tower.rt.
 --
 -- Each number of a result is written out in the numbers of the arguments, by the contracts of the steps, and `ring`
 -- then compares the normal forms of that and of the specification.
 from RattleGenerated.Prelude use ThisTarget
 mod Tower ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌
 use Rattle.{crate}.crate.needs as needs
 from Rattle.field.specs use
-    adjugate6, by-v, minus, minus6, nonzero2, norm6, norm12, plus, times, times2, times6, times12
+    adjugate6, by-v, conj2, gamma, minus, minus6, nonzero2, norm6, norm12, plus, times, times2, times6, times12
 from Rattle.field.specs.Lemmas.Inverses use inverse6, inverse12
+from Rattle.field.specs.Lemmas.Powers use power2-by, power2-fast
 from Rattle.field.specs.Lemmas.Ring use ring, var
-from Rattle.{crate}.specs use P, XI, six, twelve
+from Rattle.{crate}.specs use P, XI, six, twelve, two
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 large : 1 < P

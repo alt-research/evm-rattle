@@ -51,6 +51,10 @@ pub trait Prime: Arithmetic {
     fn square12(&self, a: &[[Self::Element; 2]; 6]) -> [[Self::Element; 2]; 6];
     /// The inverse, if the norm down to the quadratic extension isn't 0, which holds for every element but 0
     fn invert12(&self, a: &[[Self::Element; 2]; 6]) -> [[Self::Element; 2]; 6];
+    /// The power p
+    fn frobenius12(&self, a: &[[Self::Element; 2]; 6]) -> [[Self::Element; 2]; 6];
+    /// xi^(k (p - 1) / 6) for k from 0 to 5: w^k to the power p is w^k times this
+    fn gammas(&self) -> [[Self::Element; 2]; 6];
     /// Times a line of Miller's loop, which has three of the twelve coefficients. Their places depend on the twist.
     /// BLS12-381's maps (x, y) to (x / w^2, y / w^3), and the line is constant + linear w^2 + height w^3. BN254's maps
     /// it to (x w^2, y w^3), and the line is height + linear w + constant w^3.
@@ -349,6 +353,22 @@ impl Prime for Large {
         out_of_tower(&into_tower(a).invert())
     }
 
+    fn frobenius12(&self, a: &[[fp381::Fp; 2]; 6]) -> [[fp381::Fp; 2]; 6] {
+        out_of_tower(&into_tower(a).frobenius())
+    }
+
+    fn gammas(&self) -> [[fp381::Fp; 2]; 6] {
+        let g = Fp12::gammas();
+        [
+            [fp381::Fp::one(), fp381::Fp::zero()],
+            [g.g1.c0, g.g1.c1],
+            [g.g2.c0, g.g2.c1],
+            [g.g3.c0, g.g3.c1],
+            [g.g4.c0, g.g4.c1],
+            [g.g5.c0, g.g5.c1],
+        ]
+    }
+
     fn mul_line12(
         &self,
         f: &[[fp381::Fp; 2]; 6],
@@ -502,6 +522,22 @@ impl Prime for Small {
 
     fn invert12(&self, a: &[[fp254::Fp; 2]; 6]) -> [[fp254::Fp; 2]; 6] {
         out_of_tower_254(&self.base.invert12(into_tower_254(a)))
+    }
+
+    fn frobenius12(&self, a: &[[fp254::Fp; 2]; 6]) -> [[fp254::Fp; 2]; 6] {
+        out_of_tower_254(&self.base.frobenius12(into_tower_254(a)))
+    }
+
+    fn gammas(&self) -> [[fp254::Fp; 2]; 6] {
+        let g = self.base.gammas();
+        [
+            [self.base.one(), self.base.zero()],
+            [g.g1.c0, g.g1.c1],
+            [g.g2.c0, g.g2.c1],
+            [g.g3.c0, g.g3.c1],
+            [g.g4.c0, g.g4.c1],
+            [g.g5.c0, g.g5.c1],
+        ]
     }
 
     fn mul_line12(

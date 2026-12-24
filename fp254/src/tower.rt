@@ -4,6 +4,7 @@
 //! sees them as the tuples that `specs.six` and `specs.twelve` make.
 
 use crate::{Base, Fp2};
+use word::U256;
 
 /// c0 + c1 v + c2 v^2, where v^3 is 9 + u
 #[derive(Clone, Copy)]
@@ -20,6 +21,16 @@ pub struct Fp12 {
     pub c1: Fp6,
 }
 
+/// gamma k for k from 1 to 5, which is xi^(k (p - 1) / 6): w^k to the power p is w^k times gamma k.
+#[derive(Clone, Copy)]
+pub struct Gammas {
+    pub g1: Fp2,
+    pub g2: Fp2,
+    pub g3: Fp2,
+    pub g4: Fp2,
+    pub g5: Fp2,
+}
+
 impl Base {
     /// Times xi, which is 9 + u: (9 c0 - c1) + (c0 + 9 c1) u, by sums
     pub fn xi2(&self, a: Fp2) -> Fp2
@@ -33,6 +44,13 @@ impl Base {
         let eight = self.add2(four, four);
         let nine = self.add2(eight, a);
         Fp2 { c0: self.sub(nine.c0, a.c1), c1: self.add(a.c0, nine.c1) }
+    }
+
+    /// c0 - c1 u
+    pub fn conjugate2(&self, a: Fp2) -> Fp2
+        ensures { result.c0 ≡ a.c0 × result.c1 ≡ specs.minus specs.P 0 a.c1 }
+    {
+        Fp2 { c0: a.c0, c1: self.neg(a.c1) }
     }
 
     pub fn add6(&self, a: Fp6, b: Fp6) -> Fp6
@@ -243,6 +261,67 @@ impl Base {
         let m1 = self.mul6(a1, scale);
         let c1 = self.neg6(m1);
         Fp12 { c0, c1 }
+    }
+    // to here
+
+    // tools/tower.py writes gammas of Fp12 from here
+    /// gamma k for k from 1 to 5, from its numbers
+    pub fn gammas(&self) -> Gammas
+        ensures one { specs.two result.g1 ≡ specs.gamma specs.P specs.XI 1 }
+        ensures two { specs.two result.g2 ≡ specs.gamma specs.P specs.XI 2 }
+        ensures three { specs.two result.g3 ≡ specs.gamma specs.P specs.XI 3 }
+        ensures four { specs.two result.g4 ≡ specs.gamma specs.P specs.XI 4 }
+        ensures five { specs.two result.g5 ≡ specs.gamma specs.P specs.XI 5 }
+    {
+        let n10 = U256::new(0xd60b35dadcc9e470, 0x5c521e08292f2176, 0xe8b99fdd76e68b60, 0x1284b71c2865a7df);
+        let e10 = self.of(n10);
+        let n11 = U256::new(0xca5cf05f80f362ac, 0x747992778eeec7e5, 0xa6327cfe12150b8e, 0x246996f3b4fae7e6);
+        let e11 = self.of(n11);
+        let n20 = U256::new(0x99e39557176f553d, 0xb78cc310c2c3330c, 0x4c0bec3cf559b143, 0x2fb347984f7911f7);
+        let e20 = self.of(n20);
+        let n21 = U256::new(0x1665d51c640fcba2, 0x32ae2a1d0b7c9dce, 0x4ba4cc8bd75a0794, 0x16c9e55061ebae20);
+        let e21 = self.of(n21);
+        let n30 = U256::new(0xdc54014671a0135a, 0xdbaae0eda9c95998, 0xdc5ec698b6e2f9b9, 0x063cf305489af5dc);
+        let e30 = self.of(n30);
+        let n31 = U256::new(0x82d37f632623b0e3, 0x21807dc98fa25bd2, 0x0704b5a7ec796f2b, 0x07c03cbcac41049a);
+        let e31 = self.of(n31);
+        let n40 = U256::new(0x848a1f55921ea762, 0xd33365f7be94ec72, 0x80f3c0b75a181e84, 0x05b54f5e64eea801);
+        let e40 = self.of(n40);
+        let n41 = U256::new(0xc13b4711cd2b8126, 0x3685d2ea1bdec763, 0x9f3a80b03b0b1c92, 0x2c145edbe7fd8aee);
+        let e41 = self.of(n41);
+        let n50 = U256::new(0x2ea2c810eab7692f, 0x425c459b55aa1bd3, 0xe93a3661a4353ff4, 0x0183c1e74f798649);
+        let e50 = self.of(n50);
+        let n51 = U256::new(0x24c6b8ee6e0c2c4b, 0xb080cb99678e2ac0, 0xa27fb246c7729f7d, 0x12acf2ca76fd0675);
+        let e51 = self.of(n51);
+        Gammas {
+            g1: Fp2 { c0: e10, c1: e11 },
+            g2: Fp2 { c0: e20, c1: e21 },
+            g3: Fp2 { c0: e30, c1: e31 },
+            g4: Fp2 { c0: e40, c1: e41 },
+            g5: Fp2 { c0: e50, c1: e51 },
+        }
+    }
+    // to here
+
+    // tools/tower.py writes frobenius12 of Fp12 from here
+    /// The power p: the coefficient of w^k conjugated, times gamma k
+    pub fn frobenius12(&self, a: Fp12) -> Fp12
+        ensures { specs.twelve result ≡ specs.frobenius12 specs.P specs.XI (specs.twelve a) }
+    {
+        let g = self.gammas();
+        let (a0, a1) = (a.c0, a.c1);
+        let c00 = self.conjugate2(a0.c0);
+        let x01 = self.conjugate2(a0.c1);
+        let c01 = self.mul2(x01, g.g2);
+        let x02 = self.conjugate2(a0.c2);
+        let c02 = self.mul2(x02, g.g4);
+        let x10 = self.conjugate2(a1.c0);
+        let c10 = self.mul2(x10, g.g1);
+        let x11 = self.conjugate2(a1.c1);
+        let c11 = self.mul2(x11, g.g3);
+        let x12 = self.conjugate2(a1.c2);
+        let c12 = self.mul2(x12, g.g5);
+        Fp12 { c0: Fp6 { c0: c00, c1: c01, c2: c02 }, c1: Fp6 { c0: c10, c1: c11, c2: c12 } }
     }
     // to here
 

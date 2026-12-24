@@ -1,17 +1,19 @@
--- Products in the extensions of degree 6 and 12. tools/tower.py writes this file, and the bodies in src/tower.rt.
+-- Products, inverses and maps of Frobenius in the extensions of degree 6 and 12. tools/tower.py writes this file, and
+-- the bodies in src/tower.rt.
 --
 -- Each number of a result is written out in the numbers of the arguments, by the contracts of the steps, and `ring`
 -- then compares the normal forms of that and of the specification.
 from RattleGenerated.Prelude use ThisTarget
 mod Tower ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌
 use Rattle.fp381.crate.needs as needs
 from Rattle.field.specs use
-    adjugate6, by-v, minus, minus6, nonzero2, norm6, norm12, plus, times, times2, times6, times12
+    adjugate6, by-v, conj2, gamma, minus, minus6, nonzero2, norm6, norm12, plus, times, times2, times6, times12
 from Rattle.field.specs.Lemmas.Inverses use inverse6, inverse12
+from Rattle.field.specs.Lemmas.Powers use power2-by, power2-fast
 from Rattle.field.specs.Lemmas.Ring use ring, var
-from Rattle.fp381.specs use P, XI, six, twelve
+from Rattle.fp381.specs use P, XI, six, twelve, two
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 large : 1 < P
@@ -494,3 +496,109 @@ tower-impl-Fp12-invert-returns-clause-inverse known nonzero =
             (known.neg-c1.ensures.value ∙ ap (minus6 P ((0, 0), (0, 0), (0, 0))) known.mul-m1.ensures.value) i) in
     ap (times12 P XI a) parts ∙ inverse12 P XI a t large
       ∙ ap (λ x. (x, ((0, 0), (0, 0), (0, 0)))) (ap (λ n. times6 P XI n t) (sym norm-is) ∙ one)
+
+computed-1 : power2-by 384 P XI (1 * ((P - 1) / 6)) (1, 0) ≡ (3850754370037169011952147076051364057158807420970682438676050522613628423219637725072182697113062777891589506424760, 151655185184498381465642749684540099398075398968325446656007613510403227271200139370504932015952886146304766135027)
+unfolding power2-by minus plus times
+computed-1 = refl
+
+gamma-1 : gamma P XI 1 ≡ (3850754370037169011952147076051364057158807420970682438676050522613628423219637725072182697113062777891589506424760, 151655185184498381465642749684540099398075398968325446656007613510403227271200139370504932015952886146304766135027)
+gamma-1 = power2-fast 384 P XI (1 * ((P - 1) / 6)) large (omega only) ∙ computed-1
+
+pub tower-impl-Fp12-gammas-returns-clause-one {𝓁} : needs.tower-impl-Fp12-gammas-returns-clause-one-goal {𝓁}
+tower-impl-Fp12-gammas-returns-clause-one known =
+    let c0 : known.of-e10.result ≡ 3850754370037169011952147076051364057158807420970682438676050522613628423219637725072182697113062777891589506424760 =
+      known.of-e10.ensures.value ∙ ap (λ n. n % P) known.new-n10.ensures.value in
+    let c1 : known.of-e11.result ≡ 151655185184498381465642749684540099398075398968325446656007613510403227271200139370504932015952886146304766135027 =
+      known.of-e11.ensures.value ∙ ap (λ n. n % P) known.new-n11.ensures.value in
+    (λ i. (c0 i, c1 i)) ∙ sym gamma-1
+
+computed-2 : power2-by 384 P XI (2 * ((P - 1) / 6)) (1, 0) ≡ (0, 4002409555221667392624310435006688643935503118305586438271171395842971157480381377015405980053539358417135540939436)
+unfolding power2-by minus plus times
+computed-2 = refl
+
+gamma-2 : gamma P XI 2 ≡ (0, 4002409555221667392624310435006688643935503118305586438271171395842971157480381377015405980053539358417135540939436)
+gamma-2 = power2-fast 384 P XI (2 * ((P - 1) / 6)) large (omega only) ∙ computed-2
+
+pub tower-impl-Fp12-gammas-returns-clause-two {𝓁} : needs.tower-impl-Fp12-gammas-returns-clause-two-goal {𝓁}
+tower-impl-Fp12-gammas-returns-clause-two known =
+    let c0 : known.of-e20.result ≡ 0 =
+      known.of-e20.ensures.value ∙ ap (λ n. n % P) known.new-n20.ensures.value in
+    let c1 : known.of-e21.result ≡ 4002409555221667392624310435006688643935503118305586438271171395842971157480381377015405980053539358417135540939436 =
+      known.of-e21.ensures.value ∙ ap (λ n. n % P) known.new-n21.ensures.value in
+    (λ i. (c0 i, c1 i)) ∙ sym gamma-2
+
+computed-3 : power2-by 384 P XI (3 * ((P - 1) / 6)) (1, 0) ≡ (1028732146235106349975324479215795277384839936929757896155643118032610843298655225875571310552543014690878354869257, 1028732146235106349975324479215795277384839936929757896155643118032610843298655225875571310552543014690878354869257)
+unfolding power2-by minus plus times
+computed-3 = refl
+
+gamma-3 : gamma P XI 3 ≡ (1028732146235106349975324479215795277384839936929757896155643118032610843298655225875571310552543014690878354869257, 1028732146235106349975324479215795277384839936929757896155643118032610843298655225875571310552543014690878354869257)
+gamma-3 = power2-fast 384 P XI (3 * ((P - 1) / 6)) large (omega only) ∙ computed-3
+
+pub tower-impl-Fp12-gammas-returns-clause-three {𝓁} : needs.tower-impl-Fp12-gammas-returns-clause-three-goal {𝓁}
+tower-impl-Fp12-gammas-returns-clause-three known =
+    let c0 : known.of-e30.result ≡ 1028732146235106349975324479215795277384839936929757896155643118032610843298655225875571310552543014690878354869257 =
+      known.of-e30.ensures.value ∙ ap (λ n. n % P) known.new-n30.ensures.value in
+    let c1 : known.of-e31.result ≡ 1028732146235106349975324479215795277384839936929757896155643118032610843298655225875571310552543014690878354869257 =
+      known.of-e31.ensures.value ∙ ap (λ n. n % P) known.new-n31.ensures.value in
+    (λ i. (c0 i, c1 i)) ∙ sym gamma-3
+
+computed-4 : power2-by 384 P XI (4 * ((P - 1) / 6)) (1, 0) ≡ (4002409555221667392624310435006688643935503118305586438271171395842971157480381377015405980053539358417135540939437, 0)
+unfolding power2-by minus plus times
+computed-4 = refl
+
+gamma-4 : gamma P XI 4 ≡ (4002409555221667392624310435006688643935503118305586438271171395842971157480381377015405980053539358417135540939437, 0)
+gamma-4 = power2-fast 384 P XI (4 * ((P - 1) / 6)) large (omega only) ∙ computed-4
+
+pub tower-impl-Fp12-gammas-returns-clause-four {𝓁} : needs.tower-impl-Fp12-gammas-returns-clause-four-goal {𝓁}
+tower-impl-Fp12-gammas-returns-clause-four known =
+    let c0 : known.of-e40.result ≡ 4002409555221667392624310435006688643935503118305586438271171395842971157480381377015405980053539358417135540939437 =
+      known.of-e40.ensures.value ∙ ap (λ n. n % P) known.new-n40.ensures.value in
+    let c1 : known.of-e41.result ≡ 0 =
+      known.of-e41.ensures.value ∙ ap (λ n. n % P) known.new-n41.ensures.value in
+    (λ i. (c0 i, c1 i)) ∙ sym gamma-4
+
+computed-5 : power2-by 384 P XI (5 * ((P - 1) / 6)) (1, 0) ≡ (877076961050607968509681729531255177986764537961432449499635504522207616027455086505066378536590128544573588734230, 3125332594171059424908108096204648978570118281977575435832422631601824034463382777937621250592425535493320683825557)
+unfolding power2-by minus plus times
+computed-5 = refl
+
+gamma-5 : gamma P XI 5 ≡ (877076961050607968509681729531255177986764537961432449499635504522207616027455086505066378536590128544573588734230, 3125332594171059424908108096204648978570118281977575435832422631601824034463382777937621250592425535493320683825557)
+gamma-5 = power2-fast 384 P XI (5 * ((P - 1) / 6)) large (omega only) ∙ computed-5
+
+pub tower-impl-Fp12-gammas-returns-clause-five {𝓁} : needs.tower-impl-Fp12-gammas-returns-clause-five-goal {𝓁}
+tower-impl-Fp12-gammas-returns-clause-five known =
+    let c0 : known.of-e50.result ≡ 877076961050607968509681729531255177986764537961432449499635504522207616027455086505066378536590128544573588734230 =
+      known.of-e50.ensures.value ∙ ap (λ n. n % P) known.new-n50.ensures.value in
+    let c1 : known.of-e51.result ≡ 3125332594171059424908108096204648978570118281977575435832422631601824034463382777937621250592425535493320683825557 =
+      known.of-e51.ensures.value ∙ ap (λ n. n % P) known.new-n51.ensures.value in
+    (λ i. (c0 i, c1 i)) ∙ sym gamma-5
+
+pub tower-impl-Fp12-frobenius-returns {𝓁} : needs.tower-impl-Fp12-frobenius-returns-goal {𝓁}
+tower-impl-Fp12-frobenius-returns known =
+    let p00 : two known.conjugate-c00.result ≡ conj2 P (two known.args.self.c0.c0) =
+      λ i. (known.conjugate-c00.ensures.value.0 i, known.conjugate-c00.ensures.value.1 i) in
+    let x01 : two known.conjugate-x01.result ≡ conj2 P (two known.args.self.c0.c1) =
+      λ i. (known.conjugate-x01.ensures.value.0 i, known.conjugate-x01.ensures.value.1 i) in
+    let m01 : two known.mul-c01.result ≡ times2 P (two known.conjugate-x01.result) (two known.gammas-g.result.g2) =
+      λ i. (known.mul-c01.ensures.real i, known.mul-c01.ensures.imaginary i) in
+    let p01 = m01 ∙ ap₂ (times2 P) x01 known.gammas-g.ensures.two in
+    let x02 : two known.conjugate-x02.result ≡ conj2 P (two known.args.self.c0.c2) =
+      λ i. (known.conjugate-x02.ensures.value.0 i, known.conjugate-x02.ensures.value.1 i) in
+    let m02 : two known.mul-c02.result ≡ times2 P (two known.conjugate-x02.result) (two known.gammas-g.result.g4) =
+      λ i. (known.mul-c02.ensures.real i, known.mul-c02.ensures.imaginary i) in
+    let p02 = m02 ∙ ap₂ (times2 P) x02 known.gammas-g.ensures.four in
+    let x10 : two known.conjugate-x10.result ≡ conj2 P (two known.args.self.c1.c0) =
+      λ i. (known.conjugate-x10.ensures.value.0 i, known.conjugate-x10.ensures.value.1 i) in
+    let m10 : two known.mul-c10.result ≡ times2 P (two known.conjugate-x10.result) (two known.gammas-g.result.g1) =
+      λ i. (known.mul-c10.ensures.real i, known.mul-c10.ensures.imaginary i) in
+    let p10 = m10 ∙ ap₂ (times2 P) x10 known.gammas-g.ensures.one in
+    let x11 : two known.conjugate-x11.result ≡ conj2 P (two known.args.self.c1.c1) =
+      λ i. (known.conjugate-x11.ensures.value.0 i, known.conjugate-x11.ensures.value.1 i) in
+    let m11 : two known.mul-c11.result ≡ times2 P (two known.conjugate-x11.result) (two known.gammas-g.result.g3) =
+      λ i. (known.mul-c11.ensures.real i, known.mul-c11.ensures.imaginary i) in
+    let p11 = m11 ∙ ap₂ (times2 P) x11 known.gammas-g.ensures.three in
+    let x12 : two known.conjugate-x12.result ≡ conj2 P (two known.args.self.c1.c2) =
+      λ i. (known.conjugate-x12.ensures.value.0 i, known.conjugate-x12.ensures.value.1 i) in
+    let m12 : two known.mul-c12.result ≡ times2 P (two known.conjugate-x12.result) (two known.gammas-g.result.g5) =
+      λ i. (known.mul-c12.ensures.real i, known.mul-c12.ensures.imaginary i) in
+    let p12 = m12 ∙ ap₂ (times2 P) x12 known.gammas-g.ensures.five in
+    λ i. ((p00 i, p01 i, p02 i), (p10 i, p11 i, p12 i))

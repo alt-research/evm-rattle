@@ -1,0 +1,108 @@
+-- Powers of degree 2. `power2` takes e products, which no proof can compute for an exponent of 380 bits. Squaring and
+-- multiplying takes a step a bit, and gives the same, as `power-is` of `Pocklington` does for numbers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.field.specs use minus, plus, power2, times, times2, Two
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from native.Bool use eqb
+from native.Nat use mod-eq_of_lt, mod-lt, pow-suc
+from std.Bool use cond
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Both numbers are below p.
+abbrev pub Reduced : ℕ → Two → Type 0
+Reduced p a = (a.0 < p) × (a.1 < p)
+
+-- x times a^e, by squaring a k times
+unfoldable pub power2-by : ℕ → ℕ → Two → ℕ → Two → Two
+power2-by zero _ _ _ x = x
+power2-by (suc k) p a e x = power2-by k p (times2 p a a) (e / 2) (cond (eqb (e % 2) 0) x (times2 p x a))
+
+reduced : (p : ℕ) (a b : Two) → 1 < p → Reduced p (times2 p a b)
+unfolding minus plus
+reduced p a b large = (mod-lt _ (omega only large), mod-lt _ (omega only large))
+
+power2-reduced : (p : ℕ) (a : Two) (e : ℕ) → 1 < p → Reduced p (power2 p a e)
+unfolding power2
+power2-reduced p a zero large = (large, omega only large)
+power2-reduced p a (suc e) large = reduced p (power2 p a e) a large
+
+times-by-one : (p x : ℕ) → x < p → times p x 1 ≡ x
+unfolding times
+times-by-one p x small = ap (λ it. it % p) {x = x * 1} {y = x} (omega only) ∙ mod-eq_of_lt small
+
+times-one : (p : ℕ) (x : Two) → 1 < p → Reduced p x → times2 p x (1, 0) ≡ x
+times-one p x large small =
+    let x0 = x.0 in
+    let x1 = x.1 in
+    let r0 : minus p (times p x0 1) (times p x1 0) ≡ times p x0 1 = ring large (reify var) refl in
+    let r1 : plus p (times p x0 0) (times p x1 1) ≡ times p x1 1 = ring large (reify var) refl in
+    λ i. ((r0 ∙ times-by-one p x0 small.0) i, (r1 ∙ times-by-one p x1 small.1) i)
+
+associative : (p : ℕ) (a b c : Two) → 1 < p → times2 p (times2 p a b) c ≡ times2 p a (times2 p b c)
+associative p a b c large =
+    let a0 = a.0 in
+    let a1 = a.1 in
+    let b0 = b.0 in
+    let b1 = b.1 in
+    let c0 = c.0 in
+    let c1 = c.1 in
+    let r0 : minus p (times p (minus p (times p a0 b0) (times p a1 b1)) c0) (times p (plus p (times p a0 b1) (times p a1 b0)) c1)
+        ≡ minus p (times p a0 (minus p (times p b0 c0) (times p b1 c1))) (times p a1 (plus p (times p b0 c1) (times p b1 c0))) =
+      ring large (reify var) refl in
+    let r1 : plus p (times p (minus p (times p a0 b0) (times p a1 b1)) c1) (times p (plus p (times p a0 b1) (times p a1 b0)) c0)
+        ≡ plus p (times p a0 (plus p (times p b0 c1) (times p b1 c0))) (times p a1 (minus p (times p b0 c0) (times p b1 c1))) =
+      ring large (reify var) refl in
+    λ i. (r0 i, r1 i)
+
+commutative : (p : ℕ) (a b : Two) → 1 < p → times2 p a b ≡ times2 p b a
+commutative p a b large =
+    let a0 = a.0 in
+    let a1 = a.1 in
+    let b0 = b.0 in
+    let b1 = b.1 in
+    let r0 : minus p (times p a0 b0) (times p a1 b1) ≡ minus p (times p b0 a0) (times p b1 a1) = ring large (reify var) refl in
+    let r1 : plus p (times p a0 b1) (times p a1 b0) ≡ plus p (times p b0 a1) (times p b1 a0) = ring large (reify var) refl in
+    λ i. (r0 i, r1 i)
+
+-- (a a)^m is a^(m + m).
+power2-square : (p : ℕ) (a : Two) (m : ℕ) → 1 < p → power2 p (times2 p a a) m ≡ power2 p a (m + m)
+unfolding power2
+power2-square p a zero large = ap (power2 p a) {x = 0} {y = 0 + 0} (omega only)
+power2-square p a (suc m) large =
+    ap (λ it. times2 p it (times2 p a a)) (power2-square p a m large)
+    ∙ sym (associative p (power2 p a (m + m)) a a large)
+    ∙ ap (power2 p a) {x = suc (suc (m + m))} {y = suc m + suc m} (omega only)
+
+pub power2-by-is : (k p : ℕ) (a : Two) (e : ℕ) (x : Two) → 1 < p → e < 2 ^ k → Reduced p x
+    → power2-by k p a e x ≡ times2 p x (power2 p a e)
+unfolding power2-by power2
+power2-by-is zero p a e x large small fits =
+    let none : e ≡ 0 = omega only small in
+    sym (times-one p x large fits) ∙ ap (λ it. times2 p x (power2 p a it)) {x = 0} {y = e} (sym none)
+power2-by-is (suc k) p a e x large small fits =
+    let half = e / 2 in
+    let parts : e ≡ half + half + e % 2 = omega only in
+    power2-by-is k p (times2 p a a) half (cond (eqb (e % 2) 0) x (times2 p x a)) large
+      (omega only (small, pow-suc 2 k)) (next (e % 2) (mod-lt e omega))
+    ∙ ap (times2 p (cond (eqb (e % 2) 0) x (times2 p x a))) (power2-square p a half large)
+    ∙ last (e % 2) (mod-lt e omega) parts
+  where
+    next : (b : ℕ) → b < 2 → Reduced p (cond (eqb b 0) x (times2 p x a))
+    next zero _ = fits
+    next (suc zero) _ = reduced p x a large
+    next (suc (suc _)) less = absurd (omega only less)
+    last : (b : ℕ) → b < 2 → e ≡ e / 2 + e / 2 + b
+      → times2 p (cond (eqb b 0) x (times2 p x a)) (power2 p a (e / 2 + e / 2)) ≡ times2 p x (power2 p a e)
+    last zero _ is = ap (λ it. times2 p x (power2 p a it)) {x = e / 2 + e / 2} {y = e} (omega only is)
+    last (suc zero) _ is =
+        associative p x a (power2 p a (e / 2 + e / 2)) large
+        ∙ ap (times2 p x) (commutative p a (power2 p a (e / 2 + e / 2)) large)
+        ∙ ap (λ it. times2 p x (power2 p a it)) {x = suc (e / 2 + e / 2)} {y = e} (omega only is)
+    last (suc (suc _)) less _ = absurd (omega only less)
+
+-- The power, as the steps of `power2-by` compute it
+pub power2-fast : (k p : ℕ) (a : Two) (e : ℕ) → 1 < p → e < 2 ^ k → power2 p a e ≡ power2-by k p a e (1, 0)
+power2-fast k p a e large small =
+    sym (power2-by-is k p a e (1, 0) large small (large, omega only large)
+      ∙ commutative p (1, 0) (power2 p a e) large ∙ times-one p (power2 p a e) large (power2-reduced p a e large))

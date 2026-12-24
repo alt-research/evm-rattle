@@ -6,7 +6,7 @@
 -- A reviewer can skip `Lemmas`.
 pub mod Lemmas
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌
 from native.List use get_elem?
 from std.List use List
 from std.Logic use ◌≢◌, ◌⊎◌
@@ -121,6 +121,28 @@ norm12 p xi a = minus6 p (times6 p xi a.0 a.0) (by-v p xi (times6 p xi a.1 a.1))
 
 abbrev pub nonzero2 : Two → Type 0
 nonzero2 a = (a.0 ≢ 0) ⊎ (a.1 ≢ 0)
+
+-- ---- The maps of Frobenius, which take an element to its power p. On c0 + c1 u that is c0 - c1 u, and w^k goes to
+-- w^k times gamma k, which is xi^(k (p - 1) / 6). An element of degree 12 has its coefficients of w^0, w^2 and w^4 in
+-- its first part, and those of w^1, w^3 and w^5 in its second.
+
+abbrev pub conj2 : ℕ → Two → Two
+conj2 p a = (a.0, minus p 0 a.1)
+
+-- a^e, by e products. It is shut, so that nothing unfolds it for an exponent of 380 bits. `power2-by` of
+-- `Lemmas.Powers` gives the same in a step a bit.
+unfoldable pub power2 : ℕ → Two → ℕ → Two
+power2 _ _ zero = (1, 0)
+power2 p a (suc e) = times2 p (power2 p a e) a
+
+abbrev pub gamma : ℕ → Two → ℕ → Two
+gamma p xi k = power2 p xi (k * ((p - 1) / 6))
+
+abbrev pub frobenius12 : ℕ → Two → Twelve → Twelve
+frobenius12 p xi a =
+  ((conj2 p a.0.0, times2 p (conj2 p a.0.1) (gamma p xi 2), times2 p (conj2 p a.0.2) (gamma p xi 4)),
+   (times2 p (conj2 p a.1.0) (gamma p xi 1), times2 p (conj2 p a.1.1) (gamma p xi 3),
+    times2 p (conj2 p a.1.2) (gamma p xi 5)))
 
 -- a / b modulo a prime p, by Fermat's little theorem. Dividing by 0 gives 0.
 unfoldable pub over : (p a b : ℕ) → ℕ

@@ -39,3 +39,18 @@ is_held (some _) = true
 abbrev pub Finite : {V : Type 0} → (ℕ → ℕ → Option V) → Type 0
 Finite now =
     (places : List (ℕ × ℕ)) × ((row key : ℕ) → is_held (now row key) ≡ true → has_place row key places ≡ true)
+
+-- ---- Two layers
+
+-- What is in a place now, if it was set, and else what the table below has there
+abbrev pub over : {V : Type 0} → (change : Option (Option V)) → (below : Option V) → Option V
+over none below = below
+over (some now) _ = now
+
+abbrev pub layered : {V : Type 0} → (below : ℕ → ℕ → Option V) → (changes : ℕ → ℕ → Option (Option V)) → ℕ → ℕ → Option V
+layered below changes row key = over (changes row key) (below row key)
+
+-- Without a table below, nothing is there.
+abbrev pub under : {V : Type 0} → Option (ℕ → ℕ → Option V) → ℕ → ℕ → Option V
+under none = empty_grid
+under (some below) = below

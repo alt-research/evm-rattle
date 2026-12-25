@@ -144,16 +144,16 @@ mod _ {𝓁}
           ≡ message env.fork tx it.gas known.borrow-commit.new =
         known.start-start.ensures.value ∙ ap (λ fork. message fork tx it.gas known.borrow-commit.new) fork in
       few env tx {it = ready} known.checkpoint.ensures.value known.ready-ready.ensures.value
-        (known.in-Some.is ∙ ap some it.is) known.commit.ensures.value turn known.complete_watched-ending.ensures.value
+        (known.in-Some.is ∙ ap some it.is) known.commit.ensures.value turn known.complete_knowing-ending.ensures.value
 
-  pub running-execute_watched-returns-then-not-is_valid : needs.running-execute_watched-returns-then-not-is_valid-goal {𝓁}
-  running-execute_watched-returns-then-not-is_valid _ known =
+  pub running-execute_knowing-returns-then-not-is_valid : needs.running-execute_knowing-returns-then-not-is_valid-goal {𝓁}
+  running-execute_knowing-returns-then-not-is_valid _ known =
       let w = known.args.world.old in
       subst (λ w'. Executes known.args.env.old known.args.used.now known.args.tx w none w') (sym known.end-world)
         (refused (sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is))
 
-  pub running-execute_watched-returns : needs.running-execute_watched-returns-goal {𝓁}
-  running-execute_watched-returns _ known =
+  pub running-execute_knowing-returns : needs.running-execute_knowing-returns-goal {𝓁}
+  running-execute_knowing-returns _ known =
       let env = known.args.env.old in
       let block = known.args.used.now in
       let tx = known.args.tx in

@@ -11,6 +11,7 @@ rattle_library(
         "//evm",
         "//headers",
         "//keccak",
+        "//precompiles",
         "//receipts",
         "//requests",
         "//rlp",

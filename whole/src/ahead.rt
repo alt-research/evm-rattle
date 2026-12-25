@@ -1,0 +1,142 @@
+//! Runs a block while other threads run its transactions ahead
+//!
+//! Each of those threads has a world of its own, which starts from the state before the block, so it may see things
+//! that turn out differently in the block. That doesn't matter: all that it leaves are answers of precompiled
+//! contracts, and those are right for their inputs, whoever asked. ethrex warms its caches like this.
+
+use blocks::{Block, Outcome, execute_block, execute_block_knowing};
+use evm::Env;
+use precompiles::Known;
+use std::mem;
+use std::sync::Mutex;
+use std::thread;
+use tables::Table;
+use transactions::{Transaction, Used, execute_knowing};
+use world::{Base, World};
+
+ghost { from Rattle.blocks.specs use Applies };
+ghost { from Rattle.blocks.specs.Openings use Leaves_open_block };
+
+/// What the threads that run ahead share
+#[derive(Drop)]
+struct Ahead {
+    base: Base,
+    env: Env,
+    transactions: Vec<Transaction>,
+    /// The first transaction that no thread has taken
+    next: Mutex<usize>,
+    /// Whether the block is done, so that nobody needs more answers
+    is_over: Mutex<bool>,
+}
+
+/// The same block for another thread. It doesn't know the hashes of earlier blocks.
+#[total]
+fn alike(env: &Env) -> Env {
+    Env {
+        fork: env.fork,
+        origin: env.origin,
+        gas_price: env.gas_price,
+        blobs: Vec::new(),
+        coinbase: env.coinbase,
+        timestamp: env.timestamp,
+        number: env.number,
+        prev_randao: env.prev_randao,
+        gas_limit: env.gas_limit,
+        chain_id: env.chain_id,
+        base_fee: env.base_fee,
+        blob_base_fee: env.blob_base_fee,
+        blob_limit: env.blob_limit,
+        slot_number: env.slot_number,
+        hashes: Table::new(),
+    }
+}
+
+impl Ahead {
+    /// The next transaction, for one thread only
+    #[partial]
+    fn take(&self) -> Option<&Transaction> {
+        let mut next = self.next.lock();
+        let place = *next;
+        *next = place.wrapping_add(1);
+        self.transactions.get(place)
+    }
+
+    #[partial]
+    fn is_over(&self) -> bool {
+        *self.is_over.lock()
+    }
+
+    #[partial]
+    fn finish(&self) {
+        *self.is_over.lock() = true;
+    }
+
+    /// Runs one transaction after the other until none is left or the block is done. Each starts from the state before
+    /// the block, as if those of its sender before it had only used up their nonces.
+    #[partial]
+    fn work(&self, known: &Known) {
+        while let Some(tx) = self.take() {
+            if self.is_over() {
+                return;
+            }
+            let mut world = World::over(&self.base);
+            let mut sender = world.account(tx.sender);
+            sender.set_nonce(tx.nonce);
+            world.set_account(tx.sender, sender);
+            let used = Used { gas: 0, state_gas: 0, blob_gas: 0 };
+            execute_knowing(&mut world, &mut alike(&self.env), &used, tx.clone(), known, &mut ());
+        }
+    }
+
+    /// Does the work on 2^depth threads.
+    #[partial]
+    fn share_out(&self, known: &Known, depth: u32) {
+        if depth == 0 {
+            self.work(known);
+            return;
+        }
+        thread::join(|| self.share_out(known, depth - 1), || self.share_out(known, depth - 1));
+    }
+}
+
+/// Applies the block like `execute_block`, while up to 2^depth other threads run its transactions ahead. With a depth of
+/// 0 there are none.
+#[partial]
+pub(crate) fn execute_ahead(world: &mut World, env: Env, block: Block, depth: u32) -> Option<Outcome>
+    ensures { Applies env block world.old result world.new }
+    ensures only {
+        (it : _) (after : _) → Applies env block world.old it after →
+        (result ≡ it) × (world.new ≡ after) ⊎ Leaves_open_block env block world.old
+    }
+{
+    let mut env = env;
+    if depth == 0 || block.transactions.len() < 2 {
+        return execute_block(world, &mut env, block);
+    }
+    let known = Known::new();
+    let ahead = Ahead {
+        base: world.share(),
+        env: alike(&env),
+        transactions: block.transactions.clone(),
+        next: Mutex::new(0),
+        is_over: Mutex::new(false),
+    };
+    let before = mem::replace(world, World::new());
+    let (_, (outcome, after)) = thread::join(
+        || ahead.share_out(&known, depth),
+        ||
+            ensures { Applies env block before result.0 result.1 }
+            ensures only {
+                (it : _) (after : _) → Applies env block before it after →
+                (result.0 ≡ it) × (result.1 ≡ after) ⊎ Leaves_open_block env block before
+            }
+        {
+            let (mut world, mut env) = (before, env);
+            let outcome = execute_block_knowing(&mut world, &mut env, block, &known);
+            ahead.finish();
+            (outcome, world)
+        },
+    );
+    *world = after;
+    outcome
+}

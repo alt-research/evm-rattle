@@ -5,7 +5,7 @@ use code::Code;
 use std::marker::Model;
 use std::sync::Arc;
 use crate::tries::Tracked;
-use tables::{Grid, Journal, Table};
+use tables::{Grid, Journal, Shared, Table};
 use word::U256;
 
 ghost { from Rattle.tables.specs use Finite, HasTouched, has, is_held };
@@ -16,6 +16,13 @@ ghost { from Rattle.world.specs.Tries use Fits, RootOf };
 pub struct Slot {
     pub now: U256,
     pub original: U256,
+}
+
+/// The accounts and their storage at some time, for other threads to start from
+#[derive(Drop)]
+pub struct Base {
+    accounts: Shared<Account>,
+    slots: Shared<U256>,
 }
 
 #[derive(Drop)]
@@ -62,6 +69,31 @@ impl World {
         World {
             accounts: Journal::new(),
             slots: Journal::new(),
+            originals: Grid::new(),
+            transient: Journal::new(),
+            warm: Journal::new(),
+            warm_slots: Journal::new(),
+            destroyed: Journal::new(),
+            tallies: Tallies::new(),
+            created: Table::new(),
+            access: Access::new(),
+            tries: Tracked::new(),
+        }
+    }
+
+    /// What other threads can start from. It is the state as it is now, unless a world still holds an earlier base:
+    /// then it is that one. Whoever needs the state itself has to use this world.
+    pub fn share(&mut self) -> Base
+        ensures { self.new ≡ self.old }
+    {
+        Base { accounts: self.accounts.share(), slots: self.slots.share() }
+    }
+
+    /// A world of its own that starts from the base, before any block. This copies nothing of it.
+    pub fn over(base: &Base) -> World {
+        World {
+            accounts: Journal::over(&base.accounts),
+            slots: Journal::over(&base.slots),
             originals: Grid::new(),
             transient: Journal::new(),
             warm: Journal::new(),

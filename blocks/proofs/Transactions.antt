@@ -32,12 +32,12 @@ applying-run_each-overflow_add-used-2 known =
     let used = known.loop-tx.used in
     let receipt = known.in_ok-receipt.field-0 in
     let here : Executes known.args.env.old used known.in-Some.field-0 known.loop-tx.world (some receipt)
-        known.borrow-execute.new =
+        known.borrow-execute_knowing-2.new =
       moved known.loop-tx.invariant.0
         (subst
           (λ answer. Executes known.loop-tx.env used known.in-Some.field-0 known.loop-tx.world answer
-            known.borrow-execute.new)
-          known.in_ok-receipt.is known.execute-receipt.ensures.value) in
+            known.borrow-execute_knowing-2.new)
+          known.in_ok-receipt.is known.execute_knowing-receipt.ensures.value) in
     let before : known.fields_of-used.state_gas ≡ used.state_gas =
       sym (ap (λ (it : Used). it.state_gas) known.fields_of-used.is) in
     let more : known.fields_of-receipt.state_gas ≡ receipt.state_gas =
@@ -49,10 +49,10 @@ applying-run_each-overflow_add-used-3 known =
     let env = known.args.env.old in
     let tx = known.in-Some.field-0 in
     let used = known.loop-tx.used in
-    let here : Executes env used tx known.loop-tx.world (some known.in_ok-receipt.field-0) known.borrow-execute.new =
+    let here : Executes env used tx known.loop-tx.world (some known.in_ok-receipt.field-0) known.borrow-execute_knowing-2.new =
       moved known.loop-tx.invariant.0
-        (subst (λ answer. Executes known.loop-tx.env used tx known.loop-tx.world answer known.borrow-execute.new)
-          known.in_ok-receipt.is known.execute-receipt.ensures.value) in
+        (subst (λ answer. Executes known.loop-tx.env used tx known.loop-tx.world answer known.borrow-execute_knowing-2.new)
+          known.in_ok-receipt.is known.execute_knowing-receipt.ensures.value) in
     let blobs : blob_hashes tx ≡ elim known.fields_of-tx.blobs [ none ↦ [] | some blobs ↦ blobs.hashes ] =
       ap blob_hashes known.fields_of-tx.is in
     let count : known.map_or-blobs.result ≡ length (blob_hashes tx) = grind in
@@ -73,15 +73,15 @@ applying-run_each-loop-tx-preserved known =
     let used = known.loop-tx.used in
     let before = known.loop-tx.results in
     let w = known.loop-tx.world in
-    let after = known.borrow-execute.new in
+    let after = known.borrow-execute_knowing-2.new in
     let receipt = known.in_ok-receipt.field-0 in
     let same_before = known.loop-tx.invariant.0 in
     let here : Executes env used tx w (some receipt) after =
       moved same_before
         (subst (λ answer. Executes known.loop-tx.env used tx w answer after) known.in_ok-receipt.is
-          known.execute-receipt.ensures.value) in
-    let same : block_part known.borrow-execute-2.new ≡ block_part env =
-      known.execute-receipt.ensures.block ∙ same_before in
+          known.execute_knowing-receipt.ensures.value) in
+    let same : block_part known.borrow-execute_knowing-3.new ≡ block_part env =
+      known.execute_knowing-receipt.ensures.block ∙ same_before in
     let txs : known.loop-tx.tx-iterator ≡ tx ∷ rest =
       grind_qf only (known.next.ensures.value, known.in-Some.is) in
     let blobs : blob_hashes tx ≡ elim known.fields_of-tx.blobs [ none ↦ [] | some blobs ↦ blobs.hashes ] =
@@ -130,11 +130,11 @@ applying-run_each-returns-in_err-receipt known =
     let tx = known.in-Some.field-0 in
     let used = known.loop-tx.used in
     let w = known.loop-tx.world in
-    let after = known.borrow-execute.new in
+    let after = known.borrow-execute_knowing-2.new in
     let here : Executes env used tx w none after =
       moved known.loop-tx.invariant.0
         (subst (λ answer. Executes known.loop-tx.env used tx w answer after) known.in_err-receipt.is
-          known.execute-receipt.ensures.value) in
+          known.execute_knowing-receipt.ensures.value) in
     let txs : known.loop-tx.tx-iterator ≡ tx ∷ known.borrow-next.new =
       grind_qf only (known.next.ensures.value, known.in-Some.is) in
     subst (λ last. Runs env 1 nothing known.args.transactions known.args.world.old none last) (sym known.end-world)

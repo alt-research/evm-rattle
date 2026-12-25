@@ -1,6 +1,7 @@
 //! Answers the calls of precompiled contracts, and so runs a message to its end
 
 use crate::{points, powers};
+use crate::known::{Known, key};
 use crate::prices::price;
 use crate::signatures;
 use blake2::blake2f;
@@ -74,10 +75,50 @@ fn output(address: u64, input: &[u8]) -> Option<Vec<u8>>
     }
 }
 
+/// The same, but it takes the answer from those that are known if it is there, and else leaves it there. That only pays
+/// for contracts that take longer than to look.
+#[partial]
+fn recalled(known: &Known, address: u64, input: &[u8]) -> Option<Vec<u8>>
+    requires { address ≡ 0x05 → specs.is_too_long input.now ≡ false }
+    requires { address ≡ 0x0a → length input.now ≡ 192 }
+    requires { address ≡ 0x0b → length input.now ≡ 256 }
+    requires { address ≡ 0x0c → length input.now % 160 ≡ 0 }
+    requires { address ≡ 0x0d → length input.now ≡ 512 }
+    requires { address ≡ 0x0e → length input.now % 288 ≡ 0 }
+    ensures { specs.is_defined address ≡ true → result ≡ specs.output address input.now }
+{
+    let key = key(address, input);
+    if let Some(output) = known.recall(key, address, input) {
+        return output;
+    }
+    let output = output(address, input);
+    known.keep(key, address, input, &output);
+    output
+}
+
+/// Whether a contract with this price takes much longer than to look for its answer. The hashes, the copy and BLAKE2
+/// don't.
+#[total]
+fn is_slow(address: u64, size: usize, cost: u128) -> bool {
+    match address {
+        0x02 | 0x03 | 0x04 | 0x09 => false,
+        _ => size as u128 <= cost,
+    }
+}
+
 /// How a call of the precompiled contract at an address ends. For those on curves, the contract here says only what
 /// they cost.
 #[partial]
 pub fn answer(address: U256, input: &[u8], gas: u64) -> Reply
+    ensures { specs.Answers address input.now gas result }
+    ensures less { result.gas ≤ gas }
+{
+    answer_knowing(address, input, gas, &Known::none())
+}
+
+/// The same, with the help of the answers that are known
+#[partial]
+pub fn answer_knowing(address: U256, input: &[u8], gas: u64, known: &Known) -> Reply
     ensures { specs.Answers address input.now gas result }
     ensures less { result.gas ≤ gas }
 {
@@ -90,7 +131,8 @@ pub fn answer(address: U256, input: &[u8], gas: u64) -> Reply
     if (gas as u128) < cost {
         return refused();
     }
-    match output(address, input) {
+    let output = if is_slow(address, input.len(), cost) { recalled(known, address, input) } else { output(address, input) };
+    match output {
         Some(output) => Reply { is_ok: true, gas: gas - cost as u64, output },
         None => refused(),
     }
@@ -111,12 +153,22 @@ pub fn complete_watched<W: Watch>(
 ) -> Ending
     ensures { specs.runs.Comes specs.Answers env.now (with_machine start.1 start.0 world.old) result world.new }
 {
+    complete_knowing(start, env, world, &Known::none(), watch)
+}
+
+/// The same, with the help of the answers that are known
+#[partial]
+pub fn complete_knowing<W: Watch>(
+    start: (Machine, Turn), env: &Env, world: &mut World, known: &Known, watch: &mut W,
+) -> Ending
+    ensures { specs.runs.Comes specs.Answers env.now (with_machine start.1 start.0 world.old) result world.new }
+{
     let (mut machine, mut turn) = start;
     loop {
         turn = match turn {
             Turn::GoesOn => machine.run(env, world, watch),
             Turn::Asks(address) => {
-                let reply = answer(address, machine.input(), machine.gas());
+                let reply = answer_knowing(address, machine.input(), machine.gas(), known);
                 machine.reply(reply.is_ok, reply.gas, reply.output, world)
             }
             Turn::Done(ending) => return ending,

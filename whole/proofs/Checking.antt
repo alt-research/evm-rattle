@@ -328,8 +328,8 @@ ready_is rules parent hashes bytes before after header all read ready same price
       (env rules header all.9 hashes, block header all.7 all.1.withdrawals, all_blob_gas all.7)
       (ready_of rules parent hashes bytes before after header all) few
 
-pub checking-apply-returns-in_err-body-clause-only {𝓁} : needs.checking-apply-returns-in_err-body-clause-only-goal {𝓁}
-checking-apply-returns-in_err-body-clause-only known header after all _ _ =
+pub checking-apply_ahead-returns-in_err-body-clause-only {𝓁} : needs.checking-apply_ahead-returns-in_err-body-clause-only-goal {𝓁}
+checking-apply_ahead-returns-in_err-body-clause-only known header after all _ _ =
     let rules = known.args.rules.now in
     let fork : rules.fork ≡ known.fields_of-rules.fork = ap (λ (it : Rules). it.fork) known.fields_of-rules.is in
     absurd
@@ -354,8 +354,8 @@ read_is rules parent hashes bytes before after header all fork result read same 
         (subst (λ it. Is_read it bytes all.1 header) same
           (read_of rules parent hashes bytes before after header all)))
 
-pub checking-apply-returns-in_err-env-clause-only {𝓁} : needs.checking-apply-returns-in_err-env-clause-only-goal {𝓁}
-checking-apply-returns-in_err-env-clause-only known header after all prices room =
+pub checking-apply_ahead-returns-in_err-env-clause-only {𝓁} : needs.checking-apply_ahead-returns-in_err-env-clause-only-goal {𝓁}
+checking-apply_ahead-returns-in_err-env-clause-only known header after all prices room =
     let rules = known.args.rules.now in
     let parent = known.args.parent.now in
     let hashes = known.args.hashes in
@@ -411,9 +411,9 @@ ran_is rules parent hashes bytes before after header all ready made ran now is p
         ]
     ]
 
-pub checking-apply-returns-in_err-outcome-clause-only {𝓁}
-    : needs.checking-apply-returns-in_err-outcome-clause-only-goal {𝓁}
-checking-apply-returns-in_err-outcome-clause-only known header after all prices room =
+pub checking-apply_ahead-returns-in_err-outcome-clause-only {𝓁}
+    : needs.checking-apply_ahead-returns-in_err-outcome-clause-only-goal {𝓁}
+checking-apply_ahead-returns-in_err-outcome-clause-only known header after all prices room =
     let rules = known.args.rules.now in
     let parent = known.args.parent.now in
     let hashes = known.args.hashes in
@@ -426,17 +426,17 @@ checking-apply-returns-in_err-outcome-clause-only known header after all prices 
         read fork known.in_ok-body.is known.read-body.ensures.only in
     elim
       (ran_is rules parent hashes bytes before after header all known.prepared-env.result known.in_ok-env.field-0
-        known.execute_block-outcome.result known.borrow-execute_block-2.new known.in_ok-env.is
+        known.execute_ahead-outcome.result known.borrow-execute_ahead.new known.in_ok-env.is
         (ready_is rules parent hashes bytes before after header all read known.prepared-env.result same prices room
           known.prepared-env.ensures.only)
-        known.execute_block-outcome.ensures.only) [
+        known.execute_ahead-outcome.ensures.only) [
     | inl ends ↦ absurd (no_outcome (sym known.in_err-outcome.is ∙ ends.0))
     | inr left ↦ inr left
     ]
 
-pub checking-apply-returns-then-not-matches-clause-only {𝓁}
-    : needs.checking-apply-returns-then-not-matches-clause-only-goal {𝓁}
-checking-apply-returns-then-not-matches-clause-only known header after all prices room =
+pub checking-apply_ahead-returns-then-not-matches-clause-only {𝓁}
+    : needs.checking-apply_ahead-returns-then-not-matches-clause-only-goal {𝓁}
+checking-apply_ahead-returns-then-not-matches-clause-only known header after all prices room =
     let rules = known.args.rules.now in
     let parent = known.args.parent.now in
     let hashes = known.args.hashes in
@@ -449,10 +449,10 @@ checking-apply-returns-then-not-matches-clause-only known header after all price
         read fork known.in_ok-body.is known.read-body.ensures.only in
     elim
       (ran_is rules parent hashes bytes before after header all known.prepared-env.result known.in_ok-env.field-0
-        known.execute_block-outcome.result known.borrow-execute_block-2.new known.in_ok-env.is
+        known.execute_ahead-outcome.result known.borrow-execute_ahead.new known.in_ok-env.is
         (ready_is rules parent hashes bytes before after header all read known.prepared-env.result same prices room
           known.prepared-env.ensures.only)
-        known.execute_block-outcome.ensures.only) [
+        known.execute_ahead-outcome.ensures.only) [
     | inr left ↦ inr left
     | inl ends ↦
         let outcome : known.in_ok-outcome.field-0 ≡ all.11 =
@@ -478,8 +478,8 @@ checking-apply-returns-then-not-matches-clause-only known header after all price
         clash known.if-not-matches.is (known.matches.ensures.only named gas few short)
     ]
 
-pub checking-apply-returns-clause-only {𝓁} : needs.checking-apply-returns-clause-only-goal {𝓁}
-checking-apply-returns-clause-only known header after all prices room =
+pub checking-apply_ahead-returns-clause-only {𝓁} : needs.checking-apply_ahead-returns-clause-only-goal {𝓁}
+checking-apply_ahead-returns-clause-only known header after all prices room =
     let rules = known.args.rules.now in
     let parent = known.args.parent.now in
     let hashes = known.args.hashes in
@@ -492,22 +492,22 @@ checking-apply-returns-clause-only known header after all prices room =
         read fork known.in_ok-body.is known.read-body.ensures.only in
     elim
       (ran_is rules parent hashes bytes before after header all known.prepared-env.result known.in_ok-env.field-0
-        known.execute_block-outcome.result known.borrow-execute_block-2.new known.in_ok-env.is
+        known.execute_ahead-outcome.result known.borrow-execute_ahead.new known.in_ok-env.is
         (ready_is rules parent hashes bytes before after header all read known.prepared-env.result same prices room
           known.prepared-env.ensures.only)
-        known.execute_block-outcome.ensures.only) [
+        known.execute_ahead-outcome.ensures.only) [
     | inr left ↦ inr left
     | inl ends ↦ inl (ap (λ (it : Body × Header). some it.1) same, known.end-world ∙ known.next_root-state.ensures.same ∙ ends.1)
     ]
 
-pub checking-apply-returns {𝓁} : needs.checking-apply-returns-goal {𝓁}
-checking-apply-returns known given is =
+pub checking-apply_ahead-returns {𝓁} : needs.checking-apply_ahead-returns-goal {𝓁}
+checking-apply_ahead-returns known given is =
     let rules = known.args.rules.now in
     let parent = known.args.parent.now in
     let hashes = known.args.hashes in
     let bytes = known.args.bytes.now in
     let before = known.args.world.old in
-    let now = known.borrow-execute_block-2.new in
+    let now = known.borrow-execute_ahead.new in
     let fork : known.fields_of-rules.fork ≡ rules.fork =
       sym (ap (λ (it : Rules). it.fork) known.fields_of-rules.is) in
     let body = known.in_ok-body.field-0.0 in
@@ -523,7 +523,7 @@ checking-apply-returns known given is =
     let ran :
       Applies (env rules header price hashes) (block header txs body.withdrawals) before (some outcome) now =
       transport (λ i. Applies (ready.5 i) (ready.6 i) before (known.in_ok-outcome.is i) now)
-        known.execute_block-outcome.ensures.value in
+        known.execute_ahead-outcome.ensures.value in
     let agrees : Matches rules.fork header body (all_blob_gas txs) outcome now =
       transport (λ i. Matches (fork i) header body (ready.7 i) outcome (known.next_root-state.ensures.same i))
         (known.matches.ensures.value known.if-not-matches.is) in

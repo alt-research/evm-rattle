@@ -4,7 +4,7 @@ use std::marker::Model;
 use word::U256;
 
 /// An account and slots of it that the transaction says it will use. EIP-2930
-#[derive(Drop)]
+#[derive(Clone, Drop)]
 pub struct Access {
     pub address: U256,
     pub keys: Vec<U256>,
@@ -16,7 +16,7 @@ impl Model for Access {
 }
 
 /// EIP-4844
-#[derive(Drop)]
+#[derive(Clone, Drop)]
 pub struct Blobs {
     /// Their versioned hashes
     pub hashes: Vec<U256>,
@@ -30,7 +30,7 @@ impl Model for Blobs {
 }
 
 /// Lets the code at an address run as the code of the account that signed this. EIP-7702
-#[derive(Drop)]
+#[derive(Clone, Drop)]
 pub struct Authorization {
     pub chain_id: U256,
     pub address: U256,
@@ -49,7 +49,7 @@ impl Model for Authorization {
 
 /// A transaction of any type, with what its type doesn't have left out. Whoever makes one has checked its signature,
 /// and found the sender from it.
-#[derive(Drop)]
+#[derive(Clone, Drop)]
 pub struct Transaction {
     pub sender: U256,
     pub nonce: u64,

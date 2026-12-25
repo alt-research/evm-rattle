@@ -2,10 +2,13 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod known;
 mod points;
 mod powers;
 mod prices;
 mod run;
 mod signatures;
+mod tests;
 
-pub use run::{Reply, answer, complete, complete_watched};
+pub use known::Known;
+pub use run::{Reply, answer, answer_knowing, complete, complete_knowing, complete_watched};

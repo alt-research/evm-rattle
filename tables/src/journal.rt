@@ -1,6 +1,7 @@
 //! Tables that can go back to how they were
 
-use crate::Grid;
+use crate::{Grid, Shared};
+use crate::layers::Layers;
 use std::clone::ExactClone;
 use std::marker::Model;
 use word::U256;
@@ -17,7 +18,7 @@ struct Undo<V> {
 /// base
 #[derive(Drop)]
 pub struct Journal<V> {
-    grid: Grid<V>,
+    grid: Layers<V>,
     undo: Vec<Undo<V>>,
     /// How long `undo` was at each checkpoint
     marks: Vec<usize>,
@@ -52,7 +53,24 @@ impl<V> Journal<V> {
     pub fn new() -> Journal<V>
         ensures { result ≡ specs.empty_journal }
     {
-        Journal { grid: Grid::new(), undo: Vec::new(), marks: Vec::new(), from: 0 }
+        Journal { grid: Layers::new(), undo: Vec::new(), marks: Vec::new(), from: 0 }
+    }
+
+    /// Starts from a table that others read, too. This copies nothing of it.
+    pub fn over(shared: &Shared<V>) -> Journal<V>
+        ensures { result ≡ record { now = shared.now; saved = []; start = shared.now; base = shared.now } }
+    {
+        Journal { grid: Layers::over(shared), undo: Vec::new(), marks: Vec::new(), from: 0 }
+    }
+
+    /// A table for other threads to start from. It is this one as it is now, unless some copy still holds what was
+    /// shared before: then it is the older one.
+    pub fn share(&mut self) -> Shared<V>
+    where
+        V: Drop,
+        ensures { self.new ≡ self.old }
+    {
+        self.grid.share()
     }
 
     #[inline]
@@ -65,24 +83,28 @@ impl<V> Journal<V> {
     #[inline]
     pub fn set(&mut self, row: U256, key: U256, value: V)
     where
-        V: Drop,
+        V: Clone + ExactClone + Drop,
         ensures { self.new ≡ record self.old { now = specs.put self.old.now row key (Some value) } }
     {
-        let old = self.grid.insert(row, key, value);
+        let old = self.grid.put(row, key, Some(value));
         self.undo.push(Undo { row, key, old });
     }
 
     /// Leaves nothing in a place.
     #[inline]
     pub fn remove(&mut self, row: U256, key: U256)
+    where
+        V: Clone + ExactClone + Drop,
         ensures { self.new ≡ record self.old { now = specs.put self.old.now row key None } }
     {
-        let old = self.grid.remove(row, key);
+        let old = self.grid.put(row, key, None);
         self.undo.push(Undo { row, key, old });
     }
 
     /// Leaves nothing in a row.
     pub fn wipe(&mut self, row: U256)
+    where
+        V: Clone + ExactClone + Drop,
         ensures { self.new ≡ record self.old { now = specs.update self.old.now row specs.nothing } }
     {
         for key in self.keys(row) {
@@ -186,7 +208,7 @@ impl<V> Journal<V> {
     /// Takes back all changes since the last checkpoint.
     pub fn revert(&mut self)
     where
-        V: Drop,
+        V: Clone + ExactClone + Drop,
         ensures { self.new ≡ specs.revert self.old }
     {
         let Some(mark) = self.marks.pop() else {
@@ -201,15 +223,8 @@ impl<V> Journal<V> {
 }
 
 #[inline]
-fn put_back<V: Drop>(grid: &mut Grid<V>, change: Undo<V>)
+fn put_back<V: Clone + ExactClone + Drop>(grid: &mut Layers<V>, change: Undo<V>)
     ensures { grid.new ≡ specs.undone change grid.old }
 {
-    match change.old {
-        Some(old) => {
-            grid.insert(change.row, change.key, old);
-        }
-        None => {
-            grid.remove(change.row, change.key);
-        }
-    }
+    grid.put(change.row, change.key, change.old);
 }

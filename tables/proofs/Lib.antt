@@ -12,4 +12,6 @@ pub mod Finite
 pub from Finite use *
 pub mod Keys
 pub from Keys use *
-pub ruleset default_tactic = (with_maps, has-push, has_place-push, append-nil, append_assoc)
+pub mod Layers
+pub from Layers use *
+pub ruleset default_tactic = (with_maps, has-push, has_place-push, has-append, append-nil, append_assoc)

@@ -2,8 +2,8 @@
 
 use crate::{Block, Executed, Outcome, Withdrawal};
 use evm::{Ending, Env, Fork, Gas, Machine, delegate_cost, see_code};
-use precompiles::complete;
-use transactions::{Transaction, Used, execute, touch_builtins};
+use precompiles::{Known, complete_knowing};
+use transactions::{Transaction, Used, execute_knowing, touch_builtins};
 use word::U256;
 use world::{AccountAccess, World};
 
@@ -62,7 +62,7 @@ fn ready(world: &mut World, env: &Env, to: U256) -> Gas
 
 /// The protocol's own call of a contract
 #[partial]
-fn call(world: &mut World, env: &mut Env, to: U256, input: Vec<u8>) -> Ending
+fn call(world: &mut World, env: &mut Env, to: U256, input: Vec<u8>, known: &Known) -> Ending
     ensures { specs.Calls env.old to input world.old result world.new }
     ensures block { block_part env.new ≡ block_part env.old }
 {
@@ -72,27 +72,29 @@ fn call(world: &mut World, env: &mut Env, to: U256, input: Vec<u8>) -> Ending
     let gas = ready(world, env, to);
     see_code(world, to);
     let start = Machine::system(env.fork, world, SYSTEM, to, input, gas);
-    let ending = complete(start, env, world);
+    let ending = complete_knowing(start, env, world, known, &mut ());
     world.next_call();
     ending
 }
 
 /// What a contract asks of the beacon chain. Without the contract, or if its call fails, there is no answer.
 #[partial]
-fn ask(world: &mut World, env: &mut Env, to: U256) -> Option<Vec<u8>>
+fn ask(world: &mut World, env: &mut Env, to: U256, known: &Known) -> Option<Vec<u8>>
     ensures { specs.Asks env.old to world.old result world.new }
     ensures block { block_part env.new ≡ block_part env.old }
 {
     if world.account(to).code().len() == 0 {
         return None;
     }
-    let ending = call(world, env, to, Vec::new());
+    let ending = call(world, env, to, Vec::new(), known);
     if ending.is_ok { Some(ending.output) } else { None }
 }
 
 /// Runs the transactions, up to the first invalid one.
 #[partial]
-fn run_each(world: &mut World, env: &mut Env, transactions: Vec<Transaction>) -> Option<Vec<Executed>>
+fn run_each(
+    world: &mut World, env: &mut Env, transactions: Vec<Transaction>, known: &Known,
+) -> Option<Vec<Executed>>
     requires gas { env.old.gas_limit < 2 ^ 64 }
     requires blobs { env.old.blob_limit < 2 ^ 32 }
     ensures { specs.Runs env.old 1 specs.nothing transactions world.old result world.new }
@@ -103,7 +105,7 @@ fn run_each(world: &mut World, env: &mut Env, transactions: Vec<Transaction>) ->
     let mut results = Vec::new();
     for tx in transactions {
         let blobs = tx.blobs.as_ref().map_or(0, |it| it.hashes.len());
-        let receipt = execute(world, env, &used, tx)?;
+        let receipt = execute_knowing(world, env, &used, tx, known, &mut ())?;
         used = Used {
             gas: used.gas + receipt.block_gas,
             state_gas: used.state_gas + receipt.state_gas,
@@ -128,25 +130,25 @@ fn pay_each(world: &mut World, withdrawals: &[Withdrawal])
 
 /// Tells two contracts of the blocks before this one.
 #[partial]
-fn begin(world: &mut World, env: &mut Env, block: &Block)
+fn begin(world: &mut World, env: &mut Env, block: &Block, known: &Known)
     ensures { specs.Begins env.old block.now world.old world.new }
     ensures block { block_part env.new ≡ block_part env.old }
 {
     world.next_block();
-    call(world, env, BEACON_ROOTS, block.beacon_root.to_be_bytes().to_vec());
-    call(world, env, HISTORY, block.parent_hash.to_be_bytes().to_vec());
+    call(world, env, BEACON_ROOTS, block.beacon_root.to_be_bytes().to_vec(), known);
+    call(world, env, HISTORY, block.parent_hash.to_be_bytes().to_vec(), known);
     close(world, env.fork, 0);
 }
 
 /// Asks each of the contracts, up to the first that doesn't answer.
 #[partial]
-fn ask_each(world: &mut World, env: &mut Env, queues: Vec<U256>) -> Option<Vec<Vec<u8>>>
+fn ask_each(world: &mut World, env: &mut Env, queues: Vec<U256>, known: &Known) -> Option<Vec<Vec<u8>>>
     ensures { specs.Asks_each env.old queues world.old result world.new }
     ensures block { block_part env.new ≡ block_part env.old }
 {
     let mut answers = Vec::new();
     for to in queues {
-        answers.push(ask(world, env, to)?);
+        answers.push(ask(world, env, to, known)?);
     }
     Some(answers)
 }
@@ -174,18 +176,18 @@ fn items(list: &[AccountAccess]) -> u64
 }
 
 #[partial]
-fn applied(world: &mut World, env: &mut Env, block: Block) -> Option<Outcome>
+fn applied(world: &mut World, env: &mut Env, block: Block, known: &Known) -> Option<Outcome>
     ensures { specs.Applies env.old block world.old result world.new }
 {
     let Some(gas_limit) = env.gas_limit.to_u64() else {
         return None;
     };
     let fork = env.fork;
-    begin(world, env, &block);
+    begin(world, env, &block, known);
     let last = block.transactions.len() as u64 + 1;
-    let results = run_each(world, env, block.transactions)?;
+    let results = run_each(world, env, block.transactions, known)?;
     pay_each(world, &block.withdrawals);
-    let requests = ask_each(world, env, queues(fork))?;
+    let requests = ask_each(world, env, queues(fork), known)?;
     close(world, fork, last);
     let accesses = listed(world, fork);
     if items(&accesses) > gas_limit / 2000 {
@@ -204,5 +206,17 @@ pub fn execute_block(world: &mut World, env: &mut Env, block: Block) -> Option<O
         (result ≡ it) × (world.new ≡ after) ⊎ Leaves_open_block env.old block world.old
     }
 {
-    applied(world, env, block)
+    execute_block_knowing(world, env, block, &Known::none())
+}
+
+/// The same, with the help of the answers of precompiled contracts that are known. They change only how long it takes.
+#[partial]
+pub fn execute_block_knowing(world: &mut World, env: &mut Env, block: Block, known: &Known) -> Option<Outcome>
+    ensures { specs.Applies env.old block world.old result world.new }
+    ensures only {
+        (it : _) (after : _) → specs.Applies env.old block world.old it after →
+        (result ≡ it) × (world.new ≡ after) ⊎ Leaves_open_block env.old block world.old
+    }
+{
+    applied(world, env, block, known)
 }

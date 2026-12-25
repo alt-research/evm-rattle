@@ -3,7 +3,8 @@
 use std::marker::Model;
 use std::thread;
 use crate::access_list_bytes;
-use blocks::{Block, Executed, Outcome, Withdrawal, execute_block};
+use crate::ahead::execute_ahead;
+use blocks::{Block, Executed, Outcome, Withdrawal};
 use bodies::{Body, Entry, decode, listed, sent, withdrawal_bytes};
 use chain::{Schedule, blob_price, valid};
 use evm::{Env, Fork};
@@ -423,9 +424,36 @@ pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U2
         ⊎ specs.Is_left_out rules.now parent.now hashes bytes.now world.old header
     }
 {
+    apply_ahead(world, rules, parent, hashes, bytes, 0)
+}
+
+/// How much gas a block has to use for other threads to run ahead. Below that, starting them costs more time than it
+/// saves.
+const WORTH_THREADS: u64 = 4_000_000;
+
+/// The same, while up to 2^depth other threads run the block's transactions ahead, unless the block is small. That is
+/// faster where so many processors are free, and slower where they aren't. It changes nothing else: whatever those
+/// threads find, the block runs here from its first transaction to its last.
+#[partial]
+pub fn apply_ahead(
+    world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U256>, bytes: &[u8], depth: u32,
+) -> Option<Header>
+    ensures {
+        (header : _) → result ≡ Some header →
+        specs.Accepted rules.now parent.now hashes bytes.now world.old header world.new
+    }
+    ensures only {
+        (header : _) (after : _) →
+        specs.Accepted rules.now parent.now hashes bytes.now world.old header after →
+        specs.Has_prices rules.now.schedule → specs.Fits_words parent.now →
+        (result ≡ Some header) × (world.new ≡ after)
+        ⊎ specs.Is_left_out rules.now parent.now hashes bytes.now world.old header
+    }
+{
     let (body, header) = read(rules.fork, bytes)?;
-    let (mut env, block, blobs) = prepared(rules, parent, hashes, &body, &header)?;
-    let outcome = execute_block(world, &mut env, block)?;
+    let (env, block, blobs) = prepared(rules, parent, hashes, &body, &header)?;
+    let depth = if header.gas_used.is_below(U256::from_u64(WORTH_THREADS)) { 0 } else { depth };
+    let outcome = execute_ahead(world, env, block, depth)?;
     let state = next_root(world, 4);
     if !matches(rules.fork, &header, &body, blobs, &outcome, world, &state) {
         return None;

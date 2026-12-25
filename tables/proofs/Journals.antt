@@ -180,12 +180,12 @@ journal-impl-Journal-V-set-returns generics known =
     let at = known.args.row in
     let key = known.args.key in
     let next = put it.grid at key (some known.args.value) in
-    let same : undone (change_at at key known.insert-old.result) known.borrow-insert.new ≡ it.grid =
-      ap₂ (λ old new. undone (change_at at key old) new) known.insert-old.ensures.old known.insert-old.ensures.new
+    let same : undone (change_at at key known.put-old.result) known.borrow-put.new ≡ it.grid =
+      ap₂ (λ old new. undone (change_at at key old) new) known.put-old.ensures.old known.put-old.ensures.new
       ∙ one_undone it.grid at key (some known.args.value) in
     known.end-self
-    ∙ changed it.undo known.borrow-push.new (reverse it.marks) it.from (change_at at key known.insert-old.result) it.grid
-        known.borrow-insert.new next same known.invariant_of-self.ordered known.invariant_of-self.started known.push.ensures.value known.insert-old.ensures.new
+    ∙ changed it.undo known.borrow-push.new (reverse it.marks) it.from (change_at at key known.put-old.result) it.grid
+        known.borrow-put.new next same known.invariant_of-self.ordered known.invariant_of-self.started known.push.ensures.value known.put-old.ensures.new
     ∙ ap (λ (j : Journal generics.V.Value). record j { now = put j.now at key (some known.args.value) }) (sym it.is)
 
 pub journal-impl-Journal-V-remove-returns {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
@@ -195,12 +195,12 @@ journal-impl-Journal-V-remove-returns generics known =
     let at = known.args.row in
     let key = known.args.key in
     let next = put it.grid at key none in
-    let same : undone (change_at at key known.remove-old.result) known.borrow-remove.new ≡ it.grid =
-      ap₂ (λ old new. undone (change_at at key old) new) known.remove-old.ensures.old known.remove-old.ensures.new
+    let same : undone (change_at at key known.put-old.result) known.borrow-put.new ≡ it.grid =
+      ap₂ (λ old new. undone (change_at at key old) new) known.put-old.ensures.old known.put-old.ensures.new
       ∙ one_undone it.grid at key none in
     known.end-self
-    ∙ changed it.undo known.borrow-push.new (reverse it.marks) it.from (change_at at key known.remove-old.result) it.grid
-        known.borrow-remove.new next same known.invariant_of-self.ordered known.invariant_of-self.started known.push.ensures.value known.remove-old.ensures.new
+    ∙ changed it.undo known.borrow-push.new (reverse it.marks) it.from (change_at at key known.put-old.result) it.grid
+        known.borrow-put.new next same known.invariant_of-self.ordered known.invariant_of-self.started known.push.ensures.value known.put-old.ensures.new
     ∙ ap (λ (j : Journal generics.V.Value). record j { now = put j.now at key none }) (sym it.is)
 
 pub journal-impl-Journal-V-checkpoint-invariant_of-self {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →

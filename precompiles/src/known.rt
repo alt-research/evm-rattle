@@ -1,0 +1,105 @@
+//! What precompiled contracts have answered, for many threads to share
+//!
+//! A thread that runs ahead leaves its answers here, and whoever comes after it needn't work them out again. An answer
+//! gets in only with the proof that it is right, so it doesn't matter who left it or when.
+
+use std::sync::Mutex;
+use tables::Table;
+use word::U256;
+
+/// Threads that need different parts don't wait for each other.
+const PARTS: usize = 64;
+
+#[derive(Drop)]
+struct Answered {
+    address: u64,
+    input: Vec<u8>,
+    output: Option<Vec<u8>>,
+    ghost is_right: { specs.is_defined address ≡ true → output ≡ specs.output address input },
+}
+
+/// The answers to calls of precompiled contracts so far. It holds one for each key, and forgets the one before.
+#[derive(Drop)]
+pub struct Known {
+    parts: Vec<Mutex<Table<Answered>>>,
+}
+
+#[total]
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    a == b
+}
+
+#[total]
+fn copied(output: &Option<Vec<u8>>) -> Option<Vec<u8>>
+    ensures { result ≡ output.now }
+{
+    match output {
+        Some(bytes) => Some(bytes.to_vec()),
+        None => None,
+    }
+}
+
+/// Some number that differs for most calls. If two calls share it, one of them is just worked out again.
+#[total]
+pub(crate) fn key(address: u64, input: &[u8]) -> U256 {
+    let factor = U256::new(0x9e3779b97f4a7c15, 0xbf58476d1ce4e5b9, 0x94d049bb133111eb, 0xd6e8feb86659fd93);
+    let mut key = U256::from_u64(address);
+    for word in input.chunks(32) {
+        key = key.xor(U256::read_padded(word, U256::from_u64(0))).mul(factor);
+        key = key.xor(key.shift_right(128));
+    }
+    key.xor(U256::from_u64(input.len() as u64))
+}
+
+impl Known {
+    /// Remembers nothing, ever.
+    #[total]
+    pub fn none() -> Known {
+        Known { parts: Vec::new() }
+    }
+
+    #[total]
+    pub fn new() -> Known {
+        let mut parts = Vec::with_capacity(PARTS);
+        for _ in 0..PARTS {
+            parts.push(Mutex::new(Table::new()));
+        }
+        Known { parts }
+    }
+
+    #[total]
+    fn part(&self, key: U256) -> Option<&Mutex<Table<Answered>>> {
+        let count = self.parts.len();
+        if count == 0 {
+            return None;
+        }
+        Some(&self.parts[key.digits().0 as usize % count])
+    }
+
+    /// What the contract answered to this input, if anyone knows
+    #[partial]
+    pub(crate) fn recall(&self, key: U256, address: u64, input: &[u8]) -> Option<Option<Vec<u8>>>
+        ensures {
+            (it : _) → result ≡ Some it → specs.is_defined address ≡ true → it ≡ specs.output address input.now
+        }
+    {
+        let part = self.part(key)?.lock();
+        let found = part.get(key)?;
+        if found.address != address || !same(&found.input, input) {
+            return None;
+        }
+        Some(copied(&found.output))
+    }
+
+    #[partial]
+    pub(crate) fn keep(&self, key: U256, address: u64, input: &[u8], output: &Option<Vec<u8>>)
+        requires { specs.is_defined address ≡ true → output.now ≡ specs.output address input.now }
+    {
+        if let Some(part) = self.part(key) {
+            let answered = Answered { address, input: input.to_vec(), output: copied(output) };
+            part.lock().insert(key, answered);
+        }
+    }
+}

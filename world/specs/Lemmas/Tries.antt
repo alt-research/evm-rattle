@@ -3,13 +3,13 @@
 from Prim.Native.Nat use ℕ
 from Rattle.hashed.specs use HasRoot, Leaves, Sets, no_values
 from Rattle.hashed.specs.Lemmas use update_other, update_same, which_key
-from Rattle.tables.specs use has, has_place, is_held, put, update
+from Rattle.tables.specs use has, has_place, is_held, layered, nothing, over, put, update
 from Rattle.world.specs use Account, or_empty
 from Rattle.world.specs.Tries use
   AccountIs, Exact, Fits, Long, Marks, Matches, StorageRoot, Tracked, Tries, leaf, slot_bytes
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 from std.Option use Option, none, some, some-injective
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -180,3 +180,158 @@ marked_fits accounts accounts' slots slots' touched touched_slots stale stale' s
       subst (λ (a : Option Account). AccountIs (or_empty a) (it.storage address) (it.accounts.held address))
         (same address (not_stale (has_place 0 address touched) (stale' address) (marks.2 address) is))
         (fits.3 address (not_stale (stale address) (stale' address) (marks.0 address) is)))
+
+-- ---- What the tries have that is newer
+
+pub place_last : (row key : ℕ) (list : List (ℕ × ℕ)) (last : ℕ × ℕ)
+  → has_place row key (list ++ [ last ]) ≡ has_place row key list || has_place row key [ last ]
+place_last row key [] last = grind
+place_last row key (first ∷ rest) last = grind only (place_last row key rest last)
+
+pub neither : (a b : Bool) → a || b ≡ false → (a ≡ false) × (b ≡ false)
+neither false b is = (refl , is)
+neither true b is = absurd (grind (is))
+
+pub not_held : {V : Type 0} (found : Option V) → is_held found ≡ false → found ≡ none
+not_held none _ = refl
+not_held (some _) is = absurd (grind (is))
+
+-- This holds of every address that is neither in the places nor in the keys.
+abbrev pub Joins : (X : ℕ → Type 0) (places : List (ℕ × ℕ)) (keys : List ℕ) → Type 0
+Joins X places keys = (address : ℕ) → has_place 0 address places ≡ false → has address keys ≡ false → X address
+
+pub joins_one : (X : ℕ → Type 0) (places : List (ℕ × ℕ)) (first : ℕ) (rest : List ℕ)
+  → Joins X places (first ∷ rest) → Joins X (places ++ [ (0 , first) ]) rest
+joins_one X places first rest before address not_here later =
+  let both = neither _ _ (sym (place_last 0 address places (0 , first)) ∙ not_here) in
+  before address both.0 (grind (both.1, later))
+
+abbrev pub JoinsSlots : (X : ℕ → ℕ → Type 0) (places keys : List (ℕ × ℕ)) → Type 0
+JoinsSlots X places keys =
+  (address key : ℕ) → has_place address key places ≡ false → has_place address key keys ≡ false → X address key
+
+pub joins_slot : (X : ℕ → ℕ → Type 0) (places : List (ℕ × ℕ)) (first : ℕ × ℕ) (rest : List (ℕ × ℕ))
+  → JoinsSlots X places (first ∷ rest) → JoinsSlots X (places ++ [ first ]) rest
+joins_slot X places first rest before address key not_here later =
+  let both = neither _ _ (sym (place_last address key places first) ∙ not_here) in
+  before address key both.0 (grind (both.1, later))
+
+-- Each place is still in a list, or what the tries have there is what the table has now.
+abbrev pub Settled : (accounts accounts' : ℕ → Option Account) (newer : ℕ → Option (Option Account))
+  (left places : List (ℕ × ℕ)) → Type 0
+Settled accounts accounts' newer left places =
+  (address : ℕ) → has_place 0 address left ≡ false → has_place 0 address places ≡ false
+  → over (newer address) (accounts address) ≡ accounts' address
+
+abbrev pub SettledSlots : (slots slots' : ℕ → ℕ → Option ℕ) (newer : ℕ → ℕ → Option (Option ℕ))
+  (left places : List (ℕ × ℕ)) → Type 0
+SettledSlots slots slots' newer left places =
+  (address key : ℕ) → has_place address key left ≡ false → has_place address key places ≡ false
+  → layered slots newer address key ≡ slots' address key
+
+-- A place that is right needn't stay in a list.
+pub settled_right : (accounts accounts' : ℕ → Option Account) (newer : ℕ → Option (Option Account))
+  (left : List (ℕ × ℕ)) (place : ℕ × ℕ) (rest : List (ℕ × ℕ))
+  → newer place.1 ≡ some (accounts' place.1) → Settled accounts accounts' newer left (place ∷ rest)
+  → Settled accounts accounts' newer left rest
+settled_right accounts accounts' newer left place rest right settled address not_left later =
+  elim (which_key address place.1) [
+    inl here ↦
+      subst (λ (a : ℕ). over (newer a) (accounts a) ≡ accounts' a) (sym here)
+        (ap (λ (it : Option (Option Account)). over it (accounts place.1)) right)
+  | inr differ ↦ settled address not_left (place_later 0 address place rest (inr differ) ∙ later)
+  ]
+
+-- One that isn't goes from the one list to the other.
+pub settled_left : (accounts accounts' : ℕ → Option Account) (newer : ℕ → Option (Option Account))
+  (left : List (ℕ × ℕ)) (place : ℕ × ℕ) (rest : List (ℕ × ℕ))
+  → Settled accounts accounts' newer left (place ∷ rest) → Settled accounts accounts' newer (left ++ [ place ]) rest
+settled_left accounts accounts' newer left place rest settled address not_left later =
+  let both = neither _ _ (sym (place_last 0 address left place) ∙ not_left) in
+  settled address both.0 (grind (both.1, later))
+
+pub slots_right : (slots slots' : ℕ → ℕ → Option ℕ) (newer : ℕ → ℕ → Option (Option ℕ))
+  (left : List (ℕ × ℕ)) (place : ℕ × ℕ) (rest : List (ℕ × ℕ))
+  → newer place.0 place.1 ≡ some (slots' place.0 place.1) → SettledSlots slots slots' newer left (place ∷ rest)
+  → SettledSlots slots slots' newer left rest
+slots_right slots slots' newer left place rest right settled address key not_left later =
+  elim (which_key address place.0) [
+    inl here ↦
+      elim (which_key key place.1) [
+        inl at ↦
+          subst (λ (a : ℕ). layered slots newer a key ≡ slots' a key) (sym here)
+            (subst (λ (k : ℕ). layered slots newer place.0 k ≡ slots' place.0 k) (sym at)
+              (ap (λ (it : Option (Option ℕ)). over it (slots place.0 place.1)) right))
+      | inr differ ↦ settled address key not_left (place_later address key place rest (inr differ) ∙ later)
+      ]
+  | inr differ ↦ settled address key not_left (place_later address key place rest (inl differ) ∙ later)
+  ]
+
+pub slots_left : (slots slots' : ℕ → ℕ → Option ℕ) (newer : ℕ → ℕ → Option (Option ℕ))
+  (left : List (ℕ × ℕ)) (place : ℕ × ℕ) (rest : List (ℕ × ℕ))
+  → SettledSlots slots slots' newer left (place ∷ rest) → SettledSlots slots slots' newer (left ++ [ place ]) rest
+slots_left slots slots' newer left place rest settled address key not_left later =
+  let both = neither _ _ (sym (place_last address key left place) ∙ not_left) in
+  settled address key both.0 (grind (both.1, later))
+
+-- What was copied from the places so far, if the rest is still to come
+abbrev pub Copied : (now : ℕ → Option Account) (copies : ℕ → Option (Option Account)) (rest all : List (ℕ × ℕ)) → Type 0
+Copied now copies rest all =
+  (address : ℕ) →
+  ((copies address ≡ none) × (has_place 0 address rest ≡ false → has_place 0 address all ≡ false))
+  ⊎ (copies address ≡ some (now address))
+
+abbrev pub CopiedSlots : (now : ℕ → ℕ → Option ℕ) (copies : ℕ → ℕ → Option (Option ℕ)) (rest all : List (ℕ × ℕ)) → Type 0
+CopiedSlots now copies rest all =
+  (address key : ℕ) →
+  ((copies address key ≡ none) × (has_place address key rest ≡ false → has_place address key all ≡ false))
+  ⊎ (copies address key ≡ some (now address key))
+
+pub copied_one : (now : ℕ → Option Account) (copies : ℕ → Option (Option Account)) (place : ℕ × ℕ)
+  (rest all : List (ℕ × ℕ)) → Copied now copies (place ∷ rest) all
+  → Copied now (update copies place.1 (some (now place.1))) rest all
+copied_one now copies place rest all copied address =
+  elim (which_key address place.1) [
+    inl here ↦
+      inr (subst (λ (a : ℕ). update copies place.1 (some (now place.1)) a ≡ some (now a)) (sym here)
+        (update_same copies place.1 (some (now place.1))))
+  | inr differ ↦
+      let same = update_other copies place.1 (some (now place.1)) address differ in
+      elim (copied address) [
+        inl not ↦ inl (same ∙ not.0 , λ later. not.1 (place_later 0 address place rest (inr differ) ∙ later))
+      | inr is ↦ inr (same ∙ is)
+      ]
+  ]
+
+pub copied_slot : (now : ℕ → ℕ → Option ℕ) (copies : ℕ → ℕ → Option (Option ℕ)) (place : ℕ × ℕ)
+  (rest all : List (ℕ × ℕ)) → CopiedSlots now copies (place ∷ rest) all
+  → CopiedSlots now (put copies place.0 place.1 (some (now place.0 place.1))) rest all
+copied_slot now copies place rest all copied address key =
+  let value = some (now place.0 place.1) in
+  let row = update (copies place.0) place.1 value in
+  let not_here : (address ≢ place.0) ⊎ (key ≢ place.1)
+      → put copies place.0 place.1 value address key ≡ copies address key
+      → ((put copies place.0 place.1 value address key ≡ none)
+          × (has_place address key rest ≡ false → has_place address key all ≡ false))
+        ⊎ (put copies place.0 place.1 value address key ≡ some (now address key))
+    = λ differ same.
+        elim (copied address key) [
+          inl not ↦ inl (same ∙ not.0 , λ later. not.1 (place_later address key place rest differ ∙ later))
+        | inr is ↦ inr (same ∙ is)
+        ] in
+  elim (which_key address place.0) [
+    inl here ↦
+      let in_row : put copies place.0 place.1 value address key ≡ row key =
+        ap (λ (a : ℕ). put copies place.0 place.1 value a key) here
+        ∙ ap (λ (it : ℕ → Option (Option ℕ)). it key) (update_same copies place.0 row) in
+      elim (which_key key place.1) [
+        inl at ↦
+          inr (in_row ∙ ap row at ∙ update_same (copies place.0) place.1 value
+            ∙ ap₂ (λ (a k : ℕ). some (now a k)) (sym here) (sym at))
+      | inr differ ↦
+          not_here (inr differ)
+            (in_row ∙ update_other (copies place.0) place.1 value key differ ∙ ap (λ (a : ℕ). copies a key) (sym here))
+      ]
+  | inr differ ↦
+      not_here (inl differ) (ap (λ (it : ℕ → Option (Option ℕ)). it key) (update_other copies place.0 row address differ))
+  ]

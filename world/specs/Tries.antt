@@ -5,7 +5,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.hashed.specs use HasRoot, Leaves, no_values
 from Rattle.rlp.specs use fixed, number, sequence, string
-from Rattle.tables.specs use has_place, is_held
+from Rattle.tables.specs use has_place, is_held, layered, over
 from Rattle.world.specs use Account, World, hash_of, is_empty, or_empty, or_zero
 from RattleGenerated.Prelude use ⊤
 from native.Bool use eqb
@@ -72,15 +72,23 @@ Exact accounts slots it = Matches accounts slots fresh fresh_slots it
 abbrev pub RootOf : World → List ℕ → Type 0
 RootOf w bytes = (it : Tries) × Exact (w.accounts.now 0) w.slots.now it × HasRoot it.accounts bytes
 
--- ---- The tries with a list of what is stale
+-- ---- The tries with what they have that is newer than the tables' base, and a list of what is stale
 
 pub record Tracked : Type 0 where
   pub tries : Option Tries
+  pub newer : ℕ → Option (Option Account)
+  pub newer_slots : ℕ → ℕ → Option (Option ℕ)
   pub stale : ℕ → Bool
   pub stale_slots : ℕ → ℕ → Bool
 
 abbrev pub Fits : (ℕ → Option Account) → (ℕ → ℕ → Option ℕ) → Tracked → Type 0
-Fits accounts slots it = elim it.tries [ none ↦ ⊤ | some tries ↦ Matches accounts slots it.stale it.stale_slots tries ]
+Fits accounts slots it =
+    elim it.tries [
+      none ↦ ⊤
+    | some tries ↦
+        Matches (λ address. over (it.newer address) (accounts address)) (layered slots it.newer_slots) it.stale
+          it.stale_slots tries
+    ]
 
 -- What was marked still is, and so are these places.
 abbrev pub Marks : (accounts slots : List (ℕ × ℕ)) (stale stale' : ℕ → Bool) (slots_were slots_are : ℕ → ℕ → Bool) → Type 0

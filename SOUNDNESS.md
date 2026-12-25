@@ -207,11 +207,13 @@ world holds anything and no other, in rising order. `Covers` in `state/specs` sa
 compared with the root over a list that the world alone fixes.
 
 `next_root` gives the same root, and that is proved, but without hashing all of the state. The
-world keeps the tries of the last root, for the accounts and for each account's storage, with the
-places that may have changed since. That these tries hold what the tables hold everywhere else is
-an invariant of `World`, so every one of its methods is proved to keep it. The specification of the
-world doesn't mention the tries, since no contract and no block can see them. If two keys have the
-same hash, the tries aren't used, and the root is made from all accounts, as before.
+world keeps the tries of the last root, for the accounts and for each account's storage. It also
+keeps what the last block set in them, and the places that may have changed since. So the next root
+only sets what is different now. That the tries hold these newer values, and what the tables hold
+everywhere else, is an invariant of `World`, so every one of its methods is proved to keep it. The
+specification of the world doesn't mention the tries, since no contract and no block can see them.
+If two keys have the same hash, the tries aren't used, and the root is made from all accounts, as
+before.
 
 It doesn't make that list of all accounts either, unless it goes the long way. Its contract,
 `RootIs`, says that there is such a list, and that the result is the root over it. That there is

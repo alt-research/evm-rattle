@@ -7,7 +7,9 @@ from Rattle.hashed.specs use Leaves
 from Rattle.tables.specs use has, has_place, is_held, nothing
 use Rattle.world.crate.needs as needs
 from Rattle.world.specs use Account, is_empty, or_empty
-from Rattle.world.specs.Lemmas.Tries use OtherAccounts, one_account
+from Rattle.world.specs.Lemmas.Tries use
+    Joins, JoinsSlots, OtherAccounts, Settled, SettledSlots, joins_one, joins_slot, one_account, settled_left,
+    settled_right, slots_left, slots_right
 from Rattle.world.specs.Tries use AccountIs, StorageRoot, account_bytes
 from native.Bool use eqb
 from native.List use elements, lengths
@@ -70,3 +72,79 @@ tries-set_accounts-loop-address-preserved known =
   , one_account known.args.storage.old accounts address known.borrow-next.new known.after-match-get.value
       known.loop-address.tries known.borrow-set.new sets it
       (subst (OtherAccounts known.args.storage.old accounts known.loop-address.tries.held) split before.2))
+
+-- ---- What is newer in the tries
+
+pub tries-outdated-loop-address-preserved {𝓁} : needs.tries-outdated-loop-address-preserved-goal {𝓁}
+tries-outdated-loop-address-preserved known =
+  let address = known.in-Some.field-0 in
+  let accounts = known.args.accounts.now in
+  let X = λ (address : ℕ). (accounts.now 0 address ≡ accounts.base 0 address) × (known.args.newer.now address ≡ none) in
+  let split : known.loop-address.address-iterator ≡ address ∷ known.borrow-next.new =
+    grind (with_elements, known.next.ensures.value, known.in-Some.is) in
+  let pushed : known.borrow-push.new ≡ known.loop-address.places ++ [ (0 , address) ] =
+    known.push.ensures.value
+    ∙ ap (λ (row : ℕ). known.loop-address.places ++ [ (row , address) ]) known.from_u64-row.ensures.value in
+  subst (λ places. Joins X places known.borrow-next.new) (sym pushed)
+    (joins_one X known.loop-address.places address known.borrow-next.new
+      (subst (Joins X known.loop-address.places) split known.loop-address.invariant))
+
+pub tries-outdated-loop-place-preserved {𝓁} : needs.tries-outdated-loop-place-preserved-goal {𝓁}
+tries-outdated-loop-place-preserved known =
+  let place = known.in-Some-next.field-0 in
+  let base = known.args.accounts.now.base 0 in
+  let now = known.args.accounts.now.now 0 in
+  let newer = known.args.newer.now in
+  let rest = known.borrow-next-2.new in
+  let split : known.loop-place.place-iterator ≡ place ∷ rest =
+    grind (with_elements, known.next-2.ensures.value, known.in-Some-next.is) in
+  let before : Settled base now newer known.loop-place.left (place ∷ rest) =
+    subst (Settled base now newer known.loop-place.left) split known.loop-place.invariant in
+  elim known.if-not-is_right.branch [
+    inl way ↦
+      subst (λ left. Settled base now newer left rest) (sym (way.left-is ∙ way.push-then-not-is_right.ensures.value))
+        (settled_left base now newer known.loop-place.left place rest before)
+  | inr way ↦
+      let right : newer place.1 ≡ some (now place.1) =
+        sym known.get.ensures.value ∙ known.is_right.ensures.value way.if-not-is_right.is
+        ∙ ap some (known.get-2.ensures.value
+            ∙ ap (λ (row : ℕ). known.args.accounts.now.now row place.1) known.from_u64-row.ensures.value) in
+      subst (λ left. Settled base now newer left rest) (sym way.left-is)
+        (settled_right base now newer known.loop-place.left place rest right before)
+  ]
+
+pub tries-outdated_slots-loop-place-preserved {𝓁} : needs.tries-outdated_slots-loop-place-preserved-goal {𝓁}
+tries-outdated_slots-loop-place-preserved known =
+  let place = known.in-Some.field-0 in
+  let slots = known.args.slots.now in
+  let X = λ (address key : ℕ).
+    (slots.now address key ≡ slots.base address key) × (known.args.newer.now address key ≡ none) in
+  let split : known.loop-place.place-iterator ≡ place ∷ known.borrow-next.new =
+    grind (with_elements, known.next.ensures.value, known.in-Some.is) in
+  subst (λ places. JoinsSlots X places known.borrow-next.new) (sym known.push.ensures.value)
+    (joins_slot X known.loop-place.places place known.borrow-next.new
+      (subst (JoinsSlots X known.loop-place.places) split known.loop-place.invariant))
+
+pub tries-outdated_slots-loop-place-2-preserved {𝓁} : needs.tries-outdated_slots-loop-place-2-preserved-goal {𝓁}
+tries-outdated_slots-loop-place-2-preserved known =
+  let place = known.in-Some-next.field-0 in
+  let base = known.args.slots.now.base in
+  let now = known.args.slots.now.now in
+  let newer = known.args.newer.now in
+  let rest = known.borrow-next-2.new in
+  let split : known.loop-place-2.place-iterator ≡ place ∷ rest =
+    grind (with_elements, known.next-2.ensures.value, known.in-Some-next.is) in
+  let before : SettledSlots base now newer known.loop-place-2.left (place ∷ rest) =
+    subst (SettledSlots base now newer known.loop-place-2.left) split known.loop-place-2.invariant in
+  elim known.if-not-is_right_slot.branch [
+    inl way ↦
+      subst (λ left. SettledSlots base now newer left rest)
+        (sym (way.left-is ∙ way.push-then-not-is_right_slot.ensures.value))
+        (slots_left base now newer known.loop-place-2.left place rest before)
+  | inr way ↦
+      let right : newer place.0 place.1 ≡ some (now place.0 place.1) =
+        sym known.get.ensures.value ∙ known.is_right_slot.ensures.value way.if-not-is_right_slot.is
+        ∙ ap some known.get-2.ensures.value in
+      subst (λ left. SettledSlots base now newer left rest) (sym way.left-is)
+        (slots_right base now newer known.loop-place-2.left place rest right before)
+  ]

@@ -283,9 +283,9 @@ after the block, ommers that are let through, or a legacy transaction that is sa
 type, and 23 in a block's requests, such as a deposit's log of 575 bytes, a log of another
 contract, or a kind of request that isn't hashed, and 5 in the list of the state's accounts,
 such as a root over no accounts, one account more, every account with the keys of another,
-or the accounts in falling order, and 18 in the tries that are kept from block to block, such as
-a second key with the hash of the first, a changed slot whose account keeps its old root, or a
-block whose changes are forgotten. Rattle refused each one.
+or the accounts in falling order, and 39 in the tries that are kept from block to block, such as
+a second key with the hash of the first, a changed slot whose account keeps its old root, a new
+balance that counts as the old one, or a block whose changes are forgotten. Rattle refused each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found

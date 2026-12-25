@@ -88,8 +88,38 @@ fn found()
     ]);
 }
 
-/// Blocks of changes, some taken back, with the root after each by both ways. `next_root` starts from the last one's
-/// tries, and `state_root` from nothing.
+/// Changes some accounts and slots, and takes some of it back.
+#[partial]
+fn change(world: &mut World, random: &mut u64)
+    panics_only_if { ⊤ }
+{
+    for turn in 0..40u64 {
+        *random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let pick = *random >> 33;
+        let address = U256::from_u64(pick % 23);
+        let key = U256::from_u64((pick >> 8) % 11);
+        if turn % 9 == 0 {
+            world.next_transaction();
+        }
+        let is_undone = turn % 5 == 0;
+        if is_undone {
+            world.checkpoint();
+        }
+        if pick % 3 == 0 {
+            world.set_account(address, Account::new((pick >> 12) % 2, U256::from_u64((pick >> 16) % 3), Vec::new()));
+        } else if pick % 13 == 1 {
+            world.set_code(address, vec![((pick >> 20) % 2) as u8]);
+        } else {
+            world.set_storage(address, key, U256::from_u64((pick >> 20) % 3));
+        }
+        if is_undone {
+            world.revert();
+        }
+    }
+}
+
+/// Blocks of changes, some taken back, with the root by both ways in the middle and at the end of each. `next_root`
+/// starts from the last one's tries, and `state_root` from nothing.
 #[test]
 #[partial]
 fn from_block_to_block()
@@ -99,33 +129,15 @@ fn from_block_to_block()
     let mut random: u64 = 7;
     for block in 0..24u64 {
         world.next_block();
-        for change in 0..40u64 {
-            random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let pick = random >> 33;
-            let address = U256::from_u64(pick % 23);
-            let key = U256::from_u64((pick >> 8) % 11);
-            if change % 9 == 0 {
-                world.next_transaction();
+        for half in 0..2u64 {
+            change(&mut world, &mut random);
+            // Not each time, so that some changes wait, also for the next block
+            if (block + half) % 4 != 2 {
+                let listed = places(&world);
+                assert!(next_root(&mut world, 0) == state_root(&world, &listed));
+                // Again without any change
+                assert!(next_root(&mut world, 0) == state_root(&world, &listed));
             }
-            let is_undone = change % 5 == 0;
-            if is_undone {
-                world.checkpoint();
-            }
-            if pick % 3 == 0 {
-                world.set_account(address, Account::new((pick >> 12) % 2, U256::from_u64((pick >> 16) % 3), Vec::new()));
-            } else {
-                world.set_storage(address, key, U256::from_u64((pick >> 20) % 3));
-            }
-            if is_undone {
-                world.revert();
-            }
-        }
-        // Not after each block, so that some changes wait
-        if block % 4 != 2 {
-            let listed = places(&world);
-            assert!(next_root(&mut world, 0) == state_root(&world, &listed));
-            // Again without any change
-            assert!(next_root(&mut world, 0) == state_root(&world, &listed));
         }
     }
 }

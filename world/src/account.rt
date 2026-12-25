@@ -84,6 +84,13 @@ impl Account {
         self.hash
     }
 
+    /// False may also mean that the code is the same, but in two places.
+    pub(crate) fn is_same(&self, other: &Account) -> bool
+        ensures { result ≡ true → self.now ≡ other.now }
+    {
+        self.nonce == other.nonce && self.balance.is(&other.balance) && Arc::ptr_eq(&self.code, &other.code)
+    }
+
     /// The hash of the code, or 0 if the account is empty
     #[inline]
     pub fn code_hash(&self) -> U256

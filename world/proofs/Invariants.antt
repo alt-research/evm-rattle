@@ -4,17 +4,20 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
 from Rattle.tables.specs use has, has_place, is_held
 from Rattle.world.crate.given use
-    tries-mark-given, tries-with_rows-given, tries-set_accounts-given, tries-set_slots-given,
+    tries-copies-given, tries-copies_of_slots-given, tries-mark-given, tries-outdated-given,
+    tries-outdated_slots-given, tries-set_accounts-given, tries-set_slots-given, tries-with_rows-given,
     access-impl-Access-entry-given, access-impl-Access-list-given, world-impl-World-delete_destroyed-given,
     world-impl-World-note_accounts-given, world-impl-World-note_slots-given
 from Rattle.world.specs use
     AccountAccess, Entries, accounts_left, changed_account, changed_slot, cleared, is_in, only_read, or_empty,
     slots_left, without, written
-from Rattle.world.specs.Lemmas.Tries use OtherAccounts, Others
+from Rattle.world.specs.Lemmas.Tries use
+    Copied, CopiedSlots, Joins, JoinsSlots, OtherAccounts, Others, Settled, SettledSlots
 from Rattle.world.specs.Tries use Long
 from std.Bool use false, true
 from std.Logic use ◌⊎◌
 from std.List use List, ◌++◌
+from std.Option use none
 from std.Path use ◌≡◌
 
 -- What is left to take down is in what is left of the places.
@@ -115,4 +118,39 @@ tries-with_rows = record {
     (address : ℕ) → has address now.all ≡ false →
     (has address now.args.addresses ≡ false)
     × ((key : ℕ) → has_place address key now.place-iterator ≡ false → has_place address key now.args.slots.now ≡ false);
+}
+
+-- A place in neither list is as it was at the base, and nothing newer is known of it.
+abbrev pub tries-outdated {𝓁} : tries-outdated-given {𝓁, _}
+tries-outdated = record {
+  loop-address = λ now.
+    Joins
+      (λ address.
+        (now.args.accounts.now.now 0 address ≡ now.args.accounts.now.base 0 address)
+        × (now.args.newer.now address ≡ none))
+      now.places now.address-iterator;
+  loop-place = λ now.
+    Settled (now.args.accounts.now.base 0) (now.args.accounts.now.now 0) now.args.newer.now now.left now.place-iterator;
+}
+
+abbrev pub tries-outdated_slots {𝓁} : tries-outdated_slots-given {𝓁, _}
+tries-outdated_slots = record {
+  loop-place = λ now.
+    JoinsSlots
+      (λ address key.
+        (now.args.slots.now.now address key ≡ now.args.slots.now.base address key)
+        × (now.args.newer.now address key ≡ none))
+      now.places now.place-iterator;
+  loop-place-2 = λ now.
+    SettledSlots now.args.slots.now.base now.args.slots.now.now now.args.newer.now now.left now.place-iterator;
+}
+
+abbrev pub tries-copies {𝓁} : tries-copies-given {𝓁, _}
+tries-copies = record {
+  loop-place = λ now. Copied (now.args.accounts.now.now 0) now.all now.place-iterator now.args.places.now;
+}
+
+abbrev pub tries-copies_of_slots {𝓁} : tries-copies_of_slots-given {𝓁, _}
+tries-copies_of_slots = record {
+  loop-place = λ now. CopiedSlots now.args.slots.now.now now.all now.place-iterator now.args.places.now;
 }

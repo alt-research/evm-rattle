@@ -4,15 +4,16 @@ use crate::Account;
 use hashed::Hashed;
 use rlp::{put_fixed, put_list, put_number, put_string};
 use std::marker::Model;
+use std::mem;
 use tables::{Grid, Journal, Table, in_order};
 use word::U256;
 
 ghost { from Rattle.hashed.specs use HasRoot };
-ghost { from Rattle.tables.specs use HasTouched, has, has_place, is_held, seen };
+ghost { from Rattle.tables.specs use empty_grid, has, has_place, is_held, layered, nothing, over, seen };
 ghost {
     from Rattle.world.specs.Tries use
-        AccountIs, Exact, Fits, Long, Marks, StorageRoot, Tracked as Followed, Tries as Kinds, account_bytes, leaf,
-        slot_bytes
+        AccountIs, Exact, Fits, Long, Marks, StorageRoot, Tracked as Followed, Tries as Kinds, account_bytes, fresh,
+        fresh_slots, leaf, slot_bytes
 };
 ghost { from std.Option use none };
 
@@ -127,10 +128,14 @@ fn set_accounts(
     true
 }
 
-/// The tries, if they were ever asked for, and the places where they may differ from the tables
+/// The tries, if they were ever asked for, and where they may differ from the tables' base
 #[derive(Drop)]
 pub(crate) struct Tracked {
     tries: Option<Tries>,
+    /// What the tries have in some places, where the base may still have something older
+    newer: Table<Option<Account>>,
+    newer_slots: Grid<Option<U256>>,
+    /// The places where the tries may have something older
     stale: Table<()>,
     stale_slots: Grid<()>,
 }
@@ -138,13 +143,106 @@ pub(crate) struct Tracked {
 impl Model for Tracked {
     ghost Value = { Followed };
     ghost Tracked = {
-        λ tries stale stale_slots.
+        λ tries newer newer_slots stale stale_slots.
         record {
             tries = tries;
+            newer = newer;
+            newer_slots = newer_slots;
             stale = λ address. is_held (stale address);
             stale_slots = λ address key. is_held (stale_slots address key)
         }
     };
+}
+
+fn is_right(held: Option<&Option<Account>>, now: Option<&Account>) -> bool
+    ensures { result ≡ true → seen held ≡ Some (seen now) }
+{
+    match (held, now) {
+        (Some(Some(held)), Some(now)) => held.is_same(now),
+        (Some(None), None) => true,
+        _ => false,
+    }
+}
+
+fn is_right_slot(held: Option<&Option<U256>>, now: Option<&U256>) -> bool
+    ensures { result ≡ true → seen held ≡ Some (seen now) }
+{
+    match (held, now) {
+        (Some(Some(held)), Some(now)) => held.is(now),
+        (Some(None), None) => true,
+        _ => false,
+    }
+}
+
+/// The accounts where neither the base nor what is newer is surely what the table has now
+fn outdated(newer: &Table<Option<Account>>, accounts: &Journal<Account>) -> Vec<(U256, U256)>
+    ensures {
+        (address : ℕ) → has_place 0 address result ≡ false →
+        over (newer.now address) (accounts.now.base 0 address) ≡ accounts.now.now 0 address
+    }
+{
+    let row = U256::from_u64(0);
+    let mut places = accounts.touched();
+    for address in newer.keys() {
+        places.push((row, address));
+    }
+    let mut left = Vec::new();
+    for place in places {
+        if !is_right(newer.get(place.1), accounts.get(row, place.1)) {
+            left.push(place);
+        }
+    }
+    left
+}
+
+/// The same for slots
+fn outdated_slots(newer: &Grid<Option<U256>>, slots: &Journal<U256>) -> Vec<(U256, U256)>
+    ensures {
+        (address key : ℕ) → has_place address key result ≡ false →
+        layered slots.now.base newer.now address key ≡ slots.now.now address key
+    }
+{
+    let mut places = slots.touched();
+    for place in newer.places() {
+        places.push(place);
+    }
+    let mut left = Vec::new();
+    for place in places {
+        if !is_right_slot(newer.get(place.0, place.1), slots.get(place.0, place.1)) {
+            left.push(place);
+        }
+    }
+    left
+}
+
+/// What these accounts are now
+fn copies(accounts: &Journal<Account>, places: &[(U256, U256)]) -> Table<Option<Account>>
+    ensures {
+        (address : ℕ) →
+        ((result address ≡ None) × (has_place 0 address places.now ≡ false))
+        ⊎ (result address ≡ Some (accounts.now.now 0 address))
+    }
+{
+    let mut all = Table::new();
+    for place in places {
+        all.insert(place.1, accounts.get(U256::from_u64(0), place.1).cloned());
+    }
+    all
+}
+
+/// The same for slots
+fn copies_of_slots(slots: &Journal<U256>, places: &[(U256, U256)]) -> Grid<Option<U256>>
+    ensures {
+        (address key : ℕ) →
+        ((result address key ≡ None) × (has_place address key places.now ≡ false))
+        ⊎ (result address key ≡ Some (slots.now.now address key))
+    }
+{
+    let mut all = Grid::new();
+    for place in places {
+        all.insert(place.0, place.1, slots.get(place.0, place.1).copied());
+    }
+    all
 }
 
 /// Marks accounts and slots as stale.
@@ -181,37 +279,37 @@ impl Tracked {
     pub fn new() -> Tracked
         ensures { (accounts : _) (slots : _) → Fits accounts slots result }
     {
-        Tracked { tries: None, stale: Table::new(), stale_slots: Grid::new() }
+        Tracked {
+            tries: None, newer: Table::new(), newer_slots: Grid::new(), stale: Table::new(), stale_slots: Grid::new(),
+        }
     }
 
-    /// Before the tables' base moves to how they are now
+    /// Before the tables' base moves to how they are now. What the tries have already isn't marked, so nobody sets it
+    /// again.
     pub fn note(&mut self, accounts: &Journal<Account>, slots: &Journal<U256>)
         requires { Fits (accounts.now.base 0) slots.now.base self.old }
-        ensures { Fits (accounts.now.now 0) slots.now.now self.new }
+        ensures fits { Fits (accounts.now.now 0) slots.now.now self.new }
+        ensures bare { (self.new.newer ≡ nothing) × (self.new.newer_slots ≡ empty_grid) }
     {
+        let newer = mem::replace(&mut self.newer, Table::new());
+        let newer_slots = mem::replace(&mut self.newer_slots, Grid::new());
         if self.tries.is_none() {
             return;
         }
-        let (touched, touched_slots) = (accounts.touched(), slots.touched());
-        mark(&mut self.stale, &mut self.stale_slots, &touched, &touched_slots);
+        let (places, places_of_slots) = (outdated(&newer, accounts), outdated_slots(&newer_slots, slots));
+        mark(&mut self.stale, &mut self.stale_slots, &places, &places_of_slots);
     }
 
     /// The tries, brought up to date with the tables, or nothing if two keys have the same hash
-    fn caught_up(
-        &mut self, accounts: &Journal<Account>, slots: &Journal<U256>,
-        touched: &[(U256, U256)], touched_slots: &[(U256, U256)],
-    ) -> Option<Tries>
+    fn caught_up(&mut self, accounts: &Journal<Account>, slots: &Journal<U256>) -> Option<Tries>
         requires fits { Fits (accounts.now.base 0) slots.now.base self.old }
-        requires accounts { HasTouched accounts.now touched.now }
-        requires slots { HasTouched slots.now touched_slots.now }
-        ensures { (tries : _) → result ≡ Some tries → Exact (accounts.now.now 0) slots.now.now tries }
-        ensures { self.new.tries ≡ none }
+        ensures exact { (tries : _) → result ≡ Some tries → Exact (accounts.now.now 0) slots.now.now tries }
+        ensures none { self.new.tries ≡ none }
+        ensures fresh { (self.new.stale ≡ fresh) × (self.new.stale_slots ≡ fresh_slots) }
     {
+        self.note(accounts, slots);
         let mut tries = match self.tries.take() {
-            Some(tries) => {
-                mark(&mut self.stale, &mut self.stale_slots, touched, touched_slots);
-                tries
-            }
+            Some(tries) => tries,
             None => {
                 mark(&mut self.stale, &mut self.stale_slots, &accounts.places(), &slots.places());
                 Tries { accounts: Hashed::new(true), storage: Table::new() }
@@ -241,10 +339,10 @@ impl Tracked {
             × HasRoot it.accounts bytes
         }
     {
-        let (touched, touched_slots) = (accounts.touched(), slots.touched());
-        let mut tries = self.caught_up(accounts, slots, &touched, &touched_slots)?;
+        let mut tries = self.caught_up(accounts, slots)?;
         let root = tries.accounts.root();
-        mark(&mut self.stale, &mut self.stale_slots, &touched, &touched_slots);
+        self.newer = copies(accounts, &accounts.touched());
+        self.newer_slots = copies_of_slots(slots, &slots.touched());
         self.tries = Some(tries);
         Some(root)
     }

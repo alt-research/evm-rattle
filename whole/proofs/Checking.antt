@@ -31,7 +31,7 @@ from std.Option use Option, none, some
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 use Rattle.whole.crate.needs as needs
-from Rattle.whole.specs use AllOpened
+from Rattle.whole.specs use AllOpened, RestMatches, RootIs, StateIs
 from native.List use drop, elements, lengths, take, take-append-drop
 from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Option use some-injective
@@ -195,23 +195,54 @@ kinds-count : (entries : List Entry) → length (kinds entries) ≡ length entri
 kinds-count [] = refl
 kinds-count (_ ∷ entries) = grind (kinds-count entries)
 
--- A world has one root only, so a root that isn't the one that the header names refutes the header.
-pub checking-matches-returns-then-not-is_word-2-clause-only {𝓁}
-    : needs.checking-matches-returns-then-not-is_word-2-clause-only-goal {𝓁}
-checking-matches-returns-then-not-is_word-2-clause-only known all _ _ _ =
-    let w = known.args.world.now in
-    let named = all.3 in
-    let found = known.requires in
-    let same : named.0 ≡ found.0 = only_one w named.0 found.0 named.1 found.1 in
-    let header : known.args.header.now.state_root ≡ known.fields_of-header.state_root =
-      ap (λ (it : Header). it.state_root) known.fields_of-header.is in
-    absurd
-      (known.is_word-2.ensures.other known.if-not-is_word-2.is
-        (ap (big_endian 32) (sym header) ∙ named.2 ∙ ap (state_root w) same ∙ sym found.2))
+-- A world has one root only, so what `next_root` gives is the root that the header names.
+root_is : (header : Header) (after : World) (word : ℕ) (bytes : List ℕ) → header.state_root ≡ word
+  → StateIs header after → RootIs after bytes → big_endian 32 word ≡ bytes
+root_is header after word bytes same named found =
+    ap (big_endian 32) (sym same) ∙ named.2
+    ∙ ap (state_root after) (only_one after named.0 found.0 named.1 found.1) ∙ sym found.2
 
-pub checking-matches-returns-else-receipts_of-clause-only {𝓁}
-    : needs.checking-matches-returns-else-receipts_of-clause-only-goal {𝓁}
-checking-matches-returns-else-receipts_of-clause-only known _ _ few _ =
+rest_of : (fork : Fork) (header : Header) (body : Body) (blobs : ℕ) (outcome : Outcome) (after : World)
+  → Matches fork header body blobs outcome after → RestMatches fork header body blobs outcome
+rest_of _ _ _ _ _ _ all = (all.0, all.1, all.2, all.4, all.5, all.6, all.7, all.8)
+
+pub checking-matches-returns-then-len-lt8-clause-only {𝓁} : needs.checking-matches-returns-then-len-lt8-clause-only-goal {𝓁}
+checking-matches-returns-then-len-lt8-clause-only known all gas few short =
+    let to = known.args in
+    let rest = rest_of to.fork to.header.now to.body.now to.blobs to.outcome.now to.world.old all in
+    let is = root_is to.header.now to.world.old known.fields_of-header.state_root known.next_root-state.result
+      (ap (λ (it : Header). it.state_root) known.fields_of-header.is) all.3 known.next_root-state.ensures.root in
+    elim known.after-if-is_word.branch [
+    | inl way ↦ way.value-is
+    | inr way ↦
+        elim way.not-then-is_word.branch [
+        | inl off ↦ absurd (known.is_word.ensures.other off.if-is_word.is is)
+        | inr off ↦ clash off.if-rest_matches.is (off.rest_matches.ensures.only rest gas few short)
+        ]
+    ]
+
+pub checking-matches-returns-clause-only {𝓁} : needs.checking-matches-returns-clause-only-goal {𝓁}
+checking-matches-returns-clause-only known all gas few short =
+    let to = known.args in
+    let one = known.join-rest.ensures.value.0.lower in
+    let two = known.join-rest.ensures.value.1.lower in
+    let rest = one.self-returns ∙ one.rest_matches.ensures.only
+      (rest_of to.fork to.header.now to.body.now to.blobs to.outcome.now to.world.old all) gas few short in
+    let is = root_is to.header.now to.world.old known.fields_of-header.state_root known.join-rest.result.1
+      (ap (λ (it : Header). it.state_root) known.fields_of-header.is) all.3
+      (subst (RootIs to.world.old) (sym two.self-returns) two.next_root.ensures.root) in
+    elim known.after-if-is_word-2.branch [
+    | inl way ↦ way.value-is
+    | inr way ↦
+        elim way.not-then-is_word-2.branch [
+        | inl off ↦ absurd (known.is_word-2.ensures.other off.if-is_word-2.is is)
+        | inr off ↦ clash off.if-rest.is rest
+        ]
+    ]
+
+pub checking-rest_matches-returns-else-receipts_of-clause-only {𝓁}
+    : needs.checking-rest_matches-returns-else-receipts_of-clause-only-goal {𝓁}
+checking-rest_matches-returns-else-receipts_of-clause-only known _ _ few _ =
     let fewer = known.receipts_of-encoded.ensures.missing known.in-None-receipts_of.is in
     let kinds_are : length known.deref-5.result.now ≡ length known.args.body.now.transactions =
       grind only (with_elements, known.deref-5.ensures.value, known.kinds.ensures.value, known.deref-4.ensures.value,
@@ -460,11 +491,11 @@ checking-apply_ahead-returns-then-not-matches-clause-only known header after all
         let counts = outcome-counts all.11 all.12 refl in
         let named :
           Matches known.fields_of-rules.fork read.1 read.0 known.in_ok-env.field-0.2 known.in_ok-outcome.field-0
-            known.borrow-next_root.new =
+            known.borrow-execute_ahead.new =
           transport
             (λ i.
               Matches (fork i) (sym same i).1 (sym same i).0 (sym ends.2 i) (sym outcome i)
-                (sym (known.next_root-state.ensures.same ∙ ends.1) i))
+                (sym ends.1 i))
             all.13 in
         let words = words_fit (is_amsterdam rules.fork) header all.5 in
         let gas : read.1.gas_used < 2 ^ 64 =
@@ -497,7 +528,7 @@ checking-apply_ahead-returns-clause-only known header after all prices room =
           known.prepared-env.ensures.only)
         known.execute_ahead-outcome.ensures.only) [
     | inr left ↦ inr left
-    | inl ends ↦ inl (ap (λ (it : Body × Header). some it.1) same, known.end-world ∙ known.next_root-state.ensures.same ∙ ends.1)
+    | inl ends ↦ inl (ap (λ (it : Body × Header). some it.1) same, known.matches.ensures.same ∙ ends.1)
     ]
 
 pub checking-apply_ahead-returns {𝓁} : needs.checking-apply_ahead-returns-goal {𝓁}
@@ -525,10 +556,10 @@ checking-apply_ahead-returns known given is =
       transport (λ i. Applies (ready.5 i) (ready.6 i) before (known.in_ok-outcome.is i) now)
         known.execute_ahead-outcome.ensures.value in
     let agrees : Matches rules.fork header body (all_blob_gas txs) outcome now =
-      transport (λ i. Matches (fork i) header body (ready.7 i) outcome (known.next_root-state.ensures.same i))
+      transport (λ i. Matches (fork i) header body (ready.7 i) outcome now)
         (known.matches.ensures.value known.if-not-matches.is) in
     let all : Accepted rules parent hashes bytes before header now =
       (read.0, body, read.1, read.2, read.3, read.4, ready.0, txs, ready.2, price, ready.4, outcome, ran, agrees) in
     transport
       (λ i. Accepted rules parent hashes bytes before (some-injective header given is i)
-        (sym (known.end-world ∙ known.next_root-state.ensures.same) i)) all
+        (sym (known.matches.ensures.same) i)) all

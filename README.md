@@ -418,7 +418,7 @@ flowchart LR
 | [`chain/`](chain) | Whether a header may follow the one before it: the base fee, the gas limit, the excess blob gas and the rest |
 | [`bodies/`](bodies) | A block from its bytes: the header's bytes, each transaction's bytes, and the withdrawals |
 | [`requests/`](requests) | The deposits in a block's logs, and the hash of its requests |
-| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Proved to accept only valid blocks, and every valid one with two exceptions. It finds who signed the transactions on up to 16 threads, and can let more threads run them ahead |
+| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Proved to accept only valid blocks, and every valid one with two exceptions. It finds who signed the transactions on up to 16 threads, can let more threads run them ahead, and compares the header on two |
 | [`blocks/`](blocks) | Whole blocks: the protocol's own calls, the transactions and the withdrawals |
 | [`examples/run`](examples/run) | The program of the quick start |
 

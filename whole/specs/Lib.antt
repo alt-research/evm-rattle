@@ -176,6 +176,18 @@ Matches fork header body blobs outcome after =
     × RequestsAre header outcome
     × ListMatches fork header.access_list_hash outcome.accesses
 
+-- The same but for the root of the state, which the code finds next to all of this
+abbrev pub RestMatches : Fork → Header → Body → (blobs : ℕ) → Outcome → Type 0
+RestMatches fork header body blobs outcome =
+    (header.gas_used ≡ gas_used fork outcome.results)
+    × (header.blob_gas_used ≡ blobs)
+    × (big_endian 32 header.transactions_root ≡ ordered (all_sent body.transactions))
+    × (big_endian 32 header.receipts_root ≡ ordered (receipts 0 (kinds body.transactions) outcome.results))
+    × (header.bloom ≡ bloom (logs outcome.results))
+    × (big_endian 32 header.withdrawals_root ≡ ordered (all_returned body.withdrawals))
+    × RequestsAre header outcome
+    × ListMatches fork header.access_list_hash outcome.accesses
+
 -- ---- A valid block
 
 -- The rules that a block follows

@@ -4,8 +4,10 @@
 
 mod ahead;
 mod checking;
+mod crew;
 mod lists;
 mod tests;
 
 pub use checking::{Rules, apply, apply_ahead};
+pub use crew::Crew;
 pub use lists::access_list_bytes;

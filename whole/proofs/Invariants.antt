@@ -6,12 +6,14 @@ from Rattle.transactions.specs use Transaction
 from Rattle.whole.crate.given use
     checking-add_logs-given, checking-all_returned-given, checking-all_sent-given, checking-blob_gas-given,
     checking-kinds-given, checking-logs_of-given, checking-opened-given, checking-paid_out-given,
-    checking-receipts_of-given, checking-state_of-given, checking-work_of-given, lists-access_list_bytes-given,
-    lists-put_account-given, lists-put_changes-given
+    checking-receipts_of-given, checking-state_of-given, checking-work_of-given, crew-impl-Crew-wait-given,
+    crew-impl-Room-take-given, crew-impl-Task-wait-given, lists-access_list_bytes-given, lists-put_account-given,
+    lists-put_changes-given
 from Rattle.whole.specs use
     account, all_blob_gas, All_fit, all_paid, all_returned, all_sent, AllOpened, block_gas, change, code_change, each,
     kinds, logs, number, receipts, state_gas, write
 from native.List use drop, length
+from std.Bool use false
 from std.List use List, ◌++◌
 from std.Path use ◌≡◌
 
@@ -99,3 +101,13 @@ abbrev pub checking-logs_of {𝓁} : checking-logs_of-given {𝓁, _}
 checking-logs_of = record {
   loop-it = λ now. now.all ++ logs now.it-iterator ≡ logs now.results.now;
 }
+
+-- A lock that a thread waits with has no level, so it owes nothing.
+abbrev pub crew-impl-Task-wait {𝓁} : crew-impl-Task-wait-given {𝓁, _}
+crew-impl-Task-wait = record { loop-done = λ now. now.done.debt.is_owed ≡ false; }
+
+abbrev pub crew-impl-Room-take {𝓁} : crew-impl-Room-take-given {𝓁, _}
+crew-impl-Room-take = record { loop-board = λ now. now.board.debt.is_owed ≡ false; }
+
+abbrev pub crew-impl-Crew-wait {𝓁} : crew-impl-Crew-wait-given {𝓁, _}
+crew-impl-Crew-wait = record { loop-board = λ now. now.board.debt.is_owed ≡ false; }

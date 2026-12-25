@@ -3,6 +3,8 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use with_elements
 
+pub mod Known
+pub from Known use *
 pub mod Input
 pub from Input use *
 pub mod Output

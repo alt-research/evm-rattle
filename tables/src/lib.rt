@@ -5,11 +5,13 @@
 
 mod grid;
 mod journal;
+mod layers;
 mod order;
 mod tests;
 
 pub use grid::Grid;
 pub use journal::Journal;
+pub use layers::Shared;
 pub use order::in_order;
 use std::collections::HashMap;
 use std::marker::Model;

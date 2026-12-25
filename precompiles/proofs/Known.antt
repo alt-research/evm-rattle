@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Known ⦃this_target : ThisTarget⦄ where
+
+-- An answer that was found is the right one, since only right ones get in.
+
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+use Rattle.precompiles.crate.needs as needs
+from Rattle.precompiles.specs use output
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub known-copied-returns {𝓁} : needs.known-copied-returns-goal {𝓁}
+known-copied-returns known = elim known.match-output.branch [
+  | inl way ↦ way.value-is ∙ ap some (equal_clones _ _ way.to_vec.ensures.value ∙ way.deref.ensures.value) ∙ sym way.in-Some.is
+  | inr way ↦ way.value-is ∙ sym way.in-None.is
+  ]
+
+pub known-impl-Known-keep-invariant_of-answered {𝓁} : needs.known-impl-Known-keep-invariant_of-answered-goal {𝓁}
+known-impl-Known-keep-invariant_of-answered known =
+    let input : known.to_vec.result ≡ known.args.input.now = equal_clones _ _ known.to_vec.ensures.value in
+    record { is_right = λ is. known.copied.ensures.value ∙ known.requires is ∙ ap (output known.args.address) (sym input) }

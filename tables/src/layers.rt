@@ -1,0 +1,186 @@
+//! A table over another one, which its copies share
+
+use crate::Grid;
+use std::clone::ExactClone;
+use std::marker::Model;
+use std::mem;
+use std::sync::Arc;
+use word::U256;
+
+/// A table that nothing changes any more, for many threads to read
+#[derive(Drop)]
+pub struct Shared<V> {
+    base: Option<Arc<Grid<V>>>,
+}
+
+impl<V> Model for Shared<V> {
+    ghost Value = { ℕ → ℕ → Option V };
+    ghost Shared = { λ base. specs.under base };
+}
+
+/// Holds at most one value for each pair of words.
+#[derive(Drop)]
+pub(crate) struct Layers<V> {
+    base: Option<Arc<Grid<V>>>,
+    /// What is in a place now, if it was ever set since the base. That may be nothing.
+    changes: Grid<Option<V>>,
+}
+
+impl<V> Model for Layers<V> {
+    ghost Value = { ℕ → ℕ → Option V };
+    ghost Layers = { λ base changes. specs.layered (specs.under base) changes };
+}
+
+#[inline]
+fn below<V>(base: &Option<Arc<Grid<V>>>, row: U256, key: U256) -> Option<&V>
+    ensures { specs.seen result ≡ specs.under base.now row key }
+{
+    match base {
+        Some(base) => base.get(row, key),
+        None => None,
+    }
+}
+
+/// Moves all changes into the table below them.
+fn folded<V: Drop>(below: Grid<V>, over: Grid<Option<V>>) -> Grid<V>
+    ensures { result ≡ specs.layered below over }
+{
+    let (mut base, mut changes) = (below, over);
+    for place in changes.places() {
+        match changes.remove(place.0, place.1) {
+            Some(Some(value)) => {
+                base.insert(place.0, place.1, value);
+            }
+            Some(None) => {
+                base.remove(place.0, place.1);
+            }
+            None => {}
+        }
+    }
+    base
+}
+
+/// The keys in a row of the table below that no change is about
+fn unchanged<V>(base: &Grid<V>, changes: &Grid<Option<V>>, row: U256) -> Vec<U256>
+    ensures {
+        (key : ℕ) → specs.has key result ≡ specs.is_held (base.now row key) && not (specs.is_held (changes.now row key))
+    }
+{
+    let mut keys = Vec::new();
+    for key in base.keys(row) {
+        if changes.get(row, key).is_none() {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+impl<V> Layers<V> {
+    pub fn new() -> Layers<V>
+        ensures { result ≡ specs.empty_grid }
+    {
+        Layers { base: None, changes: Grid::new() }
+    }
+
+    /// Starts from a table that others read, too. This copies nothing of it.
+    pub fn over(shared: &Shared<V>) -> Layers<V>
+        ensures { result ≡ shared.now }
+    {
+        let base = match &shared.base {
+            Some(base) => Some(base.clone()),
+            None => None,
+        };
+        Layers { base, changes: Grid::new() }
+    }
+
+    /// A table for other threads to start from. It is this one, unless some copy still holds what was shared before:
+    /// then it is the older one.
+    pub fn share(&mut self) -> Shared<V>
+    where
+        V: Drop,
+        ensures { self.new ≡ self.old }
+    {
+        let changes = mem::replace(&mut self.changes, Grid::new());
+        let base = match self.base.take() {
+            None => Grid::new(),
+            Some(shared) => match Arc::try_unwrap(shared) {
+                Ok(base) => base,
+                Err(shared) => {
+                    let older = Shared { base: Some(shared.clone()) };
+                    self.base = Some(shared);
+                    self.changes = changes;
+                    return older;
+                }
+            },
+        };
+        let base = Arc::new(folded(base, changes));
+        self.base = Some(base.clone());
+        Shared { base: Some(base) }
+    }
+
+    #[inline]
+    pub fn get(&self, row: U256, key: U256) -> Option<&V>
+        ensures { specs.seen result ≡ self.now row key }
+    {
+        match self.changes.get(row, key) {
+            Some(value) => value.as_ref(),
+            None => below(&self.base, row, key),
+        }
+    }
+
+    /// Returns what was there.
+    #[inline]
+    pub fn put(&mut self, row: U256, key: U256, value: Option<V>) -> Option<V>
+    where
+        V: Clone + ExactClone + Drop,
+        ensures old { result ≡ self.old row key }
+        ensures new { self.new ≡ specs.put self.old row key value }
+    {
+        match self.changes.insert(row, key, value) {
+            Some(old) => old,
+            None => match below(&self.base, row, key) {
+                Some(old) => Some(old.clone()),
+                None => None,
+            },
+        }
+    }
+
+    /// Only finitely many places hold something. This does nothing when it runs.
+    #[inline]
+    pub fn finite(&self)
+        ensures { specs.Finite self.now }
+    {
+        self.changes.finite();
+        if let Some(base) = &self.base {
+            base.finite();
+        }
+    }
+
+    /// The keys in a row that hold something, in any order, each of them once
+    pub fn keys(&self, row: U256) -> Vec<U256>
+        ensures { (key : ℕ) → specs.has key result ≡ specs.is_held (self.now row key) }
+    {
+        let mut all = self.changes.keys(row);
+        if let Some(base) = &self.base {
+            all.append(&mut unchanged(base, &self.changes, row));
+        }
+        let mut keys = Vec::new();
+        for key in all {
+            if self.get(row, key).is_some() {
+                keys.push(key);
+            }
+        }
+        keys
+    }
+
+    /// All places that hold something, in any order, and perhaps others
+    pub fn places(&self) -> Vec<(U256, U256)>
+        ensures { (row key : ℕ) → specs.is_held (self.now row key) ≡ true → specs.has_place row key result ≡ true }
+    {
+        let mut places = self.changes.places();
+        if let Some(base) = &self.base {
+            places.append(&mut base.places());
+        }
+        places
+    }
+}

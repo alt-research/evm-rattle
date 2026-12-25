@@ -10,6 +10,6 @@ mod running;
 mod types;
 mod warming;
 
-pub use running::{execute, execute_watched};
+pub use running::{execute, execute_knowing, execute_watched};
 pub use types::{Access, Authorization, Blobs, Receipt, Transaction, Used};
 pub use warming::touch_builtins;

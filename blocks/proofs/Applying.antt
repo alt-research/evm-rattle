@@ -337,5 +337,5 @@ applying-applied-returns known =
     subst (λ after. Applies env block known.args.world.old (some outcome) after) (sym known.end-world)
       (finishes env (some outcome) parts closes lists (ap (λ it. cond it (some outcome) none) fitting))
 
-pub applying-execute_block-returns-clause-only {𝓁} : needs.applying-execute_block-returns-clause-only-goal {𝓁}
-applying-execute_block-returns-clause-only known _ _ other = applies-once known.applied.ensures.value other
+pub applying-execute_block_knowing-returns-clause-only {𝓁} : needs.applying-execute_block_knowing-returns-clause-only-goal {𝓁}
+applying-execute_block_knowing-returns-clause-only known _ _ other = applies-once known.applied.ensures.value other

@@ -24,8 +24,8 @@ mod _ {𝓁}
     ⦃the-Table-read : Table-read-Hidden {𝓁}⦄ ⦃the-world-World-read : world-World-read-Hidden {𝓁}⦄
     ⦃the-machine-Machine-read : machine-Machine-read-Hidden {𝓁}⦄ where
 
-  pub run-complete_watched-returns-in-Done : needs.run-complete_watched-returns-in-Done-goal {𝓁}
-  run-complete_watched-returns-in-Done _ known =
+  pub run-complete_knowing-returns-in-Done : needs.run-complete_knowing-returns-in-Done-goal {𝓁}
+  run-complete_knowing-returns-in-Done _ known =
       let ending = known.in-Done.field-0 in
       let start = known.args.start in
       subst (λ w. Comes Answers known.args.env.now (with_machine start.1 start.0 known.args.world.old) ending w) (sym known.end-world)
@@ -33,8 +33,8 @@ mod _ {𝓁}
           (same (ap (λ turn. with_machine turn known.loop-turn.machine known.loop-turn.world) known.in-Done.is)
             (over ending known.loop-turn.world)))
 
-  pub run-complete_watched-loop-turn-preserved : needs.run-complete_watched-loop-turn-preserved-goal {𝓁}
-  run-complete_watched-loop-turn-preserved _ known ending after rest =
+  pub run-complete_knowing-loop-turn-preserved : needs.run-complete_knowing-loop-turn-preserved-goal {𝓁}
+  run-complete_knowing-loop-turn-preserved _ known ending after rest =
       let machine = known.loop-turn.machine in
       let world = known.loop-turn.world in
       known.loop-turn.invariant ending after (elim known.match-turn.branch [
@@ -47,11 +47,11 @@ mod _ {𝓁}
                 rest))
       | inr way ↦
           let address = way.in-Asks.field-0 in
-          let answer = way.answer-reply.result in
+          let answer = way.answer_knowing-reply.result in
           let allowed : Answers address machine.frame.input machine.frame.meter.gas.left answer =
             subst (λ gas. Answers address machine.frame.input gas answer) way.gas.ensures.value
               (subst (λ input. Answers address input way.gas.result answer) way.input.ensures.value
-                way.answer-reply.ensures.value) in
+                way.answer_knowing-reply.ensures.value) in
           same (ap (λ turn. with_machine turn machine world) way.in-Asks.is)
             (answered address machine world answer allowed
               (same (ap (λ (it : Reply). reply it.is_ok it.gas it.output machine world) way.fields_of-reply.is

@@ -7,7 +7,7 @@ use crate::opening::{Ready, ready};
 use crate::warming::warm;
 use crate::{Receipt, Transaction, Used};
 use evm::{Ending, Env, Fork, Gas, Machine, Turn, Watch, created_address};
-use precompiles::complete_watched;
+use precompiles::{Known, complete_knowing};
 use word::U256;
 use world::World;
 
@@ -77,7 +77,7 @@ fn start(world: &mut World, fork: Fork, tx: Transaction, gas: Gas) -> (Machine, 
 /// Runs the message to its end, and gives the gas that is left then. Its `spilled` is all that went into new state.
 #[partial]
 fn run<W: Watch>(
-    world: &mut World, env: &Env, tx: Transaction, granted: Gas, watch: &mut W,
+    world: &mut World, env: &Env, tx: Transaction, granted: Gas, known: &Known, watch: &mut W,
 ) -> (Ending, Gas)
     requires { granted ≡ specs.granted env.now.fork tx }
     ensures {
@@ -97,7 +97,7 @@ fn run<W: Watch>(
     world.commit();
     let Ready { gas, kept, committed } = ready;
     let start = start(world, env.fork, tx, gas);
-    let ending = complete_watched(start, env, world, watch);
+    let ending = complete_knowing(start, env, world, known, watch);
     watch.end(&ending);
     prove! { specs.paying.undone ending.gas + committed ≤ 2 ^ 24 };
     let left = if ending.is_ok {
@@ -141,6 +141,17 @@ pub fn execute_watched<W: Watch>(
     ensures { specs.Executes env.old used.now tx world.old result world.new }
     ensures block { specs.block_part env.new ≡ specs.block_part env.old }
 {
+    execute_knowing(world, env, used, tx, &Known::none(), watch)
+}
+
+/// The same, with the help of the answers of precompiled contracts that are known. They change only how long it takes.
+#[partial]
+pub fn execute_knowing<W: Watch>(
+    world: &mut World, env: &mut Env, used: &Used, tx: Transaction, known: &Known, watch: &mut W,
+) -> Option<Receipt>
+    ensures { specs.Executes env.old used.now tx world.old result world.new }
+    ensures block { specs.block_part env.new ≡ specs.block_part env.old }
+{
     let fork = env.fork;
     let (base, floor) = costs(&tx, fork);
     if !is_valid(&tx, base, floor, env, used, world) {
@@ -151,7 +162,7 @@ pub fn execute_watched<W: Watch>(
     show(env, &tx, price);
     let (sender, gas) = (tx.sender, tx.gas);
     let granted = grant(gas, base);
-    let (ending, left) = run(world, env, tx, granted, watch);
+    let (ending, left) = run(world, env, tx, granted, known, watch);
     let before = gas.saturating_sub(left.left()).saturating_sub(left.state());
     let gas_used = spent(before, world.tallies().refund(), floor);
     let state_gas = (granted.state() + left.spilled()).saturating_sub(left.state());

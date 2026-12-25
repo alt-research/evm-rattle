@@ -332,7 +332,7 @@ word for what they do.
 | [`tests/statetest`](tests/statetest) | each step of Ethereum's official state tests, with execution-specs | Osaka: 14,664 tests with 12,670,982 steps, 0 differ<br>Amsterdam: 16,907 tests with 13,712,829 steps, 0 differ |
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 965 official inputs and 15,901 random ones, each with several amounts of gas | 30,762 cases, 0 differ |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
-| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`receipts`](receipts), [`headers`](headers), [`tables`](tables), [`hashed`](hashed), [`state`](state), [`chain`](chain), [`bodies`](bodies), [`requests`](requests), [`whole`](whole) and the curves | known answers | all pass |
+| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`receipts`](receipts), [`headers`](headers), [`tables`](tables), [`hashed`](hashed), [`state`](state), [`chain`](chain), [`bodies`](bodies), [`requests`](requests), [`precompiles`](precompiles), [`whole`](whole) and the curves | known answers | all pass |
 
 The official blocks are those for these four forks, and for the changes between them. Where
 a block is run from its parts, 5,565 more are left out, with 25 state tests for each of Osaka
@@ -396,7 +396,7 @@ flowchart LR
 | [`word/`](word) | 256-bit words and their arithmetic |
 | [`code/`](code) | A contract's code and where it may jump |
 | [`memory/`](memory) | A frame's memory and gas |
-| [`tables/`](tables) | Hash tables that a proof sees as functions, and the list of changes that undoes them and says which places a block may have changed |
+| [`tables/`](tables) | Hash tables that a proof sees as functions, and that threads can start from without a copy. The list of changes that undoes them and says which places a block may have changed |
 | [`keccak/`](keccak) | Keccak-256 |
 | [`world/`](world) | Accounts, storage, logs and refunds, with checkpoints to return to |
 | [`evm/`](evm) | The stack, the opcodes, calls and creations, and the loop |
@@ -406,7 +406,7 @@ flowchart LR
 | [`fp256k1/`](fp256k1) | Arithmetic modulo the prime of secp256k1, which is made for that prime, and sums and multiples of points |
 | [`fp254/`](fp254), [`fp381/`](fp381) | Arithmetic modulo the primes of BN254 and BLS12-381, with inverses and square roots, and in their extensions of degree 2, 6 and 12, for the pairings. Sums of points in G1 and G2 of BLS12-381, and in G2 of BN254 |
 | [`curves/`](curves) | Pairings, and maps to the curve BLS12-381. Tested, not proved, but for the arithmetic, and for the reading of a pairing's points |
-| [`precompiles/`](precompiles) | The precompiled contracts with their prices, and messages from start to end |
+| [`precompiles/`](precompiles) | The precompiled contracts with their prices, a table of their answers for many threads, and messages from start to end |
 | [`transactions/`](transactions) | Whole transactions: their checks, costs and fees |
 | [`rlp/`](rlp) | RLP, Ethereum's encoding: reading and writing strings, numbers and lists |
 | [`signed/`](signed) | Signed transactions: from their bytes to the sender and all that the EVM needs |
@@ -418,7 +418,7 @@ flowchart LR
 | [`chain/`](chain) | Whether a header may follow the one before it: the base fee, the gas limit, the excess blob gas and the rest |
 | [`bodies/`](bodies) | A block from its bytes: the header's bytes, each transaction's bytes, and the withdrawals |
 | [`requests/`](requests) | The deposits in a block's logs, and the hash of its requests |
-| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Proved to accept only valid blocks, and every valid one with two exceptions. It finds who signed the transactions on up to 16 threads |
+| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Proved to accept only valid blocks, and every valid one with two exceptions. It finds who signed the transactions on up to 16 threads, and can let more threads run them ahead |
 | [`blocks/`](blocks) | Whole blocks: the protocol's own calls, the transactions and the withdrawals |
 | [`examples/run`](examples/run) | The program of the quick start |
 
@@ -455,6 +455,7 @@ flowchart BT
   rlp --> bodies --> parts["tests/parts"]
   world --> requests --> asks["tests/asks"]
   blocks --> whole --> official["tests/official"]
+  precompiles --> whole
   bodies --> whole
   chain --> whole
   requests --> whole

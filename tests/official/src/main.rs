@@ -1,11 +1,11 @@
 // Runs transactions and whole blocks whose results Ethereum's own specification has worked out, and compares all that
 // can be seen of the world after each: Ethereum's official state tests and blockchain tests, and random ones.
 //
-//     official [--only TEXT] [--all] FILE..
+//     official [--only TEXT] [--all] [--ahead DEPTH] FILE..
 //
 // `make.py` writes such files, and `lines.py` describes them. Each file has a thread of its own. `--only` takes just
 // the blocks with TEXT in their names, or in that of their first transaction. `--all` shows all failures instead of the
-// first few.
+// first few. `--ahead` lets up to 2^DEPTH more threads for each file run the transactions of a chain's blocks ahead.
 
 use std::thread;
 use std::time::Instant;
@@ -20,7 +20,7 @@ use state::{places, state_root};
 use tables::Table;
 use transactions::{Receipt, Used, execute};
 use trie::ordered_root;
-use whole::{Rules, apply};
+use whole::{Rules, apply_ahead};
 use word::U256;
 use world::{AccountAccess, Log, World};
 
@@ -167,11 +167,13 @@ struct Chain {
     world: World,
     /// Whether every block so far was valid. After an invalid one the world is of no use.
     is_whole: bool,
+    /// Up to 2^ahead other threads run the transactions ahead.
+    ahead: u32,
 }
 
 impl Chain {
     /// Reads the rules, the header before, the hashes before and the world of a line that starts with `@`.
-    fn new(fields: &[&str]) -> Chain {
+    fn new(fields: &[&str], ahead: u32) -> Chain {
         let its: Vec<&str> = fields[1].split(':').collect();
         assert!(its.len() == 4, "the rules are FORK:SCHEDULE:CHAIN:PARENT");
         let (fork, is_amsterdam) = if its[0] == "a" { (Fork::Amsterdam, true) } else { (Fork::Osaka, false) };
@@ -187,7 +189,7 @@ impl Chain {
             let (block, hash) = pair.split_once('=').expect("a hash is NUMBER=HASH");
             hashes.push((number(block), number(hash)));
         }
-        Chain { rules, is_amsterdam, parent, hashes, world: read_world(fields[6]), is_whole: true }
+        Chain { rules, is_amsterdam, parent, hashes, world: read_world(fields[6]), is_whole: true, ahead }
     }
 
     /// Applies the block with these bytes to what the block before has left. Says what is wrong, and how long it
@@ -203,7 +205,7 @@ impl Chain {
             hashes.insert(pair.0, pair.1);
         }
         let start = Instant::now();
-        let header = apply(&mut self.world, &self.rules, &self.parent, hashes, encoded);
+        let header = apply_ahead(&mut self.world, &self.rules, &self.parent, hashes, encoded, self.ahead);
         let nanos = start.elapsed().as_nanos();
         let found = match header {
             Some(header) => {
@@ -272,7 +274,7 @@ struct Report {
     failures: Vec<(String, Vec<String>)>,
 }
 
-fn run_file(path: &str, only: &str) -> Report {
+fn run_file(path: &str, only: &str, ahead: u32) -> Report {
     let text = std::fs::read_to_string(path).expect("the file can't be read");
     let mut report = Report { cases: 0, nanos: 0, failures: Vec::new() };
     let mut block: Option<Open> = None;
@@ -293,7 +295,7 @@ fn run_file(path: &str, only: &str) -> Report {
         } else if fields[0] == "=" && name.contains(only) {
             run_whole(&fields)
         } else if fields[0] == "@" && name.contains(only) {
-            let mut first = Chain::new(&fields);
+            let mut first = Chain::new(&fields, ahead);
             let result = first.run(&bytes(fields[4]), fields[5]);
             chain = Some(first);
             result
@@ -319,19 +321,24 @@ fn main() {
     let mut paths: Vec<String> = Vec::new();
     let mut only = String::new();
     let mut shown = FEW;
+    let mut ahead = 0;
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--only" => only = arguments.next().expect("--only needs a text"),
             "--all" => shown = usize::MAX,
+            "--ahead" => {
+                let depth = arguments.next().and_then(|it| it.parse().ok());
+                ahead = depth.expect("--ahead needs a number");
+            }
             _ => paths.push(argument),
         }
     }
-    assert!(!paths.is_empty(), "usage: official [--only TEXT] [--all] FILE..");
+    assert!(!paths.is_empty(), "usage: official [--only TEXT] [--all] [--ahead DEPTH] FILE..");
     let mut threads = Vec::new();
     for path in paths {
         let only = only.clone();
-        threads.push(thread::spawn(move || run_file(&path, &only)));
+        threads.push(thread::spawn(move || run_file(&path, &only, ahead)));
     }
     let mut cases = 0;
     let mut nanos = 0;

@@ -44,3 +44,47 @@ fn of_touched()
     journal.rebase();
     assert!(journal.touched().len() == 0);
 }
+
+/// A copy starts from what was shared, and neither sees what the other does after that.
+#[test]
+fn of_shared()
+    panics_only_if { ⊤ }
+{
+    let mut journal: Journal<u8> = Journal::new();
+    journal.set(word(1), word(1), 1);
+    journal.set(word(1), word(2), 2);
+    let shared = journal.share();
+    let mut copy = Journal::over(&shared);
+    assert!(copy.get(word(1), word(2)) == Some(&2) && copy.get(word(2), word(2)).is_none());
+    copy.checkpoint();
+    copy.set(word(1), word(1), 7);
+    copy.remove(word(1), word(2));
+    copy.set(word(2), word(2), 3);
+    journal.set(word(1), word(2), 5);
+    assert!(copy.keys(word(1)).len() == 1 && copy.keys(word(2)).len() == 1);
+    assert!(journal.get(word(1), word(1)) == Some(&1) && journal.get(word(2), word(2)).is_none());
+    copy.revert();
+    assert!(copy.get(word(1), word(1)) == Some(&1) && copy.get(word(1), word(2)) == Some(&2));
+    assert!(copy.keys(word(2)).len() == 0 && names(&copy.places(), 1, 1));
+    // While the first base is in use, a new one can't take its place.
+    assert!(Journal::over(&journal.share()).get(word(1), word(2)) == Some(&2));
+    assert!(journal.get(word(1), word(2)) == Some(&5));
+}
+
+/// Once nobody holds the base, changes go into it, and those that leave nothing in a place do too.
+#[test]
+fn of_shared_again()
+    panics_only_if { ⊤ }
+{
+    let mut journal: Journal<u8> = Journal::new();
+    journal.set(word(1), word(1), 1);
+    journal.set(word(1), word(2), 2);
+    journal.share();
+    journal.remove(word(1), word(1));
+    journal.set(word(3), word(1), 4);
+    let shared = journal.share();
+    let copy = Journal::over(&shared);
+    assert!(copy.get(word(1), word(1)).is_none() && copy.get(word(3), word(1)) == Some(&4));
+    assert!(copy.keys(word(1)).len() == 1 && journal.keys(word(1)).len() == 1);
+    assert!(copy.touched().len() == 0 && names(&journal.touched(), 1, 1));
+}

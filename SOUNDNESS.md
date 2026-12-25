@@ -150,6 +150,15 @@ give, put together in order, is what one thread gives of the whole list. Rattle'
 for running two closures at once is what that rests on. The block itself runs on one thread, and
 so does the trie over all accounts.
 
+`apply_ahead` has the same contract as `apply`, and lets other threads run the block's transactions
+ahead of it. Nothing that they find out about the world is used, and it may well be wrong. All that
+they leave are answers of precompiled contracts (`Known` in `precompiles`). An answer gets in only
+with the proof that it is what the specification gives for that input, so it doesn't matter which
+thread left it, or when. Of the five contracts whose answers are left open, that proof says nothing.
+For those, only tests show that an answer is given for the same input that it was worked out for.
+The threads share these answers under locks, whose contracts are Rattle's own. They don't
+promise that a thread gets its turn, and `apply` isn't proved to end either.
+
 The other direction is proved too. Where `Accepted` holds of a header and a world after, and
 `apply` returns, it gives that header and leaves that world, but for two exceptions, which
 `Is_left_out` in `whole/specs` names:
@@ -241,6 +250,8 @@ the crate `curves`, which may panic or run forever as far as its proofs go, and 
 **Watching changes nothing.** `complete_watched` and `execute_watched` tell a program of each
 opcode before it runs, for a trace or a debugger. What they come to is proved for every such
 program, and `complete` and `execute` are the same functions with one that does nothing.
+`complete_knowing`, `execute_knowing` and `execute_block_knowing` take answers of precompiled
+contracts that are known already, and come to the same, too.
 
 **Everything has an outcome.** From any start, the specification takes a message to an ending
 (`message-ends` in `precompiles/specs/Lemmas/Ends.antt`), and a transaction to a refusal or a

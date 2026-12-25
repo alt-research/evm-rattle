@@ -4,7 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.evm.contracts use machine-Machine-read-Hidden
 from Rattle.evm.specs.Calls use Ending
 from Rattle.evm.specs.Machines use with_machine
-from Rattle.precompiles.crate.given use powers-padded-given, run-complete_watched-given
+from Rattle.precompiles.crate.given use powers-padded-given, run-complete_knowing-given
 from Rattle.precompiles.specs use Answers
 from Rattle.precompiles.specs.Runs use Comes
 from Rattle.tables.contracts use Table-read-Hidden
@@ -21,11 +21,11 @@ powers-padded = record {
 }
 
 -- However the message ends from here, that is how it ends from the start.
-abbrev pub run-complete_watched {𝓁}
+abbrev pub run-complete_knowing {𝓁}
   : ⦃the-Table-read : Table-read-Hidden {𝓁}⦄ ⦃the-world-World-read : world-World-read-Hidden {𝓁}⦄
     ⦃the-machine-Machine-read : machine-Machine-read-Hidden {𝓁}⦄
-    → (watch : _) → run-complete_watched-given {𝓁, _} watch
-run-complete_watched _ = record {
+    → (watch : _) → run-complete_knowing-given {𝓁, _} watch
+run-complete_knowing _ = record {
   loop-turn = λ now. (ending : Ending) (after : World)
     → Comes Answers now.args.env.now (with_machine now.turn now.machine now.world.old) ending after
     → Comes Answers now.args.env.now (with_machine now.args.start.1 now.args.start.0 now.args.world.old) ending after;

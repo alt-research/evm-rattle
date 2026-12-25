@@ -1,0 +1,138 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Layers ⦃this_target : ThisTarget⦄ where
+
+-- A table over another one
+
+from Prim.Native.Nat use ℕ
+from Rattle.std.contracts use
+    collections-hash_map-map-HashMap-kept_invariants-Hidden as HashMap-kept-Hidden,
+    collections-hash_map-map-HashMap-read-Hidden as HashMap-read-Hidden
+use Rattle.tables.crate.needs as needs
+from Rattle.tables.specs use Finite, empty_grid, has, has_place, is_held, layered, over, put, seen, under
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub has-append : (key : ℕ) (xs ys : List ℕ) → has key (xs ++ ys) ≡ has key xs || has key ys
+has-append key [] ys = refl
+has-append key (x ∷ xs) ys = grind only (has-append key xs ys)
+
+pub has_place-append : (row key : ℕ) (xs ys : List (ℕ × ℕ))
+    → has_place row key (xs ++ ys) ≡ has_place row key xs || has_place row key ys
+has_place-append row key [] ys = refl
+has_place-append row key (x ∷ xs) ys = grind only (has_place-append row key xs ys)
+
+module _ {V : Type 0} where
+  -- A change moves into the table below.
+  shifted : (below : ℕ → ℕ → Option V) (changes : ℕ → ℕ → Option (Option V)) (at key : ℕ) (value : Option V)
+      → changes at key ≡ some value
+      → layered (put below at key value) (put changes at key none) ≡ layered below changes
+  shifted below changes at key value is = fun_ext λ row. fun_ext λ other. grind (is)
+
+  -- Nothing was there to move.
+  unmoved : (below : ℕ → ℕ → Option V) (changes : ℕ → ℕ → Option (Option V)) (at key : ℕ)
+      → changes at key ≡ none
+      → layered below (put changes at key none) ≡ layered below changes
+  unmoved below changes at key is = fun_ext λ row. fun_ext λ other. grind (is)
+
+  empty : {A : Type 0} (it : Option A) → (is_held it ≡ true → false ≡ true) → it ≡ none
+  empty none _ = refl
+  empty (some _) not = absurd (grind (not refl))
+
+  held_by : (change : Option (Option V)) (below : Option V)
+      → is_held (over change below) ≡ true → is_held change || is_held below ≡ true
+  held_by none _ is = is
+  held_by (some _) _ _ = refl
+
+  finite-layered : (below : ℕ → ℕ → Option V) (changes : ℕ → ℕ → Option (Option V))
+      → Finite below → Finite changes → Finite (layered below changes)
+  finite-layered below changes b c = (c.0 ++ b.0, λ row key is.
+      grind (has_place-append row key c.0 b.0, held_by (changes row key) (below row key) is, b.1 row key, c.1 row key))
+
+  finite-empty : Finite {V = V} empty_grid
+  finite-empty = ([], λ _ _ is. absurd (grind (is)))
+
+mod _ {𝓁} ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ where
+
+  pub layers-folded-loop-place-preserved : needs.layers-folded-loop-place-preserved-goal {𝓁}
+  layers-folded-loop-place-preserved generics known =
+      let was = known.loop-place in
+      let at = known.in-Some.field-0.0 in
+      let key = known.in-Some.field-0.1 in
+      let gone : known.borrow-remove.new ≡ put was.changes at key none = known.remove.ensures.new in
+      let there : was.changes at key ≡ known.remove.result = sym known.remove.ensures.old in
+      (elim known.match-remove.branch [
+        | inl way ↦ elim way.match-remove-in-Some.branch [
+          | inl deep ↦
+              ap₂ layered (way.base-is ∙ deep.base-is ∙ deep.insert.ensures.new) gone
+              ∙ shifted was.base was.changes at key (some deep.in-Some-remove-2.field-0)
+                  (there ∙ way.in-Some-remove.is ∙ ap some deep.in-Some-remove-2.is)
+              ∙ was.invariant.0
+          | inr deep ↦
+              ap₂ layered (way.base-is ∙ deep.base-is ∙ deep.remove-in-None.ensures.new) gone
+              ∙ shifted was.base was.changes at key none (there ∙ way.in-Some-remove.is ∙ ap some deep.in-None.is)
+              ∙ was.invariant.0
+          ]
+        | inr way ↦
+            ap₂ layered way.base-is gone ∙ unmoved was.base was.changes at key (there ∙ way.in-None-remove.is)
+            ∙ was.invariant.0
+        ],
+        λ row other held. grind (known.next.ensures.value, known.in-Some.is, was.invariant.1 row other, gone, held))
+
+  pub layers-folded-returns : needs.layers-folded-returns-goal {𝓁}
+  layers-folded-returns generics known =
+      let last = known.loop-place in
+      let all_gone : (row key : ℕ) → last.changes row key ≡ none = λ row key.
+        empty {V = generics.V.Value} (last.changes row key)
+          (λ held. grind (last.invariant.1 row key held, known.next.ensures.value, known.in-None-next.is)) in
+      let same : last.base ≡ layered last.base last.changes =
+        fun_ext λ row. fun_ext λ key. ap (λ change. over change (last.base row key)) (sym (all_gone row key)) in
+      same ∙ last.invariant.0
+
+  pub layers-impl-Layers-V-put-returns-clause-old : needs.layers-impl-Layers-V-put-returns-clause-old-goal {𝓁}
+  layers-impl-Layers-V-put-returns-clause-old generics known =
+      let it = known.fields_of-self in
+      let row = known.args.row in
+      let key = known.args.key in
+      let model : known.args.self.old row key ≡ over (it.changes row key) (under it.base row key) =
+        ap (λ now. now row key) it.is in
+      let there : it.changes row key ≡ known.insert.result = sym known.insert.ensures.old in
+      elim known.match-insert.branch [
+      | inl way ↦
+          way.value-is ∙ ap (λ change. over change (under it.base row key)) (sym way.in-Some.is ∙ sym there) ∙ sym model
+      | inr way ↦
+          let from_below : under it.base row key ≡ known.args.self.old row key =
+            ap (λ change. over change (under it.base row key)) (sym way.in-None.is ∙ sym there) ∙ sym model in
+          way.value-is ∙ (elim way.match-below.branch [
+          | inl deep ↦
+              let same : deep.clone.result ≡ deep.in-Some-below.field-0.now =
+                generics.V-Clone-exact (Unit {𝓁}) deep.in-Some-below.field-0.now deep.clone.result deep.clone.ensures.value in
+              deep.value-is ∙ ap some same ∙ ap seen (sym deep.in-Some-below.is) ∙ way.below.ensures.value
+          | inr deep ↦ deep.value-is ∙ ap seen (sym deep.in-None-below.is) ∙ way.below.ensures.value
+          ]) ∙ from_below
+      ]
+
+  pub layers-impl-Layers-V-finite-returns : needs.layers-impl-Layers-V-finite-returns-goal {𝓁}
+  layers-impl-Layers-V-finite-returns generics known =
+      let it = known.fields_of-self in
+      let below : Finite (under it.base) = elim known.after-match-base.branch [
+        | inl way ↦ subst (λ base. Finite (under base)) (sym way.in-Some.is)
+            (subst Finite way.deref-base.ensures.value way.finite-in-Some.ensures.value)
+        | inr way ↦ subst (λ base. Finite (under base)) (sym way.in-None.is) (finite-empty {V = generics.V.Value})
+        ] in
+      subst Finite (sym it.is) (finite-layered (under it.base) it.changes below known.finite.ensures.value)
+
+  pub layers-impl-Layers-V-places-returns : needs.layers-impl-Layers-V-places-returns-goal {𝓁}
+  layers-impl-Layers-V-places-returns generics known row key is =
+      let it = known.fields_of-self in
+      let held : is_held (it.changes row key) || is_held (under it.base row key) ≡ true =
+        held_by (it.changes row key) (under it.base row key) (ap (λ now. is_held (now row key)) (sym it.is) ∙ is) in
+      let above = known.places-places.ensures.value row key in
+      elim known.after-match-base.branch [
+      | inl way ↦ grind (held, above, way.places.ensures.value row key, way.in-Some.is, way.deref-base.ensures.value,
+          way.append.ensures.elements, way.places-is, has_place-append row key)
+      | inr way ↦ grind (held, above, way.in-None.is, way.places-is)
+      ]

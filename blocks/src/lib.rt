@@ -4,5 +4,5 @@
 mod applying;
 mod types;
 
-pub use applying::execute_block;
+pub use applying::{execute_block, execute_block_knowing};
 pub use types::{Block, Executed, Outcome, Withdrawal};

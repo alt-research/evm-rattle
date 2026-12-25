@@ -2,9 +2,10 @@
 //! header says. EELS: `fork.py` (state_transition)
 #![targets("x86_64-linux")]
 
+mod ahead;
 mod checking;
 mod lists;
 mod tests;
 
-pub use checking::{Rules, apply};
+pub use checking::{Rules, apply, apply_ahead};
 pub use lists::access_list_bytes;

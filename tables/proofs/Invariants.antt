@@ -5,8 +5,8 @@ from Prim.Native.Nat use ℕ, ◌-◌, ◌^◌, ◌≤◌
 from Rattle.tables.crate.given use
     grid-impl-Grid-V-places-given, impl-Table-V-keys-given, journal-impl-Journal-V-starts-given,
     journal-impl-Journal-V-touched-given, journal-impl-Journal-V-wipe-given, journal-impl-Journal-V-revert-given, journal-impl-Journal-V-revert-loop-self-bound-given,
-    order-in_order-given
-from Rattle.tables.specs use has, has_place, is_held, nothing, row, update
+    layers-folded-given, layers-impl-Layers-V-keys-given, layers-unchanged-given, order-in_order-given
+from Rattle.tables.specs use has, has_place, is_held, layered, nothing, row, update
 from Rattle.tables.specs.Journals use AllFrom, Below, back, places_of, saved, with_starts
 from Rattle.tables.specs.Order use Climbing, EndsWith, Rising
 from Rattle.std.contracts use
@@ -15,7 +15,7 @@ from Rattle.std.contracts use
 from Rattle.std.specs.Collections.Hashed use value_of
 from native.Bool use eqb
 from native.List use length, take
-from std.Bool use true, ◌&&◌, ◌||◌
+from std.Bool use not, true, ◌&&◌, ◌||◌
 from std.List use reverse, ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
@@ -99,3 +99,30 @@ journal-impl-Journal-V-revert g = record {
 abbrev pub journal-impl-Journal-V-revert-loop-self-bound {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
     (g : _) → journal-impl-Journal-V-revert-loop-self-bound-given {𝓁} g
 journal-impl-Journal-V-revert-loop-self-bound _ = 2 ^ 64
+
+-- With the changes that are left, the table is still the same, and all of them are in places that are left.
+abbrev pub layers-folded {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    (g : _) → layers-folded-given {𝓁, _} g
+layers-folded g = record {
+  loop-place = λ now.
+    (layered now.base now.changes ≡ layered now.args.below now.args.over)
+    × ((at key : ℕ) → is_held (now.changes at key) ≡ true → has_place at key now.place-iterator ≡ true);
+}
+
+-- Each key that holds something is in the new list already, or in what is left of the old one.
+abbrev pub layers-impl-Layers-V-keys {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    (g : _) → layers-impl-Layers-V-keys-given {𝓁, _} g
+layers-impl-Layers-V-keys g = record {
+  loop-key = λ now.
+    ((key : ℕ) → has key now.keys ≡ true → is_held (now.args.self.now now.args.row key) ≡ true)
+    × ((key : ℕ) → is_held (now.args.self.now now.args.row key) ≡ true
+        → has key now.keys || has key now.key-iterator ≡ true);
+}
+
+abbrev pub layers-unchanged {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    (g : _) → layers-unchanged-given {𝓁, _} g
+layers-unchanged g = record {
+  loop-key = λ now. (key : ℕ)
+    → has key now.keys || has key now.key-iterator && not (is_held (now.args.changes.now now.args.row key))
+        ≡ is_held (now.args.base.now now.args.row key) && not (is_held (now.args.changes.now now.args.row key));
+}

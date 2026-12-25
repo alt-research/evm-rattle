@@ -11,6 +11,40 @@ use crate::paths::nibbles;
 /// With more entries, a tree is split by their next nibble.
 const MOST: usize = 4;
 
+/// How a node stands in the one above: itself or its hash, which is at most 33 bytes. They are in place, which saves
+/// an allocation for each node. ethrex: NodeHash
+#[derive(Clone, Copy)]
+struct Short {
+    bytes: [u8; 33],
+    len: usize,
+    ghost fits: { len ≤ 33 },
+}
+
+impl Model for Short {
+    ghost Value = { List ℕ };
+    ghost Short = { λ bytes len. take len bytes };
+}
+
+impl Short {
+    /// These bytes, or nothing if they are too many
+    fn of(from: &[u8]) -> Option<Short>
+        ensures { (it : _) → result ≡ Some it → it ≡ from.now }
+    {
+        if from.len() > 33 {
+            return None;
+        }
+        let mut bytes = [0; 33];
+        bytes.split_at_mut(from.len()).0.copy_from_slice(from);
+        Some(Short { bytes, len: from.len() })
+    }
+
+    fn all(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+    {
+        &self.bytes[..self.len]
+    }
+}
+
 /// The entries whose keys are the same up to `level`: as a list, or in one part for each nibble that may come next
 #[derive(Drop)]
 struct Tree {
@@ -18,7 +52,7 @@ struct Tree {
     entries: Vec<Entry>,
     parts: Vec<Tree>,
     /// How the node of these entries stands in the one above, if that is known
-    known: Option<Vec<u8>>,
+    known: Option<Short>,
     ghost keys: { specs.All (λ it. specs.IsKey (specs.path_of it)) entries },
     ghost parted: { specs.Parted level entries parts },
     ghost right: { specs.Knows level (entries ++ specs.gathered parts) known },
@@ -176,14 +210,13 @@ impl Tree {
         }
     {
         if let Some(known) = &self.known {
-            out.extend_from_slice(known);
+            out.extend_from_slice(known.all());
             return;
         }
         let encoded = self.encode();
-        let mut known = Vec::new();
-        put_child(&mut known, &encoded);
-        out.extend_from_slice(&known);
-        self.known = Some(known);
+        let from = out.len();
+        put_child(out, &encoded);
+        self.known = Short::of(&out[from..]);
     }
 }
 

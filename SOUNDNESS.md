@@ -150,6 +150,11 @@ give, put together in order, is what one thread gives of the whole list. Rattle'
 for running two closures at once is what that rests on. The block itself runs on one thread, and
 so does the trie over all accounts.
 
+Once the block has run, one thread finds the root of the state while another compares everything
+else with the header. `RestMatches` in `whole/specs` says what everything else is, and it is
+proved that the two together are what `Matches` asks. A block with fewer than 8 transactions
+stays on one thread.
+
 `apply_ahead` has the same contract as `apply`, and lets other threads run the block's transactions
 ahead of it. Nothing that they find out about the world is used, and it may well be wrong. All that
 they leave are answers of precompiled contracts (`Known` in `precompiles`). An answer gets in only

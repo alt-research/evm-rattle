@@ -276,16 +276,13 @@ fn list_matches(fork: Fork, hash: U256, accesses: &[AccountAccess]) -> bool
     }
 }
 
-/// Whether the header says what came of the block. `blobs` is the blob gas of its transactions, and `state` the
-/// root of the world's state.
+/// Whether the header says what came of the block, but for the root of the state. `blobs` is the blob gas of its
+/// transactions.
 #[total]
-fn matches(
-    fork: Fork, header: &Header, body: &Body, blobs: u64, outcome: &Outcome, world: &World, state: &[u8; 32],
-) -> bool
-    requires { specs.RootIs world.now state.now }
-    ensures { result ≡ true → specs.Matches fork header.now body.now blobs outcome.now world.now }
+fn rest_matches(fork: Fork, header: &Header, body: &Body, blobs: u64, outcome: &Outcome) -> bool
+    ensures { result ≡ true → specs.RestMatches fork header.now body.now blobs outcome.now }
     ensures only {
-        specs.Matches fork header.now body.now blobs outcome.now world.now → header.now.gas_used < 2 ^ 64 →
+        specs.RestMatches fork header.now body.now blobs outcome.now → header.now.gas_used < 2 ^ 64 →
         length outcome.now.results ≤ length body.now.transactions → length outcome.now.requests < 255 →
         result ≡ true
     }
@@ -300,9 +297,6 @@ fn matches(
         return false;
     }
     if !is_word(header.transactions_root, &ordered_root(&all_sent(&body.transactions))) {
-        return false;
-    }
-    if !is_word(header.state_root, state) {
         return false;
     }
     let Some(encoded) = receipts_of(&kinds(&body.transactions), &outcome.results) else {
@@ -328,6 +322,31 @@ fn matches(
         return false;
     }
     list_matches(fork, header.access_list_hash, &outcome.accesses)
+}
+
+/// With fewer transactions, the thread takes longer to start than it saves.
+const FEW: usize = 8;
+
+/// Whether the header says what came of the block. `blobs` is the blob gas of its transactions. While this thread
+/// finds the root of the world's state, another one looks at all the rest.
+#[partial]
+fn matches(
+    fork: Fork, header: &Header, body: &Body, blobs: u64, outcome: &Outcome, world: &mut World,
+) -> bool
+    ensures { result ≡ true → specs.Matches fork header.now body.now blobs outcome.now world.old }
+    ensures only {
+        specs.Matches fork header.now body.now blobs outcome.now world.old → header.now.gas_used < 2 ^ 64 →
+        length outcome.now.results ≤ length body.now.transactions → length outcome.now.requests < 255 →
+        result ≡ true
+    }
+    ensures same { world.new ≡ world.old }
+{
+    if body.transactions.len() < FEW {
+        let state = next_root(world, 4);
+        return is_word(header.state_root, &state) && rest_matches(fork, header, body, blobs, outcome);
+    }
+    let (rest, state) = thread::join(|| rest_matches(fork, header, body, blobs, outcome), || next_root(world, 4));
+    is_word(header.state_root, &state) && rest
 }
 
 #[total]
@@ -454,8 +473,7 @@ pub fn apply_ahead(
     let (env, block, blobs) = prepared(rules, parent, hashes, &body, &header)?;
     let depth = if header.gas_used.is_below(U256::from_u64(WORTH_THREADS)) { 0 } else { depth };
     let outcome = execute_ahead(world, env, block, depth)?;
-    let state = next_root(world, 4);
-    if !matches(rules.fork, &header, &body, blobs, &outcome, world, &state) {
+    if !matches(rules.fork, &header, &body, blobs, &outcome, world) {
         return None;
     }
     Some(header)

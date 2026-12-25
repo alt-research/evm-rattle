@@ -14,7 +14,7 @@ from Rattle.trie.specs.Lemmas.Kept use
     list_removed, nibble_at, nibble_small, nibbles_small, no_parts, part_changed, placed_at,
     placed_cut, put_back, root_keys, same_is, some_parts, under_part
 from Rattle.trie.specs.Lemmas.Order use all_order, all_under
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Option, Some
 from native.Bool use eqb
 from native.List use drop, elements, get_elem?, get_or, length, lengths, set, take
 from std.Bool use Bool, cond, false, true
@@ -569,21 +569,58 @@ kept-impl-Tree-put_into-returns-in-Some known =
     let right : known.in-Some.field-0 ≡ child (node (64 - it.level) (it.entries ++ gathered it.parts) it.level) =
       subst (Knows it.level (it.entries ++ gathered it.parts)) known.in-Some.is known.invariant_of-self.right in
     let out : known.args.out.new ≡ known.args.out.old ++ known.in-Some.field-0 =
-      grind only (with_elements, known.extend_from_slice.ensures.value, known.deref.ensures.value) in
+      grind only (with_elements, known.extend_from_slice.ensures.value, known.all.ensures.value) in
     ( out ∙ ap (λ (a : List ℕ). known.args.out.old ++ a) (right ∙ ap (λ (t : Tree). child (encoding t)) (sym it.is))
     , known.end-self)
 
+-- What `encode` gives, as a child
+put_child_is : {before after : Tree} {encoded items : List ℕ} → items ≡ encoded
+  → (encoded ≡ encoding before) × (after ≡ before) → child items ≡ child (encoding before)
+put_child_is same done = ap child (same ∙ done.0)
+
+drop_front : (front rest : List ℕ) → drop (length front) (front ++ rest) ≡ rest
+drop_front [] [] = refl
+drop_front [] (_ ∷ _) = refl
+drop_front (_ ∷ front) rest = drop_front front rest
+
+pub kept-impl-Tree-put_into-invariant_of-self {𝓁} : needs.kept-impl-Tree-put_into-invariant_of-self-goal {𝓁}
+kept-impl-Tree-put_into-invariant_of-self known =
+    let it = known.fields_of-self-2 in
+    let old = known.args.out.old in
+    let encoded : known.deref.result.now ≡ known.encode-encoded.result =
+      grind only (with_elements, known.deref.ensures.value) in
+    let same : known.args.self.old ≡ record { level = it.level; entries = it.entries ++ gathered it.parts } =
+      sym known.encode-encoded.ensures.value.1 ∙ it.is in
+    let added : known.deref-2.result.now ≡ old ++ child known.deref.result.now =
+      grind only (with_elements, known.deref-2.ensures.value, known.put_child.ensures.value) in
+    let from_there : known.index.result.now ≡ drop known.len-from.result known.deref-2.result.now =
+      grind only (known.index.ensures.value) in
+    let picked : known.index.result.now ≡ child known.deref.result.now =
+      from_there ∙ ap₂ (λ (n : ℕ) (a : List ℕ). drop n a) known.len-from.ensures.value added
+      ∙ drop_front old (child known.deref.result.now) in
+    record {
+      keys = known.invariant_of-self-2.keys;
+      parted = known.invariant_of-self-2.parted;
+      right =
+        knows known.of-known.result λ short is.
+          known.of-known.ensures.value short is ∙ picked ∙ put_child_is encoded known.encode-encoded.ensures.value
+          ∙ ap (λ (t : Tree). child (encoding t)) same;
+    }
+  where
+    knows : (found : Option (List ℕ))
+      → ((short : List ℕ) → found ≡ Some short
+        → short ≡ child (node (64 - known.fields_of-self-2.level)
+            (known.fields_of-self-2.entries ++ gathered known.fields_of-self-2.parts) known.fields_of-self-2.level))
+      → Knows known.fields_of-self-2.level (known.fields_of-self-2.entries ++ gathered known.fields_of-self-2.parts) found
+    knows None _ = tt
+    knows (Some short) is = is short refl
+
 pub kept-impl-Tree-put_into-returns {𝓁} : needs.kept-impl-Tree-put_into-returns-goal {𝓁}
 kept-impl-Tree-put_into-returns known =
-    let out : known.args.out.new ≡ known.args.out.old ++ known.borrow-put_child.new =
-      grind only (with_elements, known.extend_from_slice-2.ensures.value, known.deref-3.ensures.value) in
-    let encoded : known.deref-2.result.now ≡ known.encode-encoded.result =
-      grind only (with_elements, known.deref-2.ensures.value) in
-    let is_child : known.borrow-put_child.new ≡ child (encoding known.args.self.old) =
-      known.put_child.ensures.value
-      ∙ ap (λ (a : List ℕ). a ++ child known.deref-2.result.now) known.new-known.ensures.value
-      ∙ ap child (encoded ∙ known.encode-encoded.ensures.value.0) in
-    ( out ∙ ap (λ (a : List ℕ). known.args.out.old ++ a) is_child
+    let encoded : known.deref.result.now ≡ known.encode-encoded.result =
+      grind only (with_elements, known.deref.ensures.value) in
+    ( known.end-out ∙ known.put_child.ensures.value
+      ∙ ap (λ (a : List ℕ). known.args.out.old ++ a) (put_child_is encoded known.encode-encoded.ensures.value)
     , known.end-self ∙ sym known.fields_of-self-2.is ∙ known.encode-encoded.ensures.value.1)
 
 -- ---- The whole trie

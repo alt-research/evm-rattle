@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.fp256k1.crate.given use points-impl-Point-multiple-given, powers-squares-given
+from Rattle.fp256k1.specs use E, P, affine, multiple, point
+from std.Path use ◌≡◌
+
+abbrev pub powers-squares {𝓁} : powers-squares-given {𝓁, _}
+powers-squares = record {
+  loop-left = λ now.
+    (now.left ≤ now.times) × (now.result ≡ now.a ^ (2 ^ (now.times - now.left)) % P);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub points-impl-Point-multiple {𝓁} : points-impl-Point-multiple-given {𝓁, _}
+points-impl-Point-multiple = record {
+  loop-left = λ now.
+    (now.left ≤ 256) × (point now.sum ≡ multiple E (256 - now.left) (now.k / 2 ^ now.left) (affine now.x now.y));
+  loop-left-measure = λ now. now.left;
+}

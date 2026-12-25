@@ -56,3 +56,9 @@ abbrev pub recover : (e r s parity : ℕ) → Option (List ℕ)
 recover e r s parity =
   cond (ltb 0 r && ltb r n && (ltb 0 s && ltb s n))
     (elim (decompress r parity) [ none ↦ none | some R ↦ encode (public_key e r s R) ]) none
+
+-- ---- How code holds a point that isn't infinity, if there is one
+
+abbrev pub named : Option (ℕ × ℕ) → Option Point
+named none = none
+named (some q) = some (affine q.0 q.1)

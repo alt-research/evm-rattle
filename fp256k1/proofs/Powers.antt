@@ -1,0 +1,138 @@
+-- The exponents that the squares and products add up to
+from RattleGenerated.Prelude use ThisTarget
+mod Powers ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.fp256k1.crate.needs as needs
+from Rattle.field.specs use times
+from Rattle.field.specs.Lemmas.Fermat use inverse
+from Rattle.field.specs.Lemmas.Powers use power-of-power
+from Rattle.field.specs.Lemmas.Primes use prime-secp256k1-p
+from Rattle.fp256k1.specs use P
+from native.Nat use mod-eq_of_lt, mul-mod, pow-add, pow-suc, pow-zero
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- An element is its own first power.
+first : (a : ℕ) → a < P → a ≡ a ^ 1 % P
+first a small =
+    sym (ap (λ it. it % P) (pow-suc a 0 ∙ ap (λ it. it * a) (pow-zero a) ∙ omega) ∙ mod-eq_of_lt small)
+
+-- x is a^m, and so is y a^k. Then t squares of x, times y, are a^e.
+grown : (a m k t e x y s r : ℕ) → m * 2 ^ t + k ≡ e → x ≡ a ^ m % P → y ≡ a ^ k % P
+    → s ≡ x ^ (2 ^ t) % P → r ≡ times P s y → r ≡ a ^ e % P
+unfolding times
+grown a m k t e x y s r total of_x of_y of_s of_r =
+    let raised : s ≡ a ^ (m * 2 ^ t) % P =
+      of_s ∙ ap (λ it. it ^ (2 ^ t) % P) of_x ∙ power-of-power P a m (2 ^ t) in
+    of_r ∙ ap₂ (λ u v. u * v % P) raised of_y ∙ sym (mul-mod (a ^ (m * 2 ^ t)) (a ^ k) P)
+    ∙ ap (λ it. it % P) (sym (pow-add a (m * 2 ^ t) k)) ∙ ap (λ it. a ^ it % P) total
+
+-- One more square
+once : (a e x r : ℕ) → x ≡ a ^ e % P → r ≡ times P x x → r ≡ a ^ (e * 2) % P
+unfolding times
+once a e x r of_x of_r =
+    of_r ∙ ap (λ it. it * it % P) of_x ∙ sym (mul-mod (a ^ e) (a ^ e) P)
+    ∙ ap (λ it. it % P) (sym (pow-add a e e) ∙ ap (λ it. a ^ it) (omega only))
+
+pub powers-squares-loop-left-init {𝓁} : needs.powers-squares-loop-left-init-goal {𝓁}
+powers-squares-loop-left-init known =
+    let a = known.args.a in
+    let times = known.args.times in
+    (omega, first a known.bounded.ensures.value ∙ ap (λ it. a ^ (2 ^ it) % P) {x = 0} {y = times - times} (omega only))
+
+pub powers-squares-loop-left-preserved {𝓁} : needs.powers-squares-loop-left-preserved-goal {𝓁}
+powers-squares-loop-left-preserved known =
+    let a = known.args.a in
+    let times = known.args.times in
+    let before = known.loop-left.left in
+    let (most, so_far) = known.loop-left.invariant in
+    let next : times - known.left.result ≡ times - before + 1 =
+      omega only (known.left.is, known.loop-left-test.is, most) in
+    (omega only (known.left.is, most),
+      once a (2 ^ (times - before)) known.loop-left.result _ so_far known.square-result.ensures.value
+      ∙ ap (λ it. a ^ it % P) (sym (pow-add 2 (times - before) 1) ∙ ap (λ it. 2 ^ it) (sym next)))
+
+pub powers-ones-returns {𝓁} : needs.powers-ones-returns-goal {𝓁}
+powers-ones-returns known =
+    let a = known.args.a in
+    let itself = first a known.bounded.ensures.value in
+    let x2 = grown a (1) (1) 1 (3) a a known.squares.result known.mul-x2.result refl
+      itself itself known.squares.ensures.value known.mul-x2.ensures.value in
+    x2
+
+pub powers-ones-returns-clause-middle {𝓁} : needs.powers-ones-returns-clause-middle-goal {𝓁}
+powers-ones-returns-clause-middle known =
+    let a = known.args.a in
+    let itself = first a known.bounded.ensures.value in
+    let x2 = grown a (1) (1) 1 (3) a a known.squares.result known.mul-x2.result refl
+      itself itself known.squares.ensures.value known.mul-x2.ensures.value in
+    let x3 = grown a (3) (1) 1 (2 ^ 3 - 1) known.mul-x2.result a known.squares-2.result known.mul-x3.result refl
+      x2 itself known.squares-2.ensures.value known.mul-x3.ensures.value in
+    let x6 = grown a (2 ^ 3 - 1) (2 ^ 3 - 1) 3 (2 ^ 6 - 1) known.mul-x3.result known.mul-x3.result known.squares-3.result known.mul-x6.result refl
+      x3 x3 known.squares-3.ensures.value known.mul-x6.ensures.value in
+    let x9 = grown a (2 ^ 6 - 1) (2 ^ 3 - 1) 3 (2 ^ 9 - 1) known.mul-x6.result known.mul-x3.result known.squares-4.result known.mul-x9.result refl
+      x6 x3 known.squares-4.ensures.value known.mul-x9.ensures.value in
+    let x11 = grown a (2 ^ 9 - 1) (3) 2 (2 ^ 11 - 1) known.mul-x9.result known.mul-x2.result known.squares-5.result known.mul-x11.result refl
+      x9 x2 known.squares-5.ensures.value known.mul-x11.ensures.value in
+    let x22 = grown a (2 ^ 11 - 1) (2 ^ 11 - 1) 11 (2 ^ 22 - 1) known.mul-x11.result known.mul-x11.result known.squares-6.result known.mul-x22.result refl
+      x11 x11 known.squares-6.ensures.value known.mul-x22.ensures.value in
+    x22
+
+pub powers-ones-returns-clause-long {𝓁} : needs.powers-ones-returns-clause-long-goal {𝓁}
+powers-ones-returns-clause-long known =
+    let a = known.args.a in
+    let itself = first a known.bounded.ensures.value in
+    let x2 = grown a (1) (1) 1 (3) a a known.squares.result known.mul-x2.result refl
+      itself itself known.squares.ensures.value known.mul-x2.ensures.value in
+    let x3 = grown a (3) (1) 1 (2 ^ 3 - 1) known.mul-x2.result a known.squares-2.result known.mul-x3.result refl
+      x2 itself known.squares-2.ensures.value known.mul-x3.ensures.value in
+    let x6 = grown a (2 ^ 3 - 1) (2 ^ 3 - 1) 3 (2 ^ 6 - 1) known.mul-x3.result known.mul-x3.result known.squares-3.result known.mul-x6.result refl
+      x3 x3 known.squares-3.ensures.value known.mul-x6.ensures.value in
+    let x9 = grown a (2 ^ 6 - 1) (2 ^ 3 - 1) 3 (2 ^ 9 - 1) known.mul-x6.result known.mul-x3.result known.squares-4.result known.mul-x9.result refl
+      x6 x3 known.squares-4.ensures.value known.mul-x9.ensures.value in
+    let x11 = grown a (2 ^ 9 - 1) (3) 2 (2 ^ 11 - 1) known.mul-x9.result known.mul-x2.result known.squares-5.result known.mul-x11.result refl
+      x9 x2 known.squares-5.ensures.value known.mul-x11.ensures.value in
+    let x22 = grown a (2 ^ 11 - 1) (2 ^ 11 - 1) 11 (2 ^ 22 - 1) known.mul-x11.result known.mul-x11.result known.squares-6.result known.mul-x22.result refl
+      x11 x11 known.squares-6.ensures.value known.mul-x22.ensures.value in
+    let x44 = grown a (2 ^ 22 - 1) (2 ^ 22 - 1) 22 (2 ^ 44 - 1) known.mul-x22.result known.mul-x22.result known.squares-7.result known.mul-x44.result refl
+      x22 x22 known.squares-7.ensures.value known.mul-x44.ensures.value in
+    let x88 = grown a (2 ^ 44 - 1) (2 ^ 44 - 1) 44 (2 ^ 88 - 1) known.mul-x44.result known.mul-x44.result known.squares-8.result known.mul-x88.result refl
+      x44 x44 known.squares-8.ensures.value known.mul-x88.ensures.value in
+    let x176 = grown a (2 ^ 88 - 1) (2 ^ 88 - 1) 88 (2 ^ 176 - 1) known.mul-x88.result known.mul-x88.result known.squares-9.result known.mul-x176.result refl
+      x88 x88 known.squares-9.ensures.value known.mul-x176.ensures.value in
+    let x220 = grown a (2 ^ 176 - 1) (2 ^ 44 - 1) 44 (2 ^ 220 - 1) known.mul-x176.result known.mul-x44.result known.squares-10.result known.mul-x220.result refl
+      x176 x44 known.squares-10.ensures.value known.mul-x220.ensures.value in
+    let x223 = grown a (2 ^ 220 - 1) (2 ^ 3 - 1) 3 (2 ^ 223 - 1) known.mul-x220.result known.mul-x3.result known.squares-11.result known.mul-x223.result refl
+      x220 x3 known.squares-11.ensures.value known.mul-x223.ensures.value in
+    x223
+
+pub powers-impl-Fp-invert-returns {𝓁} : needs.powers-impl-Fp-invert-returns-goal {𝓁}
+powers-impl-Fp-invert-returns known =
+    let a = known.args.self in
+    let of_a = grown a (2 ^ 223 - 1) (2 ^ 22 - 1) 23 ((2 ^ 223 - 1) * 2 ^ 23 + (2 ^ 22 - 1)) _ _ _ _ refl
+      known.ones-x2.ensures.long known.ones-x2.ensures.middle known.squares.ensures.value known.mul-a.ensures.value in
+    let itself = first a known.bounded.ensures.value in
+    let of_b = grown a ((2 ^ 223 - 1) * 2 ^ 23 + (2 ^ 22 - 1)) 1 5 ((P - 2 - 45) / 2 ^ 5 + 1) _ _ _ _ refl
+      of_a itself known.squares-2.ensures.value known.mul-b.ensures.value in
+    let of_c = grown a ((P - 2 - 45) / 2 ^ 5 + 1) 3 3 ((P - 3) / 4) _ _ _ _ refl
+      of_b known.ones-x2.ensures.value known.squares-3.ensures.value known.mul-c.ensures.value in
+    grown a ((P - 3) / 4) 1 2 (P - 2) _ _ _ _ refl
+      of_c itself known.squares-4.ensures.value known.mul.ensures.value
+
+pub powers-impl-Fp-invert-returns-clause-inverse {𝓁} : needs.powers-impl-Fp-invert-returns-clause-inverse-goal {𝓁}
+unfolding times
+powers-impl-Fp-invert-returns-clause-inverse known some_a =
+    let a = known.args.self in
+    ap (λ it. a * it % P) (powers-impl-Fp-invert-returns known)
+    ∙ inverse P a prime-secp256k1-p (λ none. some_a (sym (mod-eq_of_lt known.bounded.ensures.value) ∙ none))
+
+pub powers-impl-Fp-root-returns {𝓁} : needs.powers-impl-Fp-root-returns-goal {𝓁}
+powers-impl-Fp-root-returns known =
+    let a = known.args.self in
+    let of_a = grown a (2 ^ 223 - 1) (2 ^ 22 - 1) 23 ((2 ^ 223 - 1) * 2 ^ 23 + (2 ^ 22 - 1)) _ _ _ _ refl
+      known.ones-x2.ensures.long known.ones-x2.ensures.middle known.squares.ensures.value known.mul-a.ensures.value in
+    let of_b = grown a ((2 ^ 223 - 1) * 2 ^ 23 + (2 ^ 22 - 1)) 3 6 ((P + 1) / 16) _ _ _ _ refl
+      of_a known.ones-x2.ensures.value known.squares-2.ensures.value known.mul-b.ensures.value in
+    let four = known.squares-3.ensures.value ∙ ap (λ it. it ^ (2 ^ 2) % P) of_b
+      ∙ power-of-power P a ((P + 1) / 16) (2 ^ 2) in
+    four ∙ ap (λ it. a ^ it % P) {y = (P + 1) / 4} refl

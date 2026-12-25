@@ -9,75 +9,53 @@
 mod tests;
 
 use field::Field;
-use weierstrass::{Affine, Curve, Jacobian};
+use fp256k1::{Fp, Point};
 use word::U256;
 
-ghost { from Rattle.field.specs use value };
-ghost { from Rattle.weierstrass.specs use IsPair, IsTriple, finite, point };
+ghost { from Rattle.fp256k1.specs use point };
+ghost { from Rattle.weierstrass.specs use affine };
 ghost { from Rattle.word.specs use of_bool };
 
-/// The field of the coordinates
-const P: U256 = U256::new(0xfffffffefffffc2f, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
 /// The number of points
 const N: U256 = U256::new(0xbfd25e8cd0364141, 0xbaaedce6af48a03b, 0xfffffffffffffffe, 0xffffffffffffffff);
 const G_X: U256 = U256::new(0x59f2815b16f81798, 0x029bfcdb2dce28d9, 0x55a06295ce870b07, 0x79be667ef9dcbbac);
 const G_Y: U256 = U256::new(0x9c47d08ffb10d4b8, 0xfd17b448a6855419, 0x5da4fbfc0e1108a8, 0x483ada7726a3c465);
-/// (P + 1) / 4
-const ROOT: U256 = U256::new(0xffffffffbfffff0c, 0xffffffffffffffff, 0xffffffffffffffff, 0x3fffffffffffffff);
-
-fn curve() -> Curve
-    ensures { result ≡ specs.curve }
-{
-    let f = Field::new(P);
-    Curve::new(f, f.zero(), f.element(U256::from_u64(7)))
-}
 
 /// The point with this x and with a y that is odd, or one that is even
-fn decompress(curve: &Curve, x: U256, is_odd: bool) -> Option<Affine>
-    requires { curve.now ≡ specs.curve × x < specs.p }
-    ensures some {
-        (q : _) → result ≡ Some q
-            → (specs.decompress x (of_bool is_odd) ≡ Some (finite specs.curve q)) × IsPair specs.curve q
-    }
-    ensures none { result ≡ None → specs.decompress x (of_bool is_odd) ≡ None }
+fn decompress(x: U256, is_odd: bool) -> Option<(Fp, Fp)>
+    requires { x < specs.p }
+    ensures { specs.named result ≡ specs.decompress x (of_bool is_odd) }
 {
-    let f = curve.field();
-    f.bounded();
-    let x = f.element(x);
-    let c = curve.right_side(x);
-    let y = f.pow(c, ROOT);
-    if !f.is_same(f.square(y), c) {
+    let x = Fp::of(x);
+    let c = x.square().mul(x).add(Fp::of(U256::from_u64(7)));
+    let y = c.root();
+    if !y.square().is(c) {
         return None;
     }
-    let y = if (f.number(y).low_byte() % 2 == 1) == is_odd { y } else { f.neg(y) };
-    Some(Affine::new(x, y))
+    let y = if (y.number().low_byte() % 2 == 1) == is_odd { y } else { y.neg() };
+    Some((x, y))
 }
 
-/// The public key Q = (s R - e G) / r, for R = q
-fn public_key(curve: &Curve, hash: U256, r: U256, s: U256, q: Affine) -> Jacobian
-    requires { curve.now ≡ specs.curve × r < specs.n × s < specs.n × IsPair specs.curve q }
-    ensures { point specs.curve result ≡ specs.public_key hash r s (finite specs.curve q) }
-    ensures inside { IsTriple specs.curve result }
+/// The public key Q = (s R - e G) / r, for R with these coordinates
+fn public_key(hash: U256, r: U256, s: U256, x: Fp, y: Fp) -> Point
+    requires { r < specs.n × s < specs.n }
+    ensures { point result ≡ specs.public_key hash r s (affine x y) }
 {
-    let f = curve.field();
     let n = Field::new(N);
     let inverse = n.invert(n.element(r));
     let of_g = n.number(n.mul(n.neg(n.element(hash)), inverse));
     let of_q = n.number(n.mul(n.element(s), inverse));
-    let g = Affine::new(f.element(G_X), f.element(G_Y));
-    curve.combine(of_g, g, of_q, q)
+    Point::multiple(of_g, Fp::of(G_X), Fp::of(G_Y)).add(Point::multiple(of_q, x, y))
 }
 
 /// The two coordinates of a point, unless it is infinity
-fn encode(curve: &Curve, t: Jacobian) -> Option<[u8; 64]>
-    requires { IsTriple curve.now t }
-    ensures { result ≡ specs.encode (point curve.now t) }
+fn encode(t: Point) -> Option<[u8; 64]>
+    ensures { result ≡ specs.encode (point t) }
 {
-    let key = curve.to_affine(t)?;
-    let f = curve.field();
+    let (x, y) = t.to_affine()?;
     let mut bytes = [0; 64];
-    f.number(key.x()).write(&mut bytes, 0);
-    f.number(key.y()).write(&mut bytes, 32);
+    x.number().write(&mut bytes, 0);
+    y.number().write(&mut bytes, 32);
     Some(bytes)
 }
 
@@ -88,7 +66,6 @@ pub fn recover(hash: U256, r: U256, s: U256, is_odd: bool) -> Option<[u8; 64]>
     if r.is_zero() || !r.is_below(N) || s.is_zero() || !s.is_below(N) {
         return None;
     }
-    let curve = curve();
-    let q = decompress(&curve, r, is_odd)?;
-    encode(&curve, public_key(&curve, hash, r, s, q))
+    let (x, y) = decompress(r, is_odd)?;
+    encode(public_key(hash, r, s, x, y))
 }

@@ -6,10 +6,10 @@ use word::U256;
 /// A number below 2^256
 #[derive(Clone, Copy)]
 pub struct Limbs {
-    pub(crate) w0: u64,
-    pub(crate) w1: u64,
-    pub(crate) w2: u64,
-    pub(crate) w3: u64,
+    pub w0: u64,
+    pub w1: u64,
+    pub w2: u64,
+    pub w3: u64,
 }
 
 impl Model for Limbs {
@@ -19,9 +19,9 @@ impl Model for Limbs {
 
 /// One bit more
 #[derive(Clone, Copy)]
-pub(crate) struct Wide {
-    pub(crate) low: Limbs,
-    pub(crate) high: bool,
+pub struct Wide {
+    pub low: Limbs,
+    pub high: bool,
 }
 
 impl Model for Wide {
@@ -39,7 +39,7 @@ fn limb(n: U256, by: u32) -> u64
 
 impl Limbs {
     #[inline(always)]
-    pub(crate) const fn new(w0: u64, w1: u64, w2: u64, w3: u64) -> Limbs
+    pub const fn new(w0: u64, w1: u64, w2: u64, w3: u64) -> Limbs
         ensures { result ≡ specs.number w0 w1 w2 w3 }
     {
         Limbs { w0, w1, w2, w3 }
@@ -68,7 +68,7 @@ impl Limbs {
     }
 
     #[inline]
-    pub(crate) fn is_zero(self) -> bool
+    pub fn is_zero(self) -> bool
         ensures { result ≡ eqb self 0 }
     {
         self.w0 | self.w1 | self.w2 | self.w3 == 0
@@ -82,7 +82,7 @@ impl Limbs {
     }
 
     #[inline(always)]
-    pub(crate) fn plus(self, other: Limbs) -> Wide
+    pub fn plus(self, other: Limbs) -> Wide
         ensures { result ≡ self + other }
     {
         let (w0, c) = self.w0.carrying_add(other.w0, false);
@@ -94,7 +94,7 @@ impl Limbs {
 
     /// The difference, and whether it went below 0
     #[inline(always)]
-    pub(crate) fn minus(self, other: Limbs) -> (Limbs, bool)
+    pub fn minus(self, other: Limbs) -> (Limbs, bool)
         ensures { result.0 + other ≡ self + cond result.1 (2 ^ 256) 0 }
     {
         let (w0, b) = self.w0.borrowing_sub(other.w0, false);

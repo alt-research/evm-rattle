@@ -1,0 +1,69 @@
+-- What the functions on elements do to the numbers that they are
+from RattleGenerated.Prelude use ThisTarget
+mod Arithmetic ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.fp256k1.crate.needs as needs
+from Rattle.field.specs use minus, number, plus, times
+from Rattle.fp256k1.specs use P
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub impl-Fp-add-returns {𝓁} : needs.impl-Fp-add-returns-goal {𝓁}
+unfolding plus
+impl-Fp-add-returns known = grind_qf
+
+pub impl-Fp-sub-returns {𝓁} : needs.impl-Fp-sub-returns-goal {𝓁}
+unfolding minus
+impl-Fp-sub-returns known = grind_qf
+
+pub impl-Fp-mul-returns {𝓁} : needs.impl-Fp-mul-returns-goal {𝓁}
+unfolding times
+impl-Fp-mul-returns known =
+    known.product.ensures.value ∙ ap₂ (λ s t. s * t % P) (sym known.fields_of-self.is) (sym known.fields_of-other.is)
+
+pub impl-Fp-square-returns {𝓁} : needs.impl-Fp-square-returns-goal {𝓁}
+unfolding times
+impl-Fp-square-returns known = known.squared.ensures.value ∙ ap (λ it. it * it % P) (sym known.fields_of-self.is)
+
+-- A carry counts 2^64 where it leaves, and 1 where it goes.
+carried : (k : Bool) → cond k (2 ^ 64) 0 ≡ 2 ^ 64 * cond k 1 0
+carried true = refl
+carried false = refl
+
+square-small : (a : ℕ) → a < 2 ^ 256 → a * a < 2 ^ 512
+square-small a small = grind only (small)
+
+pub squared-returns {𝓁} : needs.squared-returns-goal {𝓁}
+squared-returns known =
+    let a = known.args.a in
+    let it = known.fields_of-a in
+    let small : a < 2 ^ 256 = omega only (it.is, known.ranges-fields_of-a.a-w0, known.ranges-fields_of-a.a-w1,
+      known.ranges-fields_of-a.a-w2, known.ranges-fields_of-a.a-w3) in
+    let digits : a * a ≡ it.w0 * it.w0 + 2 ^ 128 * (it.w1 * it.w1) + 2 ^ 256 * (it.w2 * it.w2) + 2 ^ 384 * (it.w3 * it.w3)
+        + 2 * (2 ^ 64 * (it.w1 * it.w0) + 2 ^ 128 * (it.w2 * it.w0) + 2 ^ 192 * (it.w3 * it.w0) + 2 ^ 192 * (it.w2 * it.w1)
+          + 2 ^ 256 * (it.w3 * it.w1) + 2 ^ 320 * (it.w3 * it.w2)) =
+      ap (λ n. n * n) it.is ∙ grind in
+    let over = cond known.carrying_add-t7.result.1 1 0 in
+    let whole : known.new.result + 2 ^ 256 * known.new-2.result + 2 ^ 512 * over ≡ a * a =
+      omega only (digits, known.new.ensures.value, known.new-2.ensures.value,
+        known.carrying_mul_add-x1.ensures.value, known.carrying_mul_add-x2.ensures.value,
+        known.carrying_mul_add-y3.ensures.value, known.carrying_mul_add-x3.ensures.value,
+        known.carrying_mul_add-x4.ensures.value, known.carrying_mul_add-x5.ensures.value,
+        known.carrying_mul_add-t0.ensures.value, known.carrying_mul_add-l1.ensures.value,
+        known.carrying_mul_add-l2.ensures.value, known.carrying_mul_add-l3.ensures.value,
+        known.carrying_add-d1.ensures.value, carried known.carrying_add-d1.result.1,
+        known.carrying_add-d2.ensures.value, carried known.carrying_add-d2.result.1,
+        known.carrying_add-d3.ensures.value, carried known.carrying_add-d3.result.1,
+        known.carrying_add-d4.ensures.value, carried known.carrying_add-d4.result.1,
+        known.carrying_add-d5.ensures.value, carried known.carrying_add-d5.result.1,
+        known.carrying_add-d6.ensures.value, carried known.carrying_add-d6.result.1,
+        known.carrying_add-t1.ensures.value, carried known.carrying_add-t1.result.1,
+        known.carrying_add-t2.ensures.value, carried known.carrying_add-t2.result.1,
+        known.carrying_add-t3.ensures.value, carried known.carrying_add-t3.result.1,
+        known.carrying_add-t4.ensures.value, carried known.carrying_add-t4.result.1,
+        known.carrying_add-t5.ensures.value, carried known.carrying_add-t5.result.1,
+        known.carrying_add-t6.ensures.value, carried known.carrying_add-t6.result.1,
+        known.carrying_add-t7.ensures.value, carried known.carrying_add-t7.result.1) in
+    known.folded.ensures.value ∙ ap (λ n. n % P) (omega only (whole, square-small a small))

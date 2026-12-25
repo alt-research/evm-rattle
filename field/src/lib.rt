@@ -12,9 +12,8 @@ mod setup;
 #[cfg(test)]
 mod tests;
 
-pub use limbs::Limbs;
+pub use limbs::{Limbs, Wide};
 
-use limbs::Wide;
 use std::marker::Model;
 use word::U256;
 

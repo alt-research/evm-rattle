@@ -6,13 +6,14 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 use Rattle.field.crate.needs as needs
 from Rattle.core.specs.Lemmas.Lists use at_replicate
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
-from Rattle.field.specs use ArePowers, IsModulus, times, value
+from Rattle.field.specs use ArePowers, IsModulus, IsPrime, times, value
+from Rattle.field.specs.Lemmas.Division use nothing-times, times-cancel, times-comm
 from Rattle.field.specs.Lemmas.Fermat use inverse
 from Rattle.field.specs.Lemmas.Montgomery use one-small, value-below
 from native.List use get_elem?, length, length-replicate, length-set, replicate, set
-from native.Nat use div-div-eq-div-mul, mod-eq_of_lt, mod-mul-mod, mul-mod, pow-add, pow-suc, pow-zero
+from native.Nat use div-div-eq-div-mul, mod-eq_of_lt, mod-lt, mod-mul-mod, mul-mod, pow-add, pow-suc, pow-zero
 from std.List use List
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use some, some_inj
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
@@ -112,3 +113,36 @@ powers-impl-Field-invert-returns-clause-inverse known prime some_a =
         known.fields_of-self.is, known.bounded.ensures.value) in
     ap (λ it. a * it % p) (known.pow.ensures.value ∙ ap (λ it. a ^ it % p) exponent)
     ∙ inverse p a prime (λ none. some_a (sym (mod-eq_of_lt (value-below p known.args.a odd)) ∙ none))
+
+-- A guess whose product with a is 1 is the inverse.
+guessed : (p a g : ℕ) → IsPrime p → a < p → g < p → times p a g ≡ 1 → g ≡ a ^ (p - 2) % p
+unfolding times
+guessed p a g prime small-a small-g one =
+    times-cancel p g (a ^ (p - 2) % p) a prime small-g (mod-lt _ (omega only prime.0)) small-a some
+      (times-comm p g a ∙ one ∙ sym (inverse p a prime (λ none. some (sym (mod-eq_of_lt small-a) ∙ none)))
+        ∙ times-comm p a (a ^ (p - 2) % p))
+  where
+    some : a ≢ 0
+    some none = absurd (omega only (sym (nothing-times p g) ∙ ap (λ it. times p it g) (sym none) ∙ one))
+
+pub guess-impl-Field-inverse-returns {𝓁} : needs.guess-impl-Field-inverse-returns-goal {𝓁}
+guess-impl-Field-inverse-returns known prime =
+    let p = known.args.self.now in
+    let odd = known.bounded.ensures.value.0 in
+    elim known.if-is_same.branch [
+      | inl way ↦
+        let same : value p known.mul-2.result ≡ value p known.one.result =
+          grind_qf only (known.is_same.ensures.value, way.if-is_same.is) in
+        ap (value p) way.value-is
+        ∙ guessed p (value p known.args.a) (value p known.mul-guess.result) prime
+            (value-below p known.args.a odd) (value-below p known.mul-guess.result odd)
+            (sym known.mul-2.ensures.value ∙ same ∙ known.one.ensures.value)
+      | inr way ↦ ap (value p) way.value-is ∙ way.invert.ensures.value
+    ]
+
+pub guess-impl-Field-inverse-returns-clause-inverse {𝓁} : needs.guess-impl-Field-inverse-returns-clause-inverse-goal {𝓁}
+guess-impl-Field-inverse-returns-clause-inverse known prime some_a =
+    let p = known.args.self.now in
+    let a = value p known.args.a in
+    ap (λ it. a * it % p) (guess-impl-Field-inverse-returns known prime)
+    ∙ inverse p a prime (λ none. some_a (sym (mod-eq_of_lt (value-below p known.args.a known.bounded.ensures.value.0)) ∙ none))

@@ -1,0 +1,192 @@
+//! The inverse by the method of Bernstein and Yang ("Fast constant-time gcd computation and modular inversion", 2019), as
+//! in `modinv64_var` of libsecp256k1. It is faster than a power, and its time depends on the number. Nothing here says
+//! that the result is right: `inverse` checks it, and falls back on the power.
+
+use crate::{Field, Limbs};
+
+/// The digits of a number here have 62 bits.
+const MASK: u64 = 0x3fffffffffffffff;
+
+/// 62 steps change the digits of two numbers in one go. For numbers below 2^256, twelve such rounds are enough.
+const ROUNDS: u32 = 12;
+
+/// A number that may be below 0: five digits, the lowest first, of which the last has the sign
+#[derive(Clone, Copy)]
+struct Digits {
+    d0: i64,
+    d1: i64,
+    d2: i64,
+    d3: i64,
+    d4: i64,
+}
+
+/// What 62 steps come to: f becomes (u f + v g) / 2^62, and g becomes (q f + r g) / 2^62.
+#[derive(Clone, Copy)]
+struct Steps {
+    u: i64,
+    v: i64,
+    q: i64,
+    r: i64,
+}
+
+fn split(a: Limbs) -> Digits {
+    Digits {
+        d0: (a.w0 & MASK) as i64,
+        d1: ((a.w0 >> 62 | a.w1 << 2) & MASK) as i64,
+        d2: ((a.w1 >> 60 | a.w2 << 4) & MASK) as i64,
+        d3: ((a.w2 >> 58 | a.w3 << 6) & MASK) as i64,
+        d4: (a.w3 >> 56) as i64,
+    }
+}
+
+fn joined(a: Digits) -> Limbs {
+    let (d0, d1, d2) = (a.d0.cast_unsigned(), a.d1.cast_unsigned(), a.d2.cast_unsigned());
+    let (d3, d4) = (a.d3.cast_unsigned(), a.d4.cast_unsigned());
+    Limbs::new(d0 | d1 << 62, d1 >> 2 | d2 << 60, d2 >> 4 | d3 << 58, d3 >> 6 | d4 << 56)
+}
+
+/// The next 62 steps, from the lowest digits of f and g
+fn steps(eta: i64, f: i64, g: i64) -> (Steps, i64) {
+    let (mut eta, mut f, mut g) = (eta, f.cast_unsigned(), g.cast_unsigned());
+    let (mut u, mut v, mut q, mut r) = (1u64, 0u64, 0u64, 1u64);
+    let mut left = 62u32;
+    let mut turns = 64u32;
+    while turns > 0 {
+        turns -= 1;
+        let zeros = (g | u64::MAX.wrapping_shl(left)).trailing_zeros();
+        g = g.wrapping_shr(zeros);
+        u = u.wrapping_shl(zeros);
+        v = v.wrapping_shl(zeros);
+        eta = eta.wrapping_sub(zeros as i64);
+        left = left.wrapping_sub(zeros);
+        if left == 0 {
+            break;
+        }
+        let most = if eta < 0 { 63 } else { 15 };
+        if eta < 0 {
+            eta = eta.wrapping_neg();
+            (f, g) = (g, f.wrapping_neg());
+            (u, q) = (q, u.wrapping_neg());
+            (v, r) = (r, v.wrapping_neg());
+        }
+        let room = eta.wrapping_add(1).cast_unsigned();
+        let limit = if room > left as u64 { left } else { room as u32 };
+        let mask = u64::MAX.wrapping_shr(64u32.wrapping_sub(limit)) & most;
+        let times = if most == 63 {
+            f.wrapping_mul(g).wrapping_mul(f.wrapping_mul(f).wrapping_sub(2)) & mask
+        } else {
+            f.wrapping_add((f.wrapping_add(1) & 4) << 1).wrapping_neg().wrapping_mul(g) & mask
+        };
+        g = g.wrapping_add(f.wrapping_mul(times));
+        q = q.wrapping_add(u.wrapping_mul(times));
+        r = r.wrapping_add(v.wrapping_mul(times));
+    }
+    (Steps { u: u.cast_signed(), v: v.cast_signed(), q: q.cast_signed(), r: r.cast_signed() }, eta)
+}
+
+/// a x + b y + carry
+#[inline(always)]
+fn sum(carry: i128, a: i64, x: i64, b: i64, y: i64) -> i128 {
+    carry.wrapping_add((a as i128).wrapping_mul(x as i128)).wrapping_add((b as i128).wrapping_mul(y as i128))
+}
+
+/// The lowest 64 bits of a sum
+#[inline(always)]
+fn word(sum: i128) -> u64 {
+    (sum.cast_unsigned() & 0xffffffffffffffff) as u64
+}
+
+/// The lowest digit of a sum
+#[inline(always)]
+fn low(sum: i128) -> i64 {
+    (word(sum) & MASK).cast_signed()
+}
+
+/// (a x + b y) / 2^62, which has nothing after the point
+#[inline]
+fn combined(a: i64, x: Digits, b: i64, y: Digits) -> Digits {
+    let s = sum(0, a, x.d0, b, y.d0) >> 62;
+    let s1 = sum(s, a, x.d1, b, y.d1);
+    let s2 = sum(s1 >> 62, a, x.d2, b, y.d2);
+    let s3 = sum(s2 >> 62, a, x.d3, b, y.d3);
+    let s4 = sum(s3 >> 62, a, x.d4, b, y.d4);
+    Digits { d0: low(s1), d1: low(s2), d2: low(s3), d3: low(s4), d4: word(s4 >> 62).cast_signed() }
+}
+
+/// (a x + b y) / 2^62 modulo p: first a multiple of p is added, so that nothing is after the point.
+#[inline]
+fn reduced(a: i64, x: Digits, b: i64, y: Digits, p: Digits, inverse: u64) -> Digits {
+    let m = (a & x.d4 >> 63).wrapping_add(b & y.d4 >> 63);
+    let s0 = sum(0, a, x.d0, b, y.d0);
+    let m = m.wrapping_sub((inverse.wrapping_mul(word(s0)).wrapping_add(m.cast_unsigned()) & MASK).cast_signed());
+    let s0 = sum(s0, p.d0, m, 0, 0) >> 62;
+    let s1 = sum(sum(s0, a, x.d1, b, y.d1), p.d1, m, 0, 0);
+    let s2 = sum(sum(s1 >> 62, a, x.d2, b, y.d2), p.d2, m, 0, 0);
+    let s3 = sum(sum(s2 >> 62, a, x.d3, b, y.d3), p.d3, m, 0, 0);
+    let s4 = sum(sum(s3 >> 62, a, x.d4, b, y.d4), p.d4, m, 0, 0);
+    Digits { d0: low(s1), d1: low(s2), d2: low(s3), d3: low(s4), d4: word(s4 >> 62).cast_signed() }
+}
+
+/// Carries what is over in each digit, once p is added if the number is below 0.
+fn settled(a: Digits, p: Digits) -> Digits {
+    let below = a.d4 >> 63;
+    let d0 = a.d0.wrapping_add(p.d0 & below);
+    let d1 = a.d1.wrapping_add(p.d1 & below).wrapping_add(d0 >> 62);
+    let d2 = a.d2.wrapping_add(p.d2 & below).wrapping_add(d1 >> 62);
+    let d3 = a.d3.wrapping_add(p.d3 & below).wrapping_add(d2 >> 62);
+    let d4 = a.d4.wrapping_add(p.d4 & below).wrapping_add(d3 >> 62);
+    let mask = MASK as i64;
+    Digits { d0: d0 & mask, d1: d1 & mask, d2: d2 & mask, d3: d3 & mask, d4 }
+}
+
+fn negated(a: Digits) -> Digits {
+    Digits {
+        d0: a.d0.wrapping_neg(),
+        d1: a.d1.wrapping_neg(),
+        d2: a.d2.wrapping_neg(),
+        d3: a.d3.wrapping_neg(),
+        d4: a.d4.wrapping_neg(),
+    }
+}
+
+/// Most likely the inverse of a number below an odd p, where `inverse` is that of p modulo 2^62
+pub(crate) fn guess(a: Limbs, modulus: Limbs, inverse: u64) -> Limbs {
+    let p = split(modulus);
+    let zero = Digits { d0: 0, d1: 0, d2: 0, d3: 0, d4: 0 };
+    let (mut f, mut g) = (p, split(a));
+    let (mut d, mut e) = (zero, Digits { d0: 1, d1: 0, d2: 0, d3: 0, d4: 0 });
+    let mut eta = -1i64;
+    let mut left = ROUNDS;
+    while left > 0 {
+        left -= 1;
+        let (t, next) = steps(eta, f.d0, g.d0);
+        eta = next;
+        (d, e) = (reduced(t.u, d, t.v, e, p, inverse), reduced(t.q, d, t.r, e, p, inverse));
+        (f, g) = (combined(t.u, f, t.v, g), combined(t.q, f, t.r, g));
+        if g.d0 | g.d1 | g.d2 | g.d3 | g.d4 == 0 {
+            break;
+        }
+    }
+    // Now f is 1 or -1, and d is the inverse or minus the inverse.
+    let d = settled(d, p);
+    joined(settled(if f.d4 < 0 { negated(d) } else { d }, p))
+}
+
+impl Field {
+    /// The inverse, if p is a prime. For 0 it is 0. It takes less time than `invert`, but for 0.
+    pub fn inverse(&self, a: Limbs) -> Limbs
+        requires { a < self.now }
+        ensures { specs.IsPrime self.now → specs.value self.now result ≡ specs.value self.now a ^ (self.now - 2) % self.now }
+        ensures inverse {
+            specs.IsPrime self.now → specs.value self.now a ≢ 0
+            → specs.value self.now a * specs.value self.now result % self.now ≡ 1
+        }
+        ensures below { result < self.now }
+    {
+        self.bounded();
+        // `a` is 2^256 times what it stands for, and so has to be the inverse. Each product here multiplies by 2^256.
+        let guess = guess(a, self.modulus, self.factor.wrapping_neg() & MASK);
+        let guess = self.mul(self.square, self.mul(self.square, guess));
+        if self.is_same(self.mul(a, guess), self.one()) { guess } else { self.invert(a) }
+    }
+}

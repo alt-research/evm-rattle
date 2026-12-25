@@ -292,7 +292,7 @@ impl Curve {
         if f.is_zero(t.z) {
             return None;
         }
-        let i = f.invert(t.z);
+        let i = f.inverse(t.z);
         let ii = f.square(i);
         Some(Affine { x: f.mul(t.x, ii), y: f.mul(t.y, f.mul(i, ii)) })
     }

@@ -216,11 +216,11 @@ impl-Curve-to_affine-returns-clause-some known q is =
     let odd : IsModulus p = known.bounded.ensures.value.0 in
     let v = λ (n : ℕ). value p n in
     let inside = λ (n : ℕ). value-below p n odd in
-    let i = v known.invert-i.result in
+    let i = v known.inverse-i.result in
     let prime = known.invariant_of-self.is_prime in
     let inverse : times p (v t.z) i ≡ 1 =
       as-times p (v t.z) i
-        (known.invert-i.ensures.inverse prime (some-zero _ _ known.is_zero.ensures.value known.if-is_zero.is)) in
+        (known.inverse-i.ensures.inverse prime (some-zero _ _ known.is_zero.ensures.value known.if-is_zero.is)) in
     let of_x : v known.mul.result ≡ times p (v t.x) (times p i i) =
       cc only (known.mul.ensures.value, known.square-ii.ensures.value) in
     let of_y : v known.mul-3.result ≡ times p (v t.y) (times p i (times p i i)) =

@@ -42,7 +42,7 @@ fn public_key(hash: U256, r: U256, s: U256, x: Fp, y: Fp) -> Point
     ensures { point result ≡ specs.public_key hash r s (affine x y) }
 {
     let n = Field::new(N);
-    let inverse = n.invert(n.element(r));
+    let inverse = n.inverse(n.element(r));
     let of_g = n.number(n.mul(n.neg(n.element(hash)), inverse));
     let of_q = n.number(n.mul(n.element(s), inverse));
     Point::multiple(of_g, Fp::of(G_X), Fp::of(G_Y)).add(Point::multiple(of_q, x, y))

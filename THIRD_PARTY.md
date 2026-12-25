@@ -15,6 +15,7 @@ what they follow:
 | `weierstrass`, `secp256k1`, `fp256k1`, `p256` | Certicom, [SEC 1](https://www.secg.org/sec1-v2.pdf) and [SEC 2](https://www.secg.org/sec2-v2.pdf), version 2.0 | published standards |
 | `field` | Peter L. Montgomery, *Modular Multiplication Without Trial Division* | a published algorithm |
 | The order of squares and products in `fp256k1/src/powers.rt` | [libsecp256k1](https://github.com/bitcoin-core/secp256k1), `src/field_impl.h` | MIT |
+| The steps of the guess in `field/src/guess.rt`, by the method of Bernstein and Yang | [libsecp256k1](https://github.com/bitcoin-core/secp256k1), `src/modinv64_impl.h`, and [ethrex](https://github.com/lambdaclass/ethrex), `crates/common/crypto/safegcd.rs` | MIT, and MIT or Apache-2.0 |
 | `rlp` | [Yellow Paper](https://github.com/ethereum/yellowpaper), appendix B, and the package [ethereum-rlp](https://github.com/ethereum/ethereum-rlp) | CC BY-SA 4.0, and CC0 1.0 |
 | `trie` | [Yellow Paper](https://github.com/ethereum/yellowpaper), appendix D, and `merkle_patricia_trie.py` of execution-specs. Building the root from all entries at once is as in [eth-rattle](https://github.com/alt-research/eth-rattle) | CC BY-SA 4.0, CC0 1.0, and GPL-3.0 |
 | `receipts` | [Yellow Paper](https://github.com/ethereum/yellowpaper), section 4.4.1, and `make_receipt` and `bloom.py` of execution-specs | CC BY-SA 4.0, and CC0 1.0 |

@@ -6,6 +6,7 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "//field",
+        "//fp256k1",
         "//weierstrass",
         "//word",
         "@rattle//library/std",

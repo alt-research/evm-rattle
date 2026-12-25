@@ -1,0 +1,70 @@
+//! The inverse and square roots, as powers. Both exponents begin with 223 binary ones, so a few powers of that kind do
+//! most of the work.
+
+use crate::Fp;
+
+/// a^(2^n - 1) for the n that are needed
+struct Ones {
+    x2: Fp,
+    x22: Fp,
+    x223: Fp,
+}
+
+/// `a` squared this many times
+fn squares(a: Fp, times: u32) -> Fp
+    ensures { result ≡ a ^ (2 ^ times) % specs.P }
+{
+    a.bounded();
+    let mut result = a;
+    let mut left = times;
+    while left > 0 {
+        left -= 1;
+        result = result.square();
+    }
+    result
+}
+
+fn ones(a: Fp) -> Ones
+    ensures { result.x2 ≡ a ^ 3 % specs.P }
+    ensures middle { result.x22 ≡ a ^ (2 ^ 22 - 1) % specs.P }
+    ensures long { result.x223 ≡ a ^ (2 ^ 223 - 1) % specs.P }
+{
+    a.bounded();
+    let x2 = squares(a, 1).mul(a);
+    let x3 = squares(x2, 1).mul(a);
+    let x6 = squares(x3, 3).mul(x3);
+    let x9 = squares(x6, 3).mul(x3);
+    let x11 = squares(x9, 2).mul(x2);
+    let x22 = squares(x11, 11).mul(x11);
+    let x44 = squares(x22, 22).mul(x22);
+    let x88 = squares(x44, 44).mul(x44);
+    let x176 = squares(x88, 88).mul(x88);
+    let x220 = squares(x176, 44).mul(x44);
+    let x223 = squares(x220, 3).mul(x3);
+    Ones { x2, x22, x223 }
+}
+
+impl Fp {
+    /// The inverse, by Fermat's little theorem. 0 has none, and gives 0.
+    pub fn invert(self) -> Fp
+        ensures { result ≡ self ^ (specs.P - 2) % specs.P }
+        ensures inverse { self ≢ 0 → specs.times specs.P self result ≡ 1 }
+    {
+        self.bounded();
+        let Ones { x2, x22, x223 } = ones(self);
+        let a = squares(x223, 23).mul(x22);
+        let b = squares(a, 5).mul(self);
+        let c = squares(b, 3).mul(x2);
+        squares(c, 2).mul(self)
+    }
+
+    /// The power (P + 1) / 4, which is a square root if there is one, since P % 4 is 3
+    pub fn root(self) -> Fp
+        ensures { result ≡ self ^ ((specs.P + 1) / 4) % specs.P }
+    {
+        let Ones { x2, x22, x223 } = ones(self);
+        let a = squares(x223, 23).mul(x22);
+        let b = squares(a, 6).mul(x2);
+        squares(b, 2)
+    }
+}

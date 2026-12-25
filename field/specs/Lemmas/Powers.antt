@@ -5,9 +5,32 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from Rattle.field.specs use minus, plus, power2, times, times2, Two
 from Rattle.field.specs.Lemmas.Ring use ring, var
 from native.Bool use eqb
-from native.Nat use mod-eq_of_lt, mod-lt, pow-suc
+from native.Nat use mod-eq_of_lt, mod-lt, mod-mod, mul-mod, pow-add, pow-suc, pow-zero
 from std.Bool use cond
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Powers of numbers
+
+pub pow-mul : (a m n : ℕ) → (a ^ m) ^ n ≡ a ^ (m * n)
+pow-mul a m zero = pow-zero (a ^ m) ∙ sym (ap (λ it. a ^ it) {y = 0} (omega only) ∙ pow-zero a)
+pow-mul a m (suc n) =
+    pow-suc (a ^ m) n ∙ ap (λ it. it * a ^ m) (pow-mul a m n) ∙ sym (pow-add a (m * n) m)
+    ∙ ap (λ it. a ^ it) (omega only)
+
+-- The base may be reduced first.
+pub pow-mod : (a p n : ℕ) → (a % p) ^ n % p ≡ a ^ n % p
+pow-mod a p zero = ap (λ it. it % p) (pow-zero (a % p) ∙ sym (pow-zero a))
+pow-mod a p (suc n) =
+    ap (λ it. it % p) (pow-suc (a % p) n)
+    ∙ mul-mod ((a % p) ^ n) (a % p) p
+    ∙ ap₂ (λ s t. s * t % p) (pow-mod a p n) (mod-mod a p)
+    ∙ sym (mul-mod (a ^ n) a p)
+    ∙ ap (λ it. it % p) (sym (pow-suc a n))
+
+pub power-of-power : (p a m n : ℕ) → (a ^ m % p) ^ n % p ≡ a ^ (m * n) % p
+power-of-power p a m n = pow-mod (a ^ m) p n ∙ ap (λ it. it % p) (pow-mul a m n)
+
+-- ---- Powers of degree 2
 
 -- Both numbers are below p.
 abbrev pub Reduced : ℕ → Two → Type 0

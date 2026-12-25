@@ -403,6 +403,7 @@ flowchart LR
 | [`sha256/`](sha256), [`ripemd160/`](ripemd160), [`blake2/`](blake2), [`modexp/`](modexp) | What four of the precompiled contracts compute |
 | [`field/`](field), [`weierstrass/`](weierstrass) | Arithmetic modulo a prime, and the points of a curve over it. The rules for points over an extension of degree 2 |
 | [`secp256k1/`](secp256k1), [`p256/`](p256), [`bn254/`](bn254), [`bls12381/`](bls12381) | What `ECRECOVER`, `P256VERIFY`, `ECADD`, `ECMUL` and the sums on BLS12-381 compute |
+| [`fp256k1/`](fp256k1) | Arithmetic modulo the prime of secp256k1, which is made for that prime, and sums and multiples of points |
 | [`fp254/`](fp254), [`fp381/`](fp381) | Arithmetic modulo the primes of BN254 and BLS12-381, with inverses and square roots, and in their extensions of degree 2, 6 and 12, for the pairings. Sums of points in G1 and G2 of BLS12-381, and in G2 of BN254 |
 | [`curves/`](curves) | Pairings, and maps to the curve BLS12-381. Tested, not proved, but for the arithmetic, and for the reading of a pairing's points |
 | [`precompiles/`](precompiles) | The precompiled contracts with their prices, and messages from start to end |
@@ -430,7 +431,7 @@ flowchart BT
   memory --> evm
   world --> evm
   hashes["sha256, ripemd160,<br/>blake2, modexp"] --> precompiles
-  field --> primes["fp254, fp381"] --> points
+  field --> primes["fp256k1, fp254, fp381"] --> points
   weierstrass --> primes
   word --> field --> weierstrass --> points["secp256k1, p256,<br/>bn254, bls12381"] --> precompiles
   points --> curves --> precompiles

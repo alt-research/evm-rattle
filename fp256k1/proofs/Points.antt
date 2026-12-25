@@ -1,0 +1,248 @@
+-- Points of secp256k1. The lemmas of `weierstrass` have the formulas. Here, each step of the code gives them its equation.
+from RattleGenerated.Prelude use ThisTarget
+mod Points ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.fp256k1.crate.needs as needs
+from Rattle.field.specs use IsModulus, minus, plus, times
+from Rattle.field.specs.Lemmas.Primes use prime-secp256k1-p
+from Rattle.fp256k1.specs use E, P, finite, point
+from Rattle.weierstrass.specs use add, affine, double, multiple
+from Rattle.weierstrass.specs.Lemmas.Formulas use
+    as-jacobian, brought, chord-steps, divided, double-steps, jacobian-none, mixed-chord, mixed-opposite, mixed-tangent, multiple-next,
+    multiple-none, sum-chord, sum-opposite, sum-tangent
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+odd : IsModulus P
+odd = omega
+
+-- What a test for 0 has found
+none : {n : ℕ} {b : Bool} → b ≡ eqb n 0 → b ≡ true → n ≡ 0
+none is found = (eqb-eq-true_iff _ _).0 (sym is ∙ found)
+
+some : {n : ℕ} {b : Bool} → b ≡ eqb n 0 → b ≡ false → n ≢ 0
+some is found = (eqb-eq-false_iff _ _).0 (sym is ∙ found)
+
+pub points-impl-Point-new-returns {𝓁} : needs.points-impl-Point-new-returns-goal {𝓁}
+points-impl-Point-new-returns known =
+    as-jacobian P known.args.x known.args.y known.one.result prime-secp256k1-p known.bounded.ensures.value
+      known.bounded-2.ensures.value known.one.ensures.value
+
+pub points-impl-Point-to_affine-returns {𝓁} : needs.points-impl-Point-to_affine-returns-goal {𝓁}
+points-impl-Point-to_affine-returns known =
+    let some_z = some known.is_zero.ensures.value known.if-is_zero.is in
+    let i = known.invert-i.result in
+    let of_ii : known.square-ii.result ≡ times P i i = known.square-ii.ensures.value in
+    sym
+      (divided P known.args.self.x known.args.self.y known.args.self.z i prime-secp256k1-p
+          (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value) some_z
+          (known.invert-i.ensures.inverse some_z)
+        ∙ ap₂ affine
+          (sym (known.mul-x.ensures.value ∙ ap (times P known.args.self.x) of_ii))
+          (sym (known.mul-y.ensures.value
+            ∙ ap (times P known.args.self.y) (known.mul-iii.ensures.value ∙ ap (times P i) of_ii))))
+
+pub points-impl-Point-double-returns {𝓁} : needs.points-impl-Point-double-returns-goal {𝓁}
+points-impl-Point-double-returns known =
+    double-steps P E.b known.args.self.x known.args.self.y known.args.self.z known.square-xx.result
+      known.add-x2.result known.add-m.result known.square-yy.result known.mul-t.result known.add-t2.result
+      known.add-s.result known.square-c.result known.add-c2.result known.add-c4.result known.add-c8.result
+      known.square-mm.result known.add-s2.result known.sub-x.result known.sub-d.result known.mul-e.result
+      known.sub-y.result known.mul-w.result known.add-z.result prime-secp256k1-p odd
+      (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+      (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+      known.square-xx.ensures.value known.add-x2.ensures.value known.add-m.ensures.value
+      known.square-yy.ensures.value known.mul-t.ensures.value known.add-t2.ensures.value
+      known.add-s.ensures.value known.square-c.ensures.value known.add-c2.ensures.value
+      known.add-c4.ensures.value known.add-c8.ensures.value known.square-mm.ensures.value
+      known.add-s2.ensures.value known.sub-x.ensures.value known.sub-d.ensures.value known.mul-e.ensures.value
+      known.sub-y.ensures.value known.mul-w.ensures.value known.add-z.ensures.value
+
+pub points-impl-Point-add-returns-then-is_zero-3 {𝓁} : needs.points-impl-Point-add-returns-then-is_zero-3-goal {𝓁}
+points-impl-Point-add-returns-then-is_zero-3 known =
+    let (of_u, of_s, of_h, of_r) =
+      brought P known.args.self.x known.args.self.y known.args.self.z known.args.other.x known.args.other.y
+        known.args.other.z known.square-tt.result known.mul-ttt.result known.square-oo.result
+        known.mul-ooo.result known.mul-u.result known.mul-s.result known.mul-u2.result known.mul-s2.result
+        known.sub-h.result known.sub-r.result known.square-tt.ensures.value known.mul-ttt.ensures.value
+        known.square-oo.ensures.value known.mul-ooo.ensures.value known.mul-u.ensures.value
+        known.mul-s.ensures.value known.mul-u2.ensures.value known.mul-s2.ensures.value
+        known.sub-h.ensures.value known.sub-r.ensures.value in
+    known.double.ensures.value
+    ∙ sym
+      (sum-tangent E known.args.self.x known.args.self.y known.args.self.z known.args.other.x
+        known.args.other.y known.args.other.z known.mul-u.result known.mul-s.result known.sub-h.result
+        known.sub-r.result prime-secp256k1-p
+        (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+        ((eqb-eq-false_iff _ _).0 (sym known.is_zero.ensures.value ∙ known.if-is_zero.is))
+        (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+        ((eqb-eq-false_iff _ _).0 (sym known.is_zero-2.ensures.value ∙ known.if-is_zero-2.is)) of_u of_s of_h
+        of_r ((eqb-eq-true_iff _ _).0 (sym known.is_zero-3.ensures.value ∙ known.if-is_zero-3.is))
+        ((eqb-eq-true_iff _ _).0 (sym known.is_zero-then-is_zero.ensures.value ∙ known.if-is_zero-then-is_zero.is)))
+
+pub points-impl-Point-add-returns-then-is_zero-4 {𝓁} : needs.points-impl-Point-add-returns-then-is_zero-4-goal {𝓁}
+points-impl-Point-add-returns-then-is_zero-4 known =
+    let (of_u, of_s, of_h, of_r) =
+      brought P known.args.self.x known.args.self.y known.args.self.z known.args.other.x known.args.other.y
+        known.args.other.z known.square-tt.result known.mul-ttt.result known.square-oo.result
+        known.mul-ooo.result known.mul-u.result known.mul-s.result known.mul-u2.result known.mul-s2.result
+        known.sub-h.result known.sub-r.result known.square-tt.ensures.value known.mul-ttt.ensures.value
+        known.square-oo.ensures.value known.mul-ooo.ensures.value known.mul-u.ensures.value
+        known.mul-s.ensures.value known.mul-u2.ensures.value known.mul-s2.ensures.value
+        known.sub-h.ensures.value known.sub-r.ensures.value in
+    known.infinity.ensures.value
+    ∙ sym
+      (sum-opposite E known.args.self.x known.args.self.y known.args.self.z known.args.other.x
+        known.args.other.y known.args.other.z known.mul-u.result known.mul-s.result known.sub-h.result
+        known.sub-r.result prime-secp256k1-p
+        (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+        ((eqb-eq-false_iff _ _).0 (sym known.is_zero.ensures.value ∙ known.if-is_zero.is))
+        (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+        ((eqb-eq-false_iff _ _).0 (sym known.is_zero-2.ensures.value ∙ known.if-is_zero-2.is)) of_u of_s of_h
+        of_r ((eqb-eq-true_iff _ _).0 (sym known.is_zero-3.ensures.value ∙ known.if-is_zero-3.is))
+        ((eqb-eq-false_iff _ _).0 (sym known.is_zero-then-is_zero.ensures.value ∙ known.if-is_zero-then-is_zero.is)))
+
+pub points-impl-Point-add-returns {𝓁} : needs.points-impl-Point-add-returns-goal {𝓁}
+points-impl-Point-add-returns known =
+    let (of_u, of_s, of_h, of_r) =
+      brought P known.args.self.x known.args.self.y known.args.self.z known.args.other.x known.args.other.y
+        known.args.other.z known.square-tt.result known.mul-ttt.result known.square-oo.result
+        known.mul-ooo.result known.mul-u.result known.mul-s.result known.mul-u2.result known.mul-s2.result
+        known.sub-h.result known.sub-r.result known.square-tt.ensures.value known.mul-ttt.ensures.value
+        known.square-oo.ensures.value known.mul-ooo.ensures.value known.mul-u.ensures.value
+        known.mul-s.ensures.value known.mul-u2.ensures.value known.mul-s2.ensures.value
+        known.sub-h.ensures.value known.sub-r.ensures.value in
+    let (of_x, of_y) =
+      chord-steps P known.mul-u.result known.mul-s.result known.sub-h.result known.sub-r.result
+        known.square-hh.result known.mul-hhh.result known.mul-v.result known.square-rr.result known.sub-q.result
+        known.add-v2.result known.sub-x.result known.sub-d.result known.mul-e.result known.mul-f.result
+        known.sub-y.result known.square-hh.ensures.value known.mul-hhh.ensures.value known.mul-v.ensures.value
+        known.square-rr.ensures.value known.sub-q.ensures.value known.add-v2.ensures.value
+        known.sub-x.ensures.value known.sub-d.ensures.value known.mul-e.ensures.value known.mul-f.ensures.value
+        known.sub-y.ensures.value in
+    sum-chord E known.args.self.x known.args.self.y known.args.self.z known.args.other.x known.args.other.y
+      known.args.other.z known.mul-u.result known.mul-s.result known.sub-h.result known.sub-r.result
+      prime-secp256k1-p
+      (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+      ((eqb-eq-false_iff _ _).0 (sym known.is_zero.ensures.value ∙ known.if-is_zero.is))
+      (known.bounded-4.ensures.value, known.bounded-5.ensures.value, known.bounded-6.ensures.value)
+      ((eqb-eq-false_iff _ _).0 (sym known.is_zero-2.ensures.value ∙ known.if-is_zero-2.is)) of_u of_s of_h of_r
+      known.sub-x.result known.sub-y.result known.mul-z.result
+      ((eqb-eq-false_iff _ _).0 (sym known.is_zero-3.ensures.value ∙ known.if-is_zero-3.is))
+      (known.bounded-7.ensures.value, known.bounded-8.ensures.value, known.bounded-9.ensures.value) of_x of_y
+      (known.mul-z.ensures.value ∙ ap (λ it. times P it known.sub-h.result) known.mul-zz.ensures.value)
+
+-- ---- The sum with a point that has coordinates
+
+-- How far (c, d) is from x and y, at the same z
+reached : (x y z c d tt ttt u2 s2 h r : ℕ)
+    → tt ≡ times P z z → ttt ≡ times P z tt → u2 ≡ times P c tt → s2 ≡ times P d ttt
+    → h ≡ minus P u2 x → r ≡ minus P s2 y
+    → (h ≡ minus P (times P c (times P z z)) x) × (r ≡ minus P (times P d (times P z (times P z z))) y)
+reached x y z c d tt ttt u2 s2 h r of_tt of_ttt of_u2 of_s2 of_h of_r =
+    (of_h ∙ ap (λ it. minus P it x) (of_u2 ∙ ap (times P c) of_tt),
+      of_r ∙ ap (λ it. minus P it y) (of_s2 ∙ ap (times P d) (of_ttt ∙ ap (times P z) of_tt)))
+
+pub points-impl-Point-add_affine-returns-then-is_zero {𝓁} : needs.points-impl-Point-add_affine-returns-then-is_zero-goal {𝓁}
+points-impl-Point-add_affine-returns-then-is_zero known =
+    known.new.ensures.value
+    ∙ sym (ap (λ it. add E it (affine known.args.c known.args.d))
+      (jacobian-none P known.args.self.x known.args.self.y known.args.self.z
+        (none known.is_zero.ensures.value known.if-is_zero.is)))
+
+pub points-impl-Point-add_affine-returns-then-is_zero-2 {𝓁} : needs.points-impl-Point-add_affine-returns-then-is_zero-2-goal {𝓁}
+points-impl-Point-add_affine-returns-then-is_zero-2 known =
+    let (of_h, of_r) =
+      reached known.args.self.x known.args.self.y known.args.self.z known.args.c known.args.d known.square-tt.result
+        known.mul-ttt.result known.mul-u2.result known.mul-s2.result known.sub-h.result known.sub-r.result
+        known.square-tt.ensures.value known.mul-ttt.ensures.value known.mul-u2.ensures.value
+        known.mul-s2.ensures.value known.sub-h.ensures.value known.sub-r.ensures.value in
+    known.double.ensures.value
+    ∙ sym
+      (mixed-tangent E known.args.self.x known.args.self.y known.args.self.z known.args.c known.args.d known.sub-h.result
+        known.sub-r.result prime-secp256k1-p
+        (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+        (some known.is_zero.ensures.value known.if-is_zero.is) known.bounded-4.ensures.value
+        known.bounded-5.ensures.value of_h of_r
+        (none known.is_zero-2.ensures.value known.if-is_zero-2.is)
+        (none known.is_zero-then-is_zero.ensures.value known.if-is_zero-then-is_zero.is))
+
+pub points-impl-Point-add_affine-returns-then-is_zero-3 {𝓁} : needs.points-impl-Point-add_affine-returns-then-is_zero-3-goal {𝓁}
+points-impl-Point-add_affine-returns-then-is_zero-3 known =
+    let (of_h, of_r) =
+      reached known.args.self.x known.args.self.y known.args.self.z known.args.c known.args.d known.square-tt.result
+        known.mul-ttt.result known.mul-u2.result known.mul-s2.result known.sub-h.result known.sub-r.result
+        known.square-tt.ensures.value known.mul-ttt.ensures.value known.mul-u2.ensures.value
+        known.mul-s2.ensures.value known.sub-h.ensures.value known.sub-r.ensures.value in
+    known.infinity.ensures.value
+    ∙ sym
+      (mixed-opposite E known.args.self.x known.args.self.y known.args.self.z known.args.c known.args.d known.sub-h.result
+        known.sub-r.result prime-secp256k1-p
+        (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+        (some known.is_zero.ensures.value known.if-is_zero.is) known.bounded-4.ensures.value
+        known.bounded-5.ensures.value of_h of_r
+        (none known.is_zero-2.ensures.value known.if-is_zero-2.is)
+        (some known.is_zero-then-is_zero.ensures.value known.if-is_zero-then-is_zero.is))
+
+pub points-impl-Point-add_affine-returns {𝓁} : needs.points-impl-Point-add_affine-returns-goal {𝓁}
+points-impl-Point-add_affine-returns known =
+    let (of_h, of_r) =
+      reached known.args.self.x known.args.self.y known.args.self.z known.args.c known.args.d known.square-tt.result
+        known.mul-ttt.result known.mul-u2.result known.mul-s2.result known.sub-h.result known.sub-r.result
+        known.square-tt.ensures.value known.mul-ttt.ensures.value known.mul-u2.ensures.value
+        known.mul-s2.ensures.value known.sub-h.ensures.value known.sub-r.ensures.value in
+    let (of_x, of_y) =
+      chord-steps P known.args.self.x known.args.self.y known.sub-h.result known.sub-r.result
+        known.square-hh.result known.mul-hhh.result known.mul-v.result known.square-rr.result known.sub-q.result
+        known.add-v2.result known.sub-x.result known.sub-g.result known.mul-e.result known.mul-f.result
+        known.sub-y.result known.square-hh.ensures.value known.mul-hhh.ensures.value known.mul-v.ensures.value
+        known.square-rr.ensures.value known.sub-q.ensures.value known.add-v2.ensures.value
+        known.sub-x.ensures.value known.sub-g.ensures.value known.mul-e.ensures.value known.mul-f.ensures.value
+        known.sub-y.ensures.value in
+    mixed-chord E known.args.self.x known.args.self.y known.args.self.z known.args.c known.args.d known.sub-h.result
+        known.sub-r.result prime-secp256k1-p
+        (known.bounded.ensures.value, known.bounded-2.ensures.value, known.bounded-3.ensures.value)
+        (some known.is_zero.ensures.value known.if-is_zero.is) known.bounded-4.ensures.value
+        known.bounded-5.ensures.value of_h of_r
+      known.sub-x.result known.sub-y.result known.mul-z.result
+      (some known.is_zero-2.ensures.value known.if-is_zero-2.is)
+      (known.bounded-6.ensures.value, known.bounded-7.ensures.value, known.bounded-8.ensures.value) of_x of_y
+      known.mul-z.ensures.value
+
+-- ---- k times a point
+
+-- Whether a binary digit is 1, as the code asks for it
+digit : (byte m : ℕ) (odd : Bool) → byte ≡ m % 256 → odd ≡ eqb (byte % 2) 1 → eqb (m % 2) 0 ≡ not odd
+digit byte m odd of_byte is = grind only (of_byte, is, eqb-eq-true_iff (m % 2) 0, eqb-eq-true_iff (byte % 2) 1)
+
+pub points-impl-Point-multiple-loop-left-init {𝓁} : needs.points-impl-Point-multiple-loop-left-init-goal {𝓁}
+points-impl-Point-multiple-loop-left-init known = (omega, known.infinity-sum.ensures.value ∙ sym (multiple-none _ _ _))
+
+pub points-impl-Point-multiple-loop-left-preserved {𝓁} : needs.points-impl-Point-multiple-loop-left-preserved-goal {𝓁}
+points-impl-Point-multiple-loop-left-preserved known =
+    let T = affine known.args.x known.args.y in
+    let before = known.loop-left.left in
+    let left = known.left.result in
+    let m = known.args.k / 2 ^ left in
+    let (most, so_far) = known.loop-left.invariant in
+    let again : before ≡ left + 1 = omega only (known.left.is, known.loop-left-test.is) in
+    let twice : point known.double-twice.result ≡ double E (multiple E (256 - before) (known.args.k / 2 ^ before) T) =
+      known.double-twice.ensures.value ∙ ap (double E) so_far in
+    let of_digit = digit known.low_byte.result m known.odd.result
+      (known.low_byte.ensures.value ∙ ap (λ it. it % 256) known.shift_right.ensures.value) known.odd.is in
+    let next = multiple-next E known.args.k before left T most again in
+    elim known.if-odd.branch [
+      | inl way ↦
+        (omega only (again, most),
+          ap point way.value-is ∙ way.add_affine-sum.ensures.value ∙ ap (λ it. add E it T) twice
+          ∙ sym (next ∙ ap (λ b. let Q = double E (multiple E (256 - before) (known.args.k / 2 ^ before) T) in cond b Q (add E Q T))
+              (of_digit ∙ ap not way.if-odd.is)))
+      | inr way ↦
+        (omega only (again, most),
+          ap point way.value-is ∙ twice
+          ∙ sym (next ∙ ap (λ b. let Q = double E (multiple E (256 - before) (known.args.k / 2 ^ before) T) in cond b Q (add E Q T))
+              (of_digit ∙ ap not way.if-odd.is)))
+    ]

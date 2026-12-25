@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "fp256k1",
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//field",
+        "//weierstrass",
+        "//word",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "fp256k1_test",
+    size = "small",
+    crate = ":fp256k1",
+)

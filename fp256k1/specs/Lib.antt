@@ -1,0 +1,23 @@
+-- The numbers modulo the prime of secp256k1, and the points of the curve: SEC 2, version 2.0, section 2.4.1
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌^◌
+pub from Rattle.field.specs use minus, plus, times
+pub from Rattle.weierstrass.specs use Curve, add, affine, double, infinity, jacobian, multiple
+use Rattle.weierstrass.specs as weierstrass
+from Rattle.fp256k1.types use points-Point
+from std.Option use Option, none, some
+
+abbrev pub P : ℕ
+P = 2 ^ 256 - 2 ^ 32 - 977
+
+-- y^2 = x^3 + 7
+abbrev pub E : Curve
+E = record { p = P; a = 0; b = 7 }
+
+-- The points that code holds with z, and with x and y alone, where None is infinity
+abbrev pub point : points-Point ℕ → weierstrass.Point
+point t = jacobian P t.x t.y t.z
+
+abbrev pub finite : Option (ℕ × ℕ) → weierstrass.Point
+finite none = infinity
+finite (some q) = affine q.0 q.1

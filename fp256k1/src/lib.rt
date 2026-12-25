@@ -1,0 +1,211 @@
+//! Arithmetic modulo the prime of secp256k1, proved to compute what `specs/Lib.antt` says
+//!
+//! P is only a little below 2^256, so a product needs no form of Montgomery's: its upper half is folded onto the lower
+//! one. A clause sees an `Fp` as the number below P that it is. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod points;
+mod powers;
+#[cfg(test)]
+mod tests;
+
+pub use points::Point;
+
+use field::{Limbs, Wide};
+use std::marker::Model;
+use word::U256;
+
+/// 2^256 - P. To add it is to subtract P, but for a multiple of 2^256.
+const GAP: u64 = 0x1000003d1;
+
+/// A number below P
+#[derive(Clone, Copy)]
+pub struct Fp {
+    limbs: Limbs,
+    ghost below: { limbs < specs.P },
+}
+
+impl Model for Fp {
+    ghost Value = { ℕ };
+    ghost Fp = { λ limbs. limbs };
+}
+
+/// Subtracts P if that can be done. For most numbers the highest limb rules it out.
+#[inline(always)]
+fn settled(n: Wide) -> Limbs
+    requires { n < 2 * specs.P }
+    ensures { result ≡ n % specs.P }
+{
+    let low = n.low;
+    if !n.high && low.w3 != u64::MAX {
+        return low;
+    }
+    let less = low.plus(Limbs::new(GAP, 0, 0, 0));
+    less.low.bounded();
+    if n.high || less.high { less.low } else { low }
+}
+
+/// One digit of a product: t + a * digit, with its lowest limb apart
+#[inline(always)]
+fn row(t: Limbs, a: Limbs, digit: u64) -> (u64, Limbs)
+    ensures { result.0 + 2 ^ 64 * result.1 ≡ t + a * digit }
+{
+    let (w0, c) = a.w0.carrying_mul_add(digit, t.w0, 0);
+    let (w1, c) = a.w1.carrying_mul_add(digit, t.w1, c);
+    let (w2, c) = a.w2.carrying_mul_add(digit, t.w2, c);
+    let (w3, c) = a.w3.carrying_mul_add(digit, t.w3, c);
+    (w0, Limbs::new(w1, w2, w3, c))
+}
+
+/// A number of 512 bits modulo P. Since 2^256 is P + GAP, the upper half counts GAP times. That leaves 34 bits above
+/// 2^256, which are folded once more.
+#[inline(always)]
+fn folded(low: Limbs, high: Limbs) -> Limbs
+    ensures { result ≡ (low + 2 ^ 256 * high) % specs.P }
+{
+    let (r0, r) = row(low, high, GAP);
+    let (w0, c) = r.w3.carrying_mul_add(GAP, r0, 0);
+    settled(Limbs::new(w0, r.w0, r.w1, r.w2).plus(Limbs::new(0, c, 0, 0)))
+}
+
+/// a * b modulo P
+#[inline(always)]
+fn product(a: Limbs, b: Limbs) -> Limbs
+    ensures { result ≡ a * b % specs.P }
+{
+    let (t0, t) = row(Limbs::new(0, 0, 0, 0), a, b.w0);
+    let (t1, t) = row(t, a, b.w1);
+    let (t2, t) = row(t, a, b.w2);
+    let (t3, t) = row(t, a, b.w3);
+    folded(Limbs::new(t0, t1, t2, t3), t)
+}
+
+/// a * a modulo P: the products of two different limbs count twice.
+#[inline(always)]
+fn squared(a: Limbs) -> Limbs
+    ensures { result ≡ a * a % specs.P }
+{
+    let (x1, c) = a.w1.carrying_mul_add(a.w0, 0, 0);
+    let (x2, c) = a.w2.carrying_mul_add(a.w0, c, 0);
+    let (y3, y4) = a.w3.carrying_mul_add(a.w0, c, 0);
+    let (x3, c) = a.w2.carrying_mul_add(a.w1, y3, 0);
+    let (x4, y5) = a.w3.carrying_mul_add(a.w1, y4, c);
+    let (x5, x6) = a.w3.carrying_mul_add(a.w2, y5, 0);
+    let (d1, k) = x1.carrying_add(x1, false);
+    let (d2, k) = x2.carrying_add(x2, k);
+    let (d3, k) = x3.carrying_add(x3, k);
+    let (d4, k) = x4.carrying_add(x4, k);
+    let (d5, k) = x5.carrying_add(x5, k);
+    let (d6, d7) = x6.carrying_add(x6, k);
+    let (t0, h0) = a.w0.carrying_mul_add(a.w0, 0, 0);
+    let (l1, h1) = a.w1.carrying_mul_add(a.w1, 0, 0);
+    let (l2, h2) = a.w2.carrying_mul_add(a.w2, 0, 0);
+    let (l3, h3) = a.w3.carrying_mul_add(a.w3, 0, 0);
+    let (t1, k) = d1.carrying_add(h0, false);
+    let (t2, k) = d2.carrying_add(l1, k);
+    let (t3, k) = d3.carrying_add(h1, k);
+    let (t4, k) = d4.carrying_add(l2, k);
+    let (t5, k) = d5.carrying_add(h2, k);
+    let (t6, k) = d6.carrying_add(l3, k);
+    let (t7, _) = h3.carrying_add(d7 as u64, k);
+    folded(Limbs::new(t0, t1, t2, t3), Limbs::new(t4, t5, t6, t7))
+}
+
+impl Fp {
+    /// Every element is below P.
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now < specs.P }
+    {
+        let _limbs = self.limbs;
+    }
+
+    #[inline]
+    pub fn zero() -> Fp
+        ensures { result ≡ 0 }
+    {
+        Fp { limbs: Limbs::new(0, 0, 0, 0) }
+    }
+
+    #[inline]
+    pub fn one() -> Fp
+        ensures { result ≡ 1 }
+    {
+        Fp { limbs: Limbs::new(1, 0, 0, 0) }
+    }
+
+    /// The element that a number is modulo P
+    #[inline]
+    pub fn of(n: U256) -> Fp
+        ensures { result ≡ n % specs.P }
+    {
+        n.bounded();
+        Fp { limbs: settled(Wide { low: Limbs::of(n), high: false }) }
+    }
+
+    #[inline]
+    pub fn number(self) -> U256
+        ensures { result ≡ self }
+    {
+        self.limbs.word()
+    }
+
+    #[inline]
+    pub fn is_zero(self) -> bool
+        ensures { result ≡ eqb self 0 }
+    {
+        self.limbs.is_zero()
+    }
+
+    #[inline]
+    pub fn is(self, other: Fp) -> bool
+        ensures { result ≡ eqb self other }
+    {
+        self.limbs.is(other.limbs)
+    }
+
+    /// Processors can't foresee whether a sum has a bit more, so nothing jumps for it.
+    #[inline]
+    pub fn add(self, other: Fp) -> Fp
+        ensures { result ≡ specs.plus specs.P self other }
+    {
+        let sum = self.limbs.plus(other.limbs);
+        let gap = if sum.high { GAP } else { 0 };
+        let less = sum.low.plus(Limbs::new(gap, 0, 0, 0));
+        Fp { limbs: settled(less) }
+    }
+
+    /// The same here: P is added exactly if the difference went below 0.
+    #[inline]
+    pub fn sub(self, other: Fp) -> Fp
+        ensures { result ≡ specs.minus specs.P self other }
+    {
+        let (less, borrow) = self.limbs.minus(other.limbs);
+        let gap = if borrow { GAP } else { 0 };
+        let (limbs, _) = less.minus(Limbs::new(gap, 0, 0, 0));
+        limbs.bounded();
+        less.bounded();
+        Fp { limbs }
+    }
+
+    #[inline]
+    pub fn neg(self) -> Fp
+        ensures { result ≡ specs.minus specs.P 0 self }
+    {
+        Fp::zero().sub(self)
+    }
+
+    pub fn mul(self, other: Fp) -> Fp
+        ensures { result ≡ specs.times specs.P self other }
+    {
+        Fp { limbs: product(self.limbs, other.limbs) }
+    }
+
+    pub fn square(self) -> Fp
+        ensures { result ≡ specs.times specs.P self self }
+    {
+        Fp { limbs: squared(self.limbs) }
+    }
+}

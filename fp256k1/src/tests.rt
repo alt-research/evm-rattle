@@ -1,0 +1,285 @@
+//! Known results, which Python's integers gave
+
+use super::*;
+
+fn fp(w0: u64, w1: u64, w2: u64, w3: u64) -> Fp {
+    Fp::of(U256::new(w0, w1, w2, w3))
+}
+
+/// The sum, the difference both ways, the product and the square of the first
+fn give(a: Fp, b: Fp, sum: Fp, less: Fp, back: Fp, product: Fp, square: Fp) -> bool {
+    a.add(b).is(sum)
+        && b.add(a).is(sum)
+        && a.sub(b).is(less)
+        && b.sub(a).is(back)
+        && a.mul(b).is(product)
+        && b.mul(a).is(product)
+        && a.square().is(square)
+        && a.mul(a).is(square)
+}
+
+#[test]
+fn numbers_1()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0x4f72fd3f7d254db8, 0x5db233956ea88f4b, 0xcea8684b60033cd6, 0x750b79840a35e888);
+    let b = fp(0x6ebbec4cc598e827, 0xfde8ec5e3e154459, 0x2c54a01283037cad, 0xaacdabbb49c9c607);
+    let sum = fp(0xbe2ee98d42be39b0, 0x5b9b1ff3acbdd3a4, 0xfafd085de306b984, 0x1fd9253f53ffae8f);
+    let less = fp(0xe0b710f1b78c61c0, 0x5fc9473730934af1, 0xa253c838dcffc028, 0xca3dcdc8c06c2281);
+    let back = fp(0x1f48ef0d48739a6f, 0xa036b8c8cf6cb50e, 0x5dac37c723003fd7, 0x35c232373f93dd7e);
+    let product = fp(0xd23583bb74d1142a, 0xa9ba06881e5843de, 0x533e02bf09fc76f7, 0xe6c1d071a4ec4980);
+    let square = fp(0x81e89d4ba13edb3d, 0x878e5fdba5d655dc, 0x5efea62a72c01441, 0x18fc3f26e5fc31bd);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_2()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0x8e56916a518a4444, 0xf0969fe15284b2bf, 0x9a1ac067541b8ee6, 0xd2aeeaf914c7d3fd);
+    let b = fp(0x4997082c8b7e20bf, 0x294b97d08e798166, 0x45fff12fb4d7a20d, 0xf09b30460cce5b34);
+    let sum = fp(0xd7ed9997dd0868d4, 0x19e237b1e0fe3425, 0xe01ab19708f330f4, 0xc34a1b3f21962f31);
+    let less = fp(0x44bf893cc60c1fb4, 0xc74b0810c40b3159, 0x541acf379f43ecd9, 0xe213bab307f978c9);
+    let back = fp(0xbb4076c239f3dc7b, 0x38b4f7ef3bf4cea6, 0xabe530c860bc1326, 0x1dec454cf8068736);
+    let product = fp(0xbeb0016f9de0d216, 0x710afe5947b24956, 0x157b49a5a3884c7f, 0x9d65be315301cccd);
+    let square = fp(0xbe973c8a81017b0b, 0x58ddd3efa16da74a, 0x26b0fe5c708dd5d1, 0x36cba0469654245b);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_3()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0x77eeb71d894a472b, 0x08c25300fecf0c92, 0xda6f2974beeb65d1, 0xfde9c7e9675be2b6);
+    let b = fp(0x376f3052c49915f5, 0x9009eb69b50f9ca5, 0xc66f555c240a9775, 0xd7a7836fcaf25f54);
+    let sum = fp(0xaf5de7714de360f1, 0x98cc3e6ab3dea937, 0xa0de7ed0e2f5fd46, 0xd5914b59324e420b);
+    let less = fp(0x407f86cac4b13136, 0x78b8679749bf6fed, 0x13ffd4189ae0ce5b, 0x264244799c698362);
+    let back = fp(0xbf8079343b4ecaf9, 0x87479868b6409012, 0xec002be7651f31a4, 0xd9bdbb8663967c9d);
+    let product = fp(0xf195a74398551932, 0xa30a2d9a0d2faf2c, 0xc33f119b5eba700e, 0x147c3e0a8ff7edd8);
+    let square = fp(0xa9a6042c46143e22, 0x6fe4059e9509f05c, 0xfad9e6a37eb85bdd, 0xfaba41af2f8485a2);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_4()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0xa7d0ba3f0605fca2, 0x02f93eb042e9c091, 0x2271615630ce9ba5, 0x5e0466a76c3472ad);
+    let b = fp(0xff64e5945d64f7d6, 0x723bdd10f425233b, 0xd7bea6cd4808ebb5, 0x7a0e0583f37151c4);
+    let sum = fp(0xa7359fd3636af478, 0x75351bc1370ee3cd, 0xfa30082378d7875a, 0xd8126c2b5fa5c471);
+    let less = fp(0xa86bd4a9a8a100fb, 0x90bd619f4ec49d55, 0x4ab2ba88e8c5afef, 0xe3f6612378c320e8);
+    let back = fp(0x57942b55575efb34, 0x6f429e60b13b62aa, 0xb54d4577173a5010, 0x1c099edc873cdf17);
+    let product = fp(0xf75065e22ea2aa26, 0x9ce69c3c64ee6ea2, 0xc83593c16b22eb92, 0x8b3bb8253464ad01);
+    let square = fp(0xc3cf1b8b68ba580d, 0xfb2d2fe4db7f55d4, 0x9ac9af8dc4227d46, 0x90f784b1c686dfe3);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_5()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let b = fp(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let sum = fp(0xfffffffefffffc2d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let less = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let back = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let product = fp(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let square = fp(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_6()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let b = fp(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let sum = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let less = fp(0xfffffffefffffc2d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let back = fp(0x0000000000000002, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let product = fp(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let square = fp(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_7()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let b = fp(0x0000000000000002, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let sum = fp(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let less = fp(0xfffffffefffffc2c, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let back = fp(0x0000000000000003, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let product = fp(0xfffffffefffffc2d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let square = fp(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_8()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0x00000001000003d1, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let b = fp(0xfffffffdfffff85e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let sum = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let less = fp(0x00000002000007a2, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let back = fp(0xfffffffcfffff48d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let product = fp(0xfffff85cfff16b8e, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff);
+    let square = fp(0x000007a2000e90a1, 0x0000000000000001, 0x0000000000000000, 0x0000000000000000);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_9()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0xffffffffffffffff);
+    let b = fp(0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0x0000000000000000);
+    let sum = fp(0x00000001000003d0, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let less = fp(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0xfffffffffffffffe);
+    let back = fp(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0x0000000000000001);
+    let product = fp(0xfffffffefffffc2f, 0xffffffffffffffff, 0xfffffffefffffc2e, 0x00000001000003d1);
+    let square = fp(0x000007a1000e8cd0, 0x0000000000000001, 0x00000001000003d1, 0xfffffffdfffff85e);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_10()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x8000000000000000);
+    let b = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x8000000000000000);
+    let sum = fp(0x00000001000003d1, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let less = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let back = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let product = fp(0x400001e84003a334, 0x0000000000000000, 0x0000000000000000, 0x4000000000000000);
+    let square = fp(0x400001e84003a334, 0x0000000000000000, 0x0000000000000000, 0x4000000000000000);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_11()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0xfffffffefffffc2f, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff);
+    let b = fp(0x00000001000003d0, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let sum = fp(0xffffffffffffffff, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff);
+    let less = fp(0xfffffffdfffff85f, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff);
+    let back = fp(0x00000001000003d0, 0x0000000000000001, 0x0000000000000000, 0x0000000000000000);
+    let product = fp(0xfffffffefffffc2f, 0xfffffffefffffc2f, 0xffffffffffffffff, 0xffffffffffffffff);
+    let square = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000001, 0x0000000000000000);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_12()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let b = fp(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let sum = fp(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let less = fp(0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let back = fp(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let product = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    let square = fp(0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+#[test]
+fn numbers_13()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0xffffffffffffffff, 0xffffffffffffffff, 0x0000000000000000, 0x0000000000000000);
+    let b = fp(0xfffffffefffffc2f, 0xffffffffffffffff, 0xfffffffffffffffe, 0xffffffffffffffff);
+    let sum = fp(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let less = fp(0xffffffffffffffff, 0xffffffffffffffff, 0x0000000000000001, 0x0000000000000000);
+    let back = fp(0xfffffffefffffc30, 0xffffffffffffffff, 0xfffffffffffffffd, 0xffffffffffffffff);
+    let product = fp(0xfffffffefffffc2f, 0xffffffffffffffff, 0x0000000000000000, 0x0000000000000000);
+    let square = fp(0x0000000000000001, 0x0000000000000000, 0xfffffffffffffffe, 0xffffffffffffffff);
+    assert!(give(a, b, sum, less, back, product, square));
+}
+
+/// Numbers of 256 bits that aren't below P
+#[test]
+fn large_numbers()
+    panics_only_if { ⊤ }
+{
+    let n = U256::new(0xfffffffefffffc2f, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    assert!(Fp::of(n).is_zero());
+    let n = U256::new(0xfffffffefffffc34, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    assert!(Fp::of(n).is(fp(5, 0, 0, 0)));
+    let n = U256::new(0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    assert!(Fp::of(n).is(fp(0x1000003d0, 0, 0, 0)));
+    let n = U256::new(0xfffffffefffffc2e, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    assert!(!Fp::of(n).is_zero());
+}
+
+#[test]
+fn inverse_and_root()
+    panics_only_if { ⊤ }
+{
+    let a = fp(0x67728fccae594d41, 0xb8e3469886f176c9, 0x395698b7d6e88563, 0xe6fba31f1d6bd29b);
+    assert!(a.invert().is(fp(0x3eb383ed62f95511, 0xf0905704d421cf65, 0x926b4b8d4572d2d2, 0x999b87108bfd3fc0)));
+    assert!(Fp::zero().invert().is_zero());
+    let square = fp(0x30fb222b2a826a17, 0x7e07c50e64f84860, 0x544b33d8936db63b, 0xc7db5da410c41212);
+    assert!(square.root().is(fp(0x0c089c563633bda5, 0xec4b9aa01f9d60dd, 0x75093c27d6a7071e, 0xbede0944b02cc791)));
+    assert!(square.root().square().is(square));
+    let none = fp(3, 0, 0, 0);
+    assert!(!none.root().square().is(none));
+}
+
+fn stands_for(t: Point, x: Fp, y: Fp) -> bool {
+    match t.to_affine() {
+        Some((s, t)) => s.is(x) && t.is(y),
+        None => false,
+    }
+}
+
+/// j G and k G, their sum, twice the first, and the sums that aren't of two different points
+#[test]
+fn points()
+    panics_only_if { ⊤ }
+{
+    let x = fp(0x59f2815b16f81798, 0x029bfcdb2dce28d9, 0x55a06295ce870b07, 0x79be667ef9dcbbac);
+    let y = fp(0x9c47d08ffb10d4b8, 0xfd17b448a6855419, 0x5da4fbfc0e1108a8, 0x483ada7726a3c465);
+    let j = U256::new(0xd346ca86eee02c31, 0xa9577aee91ae5d80, 0xbef23d456d8c72af, 0x101d3e1b03d7fc1a);
+    let first = Point::multiple(j, x, y);
+    let k = U256::new(0x37fcebf3f0829571, 0xf83bfbfbdfa1c7cc, 0x359158e3c938976e, 0x679d98893acad028);
+    let second = Point::multiple(k, x, y);
+    let jx = fp(0x106f0c27262be4d5, 0x85d384fc506b3896, 0xf5a98825f5751789, 0x30d028c77b376067);
+    let jy = fp(0x5d1c2fd45cdaafbc, 0xf422aeb2958720f2, 0xf0aa62ee8d2757f2, 0x915bb032b44bd4df);
+    let kx = fp(0x28e75e6b4c6ba266, 0x64463c488cc4b77d, 0xe79d9ae297fe5e8f, 0x3e657c5a4df34b02);
+    let ky = fp(0x2f07ae6aaec47bc9, 0x5832c14d86f2664d, 0xbb6f8b8180b9a87c, 0x6f65035c7abd6b0c);
+    let sx = fp(0x80831aa7441a475d, 0x9106d985fcb2aeed, 0xebef03227a561613, 0xa8ec336887748b79);
+    let sy = fp(0x43439815569f7ecf, 0x1c6cdfa3235e9047, 0xb19e923472d1264e, 0x06e2c7814b00e87c);
+    let dx = fp(0xb35eec3875b64af3, 0xee854b3e569e075c, 0x9211a47775ec95ec, 0xb6cf9926a33b60cc);
+    let dy = fp(0xb86d6c7760a7d99c, 0x739aeb602cecc1f3, 0x4f414633f8b93e01, 0xf3db3a0180606b77);
+    assert!(stands_for(first, jx, jy) && stands_for(second, kx, ky));
+    assert!(stands_for(first.add(second), sx, sy) && stands_for(second.add(first), sx, sy));
+    assert!(stands_for(first.add_affine(kx, ky), sx, sy) && stands_for(second.add_affine(jx, jy), sx, sy));
+    assert!(stands_for(first.double(), dx, dy));
+    assert!(stands_for(first.add(first), dx, dy) && stands_for(first.add_affine(jx, jy), dx, dy));
+    assert!(first.add_affine(jx, jy.neg()).to_affine().is_none());
+    assert!(first.add(Point::new(jx, jy.neg())).to_affine().is_none());
+    let none = Point::infinity();
+    assert!(none.double().to_affine().is_none() && none.add(none).to_affine().is_none());
+    assert!(stands_for(none.add_affine(x, y), x, y) && stands_for(first.add(none), jx, jy));
+    assert!(stands_for(none.add(first), jx, jy));
+}
+
+/// N times G is infinity, as the curve has N points.
+#[test]
+fn order()
+    panics_only_if { ⊤ }
+{
+    let x = fp(0x59f2815b16f81798, 0x029bfcdb2dce28d9, 0x55a06295ce870b07, 0x79be667ef9dcbbac);
+    let y = fp(0x9c47d08ffb10d4b8, 0xfd17b448a6855419, 0x5da4fbfc0e1108a8, 0x483ada7726a3c465);
+    let n = U256::new(0xbfd25e8cd0364141, 0xbaaedce6af48a03b, 0xfffffffffffffffe, 0xffffffffffffffff);
+    let one = U256::from_u64(1);
+    assert!(Point::multiple(n, x, y).to_affine().is_none());
+    assert!(stands_for(Point::multiple(n.add(one), x, y), x, y));
+    assert!(stands_for(Point::multiple(n.sub(one), x, y), x, y.neg()));
+    assert!(stands_for(Point::multiple(one, x, y), x, y));
+    assert!(Point::multiple(U256::from_u64(0), x, y).to_affine().is_none());
+}

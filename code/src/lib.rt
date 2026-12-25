@@ -3,6 +3,7 @@
 #![targets("x86_64-linux")]
 #![total]
 
+use core::slice::copy_chunk_at;
 use std::marker::Model;
 use word::U256;
 
@@ -106,6 +107,11 @@ impl Code {
         ensures { result ≡ specs.push_data self.now place size }
         ensures inside { place < 2 ^ 63 }
     {
+        if size <= 8 {
+            // All of it is in one digit.
+            let first = u64::from_be_bytes(copy_chunk_at::<u8, 8>(&self.bytes, place));
+            return U256::from_u64(first >> (64 - 8 * size as u32));
+        }
         U256::read(&self.bytes, place).shift_right(256 - 8 * size as u32)
     }
 }

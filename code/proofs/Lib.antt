@@ -111,45 +111,75 @@ found_padded code place size inside few =
     ∙ take-append size rest (replicate 32 0)
     ∙ ap (λ it. take size rest ++ it) (take-replicate (size - length rest) 32 0 ∙ ap (λ it. replicate it 0) left)
 
--- Shifting a word right leaves the number of its first bytes.
-pub first_bytes : (bytes : List ℕ) (size by : ℕ)
+-- Shifting a number of `count` bytes right leaves the number of the first ones.
+pub first_bytes : (bytes : List ℕ) (count size by : ℕ)
     → AreBytes bytes
-    → length bytes ≡ 32
-    → size ≤ 32
-    → by ≡ 256 - 8 * size
+    → length bytes ≡ count
+    → size ≤ count
+    → by ≡ 8 * count - 8 * size
     → of_big_endian bytes / 2 ^ by ≡ of_big_endian (take size bytes)
-first_bytes bytes size by each whole few is =
+first_bytes bytes count size by each whole few is =
     let rest = drop size bytes in
-    let left : length rest ≡ 32 - size = length-drop size bytes ∙ ap (λ it. it - size) whole in
+    let left : length rest ≡ count - size = length-drop size bytes ∙ ap (λ it. it - size) whole in
     let power : 2 ^ by ≡ 256 ^ length rest =
-      ap (λ it. 2 ^ it) {y = 8 * (32 - size)} (omega only (is, few)) ∙ bits_of_bytes (32 - size) ∙ ap (λ it. 256 ^ it) (sym left) in
+      ap (λ it. 2 ^ it) {y = 8 * (count - size)} (omega only (is, few)) ∙ bits_of_bytes (count - size)
+      ∙ ap (λ it. 256 ^ it) (sym left) in
     let parts = take-append-drop size bytes in
     ap (λ it. of_big_endian bytes / it) power
     ∙ ap (λ it. of_big_endian it / 256 ^ length rest) (sym parts)
     ∙ number_front (take size bytes) rest (bytes-drop size bytes each)
+
+-- The data of a PUSH, from `count` bytes that are read at once
+pub from_group : (code : List ℕ) (place count size by : ℕ)
+    → AreBytes (code ++ replicate 32 0)
+    → place ≤ length code
+    → count ≤ 32
+    → size ≤ count
+    → by ≡ 8 * count - 8 * size
+    → of_big_endian (take count (drop place (code ++ replicate 32 0))) / 2 ^ by ≡ push_data code place size
+from_group code place count size by each inside most few is =
+    let rest = drop place (code ++ replicate 32 0) in
+    let found = take count rest in
+    let found_is : rest ≡ found ++ drop count rest = sym (take-append-drop count rest) in
+    let each_found : AreBytes found =
+      bytes-front found (drop count rest) (subst AreBytes found_is (bytes-drop place (code ++ replicate 32 0) each)) in
+    let whole : length found ≡ count =
+      omega only (length-take count rest, length-drop place (code ++ replicate 32 0), length-append code (replicate 32 0),
+        length-replicate {A = ℕ} 32 0, inside, most) in
+    let shorter : take size found ≡ take size rest =
+      take-take size count rest ∙ ap (λ it. take it rest) (min-eq_left few) in
+    first_bytes found count size by each_found whole few is
+    ∙ ap of_big_endian (shorter ∙ found_padded code place size inside (omega only (few, most)))
+
+pub impl-Code-push_data-returns-then-size-le8 {𝓁} : needs.impl-Code-push_data-returns-then-size-le8-goal {𝓁}
+impl-Code-push_data-returns-then-size-le8 known =
+    let self = known.fields_of-self in
+    let place = known.args.place in
+    let size = known.args.size in
+    let by = 64 - 8 * size in
+    let code = take self.len self.bytes in
+    let is : known.args.self.now ≡ code = known.fields_of-self.is in
+    let inside : place ≤ length code = subst (λ it. place ≤ length it) is known.requires.unnamed-1 in
+    let stored : known.deref.result.now ≡ code ++ replicate 32 0 = known.deref.ensures.value ∙ known.invariant_of-self.padded.1 in
+    known.from_u64.ensures.value
+    ∙ ap (λ it. it / 2 ^ by)
+      (known.from_be_bytes-first.ensures.value.0
+        ∙ ap of_big_endian (known.copy_chunk_at.ensures.value ∙ ap (λ it. take 8 (drop place it)) stored))
+    ∙ from_group code place 8 size by (subst AreBytes stored known.deref.range-items) inside (omega only) known.if-size-le8.is refl
+    ∙ ap (λ it. push_data it place size) (sym is)
 
 pub impl-Code-push_data-returns {𝓁} : needs.impl-Code-push_data-returns-goal {𝓁}
 impl-Code-push_data-returns known =
     let self = known.fields_of-self in
     let place = known.args.place in
     let size = known.args.size in
+    let by = 256 - 8 * size in
     let code = take self.len self.bytes in
-    let all = code ++ replicate 32 0 in
     let is : known.args.self.now ≡ code = known.fields_of-self.is in
     let inside : place ≤ length code = subst (λ it. place ≤ length it) is known.requires.unnamed-1 in
-    let stored : known.deref.result.now ≡ all = known.deref.ensures.value ∙ known.invariant_of-self.padded.1 in
-    let each : AreBytes all = subst AreBytes stored known.deref.range-items in
-    let found = take 32 (drop place all) in
-    let found_is : drop place all ≡ found ++ drop 32 (drop place all) = sym (take-append-drop 32 (drop place all)) in
-    let each_found : AreBytes found =
-      bytes-front found (drop 32 (drop place all)) (subst AreBytes found_is (bytes-drop place all each)) in
-    let whole : length found ≡ 32 =
-      omega only (length-take 32 (drop place all), length-drop place all, length-append code (replicate 32 0),
-        length-replicate {A = ℕ} 32 0, inside) in
-    let shorter : take size found ≡ take size (drop place all) =
-      take-take size 32 (drop place all) ∙ ap (λ it. take it (drop place all)) (min-eq_left known.requires.size.1) in
+    let stored : known.deref-2.result.now ≡ code ++ replicate 32 0 = known.deref-2.ensures.value ∙ known.invariant_of-self.padded.1 in
     known.shift_right.ensures.value
-    ∙ ap (λ it. it / 2 ^ (256 - 8 * size)) (known.read.ensures.value ∙ ap (λ it. of_big_endian (take 32 (drop place it))) stored)
-    ∙ first_bytes found size (256 - 8 * size) each_found whole known.requires.size.1 refl
-    ∙ ap of_big_endian (shorter ∙ found_padded code place size inside known.requires.size.1)
+    ∙ ap (λ it. it / 2 ^ by) (known.read.ensures.value ∙ ap (λ it. of_big_endian (take 32 (drop place it))) stored)
+    ∙ from_group code place 32 size by (subst AreBytes stored known.deref-2.range-items) inside (omega only)
+      known.requires.size.1 refl
     ∙ ap (λ it. push_data it place size) (sym is)

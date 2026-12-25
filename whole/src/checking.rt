@@ -4,6 +4,7 @@ use std::marker::Model;
 use std::thread;
 use crate::access_list_bytes;
 use crate::ahead::execute_ahead;
+use crate::crew::{Crew, Opening};
 use blocks::{Block, Executed, Outcome, Withdrawal};
 use bodies::{Body, Entry, decode, listed, sent, withdrawal_bytes};
 use chain::{Schedule, blob_price, valid};
@@ -12,7 +13,6 @@ use headers::Header;
 use keccak::keccak256;
 use receipts::{bloom, receipt};
 use requests::{deposits, requests_hash};
-use signed::transaction;
 use state::next_root;
 use tables::Table;
 use transactions::Transaction;
@@ -100,15 +100,16 @@ fn all_sent(entries: &[Entry]) -> Vec<Vec<u8>>
     all
 }
 
-/// Each transaction as the EVM runs it. Nothing if one isn't a transaction or is badly signed.
-#[total]
-fn opened(entries: &[Entry]) -> Option<Vec<Transaction>>
+/// Each transaction as the EVM runs it. Nothing if one isn't a transaction or is badly signed. `opening` may have some
+/// of them open already.
+#[partial]
+fn opened(entries: &[Entry], opening: &Opening) -> Option<Vec<Transaction>>
     ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
     ensures only { (txs : _) → specs.AllOpened entries.now txs → result ≡ Some txs }
 {
     let mut all = Vec::new();
     for entry in entries {
-        all.push(transaction(&sent(entry))?);
+        all.push(opening.find(all.len(), &sent(entry))?);
     }
     Some(all)
 }
@@ -120,7 +121,7 @@ fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
     ensures only { (txs : _) → specs.AllOpened entries.now txs → result ≡ Some txs }
 {
     if depth == 0 || entries.len() < 8 {
-        return opened(entries);
+        return opened(entries, &Opening::none());
     }
     let (left, right) = entries.split_at(entries.len() / 2);
     let (first, second) = thread::join(
@@ -139,6 +140,18 @@ fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
     let mut rest = second?;
     all.append(&mut rest);
     Some(all)
+}
+
+/// The same with the threads of a crew
+#[partial]
+fn opened_with(crew: &Crew, entries: &[Entry]) -> Option<Vec<Transaction>>
+    ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
+    ensures only { (txs : _) → specs.AllOpened entries.now txs → result ≡ Some txs }
+{
+    if crew.is_empty() || entries.len() < 4 {
+        return opened_by(entries, 4);
+    }
+    opened(entries, &crew.open(entries))
 }
 
 /// The blob gas of all transactions, if it fits in 64 bits
@@ -384,7 +397,7 @@ fn read(fork: Fork, bytes: &[u8]) -> Option<(Body, Header)>
 /// What the EVM needs to run a block whose header may follow `parent`, and the blob gas of its transactions
 #[partial]
 fn prepared(
-    rules: &Rules, parent: &Header, hashes: Table<U256>, body: &Body, header: &Header,
+    crew: &Crew, rules: &Rules, parent: &Header, hashes: Table<U256>, body: &Body, header: &Header,
 ) -> Option<(Env, Block, u64)>
     ensures {
         (it : _) → result ≡ Some it →
@@ -401,7 +414,7 @@ fn prepared(
     if !valid(&rules.schedule, rules.parent_is_amsterdam, parent, header)? {
         return None;
     }
-    let transactions = opened_by(&body.transactions, 4)?;
+    let transactions = opened_with(crew, &body.transactions)?;
     let blobs = blob_gas(&transactions)?;
     let withdrawals = paid_out(&body.withdrawals)?;
     let price = blob_price(&rules.schedule, header.excess_blob_gas.to_u64()?)?;
@@ -443,19 +456,18 @@ pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U2
         ⊎ specs.Is_left_out rules.now parent.now hashes bytes.now world.old header
     }
 {
-    apply_ahead(world, rules, parent, hashes, bytes, 0)
+    apply_ahead(&Crew::new(0), world, rules, parent, hashes, bytes)
 }
 
-/// How much gas a block has to use for other threads to run ahead. Below that, starting them costs more time than it
-/// saves.
+/// How much gas a block has to use for other threads to run ahead. Below that, it costs more time than it saves.
 const WORTH_THREADS: u64 = 4_000_000;
 
-/// The same, while up to 2^depth other threads run the block's transactions ahead, unless the block is small. That is
-/// faster where so many processors are free, and slower where they aren't. It changes nothing else: whatever those
-/// threads find, the block runs here from its first transaction to its last.
+/// The same with the help of a crew. Its threads find who signed the transactions, and unless the block is small, they
+/// run them ahead. That is faster where so many processors are free, and slower where they aren't. It changes nothing
+/// else: whatever those threads find, the block runs here from its first transaction to its last.
 #[partial]
 pub fn apply_ahead(
-    world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U256>, bytes: &[u8], depth: u32,
+    crew: &Crew, world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U256>, bytes: &[u8],
 ) -> Option<Header>
     ensures {
         (header : _) → result ≡ Some header →
@@ -470,9 +482,9 @@ pub fn apply_ahead(
     }
 {
     let (body, header) = read(rules.fork, bytes)?;
-    let (env, block, blobs) = prepared(rules, parent, hashes, &body, &header)?;
-    let depth = if header.gas_used.is_below(U256::from_u64(WORTH_THREADS)) { 0 } else { depth };
-    let outcome = execute_ahead(world, env, block, depth)?;
+    let (env, block, blobs) = prepared(crew, rules, parent, hashes, &body, &header)?;
+    let is_small = header.gas_used.is_below(U256::from_u64(WORTH_THREADS));
+    let outcome = execute_ahead(if is_small { None } else { Some(crew) }, world, env, block)?;
     if !matches(rules.fork, &header, &body, blobs, &outcome, world) {
         return None;
     }

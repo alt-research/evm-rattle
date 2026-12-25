@@ -57,18 +57,18 @@ pub checking-opened-loop-entry-preserved {𝓁} : needs.checking-opened-loop-ent
 checking-opened-loop-entry-preserved known =
     let entry = known.in-Some.field-0.now in
     let entries = known.borrow-next.new in
-    let tx = known.in_ok-transaction.field-0 in
+    let tx = known.in_ok-find.field-0 in
     let all = known.loop-entry.all in
     let bytes : known.deref.result.now ≡ sent entry = grind only (with_elements, known.sent.ensures.value,
       known.deref.ensures.value) in
     let next : known.loop-entry.entry-iterator ≡ entry ∷ entries =
       grind_qf only (known.next.ensures.value, known.in-Some.is) in
-    let found = known.transaction.ensures.found tx known.in_ok-transaction.is in
+    let found = known.find.ensures.value.1 tx known.in_ok-find.is in
     let opened : IsOpened entry tx = (found.0, sym bytes ∙ found.1, found.2, found.3) in
     let pushed : known.borrow-push.new ≡ all ++ [ tx ] = known.push.ensures.value in
     let same : (other : Transaction) → IsOpened entry other → other ≡ tx =
-      same_tx known.transaction.result entry tx known.in_ok-transaction.is
-        (λ it fits is. known.transaction.ensures.only it fits (bytes ∙ is)) in
+      same_tx known.find.result entry tx known.in_ok-find.is
+        (λ it fits is. known.find.ensures.value.0 it fits (bytes ∙ is)) in
     ((λ rest left.
       subst (λ it. AllOpened known.args.entries.now it)
         (sym (ap (λ it. it ++ rest) pushed ∙ append_assoc all [ tx ] rest))

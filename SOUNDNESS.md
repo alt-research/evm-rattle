@@ -155,14 +155,20 @@ else with the header. `RestMatches` in `whole/specs` says what everything else i
 proved that the two together are what `Matches` asks. A block with fewer than 8 transactions
 stays on one thread.
 
-`apply_ahead` has the same contract as `apply`, and lets other threads run the block's transactions
-ahead of it. Nothing that they find out about the world is used, and it may well be wrong. All that
-they leave are answers of precompiled contracts (`Known` in `precompiles`). An answer gets in only
-with the proof that it is what the specification gives for that input, so it doesn't matter which
-thread left it, or when. Of the five contracts whose answers are left open, that proof says nothing.
-For those, only tests show that an answer is given for the same input that it was worked out for.
-The threads share these answers under locks, whose contracts are Rattle's own. They don't
-promise that a thread gets its turn, and `apply` isn't proved to end either.
+`apply_ahead` has the same contract as `apply`, and gets the help of a `Crew`: threads that stay
+alive from block to block and sleep in between. First they find who signed the transactions. What
+one of them leaves (`Opened` in `whole`) is a transaction's bytes and what those open to, with the
+proof that this is right. The block's own thread takes it only if the bytes are those that it has
+itself, and otherwise opens them again. Nothing is proved of who does what in which order, and nothing
+rests on it.
+
+Then they run the block's transactions ahead of it. Nothing that they find out about the world is
+used, and it may well be wrong. All that they leave are answers of precompiled contracts (`Known` in
+`precompiles`). An answer gets in only with the proof that it is what the specification gives for that
+input, so it doesn't matter which thread left it, or when. Of the five contracts whose answers are
+left open, that proof says nothing. For those, only tests show that an answer is given for the same
+input that it was worked out for. The threads share all this under locks, whose contracts are
+Rattle's own. They don't promise that a thread gets its turn, and `apply` isn't proved to end either.
 
 The other direction is proved too. Where `Accepted` holds of a header and a world after, and
 `apply` returns, it gives that header and leaves that world, but for two exceptions, which

@@ -184,7 +184,8 @@ python3 tests/official/follow.py chain.txt genesis.json blocks.txt    # OUT GENE
 bazel-bin/tests/official/official chain.txt
 ```
 
-`--ahead 3` lets 8 more threads run the transactions of each block ahead, as `apply_ahead` does.
+`--crew 7` gives the chain 7 more threads. They find who signed the transactions of each block and run them ahead,
+as `apply_ahead` does.
 
 After a block that is invalid, every later block of the file fails too. It builds the tries of the whole state for
 the first block, which takes longer the larger the state is, and keeps them for the ones after.

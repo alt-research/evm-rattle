@@ -1,0 +1,266 @@
+//! Threads that stay alive from block to block
+//!
+//! Starting a thread takes about as long as finding a signer, so these are started once, and sleep while there is
+//! nothing to do. They get plain data, and what they leave carries the proof that it is right. So it doesn't matter
+//! who does what, or when. ethrex keeps threads like this for the same reason.
+
+use crate::ahead::Ahead;
+use bodies::{Entry, sent};
+use precompiles::Known;
+use signed::transaction;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use transactions::Transaction;
+
+/// What the bytes of a transaction open to
+#[derive(Drop)]
+struct Opened {
+    bytes: Arc<Vec<u8>>,
+    tx: Option<Transaction>,
+    ghost is_right: { specs.Opens bytes tx },
+}
+
+#[derive(Drop)]
+struct Task {
+    bytes: Arc<Vec<u8>>,
+    /// The result, from when it is there until it is taken
+    done: Mutex<Option<Opened>>,
+    news: Condvar,
+}
+
+/// The transactions of a block, for many threads to open
+#[derive(Drop)]
+pub(crate) struct Opening {
+    tasks: Vec<Task>,
+    /// The places of all tasks, those that take long first
+    order: Vec<usize>,
+    /// How many of them are taken
+    next: Mutex<usize>,
+}
+
+/// EIP-7702. Such a transaction has the signatures of its authorizations too.
+const SET_CODE: u8 = 4;
+
+#[total]
+fn is_long(bytes: &[u8]) -> bool {
+    bytes.len() > 0 && bytes[0] == SET_CODE
+}
+
+#[total]
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    a == b
+}
+
+#[total]
+fn open(bytes: &Arc<Vec<u8>>) -> Opened {
+    let tx = transaction(bytes);
+    Opened { bytes: bytes.clone(), tx }
+}
+
+impl Task {
+    #[partial]
+    fn wait(&self) -> Opened {
+        let mut done = self.done.lock();
+        loop {
+            if let Some(opened) = done.take() {
+                return opened;
+            }
+            done = self.news.wait(done);
+        }
+    }
+}
+
+impl Opening {
+    /// Without any task
+    #[total]
+    pub(crate) fn none() -> Opening {
+        Opening { tasks: Vec::new(), order: Vec::new(), next: Mutex::new(0) }
+    }
+
+    #[total]
+    fn new(entries: &[Entry]) -> Opening {
+        let mut tasks = Vec::new();
+        let mut order = Vec::new();
+        let mut later = Vec::new();
+        for entry in entries {
+            let bytes = sent(entry);
+            if is_long(&bytes) {
+                order.push(tasks.len());
+            } else {
+                later.push(tasks.len());
+            }
+            tasks.push(Task { bytes: Arc::new(bytes), done: Mutex::new(None), news: Condvar::new() });
+        }
+        order.append(&mut later);
+        Opening { tasks, order, next: Mutex::new(0) }
+    }
+
+    /// The next task, for one thread only
+    #[partial]
+    fn take(&self) -> Option<&Task> {
+        let mut next = self.next.lock();
+        let turn = *next;
+        *next = turn.wrapping_add(1);
+        self.tasks.get(*self.order.get(turn)?)
+    }
+
+    #[partial]
+    fn work(&self) {
+        while let Some(task) = self.take() {
+            let opened = open(&task.bytes);
+            *task.done.lock() = Some(opened);
+            task.news.notify_all();
+        }
+    }
+
+    /// The same as `transaction`. If these are the bytes of the task at this place, it waits for whoever does that, and
+    /// takes the result. So nobody can ask for the same place again.
+    #[partial]
+    pub(crate) fn find(&self, place: usize, bytes: &[u8]) -> Option<Transaction>
+        ensures { specs.Opens bytes.now result }
+    {
+        if let Some(task) = self.tasks.get(place) {
+            let Opened { bytes: its, tx } = task.wait();
+            if same(&its, bytes) {
+                return tx;
+            }
+        }
+        transaction(bytes)
+    }
+}
+
+#[derive(Drop)]
+enum Job {
+    Open(Arc<Opening>),
+    Run(Arc<Ahead>, Arc<Known>),
+}
+
+#[derive(Drop)]
+struct Board {
+    jobs: Vec<Job>,
+    /// How many threads do one
+    busy: usize,
+    is_over: bool,
+}
+
+#[derive(Drop)]
+struct Room {
+    board: Mutex<Board>,
+    /// There are new jobs, or it is over.
+    news: Condvar,
+    /// Nobody does a job.
+    quiet: Condvar,
+}
+
+impl Room {
+    /// Waits for a job. Nothing if it is over.
+    #[partial]
+    fn take(&self) -> Option<Job> {
+        let mut board = self.board.lock();
+        loop {
+            if let Some(job) = board.jobs.pop() {
+                board.busy = board.busy.wrapping_add(1);
+                return Some(job);
+            }
+            if board.is_over {
+                return None;
+            }
+            board = self.news.wait(board);
+        }
+    }
+
+    #[partial]
+    fn finish(&self) {
+        let mut board = self.board.lock();
+        board.busy = board.busy.wrapping_sub(1);
+        if board.busy == 0 {
+            self.quiet.notify_all();
+        }
+    }
+
+    #[partial]
+    fn work(&self) {
+        while let Some(job) = self.take() {
+            match job {
+                Job::Open(opening) => opening.work(),
+                Job::Run(ahead, known) => ahead.work(&known),
+            }
+            self.finish();
+        }
+    }
+}
+
+/// Some threads that help to apply blocks, one block after the other. They end after it is dropped.
+pub struct Crew {
+    room: Arc<Room>,
+    size: usize,
+}
+
+impl Drop for Crew {
+    #[partial]
+    fn drop(&mut self) {
+        self.room.board.lock().is_over = true;
+        self.room.news.notify_all();
+    }
+}
+
+impl Crew {
+    /// Starts this many threads. With the caller's own, there should be no more than the processor has cores.
+    #[partial]
+    pub fn new(size: usize) -> Crew {
+        let board = Board { jobs: Vec::new(), busy: 0, is_over: false };
+        let room = Arc::new(Room { board: Mutex::new(board), news: Condvar::new(), quiet: Condvar::new() });
+        for _ in 0..size {
+            let room = room.clone();
+            thread::spawn_detached(move || room.work());
+        }
+        Crew { room, size }
+    }
+
+    #[total]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.size == 0
+    }
+
+    #[partial]
+    fn post(&self, jobs: Vec<Job>) {
+        let mut jobs = jobs;
+        self.room.board.lock().jobs.append(&mut jobs);
+        self.room.news.notify_all();
+    }
+
+    /// Opens the transactions, together with this thread. When it returns, each one is done or someone does it.
+    #[partial]
+    pub(crate) fn open(&self, entries: &[Entry]) -> Arc<Opening> {
+        let opening = Arc::new(Opening::new(entries));
+        let mut jobs = Vec::new();
+        for _ in 0..self.size {
+            jobs.push(Job::Open(opening.clone()));
+        }
+        self.post(jobs);
+        opening.work();
+        opening
+    }
+
+    /// Lets everyone run the block's transactions ahead.
+    #[partial]
+    pub(crate) fn run(&self, ahead: &Arc<Ahead>, known: &Arc<Known>) {
+        let mut jobs = Vec::new();
+        for _ in 0..self.size {
+            jobs.push(Job::Run(ahead.clone(), known.clone()));
+        }
+        self.post(jobs);
+    }
+
+    /// Takes the jobs back that nobody has begun, and waits for the others.
+    #[partial]
+    pub(crate) fn wait(&self) {
+        let mut board = self.room.board.lock();
+        board.jobs = Vec::new();
+        while board.busy > 0 {
+            board = self.room.quiet.wait(board);
+        }
+    }
+}

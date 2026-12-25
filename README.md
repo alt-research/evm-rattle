@@ -285,7 +285,9 @@ contract, or a kind of request that isn't hashed, and 5 in the list of the state
 such as a root over no accounts, one account more, every account with the keys of another,
 or the accounts in falling order, and 39 in the tries that are kept from block to block, such as
 a second key with the hash of the first, a changed slot whose account keeps its old root, a new
-balance that counts as the old one, or a block whose changes are forgotten. Rattle refused each one.
+balance that counts as the old one, or a block whose changes are forgotten, and 12 in the threads that
+help with a block, such as a transaction that is taken for another one, or a block that runs without the
+hashes of the blocks before. Rattle refused each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
@@ -418,7 +420,7 @@ flowchart LR
 | [`chain/`](chain) | Whether a header may follow the one before it: the base fee, the gas limit, the excess blob gas and the rest |
 | [`bodies/`](bodies) | A block from its bytes: the header's bytes, each transaction's bytes, and the withdrawals |
 | [`requests/`](requests) | The deposits in a block's logs, and the hash of its requests |
-| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Proved to accept only valid blocks, and every valid one with two exceptions. It finds who signed the transactions on up to 16 threads, can let more threads run them ahead, and compares the header on two |
+| [`whole/`](whole) | A whole block from its bytes: read, checked against the header before it, run, and compared with its header. Proved to accept only valid blocks, and every valid one with two exceptions. It finds who signed the transactions on up to 16 threads, can have a crew of threads do that and run them ahead, and compares the header on two |
 | [`blocks/`](blocks) | Whole blocks: the protocol's own calls, the transactions and the withdrawals |
 | [`examples/run`](examples/run) | The program of the quick start |
 

@@ -85,6 +85,13 @@ abbrev pub IsOpened : Entry → Transaction → Type 0
 IsOpened entry tx =
     (it : signed.Signed) × (sent entry ≡ signed.encode it) × signed.Fits it × (signed.opened it ≡ some tx)
 
+-- What some bytes open to, if anything
+abbrev pub Opens : (bytes : List ℕ) → Option Transaction → Type 0
+Opens bytes opened =
+    ((it : signed.Signed) → signed.Fits it → bytes ≡ signed.encode it → opened ≡ signed.opened it)
+    × ((tx : Transaction) → opened ≡ some tx
+      → (it : signed.Signed) × (bytes ≡ signed.encode it) × signed.Fits it × (signed.opened it ≡ some tx))
+
 -- One for each
 abbrev pub AllOpened : List Entry → List Transaction → Type 0
 AllOpened [] [] = ⊤

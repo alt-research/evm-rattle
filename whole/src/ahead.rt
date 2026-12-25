@@ -4,12 +4,11 @@
 //! that turn out differently in the block. That doesn't matter: all that it leaves are answers of precompiled
 //! contracts, and those are right for their inputs, whoever asked. ethrex warms its caches like this.
 
+use crate::crew::Crew;
 use blocks::{Block, Outcome, execute_block, execute_block_knowing};
 use evm::Env;
 use precompiles::Known;
-use std::mem;
-use std::sync::Mutex;
-use std::thread;
+use std::sync::{Arc, Mutex};
 use tables::Table;
 use transactions::{Transaction, Used, execute_knowing};
 use world::{Base, World};
@@ -19,7 +18,7 @@ ghost { from Rattle.blocks.specs.Openings use Leaves_open_block };
 
 /// What the threads that run ahead share
 #[derive(Drop)]
-struct Ahead {
+pub(crate) struct Ahead {
     base: Base,
     env: Env,
     transactions: Vec<Transaction>,
@@ -74,7 +73,7 @@ impl Ahead {
     /// Runs one transaction after the other until none is left or the block is done. Each starts from the state before
     /// the block, as if those of its sender before it had only used up their nonces.
     #[partial]
-    fn work(&self, known: &Known) {
+    pub(crate) fn work(&self, known: &Known) {
         while let Some(tx) = self.take() {
             if self.is_over() {
                 return;
@@ -87,22 +86,11 @@ impl Ahead {
             execute_knowing(&mut world, &mut alike(&self.env), &used, tx.clone(), known, &mut ());
         }
     }
-
-    /// Does the work on 2^depth threads.
-    #[partial]
-    fn share_out(&self, known: &Known, depth: u32) {
-        if depth == 0 {
-            self.work(known);
-            return;
-        }
-        thread::join(|| self.share_out(known, depth - 1), || self.share_out(known, depth - 1));
-    }
 }
 
-/// Applies the block like `execute_block`, while up to 2^depth other threads run its transactions ahead. With a depth of
-/// 0 there are none.
+/// Applies the block like `execute_block`, while the crew runs its transactions ahead
 #[partial]
-pub(crate) fn execute_ahead(world: &mut World, env: Env, block: Block, depth: u32) -> Option<Outcome>
+pub(crate) fn execute_ahead(crew: Option<&Crew>, world: &mut World, env: Env, block: Block) -> Option<Outcome>
     ensures { Applies env block world.old result world.new }
     ensures only {
         (it : _) (after : _) → Applies env block world.old it after →
@@ -110,33 +98,24 @@ pub(crate) fn execute_ahead(world: &mut World, env: Env, block: Block, depth: u3
     }
 {
     let mut env = env;
-    if depth == 0 || block.transactions.len() < 2 {
+    let Some(crew) = crew else {
+        return execute_block(world, &mut env, block);
+    };
+    if crew.is_empty() || block.transactions.len() < 2 {
         return execute_block(world, &mut env, block);
     }
-    let known = Known::new();
-    let ahead = Ahead {
+    let known = Arc::new(Known::new());
+    let ahead = Arc::new(Ahead {
         base: world.share(),
         env: alike(&env),
         transactions: block.transactions.clone(),
         next: Mutex::new(0),
         is_over: Mutex::new(false),
-    };
-    let before = mem::replace(world, World::new());
-    let (_, (outcome, after)) = thread::join(
-        || ahead.share_out(&known, depth),
-        ||
-            ensures { Applies env block before result.0 result.1 }
-            ensures only {
-                (it : _) (after : _) → Applies env block before it after →
-                (result.0 ≡ it) × (result.1 ≡ after) ⊎ Leaves_open_block env block before
-            }
-        {
-            let (mut world, mut env) = (before, env);
-            let outcome = execute_block_knowing(&mut world, &mut env, block, &known);
-            ahead.finish();
-            (outcome, world)
-        },
-    );
-    *world = after;
+    });
+    crew.run(&ahead, &known);
+    let outcome = execute_block_knowing(world, &mut env, block, &known);
+    ahead.finish();
+    // If anyone still held the base, the world would have to keep it, and what has changed since on top.
+    crew.wait();
     outcome
 }

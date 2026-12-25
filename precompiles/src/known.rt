@@ -1,9 +1,10 @@
 //! What precompiled contracts have answered, for many threads to share
 //!
 //! A thread that runs ahead leaves its answers here, and whoever comes after it needn't work them out again. An answer
-//! gets in only with the proof that it is right, so it doesn't matter who left it or when.
+//! gets in only with the proof that it is right, so it doesn't matter who left it or when. Whoever needs an answer that
+//! another thread is working out can wait for it.
 
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use tables::Table;
 use word::U256;
 
@@ -18,10 +19,24 @@ struct Answered {
     ghost is_right: { specs.is_defined address ≡ true → output ≡ specs.output address input },
 }
 
+#[derive(Drop)]
+enum Entry {
+    /// A thread is working out an answer with this key. It always leaves it in the end.
+    Started,
+    Done(Answered),
+}
+
+#[derive(Drop)]
+struct Part {
+    entries: Mutex<Table<Entry>>,
+    /// Tells of each answer that someone may wait for
+    news: Condvar,
+}
+
 /// The answers to calls of precompiled contracts so far. It holds one for each key, and forgets the one before.
 #[derive(Drop)]
 pub struct Known {
-    parts: Vec<Mutex<Table<Answered>>>,
+    parts: Vec<Part>,
 }
 
 #[total]
@@ -64,13 +79,13 @@ impl Known {
     pub fn new() -> Known {
         let mut parts = Vec::with_capacity(PARTS);
         for _ in 0..PARTS {
-            parts.push(Mutex::new(Table::new()));
+            parts.push(Part { entries: Mutex::new(Table::new()), news: Condvar::new() });
         }
         Known { parts }
     }
 
     #[total]
-    fn part(&self, key: U256) -> Option<&Mutex<Table<Answered>>> {
+    fn part(&self, key: U256) -> Option<&Part> {
         let count = self.parts.len();
         if count == 0 {
             return None;
@@ -78,28 +93,51 @@ impl Known {
         Some(&self.parts[key.digits().0 as usize % count])
     }
 
-    /// What the contract answered to this input, if anyone knows
+    /// What the contract answered to this input, if anyone knows. If `waits`, it waits for a thread that is at it, and
+    /// if there is none, others may wait for the caller. Then the caller has to work the answer out and `keep` it.
     #[partial]
-    pub(crate) fn recall(&self, key: U256, address: u64, input: &[u8]) -> Option<Option<Vec<u8>>>
+    pub(crate) fn recall(&self, key: U256, address: u64, input: &[u8], waits: bool) -> Option<Option<Vec<u8>>>
         ensures {
             (it : _) → result ≡ Some it → specs.is_defined address ≡ true → it ≡ specs.output address input.now
         }
     {
-        let part = self.part(key)?.lock();
-        let found = part.get(key)?;
-        if found.address != address || !same(&found.input, input) {
-            return None;
+        let part = self.part(key)?;
+        let mut entries = part.entries.lock();
+        loop {
+            match entries.get(key) {
+                Some(Entry::Done(found)) => {
+                    if found.address != address || !same(&found.input, input) {
+                        return None;
+                    }
+                    return Some(copied(&found.output));
+                }
+                Some(Entry::Started) => {
+                    if !waits {
+                        return None;
+                    }
+                }
+                None => {
+                    if waits {
+                        entries.insert(key, Entry::Started);
+                    }
+                    return None;
+                }
+            }
+            entries = part.news.wait(entries);
         }
-        Some(copied(&found.output))
     }
 
+    /// Leaves an answer for the others. `waits` is the same as for `recall`.
     #[partial]
-    pub(crate) fn keep(&self, key: U256, address: u64, input: &[u8], output: &Option<Vec<u8>>)
+    pub(crate) fn keep(&self, key: U256, address: u64, input: &[u8], output: &Option<Vec<u8>>, waits: bool)
         requires { specs.is_defined address ≡ true → output.now ≡ specs.output address input.now }
     {
         if let Some(part) = self.part(key) {
             let answered = Answered { address, input: input.to_vec(), output: copied(output) };
-            part.lock().insert(key, answered);
+            part.entries.lock().insert(key, Entry::Done(answered));
+            if waits {
+                part.news.notify_all();
+            }
         }
     }
 }

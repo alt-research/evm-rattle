@@ -15,6 +15,10 @@ use world::World;
 ghost { from Rattle.evm.specs.Machines use with_machine };
 ghost { from native.List use replicate };
 
+/// Whoever needs the answer to a call with at least this price waits for a thread that is working it out. For a cheaper
+/// one, it takes longer to sleep and be woken than to work it out again.
+const WORTH_WAITING: u128 = 1000;
+
 /// How a precompiled contract ends
 #[derive(Drop)]
 pub struct Reply {
@@ -76,9 +80,9 @@ fn output(address: u64, input: &[u8]) -> Option<Vec<u8>>
 }
 
 /// The same, but it takes the answer from those that are known if it is there, and else leaves it there. That only pays
-/// for contracts that take longer than to look.
+/// for contracts that take longer than to look. If `waits`, no two threads work out the same answer at once.
 #[partial]
-fn recalled(known: &Known, address: u64, input: &[u8]) -> Option<Vec<u8>>
+fn recalled(known: &Known, address: u64, input: &[u8], waits: bool) -> Option<Vec<u8>>
     requires { address ≡ 0x05 → specs.is_too_long input.now ≡ false }
     requires { address ≡ 0x0a → length input.now ≡ 192 }
     requires { address ≡ 0x0b → length input.now ≡ 256 }
@@ -88,11 +92,11 @@ fn recalled(known: &Known, address: u64, input: &[u8]) -> Option<Vec<u8>>
     ensures { specs.is_defined address ≡ true → result ≡ specs.output address input.now }
 {
     let key = key(address, input);
-    if let Some(output) = known.recall(key, address, input) {
+    if let Some(output) = known.recall(key, address, input, waits) {
         return output;
     }
     let output = output(address, input);
-    known.keep(key, address, input, &output);
+    known.keep(key, address, input, &output, waits);
     output
 }
 
@@ -131,7 +135,11 @@ pub fn answer_knowing(address: U256, input: &[u8], gas: u64, known: &Known) -> R
     if (gas as u128) < cost {
         return refused();
     }
-    let output = if is_slow(address, input.len(), cost) { recalled(known, address, input) } else { output(address, input) };
+    let output = if is_slow(address, input.len(), cost) {
+        recalled(known, address, input, cost >= WORTH_WAITING)
+    } else {
+        output(address, input)
+    };
     match output {
         Some(output) => Reply { is_ok: true, gas: gas - cost as u64, output },
         None => refused(),

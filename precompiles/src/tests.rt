@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::known::key;
+use std::thread;
 use word::U256;
 
 fn same(a: &Option<Vec<u8>>, b: &[u8]) -> bool {
@@ -18,19 +19,39 @@ fn of_known()
 {
     let known = Known::new();
     let key = key(8, &[1, 2]);
-    assert!(known.recall(key, 8, &[1, 2]).is_none());
+    assert!(known.recall(key, 8, &[1, 2], false).is_none());
     // Of the pairing no contract says what it answers, so this may leave anything.
-    known.keep(key, 8, &[1, 2], &Some(vec![9]));
-    assert!(same(&known.recall(key, 8, &[1, 2]).unwrap(), &[9]));
+    known.keep(key, 8, &[1, 2], &Some(vec![9]), false);
+    assert!(same(&known.recall(key, 8, &[1, 2], false).unwrap(), &[9]));
     // The same key alone isn't enough.
-    assert!(known.recall(key, 8, &[1, 3]).is_none() && known.recall(key, 8, &[1]).is_none());
-    assert!(known.recall(key, 0x0f, &[1, 2]).is_none());
+    assert!(known.recall(key, 8, &[1, 3], false).is_none() && known.recall(key, 8, &[1], false).is_none());
+    assert!(known.recall(key, 0x0f, &[1, 2], false).is_none());
     // The last one stays, and it may be a refusal.
-    known.keep(key, 0x0f, &[1, 2], &None);
-    assert!(known.recall(key, 8, &[1, 2]).is_none() && known.recall(key, 0x0f, &[1, 2]).unwrap().is_none());
+    known.keep(key, 0x0f, &[1, 2], &None, false);
+    assert!(known.recall(key, 8, &[1, 2], false).is_none() && known.recall(key, 0x0f, &[1, 2], false).unwrap().is_none());
     let none = Known::none();
-    none.keep(key, 8, &[1, 2], &Some(vec![9]));
-    assert!(none.recall(key, 8, &[1, 2]).is_none());
+    none.keep(key, 8, &[1, 2], &Some(vec![9]), false);
+    assert!(none.recall(key, 8, &[1, 2], false).is_none());
+}
+
+/// Who waits for an answer gets what the other thread leaves.
+#[test]
+#[partial]
+fn of_waiting()
+    panics_only_if { ⊤ }
+{
+    let known = Known::new();
+    let key = key(8, &[1, 2]);
+    // Now it is the caller who has to work it out. Whoever doesn't wait finds nothing yet.
+    assert!(known.recall(key, 8, &[1, 2], true).is_none());
+    assert!(known.recall(key, 8, &[1, 2], false).is_none());
+    let (found, _) = thread::join(
+        || known.recall(key, 8, &[1, 2], true),
+        || known.keep(key, 8, &[1, 2], &Some(vec![9]), true),
+    );
+    assert!(same(&found.unwrap(), &[9]));
+    // Another input with this key isn't there, and nobody waits for it.
+    assert!(known.recall(key, 8, &[1, 3], true).is_none() && known.recall(key, 8, &[1, 3], true).is_none());
 }
 
 #[test]
@@ -54,7 +75,7 @@ fn of_calls()
         let first = answer_knowing(address, &input, 1000, &known);
         let second = answer_knowing(address, &input, 700, &known);
         let alone = answer(address, &input, 700);
-        assert!(known.recall(key(6, &input), 6, &input).is_some());
+        assert!(known.recall(key(6, &input), 6, &input, false).is_some());
         assert!(first.is_ok == second.is_ok && first.output == second.output);
         assert!(alone.is_ok == second.is_ok && alone.gas == second.gas && alone.output == second.output);
         assert!(first.gas == if first.is_ok { 850 } else { 0 });

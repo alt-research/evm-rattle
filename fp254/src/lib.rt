@@ -139,7 +139,7 @@ impl Base {
     pub fn invert(&self, a: Fp) -> Fp
         ensures inverse { a ≢ 0 → specs.times specs.P a result ≡ 1 }
     {
-        Fp { form: self.field.invert(a.form) }
+        Fp { form: self.field.inverse(a.form) }
     }
 
     /// The inverse, from a guess that is checked. A wrong guess costs the time of `invert`.

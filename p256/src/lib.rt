@@ -40,7 +40,7 @@ fn signed_point(curve: &Curve, hash: U256, r: U256, s: U256, q: Affine) -> Jacob
 {
     let f = curve.field();
     let n = Field::new(N);
-    let inverse = n.invert(n.element(s));
+    let inverse = n.inverse(n.element(s));
     let of_g = n.number(n.mul(n.element(hash), inverse));
     let of_q = n.number(n.mul(n.element(r), inverse));
     let g = Affine::new(f.element(G_X), f.element(G_Y));

@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.field.crate.given use powers-impl-Field-pow-given, powers-impl-Field-table-given
+from Rattle.field.crate.given use
+    guess-guess-given, guess-steps-given, powers-impl-Field-pow-given, powers-impl-Field-table-given
 from Rattle.field.specs use ArePowers, value
 from native.List use length
 from std.Path use ◌≡◌
@@ -22,5 +23,18 @@ powers-impl-Field-pow = record {
   loop-left = λ now.
     (now.left % 4 ≡ 0) × (now.left ≤ 256) × (now.result < now.self.now)
     × (value now.self.now now.result ≡ value now.self.now now.a ^ (now.exponent / 2 ^ now.left) % now.self.now);
+  loop-left-measure = λ now. now.left;
+}
+
+-- The guess of an inverse is checked, so its loops only have to end.
+abbrev pub guess-steps {𝓁} : guess-steps-given {𝓁, _}
+guess-steps = record {
+  loop-turns = λ now. now.turns ≤ 64;
+  loop-turns-measure = λ now. now.turns;
+}
+
+abbrev pub guess-guess {𝓁} : guess-guess-given {𝓁, _}
+guess-guess = record {
+  loop-left = λ now. now.left ≤ 12;
   loop-left-measure = λ now. now.left;
 }

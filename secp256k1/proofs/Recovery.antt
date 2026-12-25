@@ -6,7 +6,7 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^�
 use Rattle.secp256k1.crate.needs as needs
 from Rattle.field.specs use minus, over, plus, times, value
 from Rattle.field.specs.Lemmas.Division use minus-mod, quotient
-from Rattle.field.specs.Lemmas.Primes use prime-secp256k1-p
+from Rattle.field.specs.Lemmas.Primes use prime-secp256k1-n, prime-secp256k1-p
 from Rattle.field.specs.Lemmas.Ring use ring, var
 from Rattle.secp256k1.specs use G, curve, n, p
 from Rattle.secp256k1.specs.Lemmas.Roots use no-root, root, with-root
@@ -91,14 +91,14 @@ public_key-returns known =
       (rw N at known.neg.ensures.value) ∙ ap (minus n 0) (rw N at known.element-2.ensures.value) ∙ minus-mod n 0 e in
     let of_g : known.number-of_g.result ≡ over n (minus n 0 e) r =
       (rw N at known.number-of_g.ensures.value)
-      ∙ quotient n (minus n 0 e) r _ known.element.result known.invert-inverse.result _ (omega only) small-r of_hash
-        (rw N at known.element.ensures.value) (rw N at known.invert-inverse.ensures.value)
+      ∙ quotient n (minus n 0 e) r _ known.element.result known.inverse-inverse.result _ (omega only) small-r of_hash
+        (rw N at known.element.ensures.value) ((rw N at known.inverse-inverse.ensures.value) prime-secp256k1-n)
         (rw N at known.mul.ensures.value) in
     let of_q : known.number-of_q.result ≡ over n s r =
       (rw N at known.number-of_q.ensures.value)
-      ∙ quotient n s r _ known.element.result known.invert-inverse.result _ (omega only) small-r
+      ∙ quotient n s r _ known.element.result known.inverse-inverse.result _ (omega only) small-r
         ((rw N at known.element-3.ensures.value) ∙ mod-eq_of_lt small-s)
-        (rw N at known.element.ensures.value) (rw N at known.invert-inverse.ensures.value)
+        (rw N at known.element.ensures.value) ((rw N at known.inverse-inverse.ensures.value) prime-secp256k1-n)
         (rw N at known.mul-2.ensures.value) in
     let is_g : affine known.of.result known.of-2.result ≡ G = ap₂ affine known.of.ensures.value known.of-2.ensures.value in
     known.add.ensures.value

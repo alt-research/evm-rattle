@@ -1,8 +1,9 @@
 //! Runs a block while other threads run its transactions ahead
 //!
-//! Each of those threads has a world of its own, which starts from the state before the block, so it may see things
-//! that turn out differently in the block. That doesn't matter: all that it leaves are answers of precompiled
-//! contracts, and those are right for their inputs, whoever asked. ethrex warms its caches like this.
+//! Each of those threads has worlds of its own, which start from the state before the block, so it may see things that
+//! turn out differently in the block. The block checks that, and takes over a transaction only if all that it looked at
+//! is the same. Even if not, the answers of precompiled contracts stay, and those are right for their inputs, whoever
+//! asked. ethrex runs transactions ahead like this.
 
 use crate::crew::Crew;
 use blocks::{Block, Outcome, execute_block, execute_block_knowing};
@@ -10,54 +11,60 @@ use evm::Env;
 use precompiles::Known;
 use std::sync::{Arc, Mutex};
 use tables::Table;
-use transactions::{Transaction, Used, execute_knowing};
+use transactions::{Results, Transaction};
 use world::{Base, World};
 
 ghost { from Rattle.blocks.specs use Applies };
 ghost { from Rattle.blocks.specs.Openings use Leaves_open_block };
 
+/// Transactions of one sender, which one thread runs one after the other
+#[derive(Drop)]
+struct Group {
+    /// What all of them may use
+    gas: u64,
+    /// Where they are in the block
+    places: Vec<usize>,
+}
+
 /// What the threads that run ahead share
 #[derive(Drop)]
 pub(crate) struct Ahead {
     base: Base,
-    env: Env,
-    transactions: Vec<Transaction>,
-    /// The first transaction that no thread has taken
+    results: Results,
+    /// Those that may take long first
+    groups: Vec<Group>,
+    /// The first group that no thread has taken
     next: Mutex<usize>,
-    /// Whether the block is done, so that nobody needs more answers
+    /// Whether the block is done, so that nobody needs more results
     is_over: Mutex<bool>,
 }
 
-/// The same block for another thread. It doesn't know the hashes of earlier blocks.
 #[total]
-fn alike(env: &Env) -> Env {
-    Env {
-        fork: env.fork,
-        origin: env.origin,
-        gas_price: env.gas_price,
-        blobs: Vec::new(),
-        coinbase: env.coinbase,
-        timestamp: env.timestamp,
-        number: env.number,
-        prev_randao: env.prev_randao,
-        gas_limit: env.gas_limit,
-        chain_id: env.chain_id,
-        base_fee: env.base_fee,
-        blob_base_fee: env.blob_base_fee,
-        blob_limit: env.blob_limit,
-        slot_number: env.slot_number,
-        hashes: Table::new(),
+fn by_sender(transactions: &[Transaction]) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    let mut found: Table<usize> = Table::new();
+    for (place, tx) in transactions.iter().enumerate() {
+        let known = found.get(tx.sender).copied();
+        if let Some(group) = known.and_then(|at| groups.get_mut(at)) {
+            group.gas = group.gas.saturating_add(tx.gas);
+            group.places.push(place);
+        } else {
+            found.insert(tx.sender, groups.len());
+            groups.push(Group { gas: tx.gas, places: vec![place] });
+        }
     }
+    groups.sort_unstable_by_key(|group| u64::MAX - group.gas);
+    groups
 }
 
 impl Ahead {
-    /// The next transaction, for one thread only
+    /// The next group, for one thread only
     #[partial]
-    fn take(&self) -> Option<&Transaction> {
+    fn take(&self) -> Option<&Group> {
         let mut next = self.next.lock();
         let place = *next;
         *next = place.wrapping_add(1);
-        self.transactions.get(place)
+        self.groups.get(place)
     }
 
     #[partial]
@@ -70,20 +77,18 @@ impl Ahead {
         *self.is_over.lock() = true;
     }
 
-    /// Runs one transaction after the other until none is left or the block is done. Each starts from the state before
-    /// the block, as if those of its sender before it had only used up their nonces.
+    /// Runs one group after the other until none is left or the block is done.
     #[partial]
     pub(crate) fn work(&self, known: &Known) {
-        while let Some(tx) = self.take() {
-            if self.is_over() {
-                return;
-            }
+        let mut env = self.results.env();
+        while let Some(group) = self.take() {
             let mut world = World::over(&self.base);
-            let mut sender = world.account(tx.sender);
-            sender.set_nonce(tx.nonce);
-            world.set_account(tx.sender, sender);
-            let used = Used { gas: 0, state_gas: 0, blob_gas: 0 };
-            execute_knowing(&mut world, &mut alike(&self.env), &used, tx.clone(), known, &mut ());
+            for place in &group.places {
+                if self.is_over() {
+                    return;
+                }
+                self.results.run(*place, &mut world, &mut env, known);
+            }
         }
     }
 }
@@ -107,13 +112,13 @@ pub(crate) fn execute_ahead(crew: Option<&Crew>, world: &mut World, env: Env, bl
     let known = Arc::new(Known::new());
     let ahead = Arc::new(Ahead {
         base: world.share(),
-        env: alike(&env),
-        transactions: block.transactions.clone(),
+        results: Results::new(&env, &block.transactions),
+        groups: by_sender(&block.transactions),
         next: Mutex::new(0),
         is_over: Mutex::new(false),
     });
     crew.run(&ahead, &known);
-    let outcome = execute_block_knowing(world, &mut env, block, &known);
+    let outcome = execute_block_knowing(world, &mut env, block, &known, Some(&ahead.results));
     ahead.finish();
     // If anyone still held the base, the world would have to keep it, and what has changed since on top.
     crew.wait();

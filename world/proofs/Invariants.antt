@@ -2,22 +2,28 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ
-from Rattle.tables.specs use has, has_place, is_held
+from Rattle.tables.specs use Finds, has, has_place, is_held
 from Rattle.world.crate.given use
     tries-copies-given, tries-copies_of_slots-given, tries-mark-given, tries-outdated-given,
     tries-outdated_slots-given, tries-set_accounts-given, tries-set_slots-given, tries-with_rows-given,
-    access-impl-Access-entry-given, access-impl-Access-list-given, world-impl-World-delete_destroyed-given,
-    world-impl-World-note_accounts-given, world-impl-World-note_slots-given
+    access-impl-Access-entry-given, access-impl-Access-list-given, access-impl-Access-seen-given,
+    access-impl-Access-seen_slots-given, world-impl-World-delete_destroyed-given,
+    world-impl-World-note_accounts-given, world-impl-World-note_slots-given, world-traces-finds_accounts-given,
+    world-traces-finds_slots-given, world-traces-impl-World-are_new-given, world-traces-impl-World-is_new-given,
+    world-traces-impl-World-suits-given, world-traces-impl-World-take_over-given
 from Rattle.world.specs use
     AccountAccess, Entries, accounts_left, changed_account, changed_slot, cleared, is_in, only_read, or_empty,
     slots_left, without, written
+from Rattle.world.specs.Grafts use in_first
 from Rattle.world.specs.Lemmas.Tries use
     Copied, CopiedSlots, Joins, JoinsSlots, OtherAccounts, Others, Settled, SettledSlots
+from Rattle.world.specs.Traces use see_each, see_each_slot
 from Rattle.world.specs.Tries use Long
-from std.Bool use false, true
+from native.Bool use eqb
+from std.Bool use false, true, ◌&&◌, ◌||◌
 from std.Logic use ◌⊎◌
 from std.List use List, ◌++◌
-from std.Option use none
+from std.Option use none, some
 from std.Path use ◌≡◌
 
 -- What is left to take down is in what is left of the places.
@@ -153,4 +159,69 @@ tries-copies = record {
 abbrev pub tries-copies_of_slots {𝓁} : tries-copies_of_slots-given {𝓁, _}
 tries-copies_of_slots = record {
   loop-place = λ now. CopiedSlots now.args.slots.now.now now.all now.place-iterator now.args.places.now;
+}
+
+-- ---- What a transaction looked at
+
+abbrev pub access-impl-Access-seen {𝓁} : access-impl-Access-seen-given {𝓁, _}
+access-impl-Access-seen = record {
+  loop-address = λ now. (row address : ℕ)
+    → has_place row address now.places || eqb row 0 && has address now.address-iterator
+      ≡ in_first (λ address. is_held (now.args.self.now.accounts address)) row address;
+}
+
+-- Each slot that is marked is in the list, or in what is left, and only such slots are in the list.
+abbrev pub access-impl-Access-seen_slots {𝓁} : access-impl-Access-seen_slots-given {𝓁, _}
+access-impl-Access-seen_slots = record {
+  loop-place = λ now.
+    ((address key : ℕ) → is_held (now.args.self.now.slots address key) ≡ true
+      → has_place address key now.places || has_place address key now.place-iterator ≡ true)
+    × ((address key : ℕ) → has_place address key now.places ≡ true
+      → is_held (now.args.self.now.slots address key) ≡ true);
+}
+
+-- If the places that are left hold the same too, all do.
+abbrev pub world-traces-finds_accounts {𝓁} : world-traces-finds_accounts-given {𝓁, _}
+world-traces-finds_accounts = record {
+  loop-look = λ now.
+    Finds now.args.accounts.now.now now.look-iterator → Finds now.args.accounts.now.now now.args.looks.now;
+}
+
+abbrev pub world-traces-finds_slots {𝓁} : world-traces-finds_slots-given {𝓁, _}
+world-traces-finds_slots = record {
+  loop-look = λ now. Finds now.args.slots.now.now now.look-iterator → Finds now.args.slots.now.now now.args.looks.now;
+}
+
+-- Each key that holds something now was looked at and held nothing at first, or it is left. The same goes for each key
+-- that has changed.
+abbrev pub world-traces-impl-World-is_new {𝓁} : world-traces-impl-World-is_new-given {𝓁, _}
+world-traces-impl-World-is_new = record {
+  loop-key = λ now. (key : ℕ) → is_held (now.args.self.now.slots.now now.args.address key) ≡ true
+    → (has key now.key-iterator ≡ true)
+      ⊎ ((is_held (now.args.self.now.access.slots now.args.address key) ≡ true)
+        × (now.args.starts.now now.args.address key ≡ some none));
+  loop-key-2 = λ now. (key : ℕ) → is_held (now.args.starts.now now.args.address key) ≡ true
+    → (has key now.key-iterator ≡ true) ⊎ (now.args.starts.now now.args.address key ≡ some none);
+}
+
+abbrev pub world-traces-impl-World-are_new {𝓁} : world-traces-impl-World-are_new-given {𝓁, _}
+world-traces-impl-World-are_new = record {
+  loop-address = λ now. (address key : ℕ) → has address now.args.addresses.now ≡ true
+    → (has address now.address-iterator ≡ true)
+      ⊎ ((now.args.self.now.slots.start address key ≡ none)
+        × (is_held (now.args.self.now.slots.now address key) ≡ true
+          → is_held (now.args.self.now.access.slots address key) ≡ true));
+}
+
+abbrev pub world-traces-impl-World-suits {𝓁} : world-traces-impl-World-suits-given {𝓁, _}
+world-traces-impl-World-suits = record {
+  loop-address = λ now. (address key : ℕ) → has address now.args.trace.now.created ≡ true
+    → (has address now.address-iterator ≡ true) ⊎ (now.args.self.now.slots.now address key ≡ none);
+}
+
+abbrev pub world-traces-impl-World-take_over {𝓁} : world-traces-impl-World-take_over-given {𝓁, _}
+world-traces-impl-World-take_over = record {
+  loop-look = λ now. see_each now.look-iterator now.self.old ≡ see_each now.accounts now.args.self.old;
+  loop-look-2 = λ now.
+    see_each_slot now.look-iterator now.self.old ≡ see_each_slot now.slots (see_each now.accounts now.args.self.old);
 }

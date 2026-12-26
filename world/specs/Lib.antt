@@ -19,9 +19,10 @@ from std.Option use Option, none, some
 
 pub mod Accesses
 pub from Accesses use *
--- A reviewer can skip these two.
+-- A reviewer can skip these.
 pub mod Grafts
 pub mod Lemmas
+pub mod Traces
 pub mod Tries
 
 -- ---- Accounts and storage

@@ -1,5 +1,7 @@
 //! All that contracts can read and change
 
+mod traces;
+
 use crate::{Access, Account, AccountAccess, Log, Tallies};
 use code::Code;
 use std::marker::Model;
@@ -8,7 +10,10 @@ use crate::tries::Tracked;
 use tables::{Grid, Journal, Shared, Table};
 use word::U256;
 
+pub use traces::Trace;
+
 ghost { from Rattle.tables.specs use Finite, HasTouched, has, is_held };
+ghost { from Rattle.world.specs.Traces use apart };
 ghost { from Rattle.world.specs.Tries use Fits, RootOf };
 
 /// What a storage slot holds, and what it held when the transaction began
@@ -90,7 +95,9 @@ impl World {
     }
 
     /// A world of its own that starts from the base, before any block. This copies nothing of it.
-    pub fn over(base: &Base) -> World {
+    pub fn over(base: &Base) -> World
+        ensures { result ≡ apart result }
+    {
         World {
             accounts: Journal::over(&base.accounts),
             slots: Journal::over(&base.slots),

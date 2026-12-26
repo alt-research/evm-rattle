@@ -1,0 +1,82 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Looks ⦃this_target : ThisTarget⦄ where
+
+-- What was found in some places, to be carried over to another table
+
+from Prim.Native.Nat use ℕ
+from Rattle.std.contracts use
+    collections-hash_map-map-HashMap-kept_invariants-Hidden as HashMap-kept-Hidden,
+    collections-hash_map-map-HashMap-read-Hidden as HashMap-read-Hidden
+use Rattle.tables.crate.needs as needs
+from Rattle.tables.specs use AreLooks, IsLook, Journal, Look, at_start, looked_at, seen
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {V : Type 0} where
+  one_more : (it : Journal V) (looks : List (Look V)) (look : Look V)
+      → AreLooks it looks → IsLook it look → AreLooks it (looks ++ [ look ])
+  one_more _ [] _ _ is = (is, tt)
+  one_more it (_ ∷ rest) look are is = (are.0, one_more it rest look are.1 is)
+
+  places-append : (looks : List (Look V)) (look : Look V)
+      → looked_at (looks ++ [ look ]) ≡ looked_at looks ++ [ (look.row , look.key) ]
+  places-append [] _ = refl
+  places-append (first ∷ rest) look = ap (λ list. (first.row , first.key) ∷ list) (places-append rest look)
+
+  next : (looks : List (Look V)) (look : Look V) (left rest places : List (ℕ × ℕ))
+      → looked_at looks ++ left ≡ places → left ≡ (look.row , look.key) ∷ rest
+      → looked_at (looks ++ [ look ]) ++ rest ≡ places
+  next looks look left rest places is first =
+      ap (λ list. list ++ rest) (places-append looks look)
+      ∙ append_assoc (looked_at looks) [ (look.row , look.key) ] rest
+      ∙ ap (λ list. looked_at looks ++ list) (sym first)
+      ∙ is
+
+mod _ {𝓁} where
+  pub journal-copy_of-returns : needs.journal-copy_of-returns-goal {𝓁}
+  journal-copy_of-returns generics known = elim known.match-it.branch [
+    | inl way ↦
+        way.value-is
+        ∙ ap some (generics.V-Clone-exact (Unit {𝓁}) way.in-Some.field-0.now way.clone.result way.clone.ensures.value)
+        ∙ sym (ap seen way.in-Some.is)
+    | inr way ↦ way.value-is ∙ sym (ap seen way.in-None.is)
+    ]
+
+mod _ {𝓁} ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ where
+  pub journal-impl-Journal-V-looks-loop-place-preserved
+      : needs.journal-impl-Journal-V-looks-loop-place-preserved-goal {𝓁}
+  journal-impl-Journal-V-looks-loop-place-preserved generics known =
+      let V = generics.V.Value in
+      let it = known.args.self.now in
+      let place = known.in-Some.field-0.now in
+      let there = it.now place.0 place.1 in
+      let now : known.copy_of-now.result ≡ there =
+        known.copy_of-now.ensures.value ∙ known.get.ensures.value
+        ∙ sym (ap (λ (it : Journal V). it.now place.0 place.1) known.fields_of-self.is) in
+      let start : at_start (known.args.starts.now place.0 place.1) there ≡ it.start place.0 place.1 =
+        known.requires place.0 place.1 in
+      let made : (was : Option V) → Option (Option V) → Look V =
+        λ was change. record { row = place.0; key = place.1; was = was; change = change } in
+      let is : (IsLook it known.match-get.value) × (known.match-get.value.row ≡ place.0)
+          × (known.match-get.value.key ≡ place.1) =
+        elim known.match-get.branch [
+        | inl way ↦
+            let was : way.clone.result ≡ way.in-Some-get.field-0.now =
+              way.clone.ensures.value.1 (generics.V-Clone-exact (Unit {𝓁})) in
+            let found : known.args.starts.now place.0 place.1 ≡ some way.in-Some-get.field-0.now =
+              sym known.get-2.ensures.value ∙ ap seen way.in-Some-get.is in
+            subst (λ look. (IsLook it look) × (look.row ≡ place.0) × (look.key ≡ place.1)) (sym way.value-is)
+              ((sym start ∙ ap (λ found. at_start found there) found ∙ sym was, sym now), refl, refl)
+        | inr way ↦
+            let found : known.args.starts.now place.0 place.1 ≡ none =
+              sym known.get-2.ensures.value ∙ ap seen way.in-None.is in
+            subst (λ look. (IsLook it look) × (look.row ≡ place.0) × (look.key ≡ place.1)) (sym way.value-is)
+              ((sym start ∙ ap (λ found. at_start found there) found ∙ sym now, sym now), refl, refl)
+        ] in
+      subst (λ looks. AreLooks it looks × (looked_at looks ++ known.borrow-next.new ≡ known.args.places.now))
+        (sym known.push.ensures.value)
+        (one_more it known.loop-place.looks known.match-get.value known.loop-place.invariant.0 is.0,
+          next known.loop-place.looks known.match-get.value known.loop-place.place-iterator known.borrow-next.new
+            known.args.places.now known.loop-place.invariant.1 (grind (is.1, is.2)))

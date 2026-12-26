@@ -5,12 +5,13 @@ from Rattle.evm.specs.Calls use Ending
 from Rattle.evm.specs.Frames use Env
 from Rattle.evm.specs.Grafts use TurnKept, graft_turn, world_of
 from Rattle.evm.specs.Lemmas.Turns use reply-back, reply-carried, turns-back, turns-carried
-from Rattle.evm.specs.Machines use Turn
+from Rattle.evm.specs.Machines use Turn, asks, done, goes_on, reply, turns
 from Rattle.precompiles.specs.Runs use Comes, Reply, answered, later, over
 from Rattle.world.specs use World
 from Rattle.world.specs.Grafts use Covers, Kept, graft
+from std.Bool use true
 from std.List use List
-from std.Path use subst, sym
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub comes-back : {Answers : ℕ → List ℕ → ℕ → Reply → Type 0} {env : Env} {it : Turn} {ending : Ending} {after : World}
     (kept : Kept) → Comes Answers env it ending after → Covers kept after → Covers kept (world_of it)
@@ -34,3 +35,41 @@ comes-graft {Answers} {env} {ending = ending} {after} kept there runs (answered 
     answered address m (graft kept there w) it answers
       (subst (λ it. Comes Answers env it ending (graft kept there after)) (sym all.same)
         (comes-graft kept there all.keeps rest covers))
+
+-- ---- A run keeps what each table held at the start of the transaction
+
+abbrev pub all_kept : Kept
+all_kept = record { accounts = λ _. true; slots = λ _ _. true }
+
+pub covers-all : (w : World) → Covers all_kept w
+covers-all _ = record { accounts = λ _ _. refl; slots = λ _ _ _. refl; created = λ _ _ _. refl }
+
+-- A graft has the start of the world that it is carried to. So it is enough that each world of a run is one.
+abbrev pub IsGraft : (there w : World) → Type 0
+IsGraft there w = (here : World) × (w ≡ graft all_kept there here)
+
+pub world-graft : (kept : Kept) (there : World) (it : Turn)
+    → world_of (graft_turn kept there it) ≡ graft kept there (world_of it)
+world-graft _ _ (goes_on _ _) = refl
+world-graft _ _ (asks _ _ _) = refl
+world-graft _ _ (done _ _) = refl
+
+pub comes-is_graft : {Answers : ℕ → List ℕ → ℕ → Reply → Type 0} {env : Env} {it : Turn}
+    {ending : Ending} {after : World} (there : World)
+    → TurnKept all_kept it → IsGraft there (world_of it) → Comes Answers env it ending after
+    → IsGraft there after
+comes-is_graft _ _ is (over _ _) = is
+comes-is_graft {env = env} there runs (here, is) (later n m w rest) =
+    let all = turns-carried all_kept there n env m here runs (covers-all (world_of (turns n env m here))) in
+    comes-is_graft there (turns-carried all_kept there n env m w runs (covers-all (world_of (turns n env m w)))).keeps
+      (world_of (turns n env m here),
+        ap (λ w. world_of (turns n env m w)) is ∙ ap world_of all.same
+        ∙ world-graft all_kept there (turns n env m here))
+      rest
+comes-is_graft there runs (here, is) (answered _ m w it _ rest) =
+    let after : World → Turn = reply it.is_ok it.gas it.output m in
+    let all = reply-carried all_kept there it.is_ok it.gas it.output m here runs in
+    comes-is_graft there (reply-carried all_kept there it.is_ok it.gas it.output m w runs).keeps
+      (world_of (after here),
+        ap (λ w. world_of (after w)) is ∙ ap world_of all.same ∙ world-graft all_kept there (after here))
+      rest

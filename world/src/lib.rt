@@ -12,4 +12,4 @@ pub use access::{Access, AccountAccess};
 pub use account::Account;
 pub use tallies::{Log, Tallies};
 pub use tries::account_bytes;
-pub use world::{Base, Slot, World};
+pub use world::{Base, Slot, Trace, World};

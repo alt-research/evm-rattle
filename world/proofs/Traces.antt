@@ -1,0 +1,102 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Traces ⦃this_target : ThisTarget⦄ where
+
+-- What a transaction looked at, and how another world takes it over
+
+from Prim.Native.Nat use ℕ
+from Rattle.tables.specs use Look, adopted, has_place, is_held
+use Rattle.world.crate.needs as needs
+from Rattle.world.specs use World, see, see_slot
+from Rattle.world.specs.Accesses use Access
+from Rattle.world.specs.Lemmas.Tries use place_last
+from Rattle.world.specs.Traces use Trace, see_each, see_each_slot, take_over
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- Marks change only the marks.
+marks-only : {V : Type 0} (looks : List (Look V)) (w : World)
+    → see_each looks w ≡ record w { access = (see_each looks w).access }
+marks-only [] _ = refl
+marks-only (look ∷ rest) w = marks-only rest (see look.key w)
+
+slot_marks-only : {V : Type 0} (looks : List (Look V)) (w : World)
+    → see_each_slot looks w ≡ record w { access = (see_each_slot looks w).access }
+slot_marks-only [] _ = refl
+slot_marks-only (look ∷ rest) w = slot_marks-only rest (see_slot look.row look.key w)
+
+-- The world with a trace, if all else is `w`
+abbrev with_all : Trace → World → World
+with_all trace w =
+    record w {
+      accounts = record (w.accounts) { now = adopted trace.accounts w.accounts.now };
+      slots = record (w.slots) { now = adopted trace.slots w.slots.now };
+      tallies = trace.tallies
+    }
+
+pub world-traces-impl-World-take_over-returns {𝓁} : needs.world-traces-impl-World-take_over-returns-goal {𝓁}
+world-traces-impl-World-take_over-returns known =
+    let w = known.args.self.old in
+    let it = known.fields_of-trace in
+    let trace : Trace =
+      record { accounts = it.accounts; slots = it.slots; created = it.created; tallies = it.tallies } in
+    let first = see_each it.accounts w in
+    let all = see_each_slot it.slots first in
+    let none_left : known.loop-look.look-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    let none_left' : known.loop-look-2.look-iterator ≡ [] =
+      grind only (known.next-2.ensures.value, known.in-None-next.is) in
+    let marks : known.loop-look-2.self ≡ all =
+      ap (λ looks. see_each_slot looks known.loop-look-2.self) (sym none_left') ∙ known.loop-look-2.invariant in
+    let only : all ≡ record w { access = all.access } =
+      slot_marks-only it.slots first ∙ ap (λ w. record w { access = all.access }) (marks-only it.accounts w) in
+    let self = known.fields_of-self in
+    let here : World = record {
+      accounts = self.accounts; slots = self.slots; originals = self.originals; transient = self.transient;
+      warm = self.warm; warm_slots = self.warm_slots; destroyed = self.destroyed; tallies = self.tallies;
+      created = self.created; access = self.access
+    } in
+    known.end-self
+    ∙ ap₂ (λ accounts slots. record here { accounts = accounts; slots = slots; tallies = it.tallies })
+        known.adopt.ensures.value known.adopt-2.ensures.value
+    ∙ ap (with_all trace) (sym self.is ∙ marks ∙ only)
+    ∙ ap (λ trace. take_over trace w) (sym it.is)
+
+pub access-impl-Access-seen-loop-address-preserved {𝓁} : needs.access-impl-Access-seen-loop-address-preserved-goal {𝓁}
+access-impl-Access-seen-loop-address-preserved known row address =
+    let it = known.in-Some.field-0 in
+    let more : known.loop-address.address-iterator ≡ it ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    let list : has_place row address known.borrow-push.new
+        ≡ has_place row address known.loop-address.places || has_place row address [ (0 , it) ] =
+      ap (has_place row address)
+        (known.push.ensures.value
+          ∙ ap (λ z. known.loop-address.places ++ [ (z , it) ]) known.from_u64.ensures.value)
+      ∙ place_last row address known.loop-address.places (0 , it) in
+    grind only (more, list, known.loop-address.invariant row address)
+
+pub access-impl-Access-seen_slots-loop-place-preserved {𝓁}
+    : needs.access-impl-Access-seen_slots-loop-place-preserved-goal {𝓁}
+access-impl-Access-seen_slots-loop-place-preserved known =
+    let it = known.in-Some.field-0 in
+    let slots = known.args.self.now.slots in
+    let places = known.loop-place.places in
+    let more : known.loop-place.place-iterator ≡ it ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    let same : slots ≡ known.fields_of-self.slots = ap (λ (it : Access). it.slots) known.fields_of-self.is in
+    let held : is_held (slots it.0 it.1) ≡ known.is_some.result =
+      grind only (same, known.get.ensures.value, known.is_some.ensures.value) in
+    elim known.if-is_some.branch [
+    | inl way ↦
+        let is : is_held (slots it.0 it.1) ≡ true = held ∙ way.if-is_some.is in
+        let list : (row key : ℕ)
+            → has_place row key known.if-is_some.places ≡ has_place row key places || has_place row key [ it ] =
+          λ row key. ap (has_place row key) (way.places-is ∙ way.push.ensures.value) ∙ place_last row key places it in
+        (λ row key there. grind only (more, list row key, known.loop-place.invariant.0 row key there),
+          λ row key there. grind only (list row key, known.loop-place.invariant.1 row key, there, is))
+    | inr way ↦
+        let is : is_held (slots it.0 it.1) ≡ false = held ∙ way.if-is_some.is in
+        (λ row key there. grind only (more, way.places-is, known.loop-place.invariant.0 row key there, there, is),
+          λ row key there. known.loop-place.invariant.1 row key (ap (has_place row key) (sym way.places-is) ∙ there))
+    ]

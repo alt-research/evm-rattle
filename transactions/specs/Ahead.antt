@@ -1,0 +1,67 @@
+-- Transactions that ran ahead in another world. Nothing here matters to whoever applies a block: that comes to what
+-- `Rattle.blocks.specs` says, with or without them.
+
+from Prim.Native.Nat use ℕ
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Frames use Env
+from Rattle.memory.specs use Gas
+from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs.Runs use Comes
+from Rattle.transactions.specs use Executes, Receipt, Transaction, Used, block_part, env_for, launched, remaining
+from Rattle.transactions.specs.Grafts use begun
+from Rattle.world.specs use World, see
+from Rattle.world.specs.Traces use IsTrace, Trace, apart, ended, take_over
+from RattleGenerated.Prelude use ⊤
+from RattleOwnership.References use RefValue
+from native.List use get_elem?
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- `RanAhead env tx trace ending left`: somewhere, the message of this transaction ended like this, and `trace` is all
+-- that it looked at and did.
+pub record RanAhead (env : Env) (tx : Transaction) (trace : Trace) (ending : Ending) (left : Gas) : Type 0 where
+  pub first : World
+  pub last : World
+  pub alone : first ≡ apart first
+  pub comes : Comes Answers (env_for env tx) (launched env tx (begun env tx first)).1 ending last
+  pub leaves : left ≡ remaining (launched env tx (begun env tx first)).0 ending
+  pub traced : IsTrace trace last
+
+-- The world with all that the message did, and with the mark that every transaction leaves on the block's author
+abbrev pub taken_over : Env → Trace → World → World
+taken_over env trace w = see env.coinbase (take_over trace w)
+
+-- A block's transactions, for others to run ahead
+pub record Plan : Type 0 where
+  pub env : Env
+  pub transactions : List Transaction
+
+-- This is how the transaction at that place of the plan ran.
+abbrev pub RanThere : Plan → (place : ℕ) → Trace → Ending → Gas → Type 0
+RanThere plan place trace ending left =
+    (tx : Transaction) × (get_elem? plan.transactions place ≡ some tx)
+    × RanAhead (block_part plan.env) tx trace ending left
+
+-- The plan is for this block, and has this transaction at this place.
+abbrev pub Plans : Plan → Env → (place : ℕ) → Transaction → Type 0
+Plans plan env place tx = (block_part plan.env ≡ block_part env) × (get_elem? plan.transactions place ≡ some tx)
+
+abbrev pub IsPlanned : Option (RefValue Plan) → Env → (place : ℕ) → Transaction → Type 0
+IsPlanned none _ _ _ = ⊤
+IsPlanned (some plan) env place tx = Plans plan.now env place tx
+
+-- The plan is for this block.
+abbrev pub IsFor : Option (RefValue Plan) → Env → List Transaction → Type 0
+IsFor none _ _ = ⊤
+IsFor (some plan) env txs = (block_part plan.now.env ≡ block_part env) × (plan.now.transactions ≡ txs)
+
+-- What the block still needs of the world is the same.
+abbrev pub IsLike : Option Receipt → World → World → Type 0
+IsLike none after last = last ≡ after
+IsLike (some _) after last = ended last ≡ ended after
+
+-- `Leaves env used tx w receipt last`: the transaction comes to this receipt, and to this world, up to what the block
+-- forgets when a transaction ends.
+abbrev pub Leaves : Env → Used → Transaction → World → Option Receipt → World → Type 0
+Leaves env used tx w receipt last = (after : World) × Executes env used tx w receipt after × IsLike receipt after last

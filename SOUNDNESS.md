@@ -162,22 +162,30 @@ proof that this is right. The block's own thread takes it only if the bytes are 
 itself, and otherwise opens them again. Nothing is proved of who does what in which order, and nothing
 rests on it.
 
-Then they run the block's transactions ahead of it. Nothing that they find out about the world is
-used, and it may well be wrong. All that they leave are answers of precompiled contracts (`Known` in
-`precompiles`). An answer gets in only with the proof that it is what the specification gives for that
-input, so it doesn't matter which thread left it, or when. Of the five contracts whose answers are
-left open, that proof says nothing. For those, only tests show that an answer is given for the same
-input that it was worked out for. If a call costs at least 1,000 gas and another thread is already
-working out its answer, the block's own thread waits for that one.
+Then they run the block's transactions ahead of it, those of one sender in order. They start from the
+state before the block, so what they find out about the world may well be wrong. They leave two things.
+
+One is how each transaction went (`Ran` in `transactions`): what it looked at, what it changed and how
+it ended, with the proof that it went like this in some world. The block's own thread compares all that
+the transaction looked at with its own world: each account, each slot, and for an account that the
+transaction created, that it has no storage. Only if all of that is the same does it take over the
+changes. Otherwise it runs the transaction itself. `takes-over` in
+`transactions/specs/Lemmas/Traces.antt` proves that this comes to what `Executes` says, and `Applies`
+is proved of the whole block as before. The block's author is paid by every transaction, so that account
+is compared only if the transaction itself looked at it.
+
+The other is answers of precompiled contracts (`Known` in `precompiles`). An answer gets in only with
+the proof that it is what the specification gives for that input, so it doesn't matter which thread
+left it, or when. Of the five contracts whose answers are left open, that proof says nothing. For
+those, only tests show that an answer is given for the same input that it was worked out for. If a
+call costs at least 1,000 gas and another thread is already working out its answer, the block's own
+thread waits for that one. It also waits for a thread that is running the transaction whose turn it
+is.
 
 The threads share all this under locks, whose contracts are Rattle's own. They don't promise that a
-thread gets its turn, and `apply` isn't proved to end either. While a thread works out an answer it
-waits for nobody, so threads can't wait for each other in a circle. But that is an argument, not a proof.
-
-A whole transaction that ran ahead could be taken over, too, and `ahead-executes` in
-`transactions/specs/Lemmas/Grafts.antt` proves when that would be right: if the world where it ran and
-the one where it belongs agree on every account and slot that it looked at, and on all storage of the
-accounts that it created. The code doesn't do that yet.
+thread gets its turn, and `apply` isn't proved to end either. While a thread runs a transaction ahead or
+works out an answer it can only wait for an answer that another one is working out, and whoever does that
+waits for nobody. So threads can't wait for each other in a circle. But that is an argument, not a proof.
 
 The other direction is proved too. Where `Accepted` holds of a header and a world after, and
 `apply` returns, it gives that header and leaves that world, but for two exceptions, which
@@ -273,7 +281,8 @@ the crate `curves`, which may panic or run forever as far as its proofs go, and 
 opcode before it runs, for a trace or a debugger. What they come to is proved for every such
 program, and `complete` and `execute` are the same functions with one that does nothing.
 `complete_knowing`, `execute_knowing` and `execute_block_knowing` take answers of precompiled
-contracts that are known already, and come to the same, too.
+contracts that are known already, and come to the same, too. So does `execute_block_knowing` with
+transactions that ran ahead.
 
 **Everything has an outcome.** From any start, the specification takes a message to an ending
 (`message-ends` in `precompiles/specs/Lemmas/Ends.antt`), and a transaction to a refusal or a

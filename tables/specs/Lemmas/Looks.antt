@@ -1,0 +1,67 @@
+-- What a table holds once it has all that changed in another one
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use ⊤
+from Rattle.tables.specs use
+    AreLooks, Finds, Journal, Look, adopted, change_to, has_place, looked_at, over, put
+from native.Bool use eqb
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {V : Type 0} where
+  -- With what changed there, each of these places holds what it does in the last table.
+  abbrev Leads : (now last : ℕ → ℕ → Option V) → List (Look V) → Type 0
+  Leads _ _ [] = ⊤
+  Leads now last (look ∷ rest) =
+      (last look.row look.key ≡ over look.change (now look.row look.key)) × Leads now last rest
+
+  leads : (it : Journal V) (now : ℕ → ℕ → Option V) (looks : List (Look V))
+      → AreLooks it looks → Finds now looks → Leads now it.now looks
+  leads _ _ [] _ _ = tt
+  leads it now (look ∷ rest) are finds =
+      (are.0.1 ∙ ap (over look.change) (sym finds.0), leads it now rest are.1 finds.1)
+
+  one : (now last : ℕ → ℕ → Option V) (row key at place : ℕ) (value : Option V) (change : Option (Option V))
+      → value ≡ last row key → last at place ≡ over change (now at place)
+      → last at place ≡ over change (put now row key value at place)
+  one now last row key at place value (some new) _ is = is
+  one now last row key at place value none holds is = grind (holds, is)
+
+  -- A place that already holds what it has to in the end changes nothing for the others.
+  still : (now last : ℕ → ℕ → Option V) (row key : ℕ) (value : Option V) (looks : List (Look V))
+      → value ≡ last row key → Leads now last looks → Leads (put now row key value) last looks
+  still _ _ _ _ _ [] _ _ = tt
+  still now last row key value (look ∷ rest) holds leads =
+      (one now last row key look.row look.key value look.change holds leads.0,
+        still now last row key value rest holds leads.1)
+
+  next : (now last : ℕ → ℕ → Option V) (row key : ℕ) (was : Option V) (change : Option (Option V))
+      (rest : List (Look V))
+      → last row key ≡ over change (now row key) → Leads now last rest
+      → Leads (change_to (record { row = row; key = key; was = was; change = change }) now) last rest
+  next _ _ _ _ _ none _ _ leads = leads
+  next now last row key _ (some value) rest is leads = still now last row key value rest (sym is) leads
+
+  here : (now last : ℕ → ℕ → Option V) (row key at place : ℕ) (was : Option V) (change : Option (Option V))
+      (later : Bool)
+      → last row key ≡ over change (now row key)
+      → cond later (last at place) (change_to (record { row = row; key = key; was = was; change = change }) now at place)
+        ≡ cond ((eqb at row && eqb place key) || later) (last at place) (now at place)
+  here now last row key at place _ none later is = grind (is)
+  here now last row key at place _ (some value) later is = grind (is)
+
+  all : (looks : List (Look V)) (now last : ℕ → ℕ → Option V) → Leads now last looks → (row key : ℕ)
+      → adopted looks now row key ≡ cond (has_place row key (looked_at looks)) (last row key) (now row key)
+  all [] _ _ _ _ _ = refl
+  all (look ∷ rest) now last leads row key =
+      all rest (change_to look now) last (next now last look.row look.key look.was look.change rest leads.0 leads.1)
+        row key
+      ∙ here now last look.row look.key row key look.was look.change (has_place row key (looked_at rest)) leads.0
+
+  -- The places that were looked at hold what they do in the table that this was found in, and the others what they did.
+  pub adopted-is : (it : Journal V) (now : ℕ → ℕ → Option V) (looks : List (Look V))
+      → AreLooks it looks → Finds now looks → (row key : ℕ)
+      → adopted looks now row key ≡ cond (has_place row key (looked_at looks)) (it.now row key) (now row key)
+  adopted-is it now looks are finds = all looks now it.now (leads it now looks are finds)

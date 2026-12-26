@@ -3,13 +3,14 @@
 use crate::{Block, Executed, Outcome, Withdrawal};
 use evm::{Ending, Env, Fork, Gas, Machine, delegate_cost, see_code};
 use precompiles::{Known, complete_knowing};
-use transactions::{Transaction, Used, execute_knowing, touch_builtins};
+use transactions::{Results, Transaction, Used, execute_taking, touch_builtins};
 use word::U256;
 use world::{AccountAccess, World};
 
 ghost { from Rattle.blocks.specs.Openings use Leaves_open_block };
 ghost { from Rattle.transactions.specs use block_part };
-ghost { from Rattle.world.specs use items };
+ghost { from Rattle.transactions.specs.Ahead use IsFor };
+ghost { from Rattle.world.specs use items, next_transaction };
 
 const SYSTEM: U256 = U256::new(0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffff, 0);
 const BEACON_ROOTS: U256 = U256::new(0xb8bb8522d0beac02, 0xd732807ef1319fb7, 0x000f3df6, 0);
@@ -34,6 +35,7 @@ fn queues(fork: Fork) -> Vec<U256>
 #[total]
 fn close(world: &mut World, fork: Fork, index: u64)
     ensures { world.new ≡ specs.close fork index world.old }
+    ensures fresh { world.new ≡ next_transaction world.new }
 {
     match fork {
         Fork::Osaka => {}
@@ -93,8 +95,10 @@ fn ask(world: &mut World, env: &mut Env, to: U256, known: &Known) -> Option<Vec<
 /// Runs the transactions, up to the first invalid one.
 #[partial]
 fn run_each(
-    world: &mut World, env: &mut Env, transactions: Vec<Transaction>, known: &Known,
+    world: &mut World, env: &mut Env, transactions: Vec<Transaction>, known: &Known, ahead: Option<&Results>,
 ) -> Option<Vec<Executed>>
+    requires fresh { world.old ≡ next_transaction world.old }
+    requires ahead { IsFor ahead env.old transactions }
     requires gas { env.old.gas_limit < 2 ^ 64 }
     requires blobs { env.old.blob_limit < 2 ^ 32 }
     ensures { specs.Runs env.old 1 specs.nothing transactions world.old result world.new }
@@ -105,7 +109,7 @@ fn run_each(
     let mut results = Vec::new();
     for tx in transactions {
         let blobs = tx.blobs.as_ref().map_or(0, |it| it.hashes.len());
-        let receipt = execute_knowing(world, env, &used, tx, known, &mut ())?;
+        let receipt = execute_taking(world, env, &used, tx, known, ahead, results.len())?;
         used = Used {
             gas: used.gas + receipt.block_gas,
             state_gas: used.state_gas + receipt.state_gas,
@@ -132,6 +136,7 @@ fn pay_each(world: &mut World, withdrawals: &[Withdrawal])
 #[partial]
 fn begin(world: &mut World, env: &mut Env, block: &Block, known: &Known)
     ensures { specs.Begins env.old block.now world.old world.new }
+    ensures fresh { world.new ≡ next_transaction world.new }
     ensures block { block_part env.new ≡ block_part env.old }
 {
     world.next_block();
@@ -176,7 +181,10 @@ fn items(list: &[AccountAccess]) -> u64
 }
 
 #[partial]
-fn applied(world: &mut World, env: &mut Env, block: Block, known: &Known) -> Option<Outcome>
+fn applied(
+    world: &mut World, env: &mut Env, block: Block, known: &Known, ahead: Option<&Results>,
+) -> Option<Outcome>
+    requires { IsFor ahead env.old block.transactions }
     ensures { specs.Applies env.old block world.old result world.new }
 {
     let Some(gas_limit) = env.gas_limit.to_u64() else {
@@ -185,7 +193,7 @@ fn applied(world: &mut World, env: &mut Env, block: Block, known: &Known) -> Opt
     let fork = env.fork;
     begin(world, env, &block, known);
     let last = block.transactions.len() as u64 + 1;
-    let results = run_each(world, env, block.transactions, known)?;
+    let results = run_each(world, env, block.transactions, known, ahead)?;
     pay_each(world, &block.withdrawals);
     let requests = ask_each(world, env, queues(fork), known)?;
     close(world, fork, last);
@@ -206,17 +214,21 @@ pub fn execute_block(world: &mut World, env: &mut Env, block: Block) -> Option<O
         (result ≡ it) × (world.new ≡ after) ⊎ Leaves_open_block env.old block world.old
     }
 {
-    execute_block_knowing(world, env, block, &Known::none())
+    execute_block_knowing(world, env, block, &Known::none(), None)
 }
 
-/// The same, with the help of the answers of precompiled contracts that are known. They change only how long it takes.
+/// The same, with the help of the answers of precompiled contracts that are known, and of transactions that ran ahead.
+/// They change only how long it takes.
 #[partial]
-pub fn execute_block_knowing(world: &mut World, env: &mut Env, block: Block, known: &Known) -> Option<Outcome>
+pub fn execute_block_knowing(
+    world: &mut World, env: &mut Env, block: Block, known: &Known, ahead: Option<&Results>,
+) -> Option<Outcome>
+    requires { IsFor ahead env.old block.transactions }
     ensures { specs.Applies env.old block world.old result world.new }
     ensures only {
         (it : _) (after : _) → specs.Applies env.old block world.old it after →
         (result ≡ it) × (world.new ≡ after) ⊎ Leaves_open_block env.old block world.old
     }
 {
-    applied(world, env, block, known)
+    applied(world, env, block, known, ahead)
 }

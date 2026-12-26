@@ -1,6 +1,7 @@
 //! Whole transactions: the checks before one, the message that it sends, and the fees after it
 #![targets("x86_64-linux")]
 
+mod ahead;
 mod checks;
 mod costs;
 mod fees;
@@ -10,6 +11,7 @@ mod running;
 mod types;
 mod warming;
 
+pub use ahead::{Results, execute_taking};
 pub use running::{execute, execute_knowing, execute_watched};
 pub use types::{Access, Authorization, Blobs, Receipt, Transaction, Used};
 pub use warming::touch_builtins;

@@ -356,8 +356,8 @@ match apply(&mut world, &rules, &parent, hashes, &bytes) {
 - **Which fork a block has** is yours to say: on mainnet the block's time decides it.
 - **More threads**: `apply_ahead(&crew, ..)` takes a `whole::Crew` in front of the other arguments. Make one with
   `Crew::new(threads)` and keep it for all blocks, since its threads stay alive. They find who signed the transactions
-  and run them ahead, so that the answers of slow precompiled contracts are there when the block needs them. What it
-  gives is the same. One thread less than the processor has cores is a good number. With one or two cores, use
+  and run them ahead. The block takes over what a transaction did there if all that it looked at is still the same, and
+  runs it again if not. What comes out is the same. One thread less than the processor has cores is a good number. With one or two cores, use
   `apply`. Blocks that use less than 4,000,000 gas aren't run ahead.
 
 ## What a block asks of the beacon chain

@@ -14,6 +14,8 @@ pub from Journals use *
 pub mod Lemmas
 pub mod Lists
 pub from Lists use *
+pub mod Looks
+pub from Looks use *
 pub mod Order
 pub from Order use *
 

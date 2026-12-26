@@ -464,7 +464,7 @@ const WORTH_THREADS: u64 = 4_000_000;
 
 /// The same with the help of a crew. Its threads find who signed the transactions, and unless the block is small, they
 /// run them ahead. That is faster where so many processors are free, and slower where they aren't. It changes nothing
-/// else: whatever those threads find, the block runs here from its first transaction to its last.
+/// else: the block takes over what a transaction did there only if all that it looked at is the same here.
 #[partial]
 pub fn apply_ahead(
     crew: &Crew, world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U256>, bytes: &[u8],

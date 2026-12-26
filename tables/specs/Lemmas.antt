@@ -1,5 +1,7 @@
 -- Lists in rising order
 
+pub mod Looks
+
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.tables.specs use Rising, RisingFrom, has
 from std.Bool use true

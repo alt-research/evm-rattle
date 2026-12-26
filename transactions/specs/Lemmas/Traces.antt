@@ -1,0 +1,109 @@
+-- What a transaction that ran ahead did can be taken over by any world that its trace suits.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Forks use burns
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Grafts use world_of
+from Rattle.memory.specs use Gas
+from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs.Lemmas.Grafts use
+    IsGraft, all_kept, comes-is_graft, covers-all, world-graft
+from Rattle.precompiles.specs.Runs use Comes
+from Rattle.transactions.specs use
+    Executes, Transaction, Used, env_for, gas_price, is_valid, launched, receipt, remaining, settled, spent
+from Rattle.transactions.specs.Ahead use RanAhead, taken_over
+from Rattle.transactions.specs.Grafts use begun
+from Rattle.transactions.specs.Lemmas.Grafts use ahead-executes, begun-graft, launched-graft
+from Rattle.world.specs use World, cleared, is_destroyed, next_transaction, pay_in, see, without
+from Rattle.world.specs.Grafts use graft
+from Rattle.world.specs.Lemmas.Grafts use graft-same, see-there
+from Rattle.world.specs.Lemmas.Traces use carried
+from Rattle.world.specs.Traces use Suits, Trace, apart, ended, kept_of
+from std.Bool use Bool, false, true
+from std.Option use some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The start of the transaction
+
+stays-graft : (first : World) → first ≡ apart first → first ≡ graft all_kept first first
+stays-graft first alone =
+    let next : first ≡ next_transaction first = alone ∙ ap next_transaction (sym alone) in
+    sym (graft-same all_kept first first (record {
+      accounts = λ _ _. refl;
+      slots = λ _ _ _. refl;
+      is_first = next;
+      is_first_here = next;
+      unseen = λ address. ap (λ (w : World). w.access.accounts address) alone;
+      unseen_slots = λ address key. ap (λ (w : World). w.access.slots address key) alone
+    }))
+
+-- When the message ends, the tables still know what they held when the transaction started.
+starts-stay : (env : Env) (tx : Transaction) (first last : World) (ending : Ending)
+    → first ≡ apart first
+    → Comes Answers (env_for env tx) (launched env tx (begun env tx first)).1 ending last
+    → (last.accounts.start ≡ first.accounts.now) × (last.slots.start ≡ first.slots.now)
+starts-stay env tx first last ending alone comes =
+    let here = begun env tx first in
+    let begins : here ≡ graft all_kept first here =
+      ap (begun env tx) (stays-graft first alone) ∙ begun-graft all_kept first env tx first refl in
+    let all = launched-graft all_kept first env tx here refl (covers-all (world_of (launched env tx here).1)) in
+    let launches : (launched env tx here).1 ≡ _ = ap (λ w. (launched env tx w).1) begins ∙ all.1.0 in
+    let is : IsGraft first (world_of (launched env tx here).1) =
+      (world_of (launched env tx here).1,
+        ap world_of launches ∙ world-graft all_kept first (launched env tx here).1) in
+    let last_is = (comes-is_graft first all.1.1 is comes).1 in
+    (ap (λ (w : World). w.accounts.start) last_is ∙ ap (λ (w : World). w.accounts.start) alone,
+      ap (λ (w : World). w.slots.start) last_is ∙ ap (λ (w : World). w.slots.start) alone)
+
+-- ---- The end of the transaction
+
+-- If no account is to be deleted, only what `ended` keeps matters.
+settled-ended : (env : Env) (tx : Transaction) (left : Gas) (w : World)
+    → ((address : ℕ) → is_destroyed w address ≡ false)
+    → ended (settled env tx left w) ≡ settled env tx left (ended w)
+settled-ended env tx left w stays =
+    ap (λ is_gone.
+        ended (record paid {
+          accounts = without (burns env.fork) is_gone paid.accounts; slots = cleared is_gone paid.slots
+        }))
+      (fun_ext stays)
+  where
+    gas : ℕ
+    gas = spent env.fork tx left w.tallies.now.refund
+
+    price : ℕ
+    price = gas_price env tx
+
+    paid : World
+    paid = pay_in env.coinbase ((price - env.base_fee) * gas) (pay_in tx.sender (price * (tx.gas - gas)) w)
+
+-- A transaction ran ahead, and all that it looked at is the same here. Then it comes to what its trace says, up to what
+-- is forgotten when a transaction ends.
+pub takes-over : (env : Env) (used : Used) (tx : Transaction) (trace : Trace) (ending : Ending) (left : Gas) (w : World)
+    → RanAhead env tx trace ending left → Suits trace w → w ≡ next_transaction w → is_valid env used tx w ≡ true
+    → let here = taken_over env trace w in
+      (after : World) × Executes env used tx w (some (receipt env.fork tx left ending here)) after
+        × (ended (settled env tx left here) ≡ ended after)
+takes-over env used tx trace ending left w ran suits next valid =
+    let start = starts-stay env tx ran.first ran.last ending ran.alone ran.comes in
+    let (agrees, covers, same) =
+      carried trace w ran.first ran.last ran.traced suits next ran.alone start.0 start.1 in
+    let there = graft (kept_of trace) (see env.coinbase w) ran.last in
+    let here = taken_over env trace w in
+    let executes =
+      ahead-executes (kept_of trace) env used tx w ran.first ending ran.last agrees valid ran.comes covers in
+    let real = remaining (launched env tx (begun env tx ran.first)).0 ending in
+    let says : receipt env.fork tx real ending ran.last ≡ receipt env.fork tx real ending here =
+      ap (λ tallies. receipt env.fork tx real ending (record here { tallies = tallies })) (sym ran.traced.tallies) in
+    let nothing_here : (address : ℕ) → is_destroyed here address ≡ false =
+      λ address. ap (λ w. is_destroyed w address) next in
+    let ends : ended here ≡ ended there =
+      ap (see env.coinbase) same ∙ ap ended (sym (see-there (kept_of trace) w ran.last env.coinbase)) in
+    (settled env tx left there,
+      subst (λ left. Executes env used tx w (some (receipt env.fork tx left ending here)) (settled env tx left there))
+        (sym ran.leaves)
+        (subst (λ it. Executes env used tx w (some it) (settled env tx real there)) says executes),
+      settled-ended env tx left here nothing_here
+      ∙ ap (settled env tx left) ends
+      ∙ sym (settled-ended env tx left there ran.traced.stays))

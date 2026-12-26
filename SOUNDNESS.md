@@ -167,8 +167,12 @@ used, and it may well be wrong. All that they leave are answers of precompiled c
 `precompiles`). An answer gets in only with the proof that it is what the specification gives for that
 input, so it doesn't matter which thread left it, or when. Of the five contracts whose answers are
 left open, that proof says nothing. For those, only tests show that an answer is given for the same
-input that it was worked out for. The threads share all this under locks, whose contracts are
-Rattle's own. They don't promise that a thread gets its turn, and `apply` isn't proved to end either.
+input that it was worked out for. If a call costs at least 1,000 gas and another thread is already
+working out its answer, the block's own thread waits for that one.
+
+The threads share all this under locks, whose contracts are Rattle's own. They don't promise that a
+thread gets its turn, and `apply` isn't proved to end either. While a thread works out an answer it
+waits for nobody, so threads can't wait for each other in a circle. But that is an argument, not a proof.
 
 The other direction is proved too. Where `Accepted` holds of a header and a world after, and
 `apply` returns, it gives that header and leaves that world, but for two exceptions, which

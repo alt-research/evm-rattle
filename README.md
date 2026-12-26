@@ -285,9 +285,10 @@ contract, or a kind of request that isn't hashed, and 5 in the list of the state
 such as a root over no accounts, one account more, every account with the keys of another,
 or the accounts in falling order, and 39 in the tries that are kept from block to block, such as
 a second key with the hash of the first, a changed slot whose account keeps its old root, a new
-balance that counts as the old one, or a block whose changes are forgotten, and 12 in the threads that
-help with a block, such as a transaction that is taken for another one, or a block that runs without the
-hashes of the blocks before. Rattle refused each one.
+balance that counts as the old one, or a block whose changes are forgotten, and 21 in the threads that
+help with a block, such as a transaction that is taken for another one, a block that runs without the
+hashes of the blocks before, or an answer that isn't there yet but counts as a refusal. Rattle refused
+each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found

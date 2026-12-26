@@ -4,7 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.evm.contracts use machine-Machine-read-Hidden
 from Rattle.evm.specs.Calls use Ending
 from Rattle.evm.specs.Machines use with_machine
-from Rattle.precompiles.crate.given use powers-padded-given, run-complete_knowing-given
+from Rattle.precompiles.crate.given use known-impl-Known-recall-given, powers-padded-given, run-complete_knowing-given
 from Rattle.precompiles.specs use Answers
 from Rattle.precompiles.specs.Runs use Comes
 from Rattle.tables.contracts use Table-read-Hidden
@@ -12,8 +12,13 @@ from Rattle.world.contracts use world-World-read-Hidden
 from Rattle.world.specs use World
 from native.List use replicate, take
 from Prim.Native.Nat use ◌-◌
+from std.Bool use false
 from std.List use ◌++◌
 from std.Path use ◌≡◌
+
+-- A lock that a thread waits with has no level, so it owes nothing.
+abbrev pub known-impl-Known-recall {𝓁} : known-impl-Known-recall-given {𝓁, _}
+known-impl-Known-recall = record { loop-entries = λ now. now.entries.debt.is_owed ≡ false; }
 
 abbrev pub powers-padded {𝓁} : powers-padded-given {𝓁, _}
 powers-padded = record {

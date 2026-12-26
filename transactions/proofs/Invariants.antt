@@ -3,12 +3,13 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌
 from Rattle.transactions.crate.given use
-    checks-are_versioned-given, costs-access_cost-given, costs-tokens-given, opening-delegated-given,
-    opening-has-given, opening-impl-Opening-delegate_each-given, warming-touch_builtins-given,
-    warming-touch_listed-given, warming-touch_slots-given
+    ahead-impl-Results-take-given, checks-are_versioned-given, costs-access_cost-given, costs-tokens-given,
+    opening-delegated-given, opening-has-given, opening-impl-Opening-delegate_each-given,
+    warming-touch_builtins-given, warming-touch_listed-given, warming-touch_slots-given
 from Rattle.transactions.specs use
     access_cost, are_versioned, builtins, delegate_each, delegated, has, tokens, touch_each, touch_listed, touch_slots
 from Rattle.transactions.specs.Costs use capped
+from std.Bool use false
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
@@ -66,3 +67,6 @@ opening-impl-Opening-delegate_each = record {
     delegate_each now.args.fork now.args.chain_id now.it-iterator now.self.old now.world.old
     ≡ delegate_each now.args.fork now.args.chain_id now.args.list.now now.args.self.old now.args.world.old;
 }
+
+abbrev pub ahead-impl-Results-take {𝓁} : ahead-impl-Results-take-given {𝓁, _}
+ahead-impl-Results-take = record { loop-state = λ now. now.state.debt.is_owed ≡ false; }

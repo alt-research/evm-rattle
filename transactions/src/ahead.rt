@@ -1,0 +1,226 @@
+//! Transactions that run ahead of their block
+//!
+//! A helper runs them in a world of its own, and leaves what each of them looked at and did. When the block comes to a
+//! transaction and finds all that it looked at unchanged, it takes over the rest. What a helper leaves carries the
+//! proof that it is right, so it doesn't matter who left it or when. ethrex takes transactions over like this.
+
+use crate::checks::is_valid;
+use crate::costs::costs;
+use crate::fees::{gas_price, grant, spent};
+use crate::running::{begin, end, execute_knowing, run, settle, show};
+use crate::{Receipt, Transaction, Used};
+use evm::{Ending, Env, Gas};
+use precompiles::Known;
+use std::clone::ExactClone;
+use std::marker::Model;
+use std::sync::{Arc, Condvar, Mutex};
+use world::{Trace, World};
+
+ghost { from Rattle.transactions.specs.Ahead use IsPlanned, Leaves, Plans, RanThere };
+ghost { use Rattle.transactions.specs.Ahead as plans };
+ghost { from Rattle.world.specs use next_transaction };
+ghost { from Rattle.world.specs.Traces use Suits, apart };
+
+#[derive(Drop)]
+struct Plan {
+    env: Env,
+    transactions: Vec<Transaction>,
+}
+
+impl Model for Plan {
+    ghost Value = { plans.Plan };
+    ghost Plan = { λ env transactions. record { env = env; transactions = transactions } };
+}
+
+/// How the transaction at that place of the plan ran
+#[derive(Drop)]
+struct Ran {
+    plan: Arc<Plan>,
+    place: usize,
+    trace: Trace,
+    ending: Ending,
+    left: Gas,
+    ghost is_right: { RanThere plan place trace ending left },
+    ghost small: { left.spilled ≤ 2 ^ 24 },
+}
+
+#[derive(Drop)]
+enum State {
+    /// Nobody has begun, or it can't be taken over.
+    Free,
+    /// A helper is at it. It always leaves something in the end.
+    Started,
+    Done(Ran),
+    /// The block has been here.
+    Over,
+}
+
+#[derive(Drop)]
+struct Place {
+    state: Mutex<State>,
+    /// The helper is done.
+    news: Condvar,
+}
+
+/// A block's transactions for others to run ahead, and what they have left
+#[derive(Drop)]
+pub struct Results {
+    plan: Arc<Plan>,
+    places: Vec<Place>,
+}
+
+impl Model for Results {
+    ghost Value = { plans.Plan };
+    ghost Results = { λ plan places. plan };
+}
+
+/// A clone, whose contract says that it equals the original
+#[total]
+fn copy_of<T: Clone + ExactClone>(it: &T) -> T
+    ensures { result ≡ it.now }
+{
+    it.clone()
+}
+
+/// Runs a transaction in a world of its own, and leaves that world ready for the sender's next one.
+#[partial]
+fn run_ahead(plan: &Arc<Plan>, place: usize, world: &mut World, env: &mut Env, known: &Known) -> Option<Ran>
+    requires world { world.old ≡ apart world.old }
+    requires block { specs.block_part env.old ≡ specs.block_part plan.now.env }
+    ensures { (it : _) → result ≡ Some it → (it.plan ≡ plan.now) × (it.place ≡ place) }
+    ensures world { world.new ≡ apart world.new }
+    ensures block { specs.block_part env.new ≡ specs.block_part env.old }
+{
+    let tx = copy_of(plan.transactions.get(place)?);
+    let (base, floor) = costs(&tx, env.fork);
+    if !is_valid(&tx, base, floor, env, &Used { gas: 0, state_gas: 0, blob_gas: 0 }, world) {
+        return None;
+    }
+    let price = gas_price(&tx, env);
+    begin(world, env, &tx, price);
+    show(env, &tx, price);
+    let (sender, gas) = (tx.sender, tx.gas);
+    let (ending, left) = run(world, env, tx, grant(gas, base), known, &mut ());
+    let refund = world.tallies().refund();
+    let trace = world.trace();
+    let used = spent(gas.saturating_sub(left.left()).saturating_sub(left.state()), refund, floor);
+    settle(world, env, sender, gas.saturating_sub(used), used);
+    world.next_apart();
+    Some(Ran { plan: plan.clone(), place, trace: trace?, ending, left })
+}
+
+impl Results {
+    #[total]
+    pub fn new(env: &Env, transactions: &Vec<Transaction>) -> Results
+        ensures { result ≡ record { env = specs.block_part env.now; transactions = transactions.now } }
+    {
+        let mut places = Vec::new();
+        for _ in 0..transactions.len() {
+            places.push(Place { state: Mutex::new(State::Free), news: Condvar::new() });
+        }
+        let plan = Plan { env: env.alike(), transactions: copy_of(transactions) };
+        Results { plan: Arc::new(plan), places }
+    }
+
+    /// The block, for one helper
+    #[total]
+    pub fn env(&self) -> Env
+        ensures { specs.block_part result ≡ specs.block_part self.now.env }
+    {
+        self.plan.env.alike()
+    }
+
+    #[partial]
+    fn start(&self, place: usize) {
+        if let Some(it) = self.places.get(place) {
+            let mut state = it.state.lock();
+            if let State::Free = &*state {
+                *state = State::Started;
+            }
+        }
+    }
+
+    #[partial]
+    fn leave(&self, place: usize, ran: Option<Ran>) {
+        if let Some(it) = self.places.get(place) {
+            let mut state = it.state.lock();
+            if let State::Started = &*state {
+                *state = match ran {
+                    Some(ran) => State::Done(ran),
+                    None => State::Free,
+                };
+                it.news.notify_all();
+            }
+        }
+    }
+
+    /// What is left at this place. If a helper is at it, this waits.
+    #[partial]
+    fn take(&self, place: usize) -> Option<Ran>
+        ensures { (it : _) → result ≡ Some it → (it.plan ≡ self.now) × (it.place ≡ place) }
+    {
+        let it = self.places.get(place)?;
+        let mut state = it.state.lock();
+        while let State::Started = &*state {
+            state = it.news.wait(state);
+        }
+        let State::Done(ran) = std::mem::replace(&mut *state, State::Over) else {
+            return None;
+        };
+        if Arc::ptr_eq(&ran.plan, &self.plan) && ran.place == place { Some(ran) } else { None }
+    }
+
+    /// Runs the transaction at this place in a world of the helper's own, and leaves how it went.
+    #[partial]
+    pub fn run(&self, place: usize, world: &mut World, env: &mut Env, known: &Known)
+        requires world { world.old ≡ apart world.old }
+        requires block { specs.block_part env.old ≡ specs.block_part self.now.env }
+        ensures world { world.new ≡ apart world.new }
+        ensures block { specs.block_part env.new ≡ specs.block_part env.old }
+    {
+        self.start(place);
+        let ran = run_ahead(&self.plan, place, world, env, known);
+        self.leave(place, ran);
+    }
+}
+
+/// The same as `execute_knowing`, up to what the block forgets when a transaction ends. If the transaction at this
+/// place ran ahead and all that it looked at is the same here, this takes over what it did.
+#[partial]
+pub fn execute_taking(
+    world: &mut World, env: &mut Env, used: &Used, tx: Transaction, known: &Known, ahead: Option<&Results>,
+    place: usize,
+) -> Option<Receipt>
+    requires fresh { world.old ≡ next_transaction world.old }
+    requires planned { IsPlanned ahead env.old place tx }
+    ensures { Leaves env.old used.now tx world.old result world.new }
+    ensures block { specs.block_part env.new ≡ specs.block_part env.old }
+{
+    if let Some(ahead) = ahead {
+        if let Some(ran) = ahead.take(place) {
+            if world.suits(&ran.trace) {
+                return take_over(world, env, used, &tx, ran);
+            }
+        }
+    }
+    execute_knowing(world, env, used, tx, known, &mut ())
+}
+
+#[total]
+fn take_over(world: &mut World, env: &mut Env, used: &Used, tx: &Transaction, ran: Ran) -> Option<Receipt>
+    requires fresh { world.old ≡ next_transaction world.old }
+    requires planned { Plans ran.plan env.old ran.place tx.now }
+    requires suits { Suits ran.trace world.old }
+    ensures { Leaves env.old used.now tx.now world.old result world.new }
+    ensures block { specs.block_part env.new ≡ specs.block_part env.old }
+{
+    let (base, floor) = costs(tx, env.fork);
+    if !is_valid(tx, base, floor, env, used, world) {
+        return None;
+    }
+    show(env, tx, gas_price(tx, env));
+    let Ran { plan: _, place: _, trace, ending, left } = ran;
+    world.take_over(trace);
+    world.see(env.coinbase);
+    Some(end(world, env, tx.sender, tx.gas, base, floor, left, ending))
+}

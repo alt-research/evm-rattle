@@ -1,0 +1,19 @@
+//! What was found in some places of a table, to be carried over to another table
+
+use std::marker::Model;
+use word::U256;
+
+#[derive(Drop)]
+pub struct Look<V> {
+    pub row: U256,
+    pub key: U256,
+    /// What the place held at the start
+    pub was: Option<V>,
+    /// What it holds now, if it was set since
+    pub change: Option<Option<V>>,
+}
+
+impl<V> Model for Look<V> {
+    ghost Value = { specs.Look V };
+    ghost Look = { λ row key was change. record { row = row; key = key; was = was; change = change } };
+}

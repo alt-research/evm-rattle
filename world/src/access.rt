@@ -8,6 +8,7 @@ use tables::{Grid, Table, in_order};
 use word::U256;
 
 ghost { use Rattle.tables.specs as tables };
+ghost { from Rattle.world.specs.Grafts use in_first };
 
 /// What an account has since an index, each time that this differs from before
 #[derive(Drop)]
@@ -98,6 +99,44 @@ impl Access {
         }
     {
         self.slots.insert(address, key, ());
+    }
+
+    #[inline]
+    pub(crate) fn has_seen_slot(&self, address: U256, key: U256) -> bool
+        ensures { result ≡ tables.is_held (self.now.slots address key) }
+    {
+        self.slots.get(address, key).is_some()
+    }
+
+    /// The accounts that were looked at, in any order, as places in row 0
+    pub(crate) fn seen(&self) -> Vec<(U256, U256)>
+        ensures {
+            (row address : ℕ) →
+            tables.has_place row address result
+                ≡ in_first (λ address. tables.is_held (self.now.accounts address)) row address
+        }
+    {
+        let mut places = Vec::new();
+        for address in self.accounts.keys() {
+            places.push((U256::from_u64(0), address));
+        }
+        places
+    }
+
+    /// The slots that were looked at, in any order, some of them perhaps more than once
+    pub(crate) fn seen_slots(&self) -> Vec<(U256, U256)>
+        ensures {
+            (address key : ℕ) →
+            tables.has_place address key result ≡ tables.is_held (self.now.slots address key)
+        }
+    {
+        let mut places = Vec::new();
+        for place in self.slots.places() {
+            if self.slots.get(place.0, place.1).is_some() {
+                places.push(place);
+            }
+        }
+        places
     }
 
     /// Takes down what an account is at the end of an index.

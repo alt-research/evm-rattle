@@ -1,0 +1,43 @@
+-- What was found in some places of a table, to be carried over to another table
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use ⊤
+from Rattle.tables.specs.Grids use over, put
+from Rattle.tables.specs.Journals use Journal
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub record Look (V : Type 0) : Type 0 where
+  pub row : ℕ
+  pub key : ℕ
+  -- What the place held at the start
+  pub was : Option V
+  -- What it holds now, if it was set since
+  pub change : Option (Option V)
+
+abbrev pub looked_at : {V : Type 0} → List (Look V) → List (ℕ × ℕ)
+looked_at [] = []
+looked_at (look ∷ rest) = (look.row , look.key) ∷ looked_at rest
+
+abbrev pub IsLook : {V : Type 0} → Journal V → Look V → Type 0
+IsLook it look =
+    (it.start look.row look.key ≡ look.was) × (it.now look.row look.key ≡ over look.change look.was)
+
+-- Each of them is what was found in this table.
+abbrev pub AreLooks : {V : Type 0} → Journal V → List (Look V) → Type 0
+AreLooks _ [] = ⊤
+AreLooks it (look ∷ rest) = IsLook it look × AreLooks it rest
+
+-- Another table holds the same in all these places as this one did at the start.
+abbrev pub Finds : {V : Type 0} → (now : ℕ → ℕ → Option V) → List (Look V) → Type 0
+Finds _ [] = ⊤
+Finds now (look ∷ rest) = (now look.row look.key ≡ look.was) × Finds now rest
+
+abbrev pub change_to : {V : Type 0} → Look V → (ℕ → ℕ → Option V) → ℕ → ℕ → Option V
+change_to look now = elim look.change [ none ↦ now | some value ↦ put now look.row look.key value ]
+
+-- The other table, once it has all that changed
+abbrev pub adopted : {V : Type 0} → List (Look V) → (ℕ → ℕ → Option V) → ℕ → ℕ → Option V
+adopted [] now = now
+adopted (look ∷ rest) now = adopted rest (change_to look now)

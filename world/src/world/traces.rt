@@ -1,0 +1,169 @@
+//! What a transaction looked at and changed in one world, so that another world can take it over
+
+use crate::{Account, Tallies};
+use std::marker::Model;
+use super::{World, zero};
+use tables::{Grid, Journal, Look};
+use word::U256;
+
+ghost { use Rattle.tables.specs as tables };
+ghost { use Rattle.world.specs.Traces as traces };
+
+/// All that a transaction looked at, and what it did
+#[derive(Drop)]
+pub struct Trace {
+    /// In row 0
+    accounts: Vec<Look<Account>>,
+    slots: Vec<Look<U256>>,
+    /// The accounts that it created
+    created: Vec<U256>,
+    tallies: Tallies,
+}
+
+impl Model for Trace {
+    ghost Value = { traces.Trace };
+    ghost Trace = {
+        λ accounts slots created tallies.
+        record { accounts = accounts; slots = slots; created = created; tallies = tallies }
+    };
+}
+
+/// Whether the accounts are as they were when they were looked at. It may say no if just their code is somewhere else.
+fn finds_accounts(accounts: &Journal<Account>, looks: &[Look<Account>]) -> bool
+    ensures { result ≡ true → tables.Finds accounts.now.now looks.now }
+{
+    for look in looks {
+        let is_same = match (accounts.get(look.row, look.key), &look.was) {
+            (Some(now), Some(was)) => now.is_same(was),
+            (None, None) => true,
+            _ => false,
+        };
+        if !is_same {
+            return false;
+        }
+    }
+    true
+}
+
+fn finds_slots(slots: &Journal<U256>, looks: &[Look<U256>]) -> bool
+    ensures { result ≡ true → tables.Finds slots.now.now looks.now }
+{
+    for look in looks {
+        let is_same = match (slots.get(look.row, look.key), &look.was) {
+            (Some(now), Some(was)) => now.is(was),
+            (None, None) => true,
+            _ => false,
+        };
+        if !is_same {
+            return false;
+        }
+    }
+    true
+}
+
+impl World {
+    /// Whether the storage of an account that this transaction created was empty before, and all that it holds now was
+    /// looked at. `starts` is what `self.slots.starts()` gives.
+    fn is_new(&self, starts: &Grid<Option<U256>>, address: U256) -> bool
+        requires { tables.AreStarts self.now.slots starts.now }
+        ensures was_empty { result ≡ true → (key : ℕ) → self.now.slots.start address key ≡ None }
+        ensures is_seen {
+            result ≡ true → (key : ℕ) → tables.is_held (self.now.slots.now address key) ≡ true →
+            tables.is_held (self.now.access.slots address key) ≡ true
+        }
+    {
+        for key in self.slots.keys(address) {
+            if !self.access.has_seen_slot(address, key) {
+                return false;
+            }
+            match starts.get(address, key) {
+                Some(None) => {}
+                _ => return false,
+            }
+        }
+        for key in starts.keys(address) {
+            if let Some(Some(_)) = starts.get(address, key) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn are_new(&self, starts: &Grid<Option<U256>>, addresses: &[U256]) -> bool
+        requires { tables.AreStarts self.now.slots starts.now }
+        ensures was_empty {
+            result ≡ true → (address key : ℕ) → tables.has address addresses.now ≡ true →
+            self.now.slots.start address key ≡ None
+        }
+        ensures is_seen {
+            result ≡ true → (address key : ℕ) → tables.has address addresses.now ≡ true →
+            tables.is_held (self.now.slots.now address key) ≡ true →
+            tables.is_held (self.now.access.slots address key) ≡ true
+        }
+    {
+        for address in addresses {
+            if !self.is_new(starts, *address) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// All that this transaction has looked at and done so far. Nothing if it can't be taken over: if an account is to
+    /// be deleted, or if one that it created had storage before. This takes the logs and the refund out of the world.
+    pub fn trace(&mut self) -> Option<Trace>
+        ensures { (trace : _) → result ≡ Some trace → traces.IsTrace trace self.old }
+    {
+        if !self.destroyed.keys(zero()).is_empty() {
+            return None;
+        }
+        let starts = self.slots.starts();
+        let created = self.created.keys();
+        if !self.are_new(&starts, &created) {
+            return None;
+        }
+        let accounts = self.accounts.looks(&self.accounts.starts(), &self.access.seen());
+        let slots = self.slots.looks(&starts, &self.access.seen_slots());
+        let tallies = std::mem::replace(&mut self.tallies, Tallies::new());
+        Some(Trace { accounts, slots, created, tallies })
+    }
+
+    /// Whether all that the transaction looked at is the same here
+    pub fn suits(&self, trace: &Trace) -> bool
+        ensures { result ≡ true → traces.Suits trace.now self.now }
+    {
+        if !finds_accounts(&self.accounts, &trace.accounts) || !finds_slots(&self.slots, &trace.slots) {
+            return false;
+        }
+        for address in &trace.created {
+            if !self.slots.keys(*address).is_empty() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Does all that the transaction did.
+    pub fn take_over(&mut self, trace: Trace)
+        ensures { self.new ≡ traces.take_over trace self.old }
+    {
+        let Trace { accounts, slots, created: _, tallies } = trace;
+        for look in &accounts {
+            self.see(look.key);
+        }
+        for look in &slots {
+            self.see_slot(look.row, look.key);
+        }
+        self.accounts.adopt(accounts);
+        self.slots.adopt(slots);
+        self.tallies = tallies;
+    }
+
+    /// Makes the world ready for the next transaction that runs ahead, on its own.
+    pub fn next_apart(&mut self)
+        ensures { self.new ≡ traces.apart self.old }
+    {
+        self.next_transaction();
+        self.access = crate::Access::new();
+    }
+}

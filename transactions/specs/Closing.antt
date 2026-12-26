@@ -1,0 +1,29 @@
+-- How the code works out a receipt, once the message has ended. Nothing here matters to a caller.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
+from Rattle.memory.specs use Gas
+from Rattle.transactions.specs use Receipt
+from Rattle.transactions.specs.Costs use grant, spent_of
+
+-- The gas that is gone, before anything comes back
+abbrev pub gone_of : (gas : ℕ) → (left : Gas) → ℕ
+gone_of gas left = gas - (left.left + left.state)
+
+-- The gas that went into new state
+abbrev pub state_of : (gas base : ℕ) → (left : Gas) → ℕ
+state_of gas base left = (grant gas base).state + left.spilled - left.state
+
+abbrev pub block_of : Fork → (gas base floor : ℕ) → (left : Gas) → (refund : ℕ) → ℕ
+block_of osaka gas _ floor left refund = spent_of (gone_of gas left) refund floor
+block_of amsterdam gas base floor left _ = spent_of (gone_of gas left - state_of gas base left) 0 floor
+
+abbrev pub receipt_of : Fork → (gas base floor : ℕ) → (left : Gas) → Ending → (refund : ℕ) → Receipt
+receipt_of fork gas base floor left ending refund = record {
+    is_ok = ending.is_ok;
+    gas_used = spent_of (gone_of gas left) refund floor;
+    block_gas = block_of fork gas base floor left refund;
+    state_gas = state_of gas base left;
+    output = ending.output
+  }

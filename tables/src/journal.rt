@@ -1,6 +1,6 @@
 //! Tables that can go back to how they were
 
-use crate::{Grid, Shared};
+use crate::{Grid, Look, Shared};
 use crate::layers::Layers;
 use std::clone::ExactClone;
 use std::marker::Model;
@@ -189,6 +189,41 @@ impl<V> Journal<V> {
         starts
     }
 
+    /// What was in each of these places at the start, and what is there now. `starts` is what `starts()` gives.
+    pub fn looks(&self, starts: &Grid<Option<V>>, places: &[(U256, U256)]) -> Vec<Look<V>>
+    where
+        V: Clone + ExactClone + Drop,
+        requires { specs.AreStarts self.now starts.now }
+        ensures are { specs.AreLooks self.now result }
+        ensures places { specs.looked_at result ≡ places.now }
+    {
+        let mut looks = Vec::new();
+        for place in places {
+            let (row, key) = *place;
+            let now = copy_of(self.grid.get(row, key));
+            looks.push(match starts.get(row, key) {
+                Some(was) => Look { row, key, was: was.clone(), change: Some(now) },
+                None => Look { row, key, was: now, change: None },
+            });
+        }
+        looks
+    }
+
+    /// Sets all that has changed in another table.
+    pub fn adopt(&mut self, looks: Vec<Look<V>>)
+    where
+        V: Clone + ExactClone + Drop,
+        ensures { self.new ≡ record self.old { now = specs.adopted looks self.old.now } }
+    {
+        for look in looks {
+            match look.change {
+                Some(Some(value)) => self.set(look.row, look.key, value),
+                Some(None) => self.remove(look.row, look.key),
+                None => {}
+            }
+        }
+    }
+
     /// Remembers how the table is now.
     #[inline]
     pub fn checkpoint(&mut self)
@@ -219,6 +254,16 @@ impl<V> Journal<V> {
                 put_back(&mut self.grid, change);
             }
         }
+    }
+}
+
+#[inline]
+fn copy_of<V: Clone + ExactClone>(it: Option<&V>) -> Option<V>
+    ensures { result ≡ specs.seen it }
+{
+    match it {
+        Some(it) => Some(it.clone()),
+        None => None,
     }
 }
 

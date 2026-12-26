@@ -6,6 +6,8 @@ from std.List use append-nil, append_assoc
 
 pub mod Journals
 pub from Journals use *
+pub mod Looks
+pub from Looks use *
 pub mod Order
 pub from Order use *
 pub mod Finite

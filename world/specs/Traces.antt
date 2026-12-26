@@ -1,0 +1,85 @@
+-- What a transaction looked at and changed, taken down so that another world can take it over
+
+from Prim.Native.Nat use ℕ
+from Rattle.tables.specs use AreLooks, Finds, Look, adopted, has, has_place, is_held, looked_at
+use Rattle.tables.specs as tables
+from Rattle.world.specs use
+    Account, Tallies, World, is_destroyed, next_transaction, nothing_yet, see, see_slot, was_created
+from Rattle.world.specs.Accesses use no_access
+from Rattle.world.specs.Grafts use Kept, in_first
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none
+from std.Path use ◌≡◌
+
+pub record Trace : Type 0 where
+  -- In row 0
+  pub accounts : List (Look Account)
+  pub slots : List (Look ℕ)
+  -- The accounts that it created
+  pub created : List ℕ
+  pub tallies : Tallies
+
+-- `IsTrace trace w`: this is all that was looked at in `w` since its transaction started. No account is to be deleted.
+pub record IsTrace (trace : Trace) (w : World) : Type 0 where
+  pub accounts : AreLooks w.accounts trace.accounts
+  pub slots : AreLooks w.slots trace.slots
+  pub seen : (row address : ℕ)
+    → has_place row address (looked_at trace.accounts)
+      ≡ in_first (λ address. is_held (w.access.accounts address)) row address
+  pub seen_slots : (address key : ℕ)
+    → has_place address key (looked_at trace.slots) ≡ is_held (w.access.slots address key)
+  pub created : (address : ℕ) → has address trace.created ≡ was_created w address
+  -- The storage of a new account was empty, and all that it holds now was looked at.
+  pub was_empty : (address key : ℕ) → was_created w address ≡ true → w.slots.start address key ≡ none
+  pub is_seen : (address key : ℕ) → was_created w address ≡ true → is_held (w.slots.now address key) ≡ true
+    → is_held (w.access.slots address key) ≡ true
+  pub tallies : trace.tallies ≡ w.tallies
+  pub stays : (address : ℕ) → is_destroyed w address ≡ false
+
+-- All that was looked at is the same here as it was where the transaction ran.
+pub record Suits (trace : Trace) (w : World) : Type 0 where
+  pub accounts : Finds w.accounts.now trace.accounts
+  pub slots : Finds w.slots.now trace.slots
+  pub created : (address key : ℕ) → has address trace.created ≡ true → w.slots.now address key ≡ none
+
+abbrev pub see_each : {V : Type 0} → List (Look V) → World → World
+see_each [] w = w
+see_each (look ∷ rest) w = see_each rest (see look.key w)
+
+abbrev pub see_each_slot : {V : Type 0} → List (Look V) → World → World
+see_each_slot [] w = w
+see_each_slot (look ∷ rest) w = see_each_slot rest (see_slot look.row look.key w)
+
+-- The world with all that the transaction did
+abbrev pub take_over : Trace → World → World
+take_over trace w =
+    record w {
+      accounts = record (w.accounts) { now = adopted trace.accounts w.accounts.now };
+      slots = record (w.slots) { now = adopted trace.slots w.slots.now };
+      tallies = trace.tallies;
+      access = (see_each_slot trace.slots (see_each trace.accounts w)).access
+    }
+
+abbrev pub kept_of : Trace → Kept
+kept_of trace = record {
+    accounts = λ address. has_place 0 address (looked_at trace.accounts);
+    slots = λ address key. has_place address key (looked_at trace.slots) || has address trace.created
+  }
+
+abbrev pub forget_access : World → World
+forget_access w = record w { access = no_access }
+
+-- Ready for a transaction that runs ahead, on its own
+abbrev pub apart : World → World
+apart w = forget_access (next_transaction w)
+
+-- What the block still needs of a world when a transaction has ended
+abbrev pub ended : World → World
+ended w =
+    record nothing_yet {
+      accounts = tables.settle w.accounts;
+      slots = tables.settle w.slots;
+      tallies = record { now = w.tallies.now; saved = [] };
+      access = w.access
+    }

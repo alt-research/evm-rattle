@@ -1,0 +1,186 @@
+-- When another world can take over what a transaction did, and what comes of it
+
+from Prim.Native.Nat use ℕ
+from Rattle.tables.specs use AreLooks, Finds, Look, adopted, has, has_place, is_held, looked_at
+use Rattle.tables.specs as tables
+from Rattle.tables.specs.Lemmas.Looks use adopted-is
+from Rattle.world.specs use World, next_transaction, see, see_slot
+from Rattle.world.specs.Grafts use Agrees, Covers, choose, either, graft, in_first
+from Rattle.world.specs.Traces use IsTrace, Suits, Trace, apart, ended, kept_of, see_each, see_each_slot, take_over
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Marks
+
+accounts-seen : {V : Type 0} (looks : List (Look V)) (w : World) (address : ℕ)
+    → ((row key : ℕ) → has_place row key (looked_at looks) ≡ true → row ≡ 0)
+    → (see_each looks w).access.accounts address
+      ≡ cond (has_place 0 address (looked_at looks)) (some tt) (w.access.accounts address)
+accounts-seen [] _ _ _ = refl
+accounts-seen (look ∷ rest) w address zero =
+    let here : look.row ≡ 0 = zero look.row look.key grind in
+    accounts-seen rest (see look.key w) address (λ row key is. zero row key (grind only (is)))
+    ∙ grind only (here)
+
+slots-same : {V : Type 0} (looks : List (Look V)) (w : World) → (see_each looks w).access.slots ≡ w.access.slots
+slots-same [] _ = refl
+slots-same (look ∷ rest) w = slots-same rest (see look.key w)
+
+accounts-same : {V : Type 0} (looks : List (Look V)) (w : World)
+    → (see_each_slot looks w).access.accounts ≡ w.access.accounts
+accounts-same [] _ = refl
+accounts-same (look ∷ rest) w = accounts-same rest (see_slot look.row look.key w)
+
+slots-seen : {V : Type 0} (looks : List (Look V)) (w : World) (address key : ℕ)
+    → (see_each_slot looks w).access.slots address key
+      ≡ cond (has_place address key (looked_at looks)) (some tt) (w.access.slots address key)
+slots-seen [] _ _ _ = refl
+slots-seen (look ∷ rest) w address key =
+    slots-seen rest (see_slot look.row look.key w) address key ∙ grind
+
+-- One mark, from either world
+one : (there here : Option ⊤) → cond (is_held here) (some tt) there ≡ either there here
+one none none = refl
+one none (some _) = refl
+one (some _) none = refl
+one (some _) (some _) = refl
+
+only-accounts : {V : Type 0} (looks : List (Look V)) (w : World)
+    → (see_each looks w).access ≡ record (w.access) { accounts = (see_each looks w).access.accounts }
+only-accounts [] _ = refl
+only-accounts (look ∷ rest) w = only-accounts rest (see look.key w)
+
+only-slots : {V : Type 0} (looks : List (Look V)) (w : World)
+    → (see_each_slot looks w).access ≡ record (w.access) { slots = (see_each_slot looks w).access.slots }
+only-slots [] _ = refl
+only-slots (look ∷ rest) w = only-slots rest (see_slot look.row look.key w)
+
+-- ---- What the two worlds have in common
+
+agreed : {V : Type 0} (it : tables.Journal V) (now : ℕ → ℕ → Option V) (looks : List (Look V))
+    → AreLooks it looks → Finds now looks → (row key : ℕ) → has_place row key (looked_at looks) ≡ true
+    → it.start row key ≡ now row key
+agreed _ _ [] _ _ _ _ is = absurd (grind only (is))
+agreed it now (look ∷ rest) are finds row key is = elim (by (eqb row look.row && eqb key look.key) is) [
+  | inl here ↦
+      let row_is : row ≡ look.row = grind only (here) in
+      let key_is : key ≡ look.key = grind only (here) in
+      ap₂ it.start row_is key_is ∙ are.0.0 ∙ sym finds.0 ∙ sym (ap₂ now row_is key_is)
+  | inr later ↦ agreed it now rest are.1 finds.1 row key later
+  ]
+  where
+    by : {b : Bool} (a : Bool) → a || b ≡ true → (a ≡ true) ⊎ (b ≡ true)
+    by true _ = inl refl
+    by false is = inr is
+
+not_held : {V : Type 0} (it : Option V) → (is_held it ≡ true → false ≡ true) → it ≡ none
+not_held none _ = refl
+not_held (some _) not = absurd (grind only (not refl))
+
+-- If a trace suits this world, it can take over what the transaction did in the other one.
+pub carried : (trace : Trace) (there first last : World)
+    → IsTrace trace last → Suits trace there → there ≡ next_transaction there → first ≡ apart first
+    → last.accounts.start ≡ first.accounts.now → last.slots.start ≡ first.slots.now
+    → Agrees (kept_of trace) there first × Covers (kept_of trace) last
+      × (ended (take_over trace there) ≡ ended (graft (kept_of trace) there last))
+carried trace there first last is suits next alone start start_slots =
+    (record {
+        accounts = λ address kept.
+          sym (ap (λ (at : ℕ → ℕ → Option _). at 0 address) start)
+          ∙ agreed last.accounts there.accounts.now trace.accounts is.accounts suits.accounts 0 address kept;
+        slots = λ address key kept.
+          sym (ap (λ (at : ℕ → ℕ → Option _). at address key) start_slots) ∙ slot address key _ refl _ refl kept;
+        is_first = next;
+        is_first_here = alone ∙ ap next_transaction (sym alone);
+        unseen = λ address. ap (λ (w : World). w.access.accounts address) alone;
+        unseen_slots = λ address key. ap (λ (w : World). w.access.slots address key) alone
+      },
+      record {
+        accounts = λ address held. is.seen 0 address ∙ held;
+        slots = λ address key held. grind only (is.seen_slots address key, held);
+        created = λ address key was. grind only (is.created address, was)
+      },
+      λ i. record (ended there) {
+        accounts = record (tables.settle there.accounts) { now = λ row key. account_now row key i };
+        slots = record (tables.settle there.slots) { now = λ address key. slot_now address key i };
+        tallies = record { now = (is.tallies i).now; saved = [] };
+        access = marks i
+      })
+  where
+    slot : (address key : ℕ)
+        (here : Bool) → has_place address key (looked_at trace.slots) ≡ here
+        → (new : Bool) → has address trace.created ≡ new
+        → here || new ≡ true → last.slots.start address key ≡ there.slots.now address key
+    slot address key true seen _ _ _ =
+        agreed last.slots there.slots.now trace.slots is.slots suits.slots address key seen
+    slot address key false _ true created _ =
+        is.was_empty address key (sym (is.created address) ∙ created) ∙ sym (suits.created address key created)
+    slot _ _ false _ false _ wrong = absurd (grind only (wrong))
+
+    account_now : (row key : ℕ)
+        → adopted trace.accounts there.accounts.now row key
+          ≡ choose (in_first (kept_of trace).accounts) there.accounts.now last.accounts.now row key
+    account_now row key =
+      adopted-is last.accounts there.accounts.now trace.accounts is.accounts suits.accounts row key
+      ∙ ap (λ here. cond here (last.accounts.now row key) (there.accounts.now row key))
+          (is.seen row key ∙ sym (ap (λ here. eqb row 0 && here) (is.seen 0 key)))
+
+    empty : (address key : ℕ) → has_place address key (looked_at trace.slots) ≡ false
+        → has address trace.created ≡ true → last.slots.now address key ≡ none
+    empty address key unseen created =
+      not_held (last.slots.now address key) λ held.
+        sym unseen ∙ is.seen_slots address key ∙ is.is_seen address key (sym (is.created address) ∙ created) held
+
+    chosen : (address key : ℕ)
+        (here : Bool) → has_place address key (looked_at trace.slots) ≡ here
+        → (new : Bool) → has address trace.created ≡ new
+        → cond here (last.slots.now address key) (there.slots.now address key)
+          ≡ cond (here || new) (last.slots.now address key) (there.slots.now address key)
+    chosen _ _ true _ _ _ = refl
+    chosen _ _ false _ false _ = refl
+    chosen address key false unseen true created =
+      suits.created address key created ∙ sym (empty address key unseen created)
+
+    slot_now : (address key : ℕ)
+        → adopted trace.slots there.slots.now address key
+          ≡ choose (kept_of trace).slots there.slots.now last.slots.now address key
+    slot_now address key =
+      adopted-is last.slots there.slots.now trace.slots is.slots suits.slots address key
+      ∙ chosen address key _ refl _ refl
+
+    zero : (row key : ℕ) → has_place row key (looked_at trace.accounts) ≡ true → row ≡ 0
+    zero row key here = grind only (is.seen row key, here)
+
+    marks : (see_each_slot trace.slots (see_each trace.accounts there)).access
+        ≡ (graft (kept_of trace) there last).access
+    marks =
+      let first = see_each trace.accounts there in
+      let all = see_each_slot trace.slots first in
+      only-slots trace.slots first
+      ∙ ap (λ access. record access { slots = all.access.slots }) (only-accounts trace.accounts there)
+      ∙ (λ i. record (there.access) {
+          accounts = λ address. mark address i;
+          slots = λ address key. slot_mark address key i
+        })
+      where
+        mark : (address : ℕ)
+            → (see_each trace.accounts there).access.accounts address
+              ≡ either (there.access.accounts address) (last.access.accounts address)
+        mark address =
+          accounts-seen trace.accounts there address zero
+          ∙ ap (λ here. cond here (some tt) (there.access.accounts address)) (is.seen 0 address)
+          ∙ one (there.access.accounts address) (last.access.accounts address)
+
+        slot_mark : (address key : ℕ)
+            → (see_each_slot trace.slots (see_each trace.accounts there)).access.slots address key
+              ≡ either (there.access.slots address key) (last.access.slots address key)
+        slot_mark address key =
+          slots-seen trace.slots (see_each trace.accounts there) address key
+          ∙ ap₂ (λ here there. cond here (some tt) there) (is.seen_slots address key)
+              (ap (λ (at : ℕ → ℕ → Option ⊤). at address key) (slots-same trace.accounts there))
+          ∙ one (there.access.slots address key) (last.access.slots address key)

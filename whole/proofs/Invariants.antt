@@ -1,17 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌≤◌
-from Rattle.transactions.specs use Transaction
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌^◌, ◌≤◌
+from Rattle.transactions.specs use Transaction, block_part
 from Rattle.whole.crate.given use
-    checking-add_logs-given, checking-all_returned-given, checking-all_sent-given, checking-blob_gas-given,
-    checking-kinds-given, checking-logs_of-given, checking-opened-given, checking-paid_out-given,
-    checking-receipts_of-given, checking-state_of-given, checking-work_of-given, crew-impl-Crew-wait-given,
-    crew-impl-Room-take-given, crew-impl-Task-wait-given, lists-access_list_bytes-given, lists-put_account-given,
-    lists-put_changes-given
+    ahead-impl-Ahead-work-given, checking-add_logs-given, checking-all_returned-given, checking-all_sent-given,
+    checking-blob_gas-given, checking-kinds-given, checking-logs_of-given, checking-opened-given,
+    checking-paid_out-given, checking-receipts_of-given, checking-state_of-given, checking-work_of-given,
+    crew-impl-Crew-wait-given, crew-impl-Room-take-given, crew-impl-Task-wait-given, lists-access_list_bytes-given,
+    lists-put_account-given, lists-put_changes-given
 from Rattle.whole.specs use
     account, all_blob_gas, All_fit, all_paid, all_returned, all_sent, AllOpened, block_gas, change, code_change, each,
     kinds, logs, number, receipts, state_gas, write
+from Rattle.world.specs.Traces use apart
 from native.List use drop, length
 from std.Bool use false
 from std.List use List, ◌++◌
@@ -100,6 +101,14 @@ checking-add_logs = record {
 abbrev pub checking-logs_of {𝓁} : checking-logs_of-given {𝓁, _}
 checking-logs_of = record {
   loop-it = λ now. now.all ++ logs now.it-iterator ≡ logs now.results.now;
+}
+
+-- A helper's world is ready for the next transaction, and its environment is the block's.
+abbrev pub ahead-impl-Ahead-work {𝓁} : ahead-impl-Ahead-work-given {𝓁, _}
+ahead-impl-Ahead-work = record {
+  loop-self = λ now. block_part now.env ≡ block_part now.args.self.now.results.env;
+  loop-place = λ now.
+    (block_part now.env ≡ block_part now.args.self.now.results.env) × (now.world ≡ apart now.world);
 }
 
 -- A lock that a thread waits with has no level, so it owes nothing.

@@ -73,7 +73,7 @@ charge-graft kept there env tx w is =
     ap (λ a. set_account tx.sender (new a) (graft kept there w)) (account-graft kept there w tx.sender is)
     ∙ sym (set_account-graft kept there w tx.sender (new (account w tx.sender)) is)
 
-begun-graft : (kept : Kept) (there : World) (env : Env) (tx : Transaction) (w : World)
+pub begun-graft : (kept : Kept) (there : World) (env : Env) (tx : Transaction) (w : World)
     → kept.accounts tx.sender ≡ true
     → begun env tx (graft kept there w) ≡ graft kept there (begun env tx w)
 begun-graft kept there env tx w is =
@@ -707,7 +707,7 @@ launched-back kept env tx w covers =
         (readied-back kept env tx (delegate_each env.fork env.chain_id list first u)
           (launch-back kept env tx (readied env tx u) covers)))
 
-launched-graft : (kept : Kept) (there : World) (env : Env) (tx : Transaction) (w : World)
+pub launched-graft : (kept : Kept) (there : World) (env : Env) (tx : Transaction) (w : World)
     → kept.accounts tx.sender ≡ true → Covers kept (world_of (launched env tx w).1)
     → Starts kept there (launched env tx w) (launched env tx (graft kept there w))
 launched-graft kept there env tx w mine covers =

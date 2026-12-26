@@ -1,0 +1,134 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ahead ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.evm.contracts use machine-Machine-read-Hidden
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Frames use Env
+from Rattle.memory.specs use Gas
+from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs.Runs use Comes
+from Rattle.tables.contracts use Table-read-Hidden
+use Rattle.transactions.crate.needs as needs
+from Rattle.transactions.crate.proofs.Running use ends
+from Rattle.transactions.specs use
+    Executes, Transaction, Used, account, base_cost, blob_hashes, block_part, env_for, floor_cost, is_valid, launched,
+    paid, receipt, refused, remaining, settled
+from Rattle.transactions.specs.Ahead use Plan, RanAhead, RanThere, taken_over
+from Rattle.transactions.specs.Costs use capped
+from Rattle.transactions.specs.Grafts use begun
+from Rattle.transactions.specs.Lemmas.Traces use takes-over
+from Rattle.world.contracts use world-World-read-Hidden
+from Rattle.world.specs use World, see
+from Rattle.world.specs.Traces use Trace, ended
+from native.List use get_elem?, length
+from std.Bool use true
+from std.Option use some, some-injective
+from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the first step needs of a valid transaction
+begins : (env : Env) (used : Used) (tx : Transaction) (w : World) → is_valid env used tx w ≡ true
+    → (length (blob_hashes tx) ≤ 6) × (paid env tx ≤ (account w tx.sender).balance)
+      × ((account w tx.sender).nonce < 2 ^ 64 - 1)
+begins env used tx w valid = grind
+
+-- Whatever ran at this place of the plan is this transaction in this block.
+ahead_here : (plan : Plan) (place : ℕ) (env : Env) (tx : Transaction) (trace : Trace) (ending : Ending) (left : Gas)
+    → block_part plan.env ≡ block_part env → get_elem? plan.transactions place ≡ some tx
+    → RanThere plan place trace ending left → RanAhead env tx trace ending left
+ahead_here _ _ env tx trace ending left block there (it, here, ran) =
+    let same : it ≡ tx = some-injective it tx (sym here ∙ there) in
+    let all : RanAhead (block_part env) tx trace ending left =
+      subst (λ tx. RanAhead (block_part env) tx trace ending left) same
+        (subst (λ env. RanAhead env it trace ending left) block ran) in
+    record {
+      first = all.first; last = all.last; alone = all.alone; comes = all.comes; leaves = all.leaves; traced = all.traced
+    }
+
+pub ahead-copy_of-returns {𝓁} : needs.ahead-copy_of-returns-goal {𝓁}
+ahead-copy_of-returns generics known =
+    generics.T-Clone-exact (Unit {𝓁}) known.args.it.now known.clone.result known.clone.ensures.value
+
+mod _ {𝓁}
+    ⦃the-Table-read : Table-read-Hidden {𝓁}⦄ ⦃the-world-World-read : world-World-read-Hidden {𝓁}⦄
+    ⦃the-machine-Machine-read : machine-Machine-read-Hidden {𝓁}⦄ where
+
+  pub ahead-run_ahead-begin-requires : needs.ahead-run_ahead-begin-requires-goal {𝓁}
+  ahead-run_ahead-begin-requires known =
+      let used : Used = record { gas = 0; state_gas = 0; blob_gas = 0 } in
+      let valid = sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is in
+      let it = begins known.args.env.old used known.copy_of-tx.result known.args.world.old valid in
+      record {
+        unnamed-1 = known.gas_price-price.ensures.value; unnamed-2 = it.0; unnamed-3 = it.1; unnamed-4 = it.2
+      }
+
+  pub ahead-run_ahead-invariant_of-result : needs.ahead-run_ahead-invariant_of-result-goal {𝓁}
+  ahead-run_ahead-invariant_of-result known =
+      let env = known.args.env.old in
+      let tx = known.copy_of-tx.result in
+      let plan : Plan = known.clone.result in
+      let first = known.args.world.old in
+      let last = known.borrow-run-2.new in
+      let ending = known.run-ending.result.0 in
+      let left = known.run-ending.result.1 in
+      let trace = known.in_ok-trace.field-0 in
+      let same_plan : plan ≡ known.args.plan.now = known.clone.ensures.value in
+      let shown = known.show.ensures.value in
+      let begun_is = known.begin.ensures.value in
+      let comes : Comes Answers (env_for env tx) (launched env tx (begun env tx first)).1 ending last =
+        subst (λ seen. Comes Answers seen (launched seen tx (begun env tx first)).1 ending last) shown
+          (subst (λ w. Comes Answers known.borrow-show.new (launched known.borrow-show.new tx w).1 ending last) begun_is
+            known.run-ending.ensures.value) in
+      let leaves : left ≡ remaining (launched env tx (begun env tx first)).0 ending =
+        known.run-ending.ensures.left
+        ∙ ap₂ (λ env w. remaining (launched env tx w).0 ending) shown begun_is in
+      let ran : RanAhead (block_part env) tx trace ending left = record {
+        first = first; last = last; alone = known.requires.world; comes = comes; leaves = leaves;
+        traced = known.trace-trace.ensures.value trace known.in_ok-trace.is
+      } in
+      let there : get_elem? plan.transactions known.args.place ≡ some tx = grind in
+      let block : block_part env ≡ block_part plan.env =
+        known.requires.block ∙ ap (λ (plan : Plan). block_part plan.env) (sym same_plan) in
+      record {
+        is_right = (tx, there, subst (λ env. RanAhead env tx trace ending left) block ran);
+        small = known.run-ending.ensures.small
+      }
+
+mod _ {𝓁} ⦃the-Table-read : Table-read-Hidden {𝓁}⦄ ⦃the-world-World-read : world-World-read-Hidden {𝓁}⦄ where
+
+  pub ahead-take_over-returns-then-not-is_valid : needs.ahead-take_over-returns-then-not-is_valid-goal {𝓁}
+  ahead-take_over-returns-then-not-is_valid known =
+      (known.args.world.old, refused (sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is), known.end-world)
+
+  pub ahead-take_over-returns : needs.ahead-take_over-returns-goal {𝓁}
+  ahead-take_over-returns known =
+      let env = known.args.env.old in
+      let used = known.args.used.now in
+      let tx = known.args.tx.now in
+      let w = known.args.world.old in
+      let trace = known.args.ran.trace in
+      let ending = known.args.ran.ending in
+      let left = known.args.ran.left in
+      let last = known.borrow-see.new in
+      let valid : is_valid env used tx w ≡ true = sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is in
+      let planned = known.requires.planned in
+      let ran = ahead_here known.args.ran.plan known.args.ran.place env tx trace ending left planned.0 planned.1
+        known.ranges.ran-invariant.is_right in
+      let (after, executes, like) =
+        takes-over env used tx trace ending left w ran known.requires.suits known.requires.fresh valid in
+      let shown = known.show.ensures.value in
+      let fork : known.fields_of-env.fork ≡ env.fork = sym (ap (λ (env : Env). env.fork) known.fields_of-env.is) in
+      let author : known.fields_of-env-2.coinbase ≡ env.coinbase =
+        sym (ap (λ (env : Env). env.coinbase) known.fields_of-env-2.is) ∙ ap (λ (env : Env). env.coinbase) shown in
+      let here : last ≡ taken_over env trace w =
+        known.see.ensures.value ∙ ap₂ see author known.take_over.ensures.value in
+      let closed = ends env used tx w last left ending valid shown
+        (sym (ap (λ (tx : Transaction). tx.sender) known.fields_of-tx.is))
+        (sym (ap (λ (tx : Transaction). tx.gas) known.fields_of-tx.is))
+        (known.costs-base.ensures.base ∙ ap (λ fork. capped (base_cost fork tx)) fork)
+        (known.costs-base.ensures.floor ∙ ap (λ fork. capped (floor_cost fork tx)) fork)
+        known.end.ensures.value known.end.ensures.world in
+      (after,
+        subst (λ it. Executes env used tx w (some it) after)
+          (sym (closed.0 ∙ ap (receipt env.fork tx left ending) here)) executes,
+        ap ended (closed.1 ∙ ap (settled env tx left) here) ∙ like)

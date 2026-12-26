@@ -180,7 +180,8 @@ left it, or when. Of the five contracts whose answers are left open, that proof 
 those, only tests show that an answer is given for the same input that it was worked out for. If a
 call costs at least 1,000 gas and another thread is already working out its answer, the block's own
 thread waits for that one. It also waits for a thread that is running the transaction whose turn it
-is.
+is. Before that, it brings the tries under the state's root up to date, which is proved to leave the
+world as it is.
 
 The threads share all this under locks, whose contracts are Rattle's own. They don't promise that a
 thread gets its turn, and `apply` isn't proved to end either. While a thread runs a transaction ahead or

@@ -174,6 +174,11 @@ The threads share all this under locks, whose contracts are Rattle's own. They d
 thread gets its turn, and `apply` isn't proved to end either. While a thread works out an answer it
 waits for nobody, so threads can't wait for each other in a circle. But that is an argument, not a proof.
 
+A whole transaction that ran ahead could be taken over, too, and `ahead-executes` in
+`transactions/specs/Lemmas/Grafts.antt` proves when that would be right: if the world where it ran and
+the one where it belongs agree on every account and slot that it looked at, and on all storage of the
+accounts that it created. The code doesn't do that yet.
+
 The other direction is proved too. Where `Accepted` holds of a header and a world after, and
 `apply` returns, it gives that header and leaves that world, but for two exceptions, which
 `Is_left_out` in `whole/specs` names:

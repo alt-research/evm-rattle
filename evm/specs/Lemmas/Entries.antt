@@ -1,0 +1,740 @@
+-- Calls, creations and the ends of frames do the same in a graft of their world, if all that they look at is kept.
+
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from Rattle.evm.specs.Calls use
+    Ending, Entered, Entry, begin_creation, builtin_at, call, call_cost, calls_new, code_at, create, created_address,
+    creating_with, delegate_cost, delegate_of, deploy, deposit, deposited, enters, failed, give, give_account, hand_on,
+    is_builtin, is_reserved, most, salted_address, send, settle, stays, warm_both
+from Rattle.evm.specs.Forks use
+    Fork, account_state, code_limit, code_state, creating, first_code_limit, keeping_code, new_account, sending
+from Rattle.evm.specs.Frames use Frame, pay, pay_state, pop, push, reach, start
+from Rattle.evm.specs.Grafts use KeptIf
+from Rattle.evm.specs.Lemmas.Grafts use log_transfer-graft
+from Rattle.evm.specs.Lemmas.Stays use Marked
+from Rattle.evm.specs.Looks use looks_behind, looks_for, looks_to, paid_for
+from Rattle.evm.specs.Options use then
+from Rattle.evm.specs.Shared use access_cost, log_transfer, to_address, when
+use Rattle.memory.specs.Paying as paying
+from Rattle.word.specs.Reading use found
+from Rattle.memory.specs use Gas, words
+from Rattle.world.specs use
+    Account, World, account, bump_nonce, checkpoint, commit, is_deployable, is_empty, revert, set_code, start_creation,
+    touch, transfer
+from Rattle.world.specs.Grafts use Covers, Kept, graft
+from Rattle.world.specs.Lemmas.Grafts use
+    account-graft, bump_nonce-graft, commit-graft, covers-same, covers-start_creation, graft-cond, revert-graft,
+    set_code-graft, start_creation-graft, touch-graft, transfer-graft
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The end of a frame
+
+abbrev graft_end : Kept → (there : World) → Ending × World → Ending × World
+graft_end kept there it = (it.0, graft kept there it.1)
+
+deposit-graft : (kept : Kept) (there : World) (fork : Fork) (address : ℕ) (ending : Ending) (w : World)
+    → kept.accounts address ≡ true
+    → deposit fork address ending (graft kept there w) ≡ graft_end kept there (deposit fork address ending w)
+deposit-graft kept there fork address ending w is =
+    by (is_reserved ending.output || ltb (code_limit fork) (length ending.output))
+      (then (paying.pay (keeping_code fork (length ending.output)) ending.gas)
+        (paying.pay_state (code_state fork (length ending.output))))
+  where
+    v : World
+    v = graft kept there w
+
+    by : (is_bad : Bool) (paid : Option Gas)
+        → cond is_bad (failed, v)
+            (elim paid [ none ↦ (failed, v) | some gas ↦ (record ending { gas = gas }, set_code address ending.output v) ])
+          ≡ graft_end kept there (cond is_bad (failed, w)
+            (elim paid [ none ↦ (failed, w) | some gas ↦ (record ending { gas = gas }, set_code address ending.output w) ]))
+    by true _ = refl
+    by false none = refl
+    by false (some gas) =
+      ap (λ u. (record ending { gas = gas }, u)) (sym (set_code-graft kept there w address ending.output is))
+
+deposited-graft : (kept : Kept) (there : World) (fork : Fork) (creates : Option ℕ) (ending : Ending) (w : World)
+    → KeptIf kept creates
+    → deposited fork creates ending (graft kept there w) ≡ graft_end kept there (deposited fork creates ending w)
+deposited-graft _ _ _ none _ _ _ = refl
+deposited-graft kept there fork (some address) ending w is = by ending.is_ok
+  where
+    v : World
+    v = graft kept there w
+
+    by : (is_ok : Bool)
+        → cond is_ok (deposit fork address ending v) (ending, v)
+          ≡ graft_end kept there (cond is_ok (deposit fork address ending w) (ending, w))
+    by true = deposit-graft kept there fork address ending w is
+    by false = refl
+
+pub settle-graft : (kept : Kept) (there : World) (fork : Fork) (creates : Option ℕ) (ending : Ending) (w : World)
+    → KeptIf kept creates
+    → settle fork creates ending (graft kept there w)
+      ≡ ((settle fork creates ending w).0, graft kept there (settle fork creates ending w).1)
+settle-graft kept there fork creates ending w is =
+    let it = deposited fork creates ending w in
+    let close : Ending × World → Ending × World = λ it. (it.0, cond it.0.is_ok (commit it.1) (revert it.1)) in
+    ap close (deposited-graft kept there fork creates ending w is) ∙ ap (λ u. (it.0, u)) (closed it.0.is_ok it.1)
+  where
+    closed : (is_ok : Bool) (w : World)
+        → cond is_ok (commit (graft kept there w)) (revert (graft kept there w))
+          ≡ graft kept there (cond is_ok (commit w) (revert w))
+    closed true w = sym (commit-graft kept there w)
+    closed false w = sym (revert-graft kept there w)
+
+pub settle-marked : (fork : Fork) (creates : Option ℕ) (ending : Ending) (w : World)
+    → Marked w (settle fork creates ending w).1
+settle-marked fork creates ending w = record { access = grind; created = grind }
+
+-- ---- Ether that moves
+
+pub send-graft : (kept : Kept) (there : World) (fork : Fork) (from_address to value : ℕ) (w : World)
+    → kept.accounts from_address ≡ true → kept.accounts to ≡ true
+    → send fork from_address to value (graft kept there w) ≡ graft kept there (send fork from_address to value w)
+send-graft kept there fork from_address to value w is_from is_to =
+    let moved = transfer from_address to value w in
+    ap (λ u. cond (eqb value 0) (graft kept there w) u)
+      (ap (log_transfer fork from_address to value) (sym (transfer-graft kept there w from_address to value is_from is_to))
+        ∙ sym (log_transfer-graft kept there fork from_address to value moved))
+    ∙ sym (graft-cond kept there (eqb value 0) w (log_transfer fork from_address to value moved))
+
+pub send-marked : (fork : Fork) (from_address to value : ℕ) (w : World)
+    → Marked w (send fork from_address to value w)
+send-marked fork from_address to value w = record { access = grind; created = grind }
+
+-- ---- The code that a call runs
+
+pub warm_both-graft : (kept : Kept) (there : World) (to : ℕ) (w : World) → kept.accounts to ≡ true
+    → warm_both to (graft kept there w) ≡ graft kept there (warm_both to w)
+warm_both-graft kept there to w is =
+    ap (λ (a : Account). elim (delegate_of a.code)
+        [ none ↦ touch to (graft kept there w) | some delegate ↦ touch delegate (touch to (graft kept there w)) ])
+      (account-graft kept there w to is)
+    ∙ by (delegate_of (account w to).code)
+  where
+    by : (delegate : Option ℕ)
+        → elim delegate [ none ↦ touch to (graft kept there w) | some it ↦ touch it (touch to (graft kept there w)) ]
+          ≡ graft kept there (elim delegate [ none ↦ touch to w | some it ↦ touch it (touch to w) ])
+    by none = sym (touch-graft kept there w to)
+    by (some it) = ap (touch it) (sym (touch-graft kept there w to)) ∙ sym (touch-graft kept there (touch to w) it)
+
+pub warm_both-marked : (to : ℕ) (w : World) → Marked w (warm_both to w)
+warm_both-marked to w = record { access = grind; created = grind }
+
+pub builtin_at-graft : (kept : Kept) (there : World) (to : ℕ) (w : World) → kept.accounts to ≡ true
+    → builtin_at (graft kept there w) to ≡ builtin_at w to
+builtin_at-graft kept there to w is =
+    ap (λ (a : Account). elim (delegate_of a.code) [ none ↦ cond (is_builtin to) (some to) none | some _ ↦ none ])
+      (account-graft kept there w to is)
+
+pub code_at-graft : (kept : Kept) (there : World) (to : ℕ) (w : World)
+    → kept.accounts to ≡ true → KeptIf kept (delegate_of (account w to).code)
+    → code_at (graft kept there w) to ≡ code_at w to
+code_at-graft kept there to w is behind =
+    ap (λ (a : Account). elim (delegate_of a.code) [
+        | none ↦ a.code
+        | some delegate ↦ cond (is_builtin delegate) [] (account (graft kept there w) delegate).code
+        ])
+      (account-graft kept there w to is)
+    ∙ by (delegate_of (account w to).code) behind
+  where
+    by : (delegate : Option ℕ) → KeptIf kept delegate
+        → elim delegate [
+          | none ↦ (account w to).code
+          | some it ↦ cond (is_builtin it) [] (account (graft kept there w) it).code
+          ]
+          ≡ elim delegate [ none ↦ (account w to).code | some it ↦ cond (is_builtin it) [] (account w it).code ]
+    by none _ = refl
+    by (some it) kept_it = ap (λ (a : Account). cond (is_builtin it) [] a.code) (account-graft kept there w it kept_it)
+
+pub delegate_cost-graft : (kept : Kept) (there : World) (fork : Fork) (to : ℕ) (w : World) → kept.accounts to ≡ true
+    → delegate_cost fork (graft kept there w) to ≡ delegate_cost fork w to
+delegate_cost-graft kept there fork to w is =
+    ap (λ (a : Account). elim (delegate_of a.code)
+        [ none ↦ 0 | some delegate ↦ access_cost fork (touch to (graft kept there w)) delegate ])
+      (account-graft kept there w to is)
+    ∙ ap (λ u. elim (delegate_of (account w to).code) [ none ↦ 0 | some delegate ↦ access_cost fork u delegate ])
+        (sym (touch-graft kept there w to))
+
+-- ---- Where calls and creations begin
+
+reach-stays : (start size : ℕ) (f g : Frame) → reach start size f ≡ some g → g.address ≡ f.address
+reach-stays start size f g is = grind only (is)
+
+pub pay-stays : (cost : ℕ) (f g : Frame) → pay cost f ≡ some g → g.address ≡ f.address
+pay-stays cost f g is = grind only (is)
+
+pub pay_state-stays : (cost : ℕ) (f g : Frame) → pay_state cost f ≡ some g → g.address ≡ f.address
+pay_state-stays cost f g is = grind only (is)
+
+pub push-stays : (word : ℕ) (f g : Frame) → push word f ≡ some g → g.address ≡ f.address
+push-stays word f g is = grind only (is)
+
+-- What comes after the words of a call
+abbrev pub Next : Type 0 → Type 0
+Next B = (asked to value : ℕ) → (input output : ℕ × ℕ) → Frame → Option B
+
+-- Something that ends in `next` stops for each `next`, or goes on with the same words for each. This says so for two
+-- types that `next` may give.
+abbrev pub Decided : (B C : Type 0) → ((D : Type 0) → Next D → Option D) → Frame → Type 0
+Decided B C run f =
+    (((next : Next B) → run _ next ≡ none) × ((next : Next C) → run _ next ≡ none))
+    ⊎ ((asked : ℕ) × (to : ℕ) × (value : ℕ) × (input : ℕ × ℕ) × (output : ℕ × ℕ) × (g : Frame) × (g.address ≡ f.address)
+      × ((next : Next B) → run _ next ≡ next asked to value input output g)
+      × ((next : Next C) → run _ next ≡ next asked to value input output g))
+
+-- The same as `calling_with`, but that the opcode says only whether it takes a value
+abbrev pub calling : {B : Type 0} → (has_value : Bool) → Frame → Next B → Option B
+calling {B = B} has_value f next =
+    pop f λ asked f. pop f λ word f.
+    let rest : ℕ → Frame → Option B = λ value f.
+      pop f λ in_start f. pop f λ in_size f. pop f λ out_start f. pop f λ out_size f.
+      then (reach in_start in_size f) λ f. then (reach out_start out_size f) λ f.
+      next asked (to_address word) value (in_start, in_size) (out_start, out_size) f in
+    cond has_value (pop f rest) (rest 0 f)
+
+-- Once all words are there
+reaches : (B C : Type 0) (asked to value : ℕ) (input output : ℕ × ℕ) (f : Frame)
+    → Decided B C
+        (λ D next. then (reach input.0 input.1 f) λ g. then (reach output.0 output.1 g) λ g.
+          next asked to value input output g) f
+reaches B C asked to value input output f = first (reach input.0 input.1 f) refl
+  where
+    second : (g : Frame) → g.address ≡ f.address → (it : Option Frame) → reach output.0 output.1 g ≡ it
+        → Decided B C (λ D next. then it λ g. next asked to value input output g) f
+    second _ _ none _ = inl (λ _. refl, λ _. refl)
+    second g same (some h) is =
+      inr (asked, to, value, input, output, h, reach-stays output.0 output.1 g h is ∙ same, λ _. refl, λ _. refl)
+
+    first : (it : Option Frame) → reach input.0 input.1 f ≡ it
+        → Decided B C
+            (λ D next. then it λ g. then (reach output.0 output.1 g) λ g. next asked to value input output g) f
+    first none _ = inl (λ _. refl, λ _. refl)
+    first (some g) is = second g (reach-stays input.0 input.1 f g is) (reach output.0 output.1 g) refl
+
+pub decided : (B C : Type 0) (has_value : Bool) (f : Frame) → Decided B C (λ D next. calling has_value f next) f
+decided B C has_value f = by has_value f.stack
+  where
+    by : (has_value : Bool) (words : List ℕ)
+        → Decided B C (λ D next. calling has_value (record f { stack = words }) next) f
+    by _ [] = inl (λ _. refl, λ _. refl)
+    by _ (_ ∷ []) = inl (λ _. refl, λ _. refl)
+    by true (_ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by true (_ ∷ _ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by true (_ ∷ _ ∷ _ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by true (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by true (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by true (asked ∷ word ∷ value ∷ a ∷ b ∷ c ∷ d ∷ rest) =
+      reaches B C asked (to_address word) value (a, b) (c, d) (record f { stack = rest })
+    by false (_ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by false (_ ∷ _ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by false (_ ∷ _ ∷ _ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by false (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by false (asked ∷ word ∷ a ∷ b ∷ c ∷ d ∷ rest) =
+      reaches B C asked (to_address word) 0 (a, b) (c, d) (record f { stack = rest })
+
+-- ---- Calls
+
+abbrev pub graft_entered : Kept → (there : World) → Entered → Entered
+graft_entered _ _ none = none
+graft_entered kept there (some it) = some (it.0, it.1, graft kept there it.2)
+
+then-graft : (kept : Kept) (there : World) (it : Option Frame) (next next' : Frame → Entered)
+    → ((g : Frame) → it ≡ some g → next' g ≡ graft_entered kept there (next g))
+    → then it next' ≡ graft_entered kept there (then it next)
+then-graft _ _ none _ _ _ = refl
+then-graft _ _ (some g) _ _ same = same g refl
+
+-- What `hand_on` does once it knows the world
+abbrev handed :
+    (is_full is_new : Bool) → (lent gas value : ℕ) → (funds : Frame → ℕ) → (warm : World) → (entry : Frame → Entry)
+    → (sent : Frame → World) → Frame → Entered
+handed is_full is_new lent gas value funds warm entry sent f =
+    then (pay lent f) λ f. then (push 0 (record f { returned = [] })) λ f.
+    cond (is_full || ltb (funds f) value)
+      (some (stays, give_account is_new (give gas f), warm)) (some (entry f, f, sent f))
+
+handed-graft : (kept : Kept) (there : World) (is_full is_new : Bool) (lent gas value : ℕ)
+    (funds funds' : Frame → ℕ) (warm warm' : World) (entry entry' : Frame → Entry) (sent sent' : Frame → World) (f : Frame)
+    → warm' ≡ graft kept there warm
+    → ((g : Frame) → g.address ≡ f.address
+      → (funds' g ≡ funds g) × (entry' g ≡ entry g) × (sent' g ≡ graft kept there (sent g)))
+    → handed is_full is_new lent gas value funds' warm' entry' sent' f
+      ≡ graft_entered kept there (handed is_full is_new lent gas value funds warm entry sent f)
+handed-graft kept there is_full is_new lent gas value funds funds' warm warm' entry entry' sent sent' f same_warm same =
+    let last : (Frame → ℕ) → World → (Frame → Entry) → (Frame → World) → Frame → Entered =
+      λ funds warm entry sent f. cond (is_full || ltb (funds f) value)
+        (some (stays, give_account is_new (give gas f), warm)) (some (entry f, f, sent f)) in
+    let one : Frame → Entered = last funds warm entry sent in
+    let other : Frame → Entered = last funds' warm' entry' sent' in
+    then-graft kept there (pay lent f)
+      (λ f. then (push 0 (record f { returned = [] })) one) (λ f. then (push 0 (record f { returned = [] })) other)
+      λ g paid.
+        then-graft kept there (push 0 (record g { returned = [] })) one other λ h pushed.
+          let at : h.address ≡ f.address =
+            push-stays 0 (record g { returned = [] }) h pushed ∙ pay-stays lent f g paid in
+          let its = same h at in
+          ap (λ n. cond (is_full || ltb n value)
+              (some (stays, give_account is_new (give gas h), warm')) (some (entry' h, h, sent' h))) its.0
+          ∙ by (is_full || ltb (funds h) value) h its.1 its.2
+  where
+    by : (b : Bool) (h : Frame) → entry' h ≡ entry h → sent' h ≡ graft kept there (sent h)
+        → cond b (some (stays, give_account is_new (give gas h), warm')) (some (entry' h, h, sent' h))
+          ≡ graft_entered kept there
+              (cond b (some (stays, give_account is_new (give gas h), warm)) (some (entry h, h, sent h)))
+    by true h _ _ = ap (λ u. some (stays, give_account is_new (give gas h), u)) same_warm
+    by false h same_entry same_sent = λ i. some (same_entry i, h, same_sent i)
+
+pub either_kept : (kept : Kept) (b : Bool) (x y : ℕ)
+    → kept.accounts x ≡ true → kept.accounts y ≡ true → kept.accounts (cond b x y) ≡ true
+either_kept _ true _ _ left _ = left
+either_kept _ false _ _ _ right = right
+
+hand_on-graft : (kept : Kept) (there : World) (op : ℕ) (is_full is_new : Bool) (asked to value : ℕ) (input : List ℕ)
+    (place : ℕ × ℕ) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true → kept.accounts to ≡ true → KeptIf kept (delegate_of (account w to).code)
+    → hand_on op is_full is_new asked to value input place f (graft kept there w)
+      ≡ graft_entered kept there (hand_on op is_full is_new asked to value input place f w)
+hand_on-graft kept there op is_full is_new asked to value input place f w own its behind =
+    let v = graft kept there w in
+    let lent = min asked (most f.meter.gas.left) in
+    let gas = lent + when (not (eqb value 0)) 2300 in
+    let acts_for = eqb op 0xf2 || eqb op 0xf4 in
+    let entry : (code : List ℕ) → (builtin : Option ℕ) → Frame → Entry =
+      λ code builtin f.
+        enters (start f.fork code input (cond acts_for f.address to) (cond (eqb op 0xf4) f.caller f.address)
+            (cond (eqb op 0xf4) f.value value) (f.is_static || eqb op 0xfa)
+            (record { left = gas; state = f.meter.gas.state; spilled = 0 }))
+          place none is_new builtin in
+    let sent : World → Frame → World =
+      λ warm f. send f.fork f.address (cond acts_for f.address to) value (checkpoint warm) in
+    let warm = warm_both-graft kept there to w its in
+    handed-graft kept there is_full is_new lent gas value
+      (λ f. (account w f.address).balance) (λ f. (account v f.address).balance) (warm_both to w) (warm_both to v)
+      (entry (code_at w to) (builtin_at w to)) (entry (code_at v to) (builtin_at v to))
+      (sent (warm_both to w)) (sent (warm_both to v)) f warm
+      λ g same.
+        let mine : kept.accounts g.address ≡ true = subst (λ a. kept.accounts a ≡ true) (sym same) own in
+        let code = code_at-graft kept there to w its behind in
+        let builtin = builtin_at-graft kept there to w its in
+        (ap (λ (a : Account). a.balance) (account-graft kept there w g.address mine),
+          λ i. entry (code i) (builtin i) g,
+          ap (λ u. sent u g) warm
+          ∙ send-graft kept there g.fork g.address (cond acts_for g.address to) value (checkpoint (warm_both to w)) mine
+              (either_kept kept acts_for g.address to mine its))
+
+-- What a call pays before it hands anything on
+abbrev pub bought : (op value cost : ℕ) → (is_new : Bool) → (next : Frame → Entered) → Frame → Entered
+bought op value cost is_new next f =
+    then (pay cost f) λ f. then (pay_state (when is_new (account_state f.fork)) f) λ f.
+    cond (eqb op 0xf1 && (f.is_static && not (eqb value 0))) none (next f)
+
+pub bought-static : (op value cost : ℕ) (is_new : Bool) (next : Frame → Entered) (f : Frame)
+    → (eqb op 0xf1 && (f.is_static && not (eqb value 0))) ≡ true → bought op value cost is_new next f ≡ none
+bought-static op value cost is_new next f is = grind only (is)
+
+pub bought-poor : (op value least cost : ℕ) (is_new : Bool) (next : Frame → Entered) (f : Frame)
+    → pay least f ≡ none → least ≤ cost → bought op value cost is_new next f ≡ none
+bought-poor op value least cost is_new next f is most = grind only (is, most)
+
+bought-graft : (kept : Kept) (there : World) (op value cost : ℕ) (is_new : Bool) (next next' : Frame → Entered) (f : Frame)
+    → ((g h : Frame) → pay cost f ≡ some h → g.address ≡ f.address → next' g ≡ graft_entered kept there (next g))
+    → bought op value cost is_new next' f ≡ graft_entered kept there (bought op value cost is_new next f)
+bought-graft kept there op value cost is_new next next' f same =
+    let last : (Frame → Entered) → Frame → Entered =
+      λ next f. cond (eqb op 0xf1 && (f.is_static && not (eqb value 0))) none (next f) in
+    then-graft kept there (pay cost f)
+      (λ f. then (pay_state (when is_new (account_state f.fork)) f) (last next))
+      (λ f. then (pay_state (when is_new (account_state f.fork)) f) (last next'))
+      λ g paid.
+        then-graft kept there (pay_state (when is_new (account_state g.fork)) g) (last next) (last next') λ h more.
+          by (eqb op 0xf1 && (h.is_static && not (eqb value 0))) h
+            (same h g paid (pay_state-stays (when is_new (account_state g.fork)) g h more ∙ pay-stays cost f g paid))
+  where
+    by : (b : Bool) (h : Frame) → next' h ≡ graft_entered kept there (next h)
+        → cond b none (next' h) ≡ graft_entered kept there (cond b none (next h))
+    by true _ _ = refl
+    by false _ is = is
+
+-- What a call goes on with, by the marks and by what it does
+abbrev pub looking : (op : ℕ) → World → Next (ℕ × Frame)
+looking op w _ to value _ _ f =
+    cond (eqb op 0xf1 && (f.is_static && not (eqb value 0))) none (paid_for to (not (eqb value 0)) f w)
+
+abbrev pub acting : (op : ℕ) → (is_full : Bool) → World → Next (Entry × Frame × World)
+acting op is_full w asked to value input output f =
+    bought op value (call_cost f.fork op to value w) (calls_new op to value w)
+      (λ f. hand_on op is_full (calls_new op to value w) asked to value (found f.meter.memory input.0 input.1)
+        (cond (eqb output.1 0) 0 output.0, output.1) f w) f
+
+abbrev pub BehindKept : Kept → World → Option (ℕ × Frame) → Type 0
+BehindKept _ _ none = ⊤
+BehindKept kept w (some (to, f)) = (kept.accounts to ≡ true) × KeptIf kept (looks_behind to f w)
+
+-- Looking at the account is a part of what a call costs.
+pub call_cost-covers : (op to value : ℕ) (f : Frame) (w : World)
+    → access_cost f.fork w to + when (not (eqb value 0)) (sending f.fork) ≤ call_cost f.fork op to value w
+call_cost-covers op to value f w = omega
+
+-- A call that is paid for has also paid for looking at the account whose code runs instead.
+delegate_kept : (kept : Kept) (to near more : ℕ) (w : World) (f g h : Frame)
+    → pay near f ≡ some g → pay (near + (delegate_cost f.fork w to + more)) f ≡ some h
+    → KeptIf kept (looks_behind to g w) → KeptIf kept (delegate_of (account w to).code)
+delegate_kept kept to near more w f g h near_paid = by (delegate_of (account w to).code)
+  where
+    fork : g.fork ≡ f.fork
+    fork = grind only (near_paid)
+
+    by : (delegate : Option ℕ)
+        → pay (near + (elim delegate [ none ↦ 0 | some it ↦ access_cost f.fork (touch to w) it ] + more)) f ≡ some h
+        → KeptIf kept (elim delegate [
+          | none ↦ none
+          | some it ↦ then (pay (access_cost g.fork (touch to w) it) g) λ _. some it
+          ])
+        → KeptIf kept delegate
+    by none _ _ = tt
+    by (some it) paid is = last (pay (access_cost g.fork (touch to w) it) g) refl is
+      where
+        cost : ℕ
+        cost = access_cost f.fork (touch to w) it
+
+        poor : (c : ℕ) → pay c g ≡ none → c ≡ cost → ⊥
+        poor c stops same = grind only (stops, same, near_paid, paid)
+
+        last : (paid_it : Option Frame) → pay (access_cost g.fork (touch to w) it) g ≡ paid_it
+            → KeptIf kept (then paid_it λ _. some it) → kept.accounts it ≡ true
+        last (some _) _ is = is
+        last none stops _ =
+          absurd (poor (access_cost g.fork (touch to w) it) stops (ap (λ fork. access_cost fork (touch to w) it) fork))
+
+acting-graft : (kept : Kept) (there : World) (op : ℕ) (is_full : Bool) (w : World)
+    (asked to value : ℕ) (input output : ℕ × ℕ) (f : Frame)
+    → kept.accounts f.address ≡ true → BehindKept kept w (looking op w asked to value input output f)
+    → acting op is_full (graft kept there w) asked to value input output f
+      ≡ graft_entered kept there (acting op is_full w asked to value input output f)
+acting-graft kept there op is_full w asked to value input output f own =
+    by (eqb op 0xf1 && (f.is_static && not (eqb value 0))) refl
+  where
+    v : World
+    v = graft kept there w
+
+    near : ℕ
+    near = access_cost f.fork w to + when (not (eqb value 0)) (sending f.fork)
+
+    more : ℕ
+    more = when (calls_new op to value w) (new_account f.fork)
+
+    adds_up : call_cost f.fork op to value w ≡ near + (delegate_cost f.fork w to + more)
+    adds_up = omega
+
+    enough : (u : World) → access_cost f.fork u to ≡ access_cost f.fork w to → near ≤ call_cost f.fork op to value u
+    enough u same = omega only (same)
+
+    -- It has paid for looking at the account.
+    looked : (g : Frame) → pay near f ≡ some g → kept.accounts to ≡ true → KeptIf kept (looks_behind to g w)
+        → acting op is_full v asked to value input output f
+          ≡ graft_entered kept there (acting op is_full w asked to value input output f)
+    looked g paid its behind =
+      let is_new : calls_new op to value v ≡ calls_new op to value w =
+        ap (λ a. eqb op 0xf1 && (not (eqb value 0) && is_empty a)) (account-graft kept there w to its) in
+      let cost : call_cost f.fork op to value v ≡ call_cost f.fork op to value w =
+        λ i. access_cost f.fork w to + delegate_cost-graft kept there f.fork to w its i
+          + when (not (eqb value 0)) (sending f.fork) + when (is_new i) (new_account f.fork) in
+      let next : Bool → World → Frame → Entered =
+        λ is_new u f. hand_on op is_full is_new asked to value (found f.meter.memory input.0 input.1)
+          (cond (eqb output.1 0) 0 output.0, output.1) f u in
+      (λ i. bought op value (cost i) (is_new i) (next (is_new i) v) f)
+      ∙ bought-graft kept there op value (call_cost f.fork op to value w) (calls_new op to value w)
+          (next (calls_new op to value w) w) (next (calls_new op to value w) v) f
+          λ g' h all same.
+            hand_on-graft kept there op is_full (calls_new op to value w) asked to value
+              (found g'.meter.memory input.0 input.1) (cond (eqb output.1 0) 0 output.0, output.1) g' w
+              (subst (λ a. kept.accounts a ≡ true) (sym same) own) its
+              (delegate_kept kept to near more w f g h paid (subst (λ cost. pay cost f ≡ some h) adds_up all) behind)
+
+    by_pay : (it : Option Frame) → pay near f ≡ it → BehindKept kept w (then it λ g. some (to, g))
+        → acting op is_full v asked to value input output f
+          ≡ graft_entered kept there (acting op is_full w asked to value input output f)
+    by_pay (some g) paid is = looked g paid is.0 is.1
+    by_pay none poor _ =
+      bought-poor op value near _ _ _ f poor (enough v refl)
+      ∙ sym (ap (graft_entered kept there) (bought-poor op value near _ _ _ f poor (enough w refl)))
+
+    by : (b : Bool) → (eqb op 0xf1 && (f.is_static && not (eqb value 0))) ≡ b
+        → BehindKept kept w (cond b none (paid_for to (not (eqb value 0)) f w))
+        → acting op is_full v asked to value input output f
+          ≡ graft_entered kept there (acting op is_full w asked to value input output f)
+    by true is _ =
+      bought-static op value _ _ _ f is ∙ sym (ap (graft_entered kept there) (bought-static op value _ _ _ f is))
+    by false _ behind = by_pay (pay near f) refl behind
+
+pub call-graft : (kept : Kept) (there : World) (op : ℕ) (is_full : Bool) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true → BehindKept kept w (looks_to op f w)
+    → call op is_full f (graft kept there w) ≡ graft_entered kept there (call op is_full f w)
+call-graft kept there op is_full f w own behind =
+    let v = graft kept there w in
+    elim (decided (ℕ × Frame) (Entry × Frame × World) (leb op 0xf2) f) [
+    | inl stops ↦
+        stops.1 (acting op is_full v) ∙ sym (ap (graft_entered kept there) (stops.1 (acting op is_full w)))
+    | inr (asked, to, value, input, output, g, same, one, other) ↦
+        other (acting op is_full v)
+        ∙ acting-graft kept there op is_full w asked to value input output g
+            (subst (λ a. kept.accounts a ≡ true) (sym same) own)
+            (subst (BehindKept kept w) (one (looking op w)) behind)
+        ∙ sym (ap (graft_entered kept there) (other (acting op is_full w)))
+    ]
+
+-- ---- Creations
+
+-- What comes after the words of a creation
+abbrev pub NextNew : Type 0 → Type 0
+NextNew B = (value salt : ℕ) → (code : List ℕ) → Frame → Option B
+
+abbrev pub DecidedNew : (B C : Type 0) → ((D : Type 0) → NextNew D → Option D) → Frame → Type 0
+DecidedNew B C run f =
+    (((next : NextNew B) → run _ next ≡ none) × ((next : NextNew C) → run _ next ≡ none))
+    ⊎ ((value : ℕ) × (salt : ℕ) × (code : List ℕ) × (g : Frame) × (g.address ≡ f.address)
+      × ((next : NextNew B) → run _ next ≡ next value salt code g)
+      × ((next : NextNew C) → run _ next ≡ next value salt code g))
+
+-- What a creation pays once all words are there
+abbrev pub creation : {B : Type 0} → (has_salt : Bool) → (value start_at size salt : ℕ) → Frame → NextNew B → Option B
+creation has_salt value start_at size salt f next =
+    then (reach start_at size f) λ f.
+    then (pay (creating f.fork + cond has_salt 8 2 * words size) f) λ f.
+    cond (f.is_static || ltb (first_code_limit f.fork) size) none (
+      then (push 0 (record f { returned = [] })) λ f. next value salt (found f.meter.memory start_at size) f)
+
+abbrev pub creating_op : {B : Type 0} → (has_salt : Bool) → Frame → NextNew B → Option B
+creating_op {B = B} has_salt f next =
+    pop f λ value f. pop f λ start_at f. pop f λ size f.
+    let rest : ℕ → Frame → Option B = λ salt f. creation has_salt value start_at size salt f next in
+    cond has_salt (pop f rest) (rest 0 f)
+
+creates_if : (B C : Type 0) (has_salt : Bool) (value start_at size salt : ℕ) (f : Frame)
+    → DecidedNew B C (λ D next. creation has_salt value start_at size salt f next) f
+creates_if B C has_salt value start_at size salt f = first (reach start_at size f) refl
+  where
+    code_in : Frame → List ℕ
+    code_in f = found f.meter.memory start_at size
+
+    third : (g : Frame) → g.address ≡ f.address → (it : Option Frame) → push 0 (record g { returned = [] }) ≡ it
+        → DecidedNew B C (λ D next. then it λ f. next value salt (code_in f) f) f
+    third _ _ none _ = inl (λ _. refl, λ _. refl)
+    third g same (some h) is =
+      inr (value, salt, code_in h, h, push-stays 0 (record g { returned = [] }) h is ∙ same, λ _. refl, λ _. refl)
+
+    allowed : (g : Frame) → g.address ≡ f.address → (is_bad : Bool)
+        → DecidedNew B C
+            (λ D next. cond is_bad none (then (push 0 (record g { returned = [] })) λ f. next value salt (code_in f) f)) f
+    allowed _ _ true = inl (λ _. refl, λ _. refl)
+    allowed g same false = third g same (push 0 (record g { returned = [] })) refl
+
+    second : (g : Frame) → g.address ≡ f.address → (it : Option Frame)
+        → pay (creating g.fork + cond has_salt 8 2 * words size) g ≡ it
+        → DecidedNew B C
+            (λ D next. then it λ f. cond (f.is_static || ltb (first_code_limit f.fork) size) none (
+              then (push 0 (record f { returned = [] })) λ f. next value salt (code_in f) f)) f
+    second _ _ none _ = inl (λ _. refl, λ _. refl)
+    second g same (some h) is =
+      allowed h (pay-stays (creating g.fork + cond has_salt 8 2 * words size) g h is ∙ same)
+        (h.is_static || ltb (first_code_limit h.fork) size)
+
+    first : (it : Option Frame) → reach start_at size f ≡ it
+        → DecidedNew B C
+            (λ D next. then it λ f. then (pay (creating f.fork + cond has_salt 8 2 * words size) f) λ f.
+              cond (f.is_static || ltb (first_code_limit f.fork) size) none (
+                then (push 0 (record f { returned = [] })) λ f. next value salt (code_in f) f)) f
+    first none _ = inl (λ _. refl, λ _. refl)
+    first (some g) is =
+      second g (reach-stays start_at size f g is) (pay (creating g.fork + cond has_salt 8 2 * words size) g) refl
+
+pub decided_new : (B C : Type 0) (has_salt : Bool) (f : Frame) → DecidedNew B C (λ D next. creating_op has_salt f next) f
+decided_new B C has_salt f = by has_salt f.stack
+  where
+    by : (has_salt : Bool) (words : List ℕ)
+        → DecidedNew B C (λ D next. creating_op has_salt (record f { stack = words }) next) f
+    by _ [] = inl (λ _. refl, λ _. refl)
+    by _ (_ ∷ []) = inl (λ _. refl, λ _. refl)
+    by _ (_ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by true (_ ∷ _ ∷ _ ∷ []) = inl (λ _. refl, λ _. refl)
+    by true (value ∷ start_at ∷ size ∷ salt ∷ rest) =
+      creates_if B C true value start_at size salt (record f { stack = rest })
+    by false (value ∷ start_at ∷ size ∷ rest) =
+      creates_if B C false value start_at size 0 (record f { stack = rest })
+
+abbrev pub pick : Bool → (one other : Entry × Frame × World) → Entry × Frame × World
+pick b one other = cond b one other
+
+abbrev pub CoversIf : Kept → Entered → Type 0
+CoversIf _ none = ⊤
+CoversIf kept (some it) = Covers kept it.2
+
+pub covers-begin_creation : (kept : Kept) (fork : Fork) (creator address value : ℕ) (w : World)
+    → Covers kept (begin_creation fork creator address value w)
+    → ((key : ℕ) → kept.slots address key ≡ true) × Covers kept w
+covers-begin_creation kept fork creator address value w covers =
+    let started = bump_nonce address (start_creation address (checkpoint w)) in
+    let same = send-marked fork creator address value started in
+    let both = covers-start_creation kept (checkpoint w) address
+      (covers-same kept (start_creation address (checkpoint w)) started refl refl
+        (covers-same kept started (send fork creator address value started) same.access same.created covers)) in
+    (both.0, covers-same kept w (checkpoint w) refl refl both.1)
+
+pub begin_creation-graft : (kept : Kept) (there : World) (fork : Fork) (creator address value : ℕ) (w : World)
+    → kept.accounts creator ≡ true → kept.accounts address ≡ true → ((key : ℕ) → kept.slots address key ≡ true)
+    → begin_creation fork creator address value (graft kept there w)
+      ≡ graft kept there (begin_creation fork creator address value w)
+begin_creation-graft kept there fork creator address value w mine its slots =
+    let started = start_creation address (checkpoint w) in
+    ap (λ u. send fork creator address value (bump_nonce address u))
+      (sym (start_creation-graft kept there (checkpoint w) address slots))
+    ∙ ap (send fork creator address value) (sym (bump_nonce-graft kept there started address its))
+    ∙ send-graft kept there fork creator address value (bump_nonce address started) mine its
+
+abbrev pub address_for : (op salt : ℕ) → (code : List ℕ) → Frame → Account → ℕ
+address_for op salt code f me = cond (eqb op 0xf5) (salted_address f.address salt code) (created_address f.address me.nonce)
+
+abbrev pub is_stopped : (is_full : Bool) → (value : ℕ) → Account → Bool
+is_stopped is_full value me = is_full || (ltb me.balance value || eqb me.nonce (2 ^ 64 - 1))
+
+-- What `deploy` does once it knows both accounts
+abbrev pub built : (value address : ℕ) → (code : List ℕ) → (is_new is_free : Bool) → (next : World)
+    → (begun : Fork → ℕ → World) → Frame → Entered
+built value address code is_new is_free next begun f =
+    then (pay_state (when is_new (account_state f.fork)) f) λ f.
+    let gas = most f.meter.gas.left in
+    then (pay gas f) λ f. some (
+      cond is_free
+        (enters (start f.fork code [] address f.address value false
+            (record { left = gas; state = f.meter.gas.state; spilled = 0 })) (0, 0) (some address) is_new none,
+          f, begun f.fork f.address)
+        (stays, f, next))
+
+built-graft : (kept : Kept) (there : World) (value address : ℕ) (code : List ℕ) (is_new is_free : Bool) (next : World)
+    (f : Frame)
+    → kept.accounts f.address ≡ true → kept.accounts address ≡ true
+    → CoversIf kept
+        (built value address code is_new is_free next (λ fork from. begin_creation fork from address value next) f)
+    → built value address code is_new is_free (graft kept there next)
+        (λ fork from. begin_creation fork from address value (graft kept there next)) f
+      ≡ graft_entered kept there
+          (built value address code is_new is_free next (λ fork from. begin_creation fork from address value next) f)
+built-graft kept there value address code is_new is_free next f own its =
+    first (pay_state (when is_new (account_state f.fork)) f) refl
+  where
+    last : (gas : ℕ) → World → Frame → Entered
+    last gas next f = some (
+      cond is_free
+        (enters (start f.fork code [] address f.address value false
+            (record { left = gas; state = f.meter.gas.state; spilled = 0 })) (0, 0) (some address) is_new none,
+          f, begin_creation f.fork f.address address value next)
+        (stays, f, next))
+
+    second : (gas : ℕ) (g : Frame) → g.address ≡ f.address → (it : Option Frame) → pay gas g ≡ it
+        → CoversIf kept (then it (last gas next))
+        → then it (last gas (graft kept there next)) ≡ graft_entered kept there (then it (last gas next))
+    second _ _ _ none _ _ = refl
+    second gas g same (some h) paid covers = chosen is_free covers
+      where
+        mine : kept.accounts h.address ≡ true
+        mine = subst (λ a. kept.accounts a ≡ true) (sym (pay-stays gas g h paid ∙ same)) own
+
+        entry : Entry
+        entry = enters (start h.fork code [] address h.address value false
+          (record { left = gas; state = h.meter.gas.state; spilled = 0 })) (0, 0) (some address) is_new none
+
+        chosen : (b : Bool)
+            → Covers kept
+                (pick b (entry, h, begin_creation h.fork h.address address value next) (stays, h, next)).2
+            → some (pick b (entry, h, begin_creation h.fork h.address address value (graft kept there next))
+                (stays, h, graft kept there next))
+              ≡ graft_entered kept there
+                  (some (pick b (entry, h, begin_creation h.fork h.address address value next) (stays, h, next)))
+        chosen true covers =
+          ap (λ u. some (entry, h, u))
+            (begin_creation-graft kept there h.fork h.address address value next mine its
+              (covers-begin_creation kept h.fork h.address address value next covers).0)
+        chosen false _ = refl
+
+    first : (it : Option Frame) → pay_state (when is_new (account_state f.fork)) f ≡ it
+        → CoversIf kept (then it λ f. then (pay (most f.meter.gas.left) f) (last (most f.meter.gas.left) next))
+        → then it (λ f. then (pay (most f.meter.gas.left) f) (last (most f.meter.gas.left) (graft kept there next)))
+          ≡ graft_entered kept there
+              (then it λ f. then (pay (most f.meter.gas.left) f) (last (most f.meter.gas.left) next))
+    first none _ _ = refl
+    first (some g) paid covers =
+      second (most g.meter.gas.left) g (pay_state-stays (when is_new (account_state f.fork)) f g paid)
+        (pay (most g.meter.gas.left) g) refl covers
+
+deploy-graft : (kept : Kept) (there : World) (op : ℕ) (is_full : Bool) (value salt : ℕ) (code : List ℕ) (f : Frame)
+    (w : World)
+    → kept.accounts f.address ≡ true → KeptIf kept (looks_for op is_full value salt code f w)
+    → CoversIf kept (deploy op is_full value salt code f w)
+    → deploy op is_full value salt code f (graft kept there w)
+      ≡ graft_entered kept there (deploy op is_full value salt code f w)
+deploy-graft kept there op is_full value salt code f w own looks covers =
+    ap (λ me. all me v) (account-graft kept there w f.address own) ∙ by (is_stopped is_full value me) looks covers
+  where
+    v : World
+    v = graft kept there w
+
+    me : Account
+    me = account w f.address
+
+    address : ℕ
+    address = address_for op salt code f me
+
+    -- All that comes after the check, for an address
+    rest : ℕ → World → Entered
+    rest address u =
+      let next = bump_nonce f.address (touch address u) in
+      let it = account u address in
+      built value address code (is_empty it) (is_deployable it) next
+        (λ fork from. begin_creation fork from address value next) f
+
+    all : Account → World → Entered
+    all me u = cond (is_stopped is_full value me) (some (stays, f, u)) (rest (address_for op salt code f me) u)
+
+    by : (b : Bool) → KeptIf kept (cond b none (some address)) → CoversIf kept (cond b (some (stays, f, w)) (rest address w))
+        → cond b (some (stays, f, v)) (rest address v)
+          ≡ graft_entered kept there (cond b (some (stays, f, w)) (rest address w))
+    by true _ _ = refl
+    by false its covers =
+      let it = account w address in
+      let next = bump_nonce f.address (touch address w) in
+      let same : bump_nonce f.address (touch address v) ≡ graft kept there next =
+        ap (bump_nonce f.address) (sym (touch-graft kept there w address))
+        ∙ sym (bump_nonce-graft kept there (touch address w) f.address own) in
+      let whole : Account → World → Entered =
+        λ it next. built value address code (is_empty it) (is_deployable it) next
+          (λ fork from. begin_creation fork from address value next) f in
+      (λ i. whole (account-graft kept there w address its i) (same i))
+      ∙ built-graft kept there value address code (is_empty it) (is_deployable it) next f own its covers
+
+pub create-graft : (kept : Kept) (there : World) (op : ℕ) (is_full : Bool) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true
+    → KeptIf kept (creating_with op f λ value salt code f. looks_for op is_full value salt code f w)
+    → CoversIf kept (create op is_full f w)
+    → create op is_full f (graft kept there w) ≡ graft_entered kept there (create op is_full f w)
+create-graft kept there op is_full f w own looks covers =
+    let v = graft kept there w in
+    let look : NextNew ℕ = λ value salt code f. looks_for op is_full value salt code f w in
+    let act : World → NextNew (Entry × Frame × World) = λ u value salt code f. deploy op is_full value salt code f u in
+    elim (decided_new ℕ (Entry × Frame × World) (eqb op 0xf5) f) [
+    | inl stops ↦ stops.1 (act v) ∙ sym (ap (graft_entered kept there) (stops.1 (act w)))
+    | inr (value, salt, code, g, same, one, other) ↦
+        other (act v)
+        ∙ deploy-graft kept there op is_full value salt code g w
+            (subst (λ a. kept.accounts a ≡ true) (sym same) own)
+            (subst (KeptIf kept) (one look) looks)
+            (subst (CoversIf kept) (other (act w)) covers)
+        ∙ sym (ap (graft_entered kept there) (other (act w)))
+    ]

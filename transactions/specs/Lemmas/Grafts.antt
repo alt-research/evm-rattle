@@ -1,0 +1,787 @@
+-- A transaction that ran ahead in another world did what it does in this one, if both agree on all that it looked at.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.evm.specs.Calls use
+    Ending, begin_creation, builtin_at, code_at, created_address, delegate_cost, delegate_of, failed, is_designation,
+    only, send, warm_both
+from Rattle.evm.specs.Forks use Fork, account_state, amsterdam, osaka
+from Rattle.evm.specs.Frames use Env, start
+from Rattle.evm.specs.Grafts use KeptIf, TurnKept, graft_turn, world_of
+from Rattle.evm.specs.Lemmas.Entries use
+    begin_creation-graft, builtin_at-graft, code_at-graft, covers-begin_creation, delegate_cost-graft, send-graft,
+    send-marked, warm_both-graft, warm_both-marked
+from Rattle.evm.specs.Lemmas.Grafts use covers-see_if, see_if-graft
+from Rattle.evm.specs.Looks use see_code, see_if
+from Rattle.evm.specs.Machines use Machine, Turn, asks, done, goes_on, message_call, message_create
+from Rattle.evm.specs.Options use then
+from Rattle.evm.specs.Shared use when
+from Rattle.memory.specs use Gas
+use Rattle.memory.specs.Paying as paying
+from Rattle.precompiles.specs use Answers
+from Rattle.precompiles.specs.Lemmas.Grafts use comes-back, comes-graft
+from Rattle.precompiles.specs.Runs use Comes
+from Rattle.tables.specs use has
+from Rattle.transactions.specs use
+    Access, Authorization, Executes, Opening, Ready, Transaction, Used, authorized, builtins, charge, delegate,
+    delegate_each, delegate_to, delegated, designation, env_for, go_on, granted, is_valid, launch, launched,
+    may_delegate, message, opening, paid, pay_delegation, pay_first, prepared, ran, readied, receipt, remaining,
+    see_first, settled, touch_each, touch_listed, touch_slots, warmed, written
+from Rattle.transactions.specs.Grafts use begun
+use Rattle.transactions.specs.Prices as prices
+from Rattle.world.specs use
+    Account, World, account, add_refund, bump_nonce, checkpoint, commit, is_deployable, is_empty, revert, see,
+    set_account, set_code, touch, touch_slot
+from Rattle.world.specs.Grafts use Agrees, Covers, Kept, graft
+from Rattle.world.specs.Lemmas.Grafts use
+    account-graft, bump_nonce-graft, checkpoint-graft, commit-graft, covers-same, covers-see, graft-same, revert-graft,
+    see-graft, see-there, set_account-graft, set_code-graft, touch-graft, touch_slot-graft
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Before the message gets ready
+
+touch_each-graft : (kept : Kept) (there : World) (list : List ℕ) (w : World)
+    → touch_each list (graft kept there w) ≡ graft kept there (touch_each list w)
+touch_each-graft _ _ [] _ = refl
+touch_each-graft kept there (address ∷ rest) w =
+    ap (touch_each rest) (sym (touch-graft kept there w address)) ∙ touch_each-graft kept there rest (touch address w)
+
+touch_slots-graft : (kept : Kept) (there : World) (address : ℕ) (keys : List ℕ) (w : World)
+    → touch_slots address keys (graft kept there w) ≡ graft kept there (touch_slots address keys w)
+touch_slots-graft _ _ _ [] _ = refl
+touch_slots-graft kept there address (key ∷ rest) w =
+    ap (touch_slots address rest) (sym (touch_slot-graft kept there w address key))
+    ∙ touch_slots-graft kept there address rest (touch_slot address key w)
+
+touch_listed-graft : (kept : Kept) (there : World) (list : List Access) (w : World)
+    → touch_listed list (graft kept there w) ≡ graft kept there (touch_listed list w)
+touch_listed-graft _ _ [] _ = refl
+touch_listed-graft kept there (it ∷ rest) w =
+    ap (λ u. touch_listed rest (touch_slots it.address it.keys u)) (sym (touch-graft kept there w it.address))
+    ∙ ap (touch_listed rest) (touch_slots-graft kept there it.address it.keys (touch it.address w))
+    ∙ touch_listed-graft kept there rest (touch_slots it.address it.keys (touch it.address w))
+
+charge-graft : (kept : Kept) (there : World) (env : Env) (tx : Transaction) (w : World)
+    → kept.accounts tx.sender ≡ true
+    → charge env tx (graft kept there w) ≡ graft kept there (charge env tx w)
+charge-graft kept there env tx w is =
+    let new : Account → Account = λ a. record a { nonce = a.nonce + 1; balance = a.balance - paid env tx } in
+    ap (λ a. set_account tx.sender (new a) (graft kept there w)) (account-graft kept there w tx.sender is)
+    ∙ sym (set_account-graft kept there w tx.sender (new (account w tx.sender)) is)
+
+begun-graft : (kept : Kept) (there : World) (env : Env) (tx : Transaction) (w : World)
+    → kept.accounts tx.sender ≡ true
+    → begun env tx (graft kept there w) ≡ graft kept there (begun env tx w)
+begun-graft kept there env tx w is =
+    let first = tx.sender ∷ env.coinbase ∷ builtins in
+    let v = charge env tx w in
+    ap (λ u. see tx.sender (warmed env tx u)) (charge-graft kept there env tx w is)
+    ∙ ap (λ u. see tx.sender (touch_listed tx.access_list u)) (touch_each-graft kept there first v)
+    ∙ ap (see tx.sender) (touch_listed-graft kept there tx.access_list (touch_each first v))
+    ∙ sym (see-graft kept there (warmed env tx v) tx.sender)
+
+-- ---- Authorizations
+
+-- Two openings that agree on the accounts that are kept
+record Alike (kept : Kept) (one other : Opening) : Type 0 where
+  gas : other.gas ≡ one.gas
+  written : other.written ≡ one.written
+  designated : (address : ℕ) → kept.accounts address ≡ true → has address other.designated ≡ has address one.designated
+
+abbrev AlikeIf : Kept → Option Opening → Option Opening → Type 0
+AlikeIf _ none none = ⊤
+AlikeIf kept (some one) (some other) = Alike kept one other
+AlikeIf _ _ _ = ⊥
+
+-- The same authorizations, in a world and in its graft
+abbrev Goes : Kept → (there : World) → (one other : Option Opening × World) → Type 0
+Goes kept there one other = AlikeIf kept one.0 other.0 × (other.1 ≡ graft kept there one.1)
+
+has-both : (key : ℕ) (xs ys : List ℕ) → has key (xs ++ ys) ≡ has key xs || has key ys
+has-both key [] ys = refl
+has-both key (x ∷ xs) ys = grind only (has-both key xs ys)
+
+-- Whether an account that is kept had delegated
+delegated-alike : (kept : Kept) (there w : World) (list : List Authorization) (address : ℕ)
+    → kept.accounts address ≡ true
+    → has address (delegated (graft kept there w) list) ≡ has address (delegated w list)
+delegated-alike _ _ _ [] _ _ = refl
+delegated-alike kept there w (it ∷ rest) address is = by (delegated-alike kept there w rest address is) it.authority
+  where
+    v : World
+    v = graft kept there w
+
+    listed : World → ℕ → List ℕ
+    listed w authority = cond (is_designation (account w authority).code) [ authority ] []
+
+    one : (authority : ℕ) → has address (listed v authority) ≡ has address (listed w authority)
+    one authority = chosen (eqb address authority) refl
+      where
+        other : (b : Bool) → eqb address authority ≡ false → has address (cond b [ authority ] []) ≡ false
+        other true isnt = grind only (isnt)
+        other false _ = refl
+
+        chosen : (b : Bool) → eqb address authority ≡ b → has address (listed v authority) ≡ has address (listed w authority)
+        chosen true same =
+          let its : address ≡ authority = grind only (same) in
+          ap (λ (a : Account). has address (cond (is_designation a.code) [ authority ] []))
+            (account-graft kept there w authority (subst (λ a. kept.accounts a ≡ true) its is))
+        chosen false isnt =
+          other (is_designation (account v authority).code) isnt
+          ∙ sym (other (is_designation (account w authority).code) isnt)
+
+    by : has address (delegated v rest) ≡ has address (delegated w rest)
+        → (authority : Option ℕ)
+        → has address (elim authority [ none ↦ delegated v rest | some it ↦ listed v it ++ delegated v rest ])
+          ≡ has address (elim authority [ none ↦ delegated w rest | some it ↦ listed w it ++ delegated w rest ])
+    by others none = others
+    by others (some authority) =
+      has-both address (listed v authority) (delegated v rest)
+      ∙ (λ i. one authority i || others i)
+      ∙ sym (has-both address (listed w authority) (delegated w rest))
+
+then_alike : (kept : Kept) (it : Option Gas) (one other : Gas → Option Opening)
+    → ((gas : Gas) → AlikeIf kept (one gas) (other gas)) → AlikeIf kept (then it one) (then it other)
+then_alike _ none _ _ _ = tt
+then_alike _ (some gas) _ _ is = is gas
+
+pay_delegation-alike : (kept : Kept) (fork : Fork) (authority address : ℕ) (is_new : Bool) (one other : Opening)
+    → kept.accounts authority ≡ true → Alike kept one other
+    → AlikeIf kept (pay_delegation fork authority address is_new one) (pay_delegation fork authority address is_new other)
+pay_delegation-alike kept fork authority address is_new one other is alike =
+    let same : Gas → List ℕ → Bool → Type 0 =
+      λ gas written is_undesignated.
+        AlikeIf kept (pays one.gas one.written (new one) one.designated) (pays gas written is_undesignated other.designated) in
+    subst (λ gas. same gas other.written (new other)) (sym alike.gas)
+      (subst (λ list. same one.gas list (new other)) (sym alike.written)
+        (subst (same one.gas one.written) (sym (ap (λ b. not (eqb address 0) && not b) (alike.designated authority is)))
+          (then_alike kept (paying.pay_state (when is_new (account_state fork)) one.gas) _ _ λ gas.
+            then_alike kept (paying.pay (when (not (has authority one.written)) (prices.account_write fork)) gas) _ _ λ gas.
+            then_alike kept (paying.pay_state (when (new one) (prices.designation_state fork)) gas) _ _ λ gas.
+            record { gas = refl; written = refl; designated = more (new one) })))
+  where
+    new : Opening → Bool
+    new it = not (eqb address 0) && not (has authority it.designated)
+
+    pays : Gas → (written : List ℕ) → (is_undesignated : Bool) → (designated : List ℕ) → Option Opening
+    pays gas written is_undesignated designated =
+        let is_first = not (has authority written) in
+        then (paying.pay_state (when is_new (account_state fork)) gas) λ gas.
+        then (paying.pay (when is_first (prices.account_write fork)) gas) λ gas.
+        then (paying.pay_state (when is_undesignated (prices.designation_state fork)) gas) λ gas.
+        some (record {
+          gas = gas;
+          written = cond is_first (written ++ [ authority ]) written;
+          designated = cond is_undesignated (designated ++ [ authority ]) designated
+        })
+
+    more : (b : Bool) (a : ℕ) → kept.accounts a ≡ true
+        → has a (cond b (other.designated ++ [ authority ]) other.designated)
+          ≡ has a (cond b (one.designated ++ [ authority ]) one.designated)
+    more true a held =
+      has-both a other.designated [ authority ]
+      ∙ ap (λ b. b || has a [ authority ]) (alike.designated a held)
+      ∙ sym (has-both a one.designated [ authority ])
+    more false a held = alike.designated a held
+
+-- What a delegation leaves
+abbrev delegating : Fork → (authority address : ℕ) → (is_new : Bool) → World → World
+delegating fork authority address is_new w =
+    bump_nonce authority (set_code authority (designation address)
+      (add_refund (cond is_new 0 (prices.known_authority fork)) w))
+
+delegating-graft : (kept : Kept) (there : World) (fork : Fork) (authority address : ℕ) (is_new : Bool) (w : World)
+    → kept.accounts authority ≡ true
+    → delegating fork authority address is_new (graft kept there w)
+      ≡ graft kept there (delegating fork authority address is_new w)
+delegating-graft kept there fork authority address is_new w is =
+    let u = add_refund (cond is_new 0 (prices.known_authority fork)) w in
+    ap (bump_nonce authority) (sym (set_code-graft kept there u authority (designation address) is))
+    ∙ sym (bump_nonce-graft kept there (set_code authority (designation address) u) authority is)
+
+delegate_to-back : (kept : Kept) (fork : Fork) (authority address : ℕ) (it : Opening) (w : World)
+    → Covers kept (delegate_to fork authority address it w).1 → Covers kept w
+delegate_to-back kept fork authority address it w = by (pay_delegation fork authority address is_new it)
+  where
+    is_new : Bool
+    is_new = is_empty (account w authority)
+
+    by : (paid : Option Opening)
+        → Covers kept (go_on (paid, w) λ it w. (some it, delegating fork authority address is_new w)).1
+        → Covers kept w
+    by none covers = covers
+    by (some _) covers = covers-same kept w (delegating fork authority address is_new w) refl refl covers
+
+delegate_to-graft : (kept : Kept) (there : World) (fork : Fork) (authority address : ℕ) (one other : Opening) (w : World)
+    → kept.accounts authority ≡ true → Alike kept one other
+    → Goes kept there (delegate_to fork authority address one w)
+        (delegate_to fork authority address other (graft kept there w))
+delegate_to-graft kept there fork authority address one other w is alike =
+    subst (λ (a : Account). Goes kept there (whole is_new one w) (whole (is_empty a) other (graft kept there w)))
+      (sym (account-graft kept there w authority is))
+      (by (pay_delegation fork authority address is_new one) (pay_delegation fork authority address is_new other)
+        (pay_delegation-alike kept fork authority address is_new one other is alike))
+  where
+    is_new : Bool
+    is_new = is_empty (account w authority)
+
+    whole : Bool → Opening → World → Option Opening × World
+    whole is_new it w =
+        go_on (pay_delegation fork authority address is_new it, w) λ it w.
+        (some it, delegating fork authority address is_new w)
+
+    by : (one other : Option Opening) → AlikeIf kept one other
+        → Goes kept there
+            (go_on (one, w) λ it w. (some it, delegating fork authority address is_new w))
+            (go_on (other, graft kept there w) λ it w. (some it, delegating fork authority address is_new w))
+    by none none _ = (tt, refl)
+    by none (some _) wrong = absurd wrong
+    by (some _) none wrong = absurd wrong
+    by (some _) (some _) is_alike = (is_alike, delegating-graft kept there fork authority address is_new w is)
+
+-- One authorization, once its account is known and looked at
+abbrev signed : Fork → Authorization → (authority : ℕ) → Opening → World → Option Opening × World
+signed fork it authority opening w =
+    cond (may_delegate it.nonce (account w authority)) (delegate_to fork authority it.address opening w) (some opening, w)
+
+signed-back : (kept : Kept) (fork : Fork) (it : Authorization) (authority : ℕ) (opening : Opening) (w : World)
+    → Covers kept (signed fork it authority opening w).1 → Covers kept w
+signed-back kept fork it authority opening w = by (may_delegate it.nonce (account w authority))
+  where
+    by : (b : Bool) → Covers kept (cond b (delegate_to fork authority it.address opening w) (some opening, w)).1
+        → Covers kept w
+    by true covers = delegate_to-back kept fork authority it.address opening w covers
+    by false covers = covers
+
+signed-graft : (kept : Kept) (there : World) (fork : Fork) (it : Authorization) (authority : ℕ) (one other : Opening)
+    (w : World)
+    → kept.accounts authority ≡ true → Alike kept one other
+    → Goes kept there (signed fork it authority one w) (signed fork it authority other (graft kept there w))
+signed-graft kept there fork it authority one other w is alike =
+    subst (λ (a : Account). Goes kept there (signed fork it authority one w) (whole (may_delegate it.nonce a)))
+      (sym (account-graft kept there w authority is))
+      (by (may_delegate it.nonce (account w authority)))
+  where
+    whole : Bool → Option Opening × World
+    whole b = cond b (delegate_to fork authority it.address other (graft kept there w)) (some other, graft kept there w)
+
+    by : (b : Bool) → Goes kept there (cond b (delegate_to fork authority it.address one w) (some one, w)) (whole b)
+    by true = delegate_to-graft kept there fork authority it.address one other w is alike
+    by false = (alike, refl)
+
+abbrev looked : ℕ → World → World
+looked authority w = see authority (touch authority w)
+
+looked-graft : (kept : Kept) (there : World) (authority : ℕ) (w : World)
+    → looked authority (graft kept there w) ≡ graft kept there (looked authority w)
+looked-graft kept there authority w =
+    ap (see authority) (sym (touch-graft kept there w authority)) ∙ sym (see-graft kept there (touch authority w) authority)
+
+touch-marked : (address : ℕ) (w : World)
+    → ((touch address w).access ≡ w.access) × ((touch address w).created ≡ w.created)
+touch-marked address w = (grind, grind)
+
+looked-back : (kept : Kept) (authority : ℕ) (w : World) → Covers kept (looked authority w)
+    → (kept.accounts authority ≡ true) × Covers kept w
+looked-back kept authority w covers =
+    let both = covers-see kept (touch authority w) authority covers in
+    let same = touch-marked authority w in
+    (both.0, covers-same kept w (touch authority w) same.0 same.1 both.1)
+
+delegate-back : (kept : Kept) (fork : Fork) (chain_id : ℕ) (it : Authorization) (opening : Opening) (w : World)
+    → Covers kept (delegate fork chain_id it opening w).1 → Covers kept w
+delegate-back kept fork chain_id it opening w =
+    by ((eqb it.chain_id 0 || eqb it.chain_id chain_id) && ltb it.nonce (2 ^ 64 - 1)) it.authority
+  where
+    by : (b : Bool) (authority : Option ℕ)
+        → Covers kept (cond b
+            (elim authority [ none ↦ (some opening, w) | some a ↦ signed fork it a opening (looked a w) ])
+            (some opening, w)).1
+        → Covers kept w
+    by false _ covers = covers
+    by true none covers = covers
+    by true (some a) covers = (looked-back kept a w (signed-back kept fork it a opening (looked a w) covers)).1
+
+delegate-graft : (kept : Kept) (there : World) (fork : Fork) (chain_id : ℕ) (it : Authorization) (one other : Opening)
+    (w : World)
+    → Alike kept one other → Covers kept (delegate fork chain_id it one w).1
+    → Goes kept there (delegate fork chain_id it one w) (delegate fork chain_id it other (graft kept there w))
+delegate-graft kept there fork chain_id it one other w alike =
+    by ((eqb it.chain_id 0 || eqb it.chain_id chain_id) && ltb it.nonce (2 ^ 64 - 1)) it.authority
+  where
+    whole : Bool → Option ℕ → Opening → World → Option Opening × World
+    whole b authority opening w =
+        cond b (elim authority [ none ↦ (some opening, w) | some a ↦ signed fork it a opening (looked a w) ])
+          (some opening, w)
+
+    by : (b : Bool) (authority : Option ℕ) → Covers kept (whole b authority one w).1
+        → Goes kept there (whole b authority one w) (whole b authority other (graft kept there w))
+    by false _ _ = (alike, refl)
+    by true none _ = (alike, refl)
+    by true (some a) covers =
+      let is = (looked-back kept a w (signed-back kept fork it a one (looked a w) covers)).0 in
+      subst (λ u. Goes kept there (signed fork it a one (looked a w)) (signed fork it a other u))
+        (sym (looked-graft kept there a w)) (signed-graft kept there fork it a one other (looked a w) is alike)
+
+delegate_each-back : (kept : Kept) (fork : Fork) (chain_id : ℕ) (list : List Authorization) (opening : Opening) (w : World)
+    → Covers kept (delegate_each fork chain_id list opening w).1 → Covers kept w
+delegate_each-back _ _ _ [] _ _ covers = covers
+delegate_each-back kept fork chain_id (it ∷ rest) opening w covers =
+    delegate-back kept fork chain_id it opening w
+      (by (λ opening w. delegate_each-back kept fork chain_id rest opening w) (delegate fork chain_id it opening w) covers)
+  where
+    by : ((opening : Opening) (w : World) → Covers kept (delegate_each fork chain_id rest opening w).1 → Covers kept w)
+        → (first : Option Opening × World) → Covers kept (go_on first (delegate_each fork chain_id rest)).1
+        → Covers kept first.1
+    by _ (none, _) covers = covers
+    by others (some opening, u) covers = others opening u covers
+
+delegate_each-graft : (kept : Kept) (there : World) (fork : Fork) (chain_id : ℕ) (list : List Authorization)
+    (one other : Opening) (w : World)
+    → Alike kept one other → Covers kept (delegate_each fork chain_id list one w).1
+    → Goes kept there (delegate_each fork chain_id list one w) (delegate_each fork chain_id list other (graft kept there w))
+delegate_each-graft _ _ _ _ [] _ _ _ alike _ = (alike, refl)
+delegate_each-graft kept there fork chain_id (it ∷ rest) one other w alike covers =
+    let first = delegate fork chain_id it one w in
+    by (delegate_each-graft kept there fork chain_id rest) first (delegate fork chain_id it other (graft kept there w))
+      (delegate-graft kept there fork chain_id it one other w alike (back first covers)) covers
+  where
+    back : (first : Option Opening × World) → Covers kept (go_on first (delegate_each fork chain_id rest)).1
+        → Covers kept first.1
+    back (none, _) covers = covers
+    back (some opening, u) covers = delegate_each-back kept fork chain_id rest opening u covers
+
+    by : ((one other : Opening) (w : World) → Alike kept one other → Covers kept (delegate_each fork chain_id rest one w).1
+          → Goes kept there (delegate_each fork chain_id rest one w)
+              (delegate_each fork chain_id rest other (graft kept there w)))
+        → (first first' : Option Opening × World) → Goes kept there first first'
+        → Covers kept (go_on first (delegate_each fork chain_id rest)).1
+        → Goes kept there (go_on first (delegate_each fork chain_id rest)) (go_on first' (delegate_each fork chain_id rest))
+    by _ (none, _) (none, _) same _ = same
+    by _ (none, _) (some _, _) (wrong, _) _ = absurd wrong
+    by _ (some _, _) (none, _) (wrong, _) _ = absurd wrong
+    by others (some one, u) (some other, u') (alike, same) covers =
+      subst (λ v. Goes kept there (delegate_each fork chain_id rest one u) (delegate_each fork chain_id rest other v))
+        (sym same) (others one other u alike covers)
+
+-- ---- What the first frame costs, and what it looks at for that
+
+-- Where the message goes
+abbrev goes_to : Transaction → ℕ
+goes_to tx = elim tx.to [ none ↦ created_address tx.sender tx.nonce | some to ↦ to ]
+
+see_first-back : (kept : Kept) (tx : Transaction) (is_paid : Bool) (w : World)
+    → Covers kept (see_first tx is_paid w) → (kept.accounts (goes_to tx) ≡ true) × Covers kept w
+see_first-back kept tx is_paid w = by tx.to is_paid
+  where
+    by : (to : Option ℕ) (is_paid : Bool)
+        → Covers kept (elim to [
+          | none ↦ see (created_address tx.sender tx.nonce) w
+          | some to ↦ cond is_paid (see_code to w) (see to w)
+          ])
+        → (kept.accounts (elim to [ none ↦ created_address tx.sender tx.nonce | some to ↦ to ]) ≡ true) × Covers kept w
+    by none _ covers = covers-see kept w (created_address tx.sender tx.nonce) covers
+    by (some to) false covers = covers-see kept w to covers
+    by (some to) true covers =
+      covers-see kept w to (covers-see_if kept (delegate_of (account w to).code) (see to w) covers).1
+
+-- The account whose code runs instead of the one that is called
+abbrev BehindIf : Kept → Transaction → World → Type 0
+BehindIf kept tx w = elim tx.to [ none ↦ ⊤ | some to ↦ KeptIf kept (delegate_of (account w to).code) ]
+
+see_first-behind : (kept : Kept) (tx : Transaction) (w : World)
+    → Covers kept (see_first tx true w) → BehindIf kept tx (see_first tx true w)
+see_first-behind kept tx w = by tx.to
+  where
+    same : (at : Option ℕ) (to : ℕ) → account (see_if at (see to w)) to ≡ account w to
+    same none _ = refl
+    same (some _) _ = refl
+
+    by : (to : Option ℕ)
+        → let v : World = elim to [
+            | none ↦ see (created_address tx.sender tx.nonce) w
+            | some to ↦ cond true (see_code to w) (see to w)
+            ] in
+          Covers kept v → elim to [ none ↦ ⊤ | some to ↦ KeptIf kept (delegate_of (account v to).code) ]
+    by none _ = tt
+    by (some to) covers =
+      let at = delegate_of (account w to).code in
+      subst (λ (a : Account). KeptIf kept (delegate_of a.code)) (sym (same at to))
+        (covers-see_if kept at (see to w) covers).0
+
+see_code-graft : (kept : Kept) (there : World) (to : ℕ) (w : World) → kept.accounts to ≡ true
+    → see_code to (graft kept there w) ≡ graft kept there (see_code to w)
+see_code-graft kept there to w is =
+    ap (λ (a : Account). see_if (delegate_of a.code) (see to (graft kept there w))) (account-graft kept there w to is)
+    ∙ ap (see_if (delegate_of (account w to).code)) (sym (see-graft kept there w to))
+    ∙ see_if-graft kept there (delegate_of (account w to).code) (see to w)
+
+see_first-graft : (kept : Kept) (there : World) (tx : Transaction) (is_paid : Bool) (w : World)
+    → kept.accounts (goes_to tx) ≡ true
+    → see_first tx is_paid (graft kept there w) ≡ graft kept there (see_first tx is_paid w)
+see_first-graft kept there tx is_paid w = by tx.to is_paid
+  where
+    all : Option ℕ → Bool → World → World
+    all to is_paid w = elim to [
+      | none ↦ see (created_address tx.sender tx.nonce) w
+      | some to ↦ cond is_paid (see_code to w) (see to w)
+      ]
+
+    by : (to : Option ℕ) (is_paid : Bool)
+        → kept.accounts (elim to [ none ↦ created_address tx.sender tx.nonce | some to ↦ to ]) ≡ true
+        → all to is_paid (graft kept there w) ≡ graft kept there (all to is_paid w)
+    by none _ _ = sym (see-graft kept there w (created_address tx.sender tx.nonce))
+    by (some to) false _ = sym (see-graft kept there w to)
+    by (some to) true is = see_code-graft kept there to w is
+
+pay_first-graft : (kept : Kept) (there : World) (fork : Fork) (tx : Transaction) (w : World) (gas : Gas)
+    → kept.accounts (goes_to tx) ≡ true
+    → pay_first fork tx (graft kept there w) gas ≡ pay_first fork tx w gas
+pay_first-graft _ _ osaka _ _ _ _ = refl
+pay_first-graft kept there amsterdam tx w gas is = by tx.to is
+  where
+    pays : Option ℕ → World → Option Gas
+    pays to w = elim to [
+      | none ↦
+          paying.pay_state
+            (when (is_empty (account w (created_address tx.sender tx.nonce))) (account_state amsterdam)) gas
+      | some to ↦
+          then
+            (paying.pay_state (when (not (eqb tx.value 0) && is_empty (account w to)) (account_state amsterdam)) gas) λ gas.
+          paying.pay (delegate_cost amsterdam w to) gas
+      ]
+
+    by : (to : Option ℕ)
+        → kept.accounts (elim to [ none ↦ created_address tx.sender tx.nonce | some to ↦ to ]) ≡ true
+        → pays to (graft kept there w) ≡ pays to w
+    by none is =
+      ap (λ a. paying.pay_state (when (is_empty a) (account_state amsterdam)) gas)
+        (account-graft kept there w (created_address tx.sender tx.nonce) is)
+    by (some to) is =
+      λ i.
+        then (paying.pay_state
+            (when (not (eqb tx.value 0) && is_empty (account-graft kept there w to is i)) (account_state amsterdam))
+            gas) λ gas.
+        paying.pay (delegate_cost-graft kept there amsterdam to w is i) gas
+
+-- The rest of what gets a message ready, once the authorizations are done
+abbrev ready_from : Env → Transaction → (gas : Gas) → (paid : Option Gas) → World → Option Ready × World
+ready_from env tx had paid w =
+    (then paid λ gas. some (record { gas = gas; kept = had.state; committed = had.spilled }),
+      see_first tx (elim paid [ some _ ↦ true | none ↦ false ]) w)
+
+abbrev getting_ready : Env → Transaction → Opening → World → Option Ready × World
+getting_ready env tx it w = ready_from env tx it.gas (pay_first env.fork tx w (record (it.gas) { spilled = 0 })) w
+
+getting_ready-back : (kept : Kept) (env : Env) (tx : Transaction) (it : Opening) (w : World)
+    → Covers kept (getting_ready env tx it w).1 → (kept.accounts (goes_to tx) ≡ true) × Covers kept w
+getting_ready-back kept env tx it w =
+    let paid = pay_first env.fork tx w (record (it.gas) { spilled = 0 }) in
+    see_first-back kept tx (elim paid [ some _ ↦ true | none ↦ false ]) w
+
+getting_ready-graft : (kept : Kept) (there : World) (env : Env) (tx : Transaction) (one other : Opening) (w : World)
+    → other.gas ≡ one.gas → kept.accounts (goes_to tx) ≡ true
+    → getting_ready env tx other (graft kept there w)
+      ≡ ((getting_ready env tx one w).0, graft kept there (getting_ready env tx one w).1)
+getting_ready-graft kept there env tx one other w gas is =
+    let had : Gas → Gas = λ gas. record gas { spilled = 0 } in
+    let v = graft kept there w in
+    let paid = pay_first env.fork tx w (had one.gas) in
+    ap (λ gas. ready_from env tx gas (pay_first env.fork tx v (had gas)) v) gas
+    ∙ ap (λ paid. ready_from env tx one.gas paid v) (pay_first-graft kept there env.fork tx w (had one.gas) is)
+    ∙ ap (λ u. ((ready_from env tx one.gas paid w).0, u))
+        (see_first-graft kept there tx (elim paid [ some _ ↦ true | none ↦ false ]) w is)
+
+-- If a message is ready, all is paid.
+getting_ready-behind : (kept : Kept) (env : Env) (tx : Transaction) (it : Opening) (w : World) (ready : Ready)
+    → (getting_ready env tx it w).0 ≡ some ready → Covers kept (getting_ready env tx it w).1
+    → BehindIf kept tx (getting_ready env tx it w).1
+getting_ready-behind kept env tx it w ready = by (pay_first env.fork tx w (record (it.gas) { spilled = 0 }))
+  where
+    by : (paid : Option Gas) → (ready_from env tx it.gas paid w).0 ≡ some ready
+        → Covers kept (ready_from env tx it.gas paid w).1 → BehindIf kept tx (ready_from env tx it.gas paid w).1
+    by none is _ = absurd (grind only (is))
+    by (some _) _ covers = see_first-behind kept tx w covers
+
+-- ---- The message
+
+message-back : (kept : Kept) (fork : Fork) (tx : Transaction) (gas : Gas) (w : World)
+    → Covers kept (world_of (message fork tx gas w)) → Covers kept w
+message-back kept fork tx gas w = by tx.to
+  where
+    called : (to : ℕ) (is_poor : Bool) (builtin : Option ℕ) (m : Machine)
+        → let next = send fork tx.sender to tx.value (checkpoint (warm_both to w)) in
+          Covers kept (world_of (cond is_poor (done failed w)
+            (elim builtin [ none ↦ goes_on m next | some address ↦ asks address m next ])))
+        → Covers kept w
+    called to is_poor builtin m = chosen is_poor builtin
+      where
+        next : World
+        next = send fork tx.sender to tx.value (checkpoint (warm_both to w))
+
+        back : Covers kept next → Covers kept w
+        back covers =
+          let sent = send-marked fork tx.sender to tx.value (checkpoint (warm_both to w)) in
+          let warm = warm_both-marked to w in
+          covers-same kept w (warm_both to w) warm.access warm.created
+            (covers-same kept (warm_both to w) next sent.access sent.created covers)
+
+        chosen : (is_poor : Bool) (builtin : Option ℕ)
+            → Covers kept (world_of (cond is_poor (done failed w)
+              (elim builtin [ none ↦ goes_on m next | some address ↦ asks address m next ])))
+            → Covers kept w
+        chosen true _ covers = covers
+        chosen false none covers = back covers
+        chosen false (some _) covers = back covers
+
+    created : (address : ℕ) (is_bad : Bool) (m : Machine)
+        → Covers kept (world_of (cond is_bad (done failed w)
+            (goes_on m (begin_creation fork tx.sender address tx.value (touch address w)))))
+        → Covers kept w
+    created _ true _ covers = covers
+    created address false _ covers =
+      let same = touch-marked address w in
+      covers-same kept w (touch address w) same.0 same.1
+        (covers-begin_creation kept fork tx.sender address tx.value (touch address w) covers).1
+
+    by : (to : Option ℕ)
+        → Covers kept (world_of (elim to [
+          | none ↦ message_create fork tx.sender (created_address tx.sender tx.nonce) tx.value tx.input gas w
+          | some to ↦ message_call fork tx.sender to tx.value tx.input gas w
+          ]))
+        → Covers kept w
+    by none = created (created_address tx.sender tx.nonce) _ _
+    by (some to) = called to _ (builtin_at w to) _
+
+-- What a message in a graft is, and that its frames run for accounts that are kept
+abbrev Launches : Kept → (there : World) → (one other : Turn) → Type 0
+Launches kept there one other = (other ≡ graft_turn kept there one) × TurnKept kept one
+
+message_call-graft : (kept : Kept) (there : World) (fork : Fork) (caller to value : ℕ) (input : List ℕ) (gas : Gas)
+    (w : World)
+    → kept.accounts caller ≡ true → kept.accounts to ≡ true → KeptIf kept (delegate_of (account w to).code)
+    → Launches kept there (message_call fork caller to value input gas w)
+        (message_call fork caller to value input gas (graft kept there w))
+message_call-graft kept there fork caller to value input gas w mine its behind =
+    let sent : graft kept there next
+        ≡ send fork caller to value (checkpoint (warm_both to v)) =
+      sym (send-graft kept there fork caller to value (checkpoint (warm_both to w)) mine its)
+      ∙ ap (send fork caller to value) (checkpoint-graft kept there (warm_both to w))
+      ∙ ap (λ u. send fork caller to value (checkpoint u)) (sym (warm_both-graft kept there to w its)) in
+    let all = by (ltb (account w caller).balance value) (builtin_at w to) in
+    ((λ i. whole (account-graft kept there w caller mine i) (code_at-graft kept there to w its behind i)
+        (builtin_at-graft kept there to w its i) v (sym sent i))
+      ∙ all.0,
+      all.1)
+  where
+    v : World
+    v = graft kept there w
+
+    next : World
+    next = send fork caller to value (checkpoint (warm_both to w))
+
+    m : List ℕ → Machine
+    m code = record { frame = start fork code input to caller value false gas; creates = none; below = [] }
+
+    whole : (me : Account) → (code : List ℕ) → (builtin : Option ℕ) → (w next : World) → Turn
+    whole me code builtin w next =
+        cond (ltb me.balance value) (done failed w)
+          (elim builtin [ none ↦ goes_on (m code) next | some address ↦ asks address (m code) next ])
+
+    by : (is_poor : Bool) (builtin : Option ℕ)
+        → let it : (w next : World) → Turn = λ w' next. cond is_poor (done failed w')
+            (elim builtin [
+            | none ↦ goes_on (m (code_at w to)) next
+            | some address ↦ asks address (m (code_at w to)) next
+            ]) in
+          Launches kept there (it w next) (it v (graft kept there next))
+    by true _ = (refl, tt)
+    by false none = (refl, (its, tt, tt))
+    by false (some _) = (refl, (its, tt, tt))
+
+message_create-graft : (kept : Kept) (there : World) (fork : Fork) (creator address value : ℕ) (code : List ℕ)
+    (gas : Gas) (w : World)
+    → kept.accounts creator ≡ true → kept.accounts address ≡ true
+    → Covers kept (world_of (message_create fork creator address value code gas w))
+    → Launches kept there (message_create fork creator address value code gas w)
+        (message_create fork creator address value code gas (graft kept there w))
+message_create-graft kept there fork creator address value code gas w mine its covers =
+    let all = by (ltb (account w creator).balance value || not (is_deployable (account w address))) covers in
+    ((λ i. cond (ltb (account-graft kept there w creator mine i).balance value
+            || not (is_deployable (account-graft kept there w address its i)))
+          (done failed v) (goes_on m (begin_creation fork creator address value (touch address v))))
+      ∙ all.0,
+      all.1)
+  where
+    v : World
+    v = graft kept there w
+
+    m : Machine
+    m = record { frame = start fork code [] address creator value false gas; creates = some address; below = [] }
+
+    whole : (is_bad : Bool) → World → Turn
+    whole is_bad w = cond is_bad (done failed w) (goes_on m (begin_creation fork creator address value (touch address w)))
+
+    by : (is_bad : Bool) → Covers kept (world_of (whole is_bad w)) → Launches kept there (whole is_bad w) (whole is_bad v)
+    by true _ = (refl, tt)
+    by false covers =
+      let u = touch address w in
+      let slots = (covers-begin_creation kept fork creator address value u covers).0 in
+      (ap (λ u. goes_on m (begin_creation fork creator address value u)) (sym (touch-graft kept there w address))
+        ∙ ap (goes_on m) (begin_creation-graft kept there fork creator address value u mine its slots),
+        (its, its, tt))
+
+message-graft : (kept : Kept) (there : World) (fork : Fork) (tx : Transaction) (gas : Gas) (w : World)
+    → kept.accounts tx.sender ≡ true → kept.accounts (goes_to tx) ≡ true → BehindIf kept tx w
+    → Covers kept (world_of (message fork tx gas w))
+    → Launches kept there (message fork tx gas w) (message fork tx gas (graft kept there w))
+message-graft kept there fork tx gas w mine = by tx.to
+  where
+    whole : Option ℕ → World → Turn
+    whole to w = elim to [
+      | none ↦ message_create fork tx.sender (created_address tx.sender tx.nonce) tx.value tx.input gas w
+      | some to ↦ message_call fork tx.sender to tx.value tx.input gas w
+      ]
+
+    by : (to : Option ℕ)
+        → kept.accounts (elim to [ none ↦ created_address tx.sender tx.nonce | some to ↦ to ]) ≡ true
+        → elim to [ none ↦ ⊤ | some to ↦ KeptIf kept (delegate_of (account w to).code) ]
+        → Covers kept (world_of (whole to w)) → Launches kept there (whole to w) (whole to (graft kept there w))
+    by none its _ covers =
+      message_create-graft kept there fork tx.sender (created_address tx.sender tx.nonce) tx.value tx.input gas w mine its
+        covers
+    by (some to) its behind _ = message_call-graft kept there fork tx.sender to tx.value tx.input gas w mine its behind
+
+-- ---- From the start of a transaction to its message
+
+account-commit : (w : World) (address : ℕ) → account (commit w) address ≡ account w address
+account-commit w address = grind
+
+behind-commit : (kept : Kept) (tx : Transaction) (w : World) → BehindIf kept tx w → BehindIf kept tx (commit w)
+behind-commit kept tx w = by tx.to
+  where
+    by : (to : Option ℕ)
+        → elim to [ none ↦ ⊤ | some to ↦ KeptIf kept (delegate_of (account w to).code) ]
+        → elim to [ none ↦ ⊤ | some to ↦ KeptIf kept (delegate_of (account (commit w) to).code) ]
+    by none _ = tt
+    by (some to) is = subst (λ (a : Account). KeptIf kept (delegate_of a.code)) (sym (account-commit w to)) is
+
+launch-back : (kept : Kept) (env : Env) (tx : Transaction) (it : Option Ready × World)
+    → Covers kept (world_of (launch env tx it).1) → Covers kept it.1
+launch-back kept _ _ (none, w) covers = covers-same kept w (revert w) refl refl covers
+launch-back kept env tx (some it, w) covers =
+    covers-same kept w (commit w) refl refl (message-back kept env.fork tx it.gas (commit w) covers)
+
+-- What a transaction starts with in a graft of its world
+abbrev Starts : Kept → (there : World) → (one other : Ready × Turn) → Type 0
+Starts kept there one other = (other.0 ≡ one.0) × Launches kept there one.1 other.1
+
+launch-graft : (kept : Kept) (there : World) (env : Env) (tx : Transaction) (it : Option Ready × World)
+    → kept.accounts tx.sender ≡ true → kept.accounts (goes_to tx) ≡ true
+    → ((ready : Ready) → it.0 ≡ some ready → BehindIf kept tx it.1)
+    → Covers kept (world_of (launch env tx it).1)
+    → Starts kept there (launch env tx it) (launch env tx (it.0, graft kept there it.1))
+launch-graft kept there _ _ (none, w) _ _ _ _ = (refl, (ap (done failed) (sym (revert-graft kept there w)), tt))
+launch-graft kept there env tx (some it, w) mine its behind covers =
+    let all = message-graft kept there env.fork tx it.gas (commit w) mine its
+      (behind-commit kept tx w (behind it refl)) covers in
+    (refl, (ap (message env.fork tx it.gas) (sym (commit-graft kept there w)) ∙ all.0, all.1))
+
+readied-back : (kept : Kept) (env : Env) (tx : Transaction) (it : Option Opening × World)
+    → Covers kept (go_on it (getting_ready env tx)).1 → Covers kept it.1
+readied-back _ _ _ (none, _) covers = covers
+readied-back kept env tx (some it, w) covers = (getting_ready-back kept env tx it w covers).1
+
+launched-back : (kept : Kept) (env : Env) (tx : Transaction) (w : World)
+    → Covers kept (world_of (launched env tx w).1) → Covers kept w
+launched-back kept env tx w covers =
+    let u = checkpoint w in
+    let list = authorized tx in
+    let first = opening tx (granted env.fork tx) u in
+    covers-same kept w u refl refl
+      (delegate_each-back kept env.fork env.chain_id list first u
+        (readied-back kept env tx (delegate_each env.fork env.chain_id list first u)
+          (launch-back kept env tx (readied env tx u) covers)))
+
+launched-graft : (kept : Kept) (there : World) (env : Env) (tx : Transaction) (w : World)
+    → kept.accounts tx.sender ≡ true → Covers kept (world_of (launched env tx w).1)
+    → Starts kept there (launched env tx w) (launched env tx (graft kept there w))
+launched-graft kept there env tx w mine covers =
+    subst (λ v. Starts kept there (launched env tx w) (launch env tx (readied env tx v)))
+      (checkpoint-graft kept there w)
+      (by (delegate_each env.fork env.chain_id list first u)
+        (delegate_each env.fork env.chain_id list other (graft kept there u))
+        (delegate_each-graft kept there env.fork env.chain_id list first other u alike
+          (readied-back kept env tx (delegate_each env.fork env.chain_id list first u)
+            (launch-back kept env tx (readied env tx u) covers)))
+        covers)
+  where
+    u : World
+    u = checkpoint w
+
+    list : List Authorization
+    list = authorized tx
+
+    first : Opening
+    first = opening tx (granted env.fork tx) u
+
+    other : Opening
+    other = opening tx (granted env.fork tx) (graft kept there u)
+
+    alike : Alike kept first other
+    alike = record { gas = refl; written = refl; designated = delegated-alike kept there u list }
+
+    by : (one other : Option Opening × World) → Goes kept there one other
+        → Covers kept (world_of (launch env tx (go_on one (getting_ready env tx))).1)
+        → Starts kept there (launch env tx (go_on one (getting_ready env tx)))
+            (launch env tx (go_on other (getting_ready env tx)))
+    by (none, v) (none, v') (_, same) _ =
+      (refl, (ap (λ v. done failed (revert v)) same ∙ ap (done failed) (sym (revert-graft kept there v)), tt))
+    by (none, _) (some _, _) (wrong, _) _ = absurd wrong
+    by (some _, _) (none, _) (wrong, _) _ = absurd wrong
+    by (some one, v) (some other, v') (alike, same) covers =
+      let it = getting_ready env tx one v in
+      let seen = launch-back kept env tx it covers in
+      let its = (getting_ready-back kept env tx one v seen).0 in
+      subst (λ to. Starts kept there (launch env tx it) (launch env tx to))
+        (sym (ap (getting_ready env tx other) same ∙ getting_ready-graft kept there env tx one other v alike.gas its))
+        (launch-graft kept there env tx it mine its
+          (λ ready is. getting_ready-behind kept env tx one v ready is seen) covers)
+
+-- ---- The whole transaction
+
+-- A message ran in the world `ahead`, and all that it looked at is kept. If the world that the transaction really starts
+-- in agrees with `ahead` on that, the transaction does the same there: what is kept is as the run left it, and the rest
+-- is as it was. Only whether the transaction is valid has to be found in the real world, and only there is it paid for.
+pub ahead-executes : (kept : Kept) (env : Env) (used : Used) (tx : Transaction) (w ahead : World)
+    (ending : Ending) (after : World)
+    → Agrees kept w ahead → is_valid env used tx w ≡ true
+    → Comes Answers (env_for env tx) (launched env tx (begun env tx ahead)).1 ending after → Covers kept after
+    → let left = remaining (launched env tx (begun env tx ahead)).0 ending in
+      Executes env used tx w (some (receipt env.fork tx left ending after))
+        (settled env tx left (graft kept (see env.coinbase w) after))
+ahead-executes kept env used tx w ahead ending after agrees valid run covers =
+    let there = see env.coinbase w in
+    let here = begun env tx ahead in
+    let seen = launched-back kept env tx here (comes-back kept run covers) in
+    let mine = (covers-see kept (warmed env tx (charge env tx ahead)) tx.sender seen).0 in
+    let start : prepared env tx w ≡ graft kept there here =
+      ap (λ w. see env.coinbase (begun env tx w)) (sym (graft-same kept w ahead agrees))
+      ∙ ap (see env.coinbase) (begun-graft kept w env tx ahead mine)
+      ∙ sym (see-there kept w here env.coinbase) in
+    let all = launched-graft kept there env tx here mine (comes-back kept run covers) in
+    let same : launched env tx (prepared env tx w)
+        ≡ ((launched env tx here).0, graft_turn kept there (launched env tx here).1) =
+      ap (launched env tx) start ∙ (λ i. (all.0 i, all.1.0 i)) in
+    let comes = comes-graft kept there all.1.1 run covers in
+    let end = graft kept there after in
+    subst (λ ready.
+        let left = remaining ready ending in
+        Executes env used tx w (some (receipt env.fork tx left ending after)) (settled env tx left end))
+      (ap (λ it. it.0) same)
+      (ran ending end valid
+        (subst (λ it. Comes Answers (env_for env tx) it ending end) (sym (ap (λ it. it.1) same)) comes))

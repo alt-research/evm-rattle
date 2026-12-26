@@ -1,0 +1,40 @@
+-- A message that ran in one world, carried over to another one
+
+from Prim.Native.Nat use ℕ
+from Rattle.evm.specs.Machines use Machine, Turn, Waiting, asks, done, goes_on
+from Rattle.world.specs use World
+from Rattle.world.specs.Grafts use Kept, graft
+from RattleGenerated.Prelude use ⊤
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub world_of : Turn → World
+world_of (goes_on _ w) = w
+world_of (asks _ _ w) = w
+world_of (done _ w) = w
+
+abbrev pub graft_turn : Kept → (there : World) → Turn → Turn
+graft_turn kept there (goes_on m w) = goes_on m (graft kept there w)
+graft_turn kept there (asks address m w) = asks address m (graft kept there w)
+graft_turn kept there (done ending w) = done ending (graft kept there w)
+
+abbrev pub KeptIf : Kept → Option ℕ → Type 0
+KeptIf _ none = ⊤
+KeptIf kept (some address) = kept.accounts address ≡ true
+
+-- Nobody marks a frame's own account while the frame runs, since whoever called it has done so. So it has to be kept, as
+-- well as the contract that the frame creates.
+abbrev pub AreKept : Kept → List Waiting → Type 0
+AreKept _ [] = ⊤
+AreKept kept (it ∷ rest) =
+    (kept.accounts it.frame.address ≡ true) × KeptIf kept it.creates × AreKept kept rest
+
+abbrev pub RunsKept : Kept → Machine → Type 0
+RunsKept kept m = (kept.accounts m.frame.address ≡ true) × KeptIf kept m.creates × AreKept kept m.below
+
+abbrev pub TurnKept : Kept → Turn → Type 0
+TurnKept kept (goes_on m _) = RunsKept kept m
+TurnKept kept (asks _ m _) = RunsKept kept m
+TurnKept _ (done _ _) = ⊤

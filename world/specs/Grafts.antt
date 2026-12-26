@@ -1,0 +1,75 @@
+-- What a transaction did in one world, carried over to another one
+--
+-- A transaction depends only on what it looked at. If two worlds agree on that, it does the same in both. So it can run
+-- ahead in a world that isn't the right one yet, and what it did can be carried over once the right one is known.
+
+from Prim.Native.Nat use ℕ
+from Rattle.tables.specs use Journal, is_held
+from Rattle.world.specs use World, next_transaction, was_created
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The accounts and slots that come from the world where it ran. All others come from the world it is carried to.
+pub record Kept : Type 0 where
+  pub accounts : ℕ → Bool
+  pub slots : ℕ → ℕ → Bool
+
+-- Accounts are in row 0.
+abbrev pub in_first : (keeps : ℕ → Bool) → (row key : ℕ) → Bool
+in_first keeps row key = eqb row 0 && keeps key
+
+abbrev pub choose : {V : Type 0} → (keeps : ℕ → ℕ → Bool) → (there here : ℕ → ℕ → Option V) → ℕ → ℕ → Option V
+choose keeps there here row key = cond (keeps row key) (here row key) (there row key)
+
+abbrev pub choose_each : {V : Type 0}
+    → (keeps : ℕ → ℕ → Bool) → (there : ℕ → ℕ → Option V) → List (ℕ → ℕ → Option V) → List (ℕ → ℕ → Option V)
+choose_each _ _ [] = []
+choose_each keeps there (was ∷ rest) = choose keeps there was ∷ choose_each keeps there rest
+
+-- `there` is the table as it was when the transaction started, so it is also what every checkpoint holds.
+abbrev pub graft_journal : {V : Type 0} → (keeps : ℕ → ℕ → Bool) → (there here : Journal V) → Journal V
+graft_journal keeps there here = record {
+  now = choose keeps there.now here.now;
+  saved = choose_each keeps there.now here.saved;
+  start = there.start;
+  base = there.base
+}
+
+abbrev pub either : Option ⊤ → Option ⊤ → Option ⊤
+either none it = it
+either (some _) _ = some tt
+
+-- The world `here`, as if it had come from `there`
+abbrev pub graft : Kept → (there here : World) → World
+graft kept there here = record here {
+  accounts = graft_journal (in_first kept.accounts) there.accounts here.accounts;
+  slots = graft_journal kept.slots there.slots here.slots;
+  access = record (there.access) {
+    accounts = λ address. either (there.access.accounts address) (here.access.accounts address);
+    slots = λ address key. either (there.access.slots address key) (here.access.slots address key)
+  }
+}
+
+-- All that a run has looked at by now is kept. The storage of an account that it created counts as looked at, since all
+-- of it was cleared.
+pub record Covers (kept : Kept) (w : World) : Type 0 where
+  pub accounts : (address : ℕ) → is_held (w.access.accounts address) ≡ true → kept.accounts address ≡ true
+  pub slots : (address key : ℕ) → is_held (w.access.slots address key) ≡ true → kept.slots address key ≡ true
+  pub created : (address key : ℕ) → was_created w address ≡ true → kept.slots address key ≡ true
+
+-- What the two worlds have to have in common at the start of a transaction: they agree on what is kept, and the one
+-- where it ran had looked at nothing yet.
+pub record Agrees (kept : Kept) (there here : World) : Type 0 where
+  pub accounts : (address : ℕ) → kept.accounts address ≡ true
+    → here.accounts.now 0 address ≡ there.accounts.now 0 address
+  pub slots : (address key : ℕ) → kept.slots address key ≡ true
+    → here.slots.now address key ≡ there.slots.now address key
+  -- Both are at the start of a transaction.
+  pub is_first : there ≡ next_transaction there
+  pub is_first_here : here ≡ next_transaction here
+  pub unseen : (address : ℕ) → here.access.accounts address ≡ none
+  pub unseen_slots : (address key : ℕ) → here.access.slots address key ≡ none

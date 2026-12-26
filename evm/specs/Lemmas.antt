@@ -1,1 +1,5 @@
+pub mod Entries
 pub mod Fuel
+pub mod Grafts
+pub mod Stays
+pub mod Turns

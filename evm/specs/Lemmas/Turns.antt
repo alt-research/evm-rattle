@@ -1,0 +1,652 @@
+-- A turn of a machine does the same in a graft of its world, if all that it looks at is kept.
+--
+-- What is looked at goes backwards: once the world after a turn has its marks covered, so has the world before. What is
+-- kept goes forwards: the frames that a turn starts run for accounts that it has looked at.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌^◌
+from Rattle.code.specs use byte_at
+from Rattle.evm.specs.Calls use
+    Ending, Entered, Entry, begin_creation, call, call_cost, calls_new, create, creating_with, delegate_of, deploy,
+    ended, enters, failed, hand_on, most, replied, resume, settle, stays, warm_both
+from Rattle.evm.specs.Forks use Fork, account_state, sending
+from Rattle.evm.specs.Frames use Env, Frame, pay, pay_state, push
+from Rattle.evm.specs.Grafts use AreKept, KeptIf, RunsKept, TurnKept, graft_turn, world_of
+from Rattle.evm.specs.Lemmas.Entries use
+    BehindKept, CoversIf, NextNew, acting, address_for, bought-poor, bought-static, built, call-graft, call_cost-covers,
+    create-graft, decided, decided_new, either_kept, graft_entered, is_stopped, looking, pay-stays, pick,
+    pay_state-stays, push-stays, covers-begin_creation, send-marked, settle-graft, settle-marked, warm_both-marked
+from Rattle.evm.specs.Lemmas.Grafts use
+    covers-see_if, covers-see_slot_if, graft_outcome, see_if-graft, seen_by_next-graft, step-graft
+from Rattle.evm.specs.Lemmas.Stays use Marked, Stays, output-stays, self_destruct-stays, simple-stays
+from Rattle.evm.specs.Looks use
+    looks_at, looks_behind, looks_for, looks_into, looks_to, paid_for, see_if, see_slot_if, seen_behind, seen_by,
+    seen_by_call, seen_by_creation, seen_by_next
+from Rattle.evm.specs.Machines use
+    Machine, Turn, Waiting, after_step, asks, done, enter, entered, finish, goes_on, is_full, reply, then_turn, turn,
+    turns
+from Rattle.evm.specs.Opcodes use output
+from Rattle.evm.specs.Options use then
+use Rattle.evm.specs.Running as running
+from Rattle.evm.specs.Shared use Both, access_cost, self_destruct, when
+from Rattle.word.specs.Reading use found
+from Rattle.world.specs use
+    Account, World, account, bump_nonce, checkpoint, is_deployable, is_empty, is_warm, see, touch, warm_up
+from Rattle.world.specs.Grafts use Covers, Kept, graft
+from Rattle.world.specs.Lemmas.Grafts use account-graft, covers-same, covers-see, see-graft, touch-graft
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What an entry has looked at
+
+-- If what it has looked at in the end is kept, so is what was looked at before it.
+abbrev Back : Kept → World → Entered → Type 0
+Back _ _ none = ⊤
+Back kept w (some it) = Covers kept it.2 → Covers kept w
+
+then_back : (kept : Kept) (w : World) (it : Option Frame) (next : Frame → Entered)
+    → ((g : Frame) → Back kept w (next g)) → Back kept w (then it next)
+then_back _ _ none _ _ = tt
+then_back _ _ (some g) _ is = is g
+
+cond_back : (kept : Kept) (w : World) (b : Bool) (one other : Entered)
+    → Back kept w one → Back kept w other → Back kept w (cond b one other)
+cond_back _ _ true _ _ is _ = is
+cond_back _ _ false _ _ _ is = is
+
+back_by : (kept : Kept) (w v : World) → Marked w v → Covers kept v → Covers kept w
+back_by kept w v is covers = covers-same kept w v is.access is.created covers
+
+hand_on-back : (kept : Kept) (op : ℕ) (is_full is_new : Bool) (asked to value : ℕ) (input : List ℕ) (place : ℕ × ℕ)
+    (f : Frame) (w : World)
+    → Back kept w (hand_on op is_full is_new asked to value input place f w)
+hand_on-back kept op is_full is_new asked to value input place f w =
+    then_back kept w (pay (min asked (most f.meter.gas.left)) f) _ λ g.
+    then_back kept w (push 0 (record g { returned = [] })) _ λ h.
+    cond_back kept w (is_full || ltb (account w h.address).balance value) _ _
+      (back_by kept w (warm_both to w) (warm_both-marked to w))
+      λ covers.
+        let from_to = cond (eqb op 0xf2 || eqb op 0xf4) h.address to in
+        let is = send-marked h.fork h.address from_to value (checkpoint (warm_both to w)) in
+        back_by kept w (warm_both to w) (warm_both-marked to w)
+          (covers-same kept (warm_both to w) _ is.access is.created covers)
+
+acting-back : (kept : Kept) (op : ℕ) (is_full : Bool) (w : World) (asked to value : ℕ) (input output : ℕ × ℕ) (f : Frame)
+    → Back kept w (acting op is_full w asked to value input output f)
+acting-back kept op is_full w asked to value input output f =
+    then_back kept w (pay (call_cost f.fork op to value w) f) _ λ g.
+    then_back kept w (pay_state (when (calls_new op to value w) (account_state g.fork)) g) _ λ h.
+    cond_back kept w (eqb op 0xf1 && (h.is_static && not (eqb value 0))) _ _ tt
+      (hand_on-back kept op is_full (calls_new op to value w) asked to value (found h.meter.memory input.0 input.1)
+        (cond (eqb output.1 0) 0 output.0, output.1) h w)
+
+call-back : (kept : Kept) (op : ℕ) (is_full : Bool) (f : Frame) (w : World) → Back kept w (call op is_full f w)
+call-back kept op is_full f w =
+    elim (decided ⊤ (Entry × Frame × World) (leb op 0xf2) f) [
+    | inl stops ↦ subst (Back kept w) (sym (stops.1 (acting op is_full w))) tt
+    | inr (asked, to, value, input, output, g, _, _, other) ↦
+        subst (Back kept w) (sym (other (acting op is_full w))) (acting-back kept op is_full w asked to value input output g)
+    ]
+
+nonce-marked : (creator address : ℕ) (w : World) → Marked w (bump_nonce creator (touch address w))
+nonce-marked creator address w = record { access = grind; created = grind }
+
+deploy-back : (kept : Kept) (op : ℕ) (is_full : Bool) (value salt : ℕ) (code : List ℕ) (f : Frame) (w : World)
+    → Back kept w (deploy op is_full value salt code f w)
+deploy-back kept op is_full value salt code f w =
+    let me = account w f.address in
+    let address = address_for op salt code f me in
+    let next = bump_nonce f.address (touch address w) in
+    let same = nonce-marked f.address address w in
+    cond_back kept w (is_stopped is_full value me) _ _ (λ covers. covers)
+      (then_back kept w (pay_state (when (is_empty (account w address)) (account_state f.fork)) f) _ λ g.
+        then_back kept w (pay (most g.meter.gas.left) g) _ λ h.
+        by (is_deployable (account w address)) _ address next h same)
+  where
+    by : (b : Bool) (entry : Entry) (address : ℕ) (next : World) (h : Frame) → Marked w next
+        → Covers kept (pick b (entry, h, begin_creation h.fork h.address address value next) (stays, h, next)).2
+        → Covers kept w
+    by true _ address next h same covers =
+      back_by kept w next same (covers-begin_creation kept h.fork h.address address value next covers).1
+    by false _ _ next _ same covers = back_by kept w next same covers
+
+create-back : (kept : Kept) (op : ℕ) (is_full : Bool) (f : Frame) (w : World) → Back kept w (create op is_full f w)
+create-back kept op is_full f w =
+    let act : NextNew (Entry × Frame × World) = λ value salt code f. deploy op is_full value salt code f w in
+    elim (decided_new ⊤ (Entry × Frame × World) (eqb op 0xf5) f) [
+    | inl stops ↦ subst (Back kept w) (sym (stops.1 act)) tt
+    | inr (value, salt, code, g, _, _, other) ↦
+        subst (Back kept w) (sym (other act)) (deploy-back kept op is_full value salt code g w)
+    ]
+
+-- ---- What an entry keeps
+
+abbrev EntryKept : Kept → Entry → Type 0
+EntryKept _ stays = ⊤
+EntryKept kept (enters child _ creates _ _) = (kept.accounts child.address ≡ true) × KeptIf kept creates
+
+-- The frames that an entry leaves run for accounts that are kept.
+abbrev Keeps : Kept → Entered → Type 0
+Keeps _ none = ⊤
+Keeps kept (some it) = EntryKept kept it.0 × (kept.accounts it.1.address ≡ true)
+
+then_keeps : (kept : Kept) (it : Option Frame) (next : Frame → Entered)
+    → ((g : Frame) → it ≡ some g → Keeps kept (next g)) → Keeps kept (then it next)
+then_keeps _ none _ _ = tt
+then_keeps _ (some g) _ is = is g refl
+
+cond_keeps : (kept : Kept) (b : Bool) (one other : Entered)
+    → Keeps kept one → Keeps kept other → Keeps kept (cond b one other)
+cond_keeps _ true _ _ is _ = is
+cond_keeps _ false _ _ _ is = is
+
+moved : (kept : Kept) (f g : Frame) → g.address ≡ f.address → kept.accounts f.address ≡ true
+    → kept.accounts g.address ≡ true
+moved kept f g same own = subst (λ a. kept.accounts a ≡ true) (sym same) own
+
+hand_on-keeps : (kept : Kept) (op : ℕ) (is_full is_new : Bool) (asked to value : ℕ) (input : List ℕ) (place : ℕ × ℕ)
+    (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true → kept.accounts to ≡ true
+    → Keeps kept (hand_on op is_full is_new asked to value input place f w)
+hand_on-keeps kept op is_full is_new asked to value input place f w own its =
+    let lent = min asked (most f.meter.gas.left) in
+    then_keeps kept (pay lent f) _ λ g paid.
+    then_keeps kept (push 0 (record g { returned = [] })) _ λ h pushed.
+    let mine = moved kept f h (push-stays 0 (record g { returned = [] }) h pushed ∙ pay-stays lent f g paid) own in
+    cond_keeps kept (is_full || ltb (account w h.address).balance value) _ _ (tt, mine)
+      ((either_kept kept (eqb op 0xf2 || eqb op 0xf4) h.address to mine its, tt), mine)
+
+acting-keeps : (kept : Kept) (op : ℕ) (is_full : Bool) (w : World) (asked to value : ℕ) (input output : ℕ × ℕ) (f : Frame)
+    → kept.accounts f.address ≡ true → BehindKept kept w (looking op w asked to value input output f)
+    → Keeps kept (acting op is_full w asked to value input output f)
+acting-keeps kept op is_full w asked to value input output f own =
+    by (eqb op 0xf1 && (f.is_static && not (eqb value 0))) refl
+  where
+    near : ℕ
+    near = access_cost f.fork w to + when (not (eqb value 0)) (sending f.fork)
+
+    cost : ℕ
+    cost = call_cost f.fork op to value w
+
+    all : kept.accounts to ≡ true → Keeps kept (acting op is_full w asked to value input output f)
+    all its =
+      let more : Frame → ℕ = λ g. when (calls_new op to value w) (account_state g.fork) in
+      then_keeps kept (pay cost f) _ λ g paid.
+      then_keeps kept (pay_state (more g) g) _ λ h added.
+      cond_keeps kept (eqb op 0xf1 && (h.is_static && not (eqb value 0))) _ _ tt
+        (hand_on-keeps kept op is_full (calls_new op to value w) asked to value (found h.meter.memory input.0 input.1)
+          (cond (eqb output.1 0) 0 output.0, output.1) h w
+          (moved kept f h (pay_state-stays (more g) g h added ∙ pay-stays cost f g paid) own) its)
+
+    by_pay : (it : Option Frame) → pay near f ≡ it → BehindKept kept w (then it λ g. some (to, g))
+        → Keeps kept (acting op is_full w asked to value input output f)
+    by_pay (some _) _ is = all is.0
+    by_pay none poor _ =
+      subst (Keeps kept) (sym (bought-poor op value near cost _ _ f poor (call_cost-covers op to value f w))) tt
+
+    by : (b : Bool) → (eqb op 0xf1 && (f.is_static && not (eqb value 0))) ≡ b
+        → BehindKept kept w (cond b none (paid_for to (not (eqb value 0)) f w))
+        → Keeps kept (acting op is_full w asked to value input output f)
+    by true is _ = subst (Keeps kept) (sym (bought-static op value cost _ _ f is)) tt
+    by false _ behind = by_pay (pay near f) refl behind
+
+call-keeps : (kept : Kept) (op : ℕ) (is_full : Bool) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true → BehindKept kept w (looks_to op f w) → Keeps kept (call op is_full f w)
+call-keeps kept op is_full f w own behind =
+    elim (decided (ℕ × Frame) (Entry × Frame × World) (leb op 0xf2) f) [
+    | inl stops ↦ subst (Keeps kept) (sym (stops.1 (acting op is_full w))) tt
+    | inr (asked, to, value, input, output, g, same, one, other) ↦
+        subst (Keeps kept) (sym (other (acting op is_full w)))
+          (acting-keeps kept op is_full w asked to value input output g (moved kept f g same own)
+            (subst (BehindKept kept w) (one (looking op w)) behind))
+    ]
+
+deploy-keeps : (kept : Kept) (op : ℕ) (is_full : Bool) (value salt : ℕ) (code : List ℕ) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true → KeptIf kept (looks_for op is_full value salt code f w)
+    → Keeps kept (deploy op is_full value salt code f w)
+deploy-keeps kept op is_full value salt code f w own =
+    by (is_stopped is_full value me)
+  where
+    me : Account
+    me = account w f.address
+
+    address : ℕ
+    address = address_for op salt code f me
+
+    next : World
+    next = bump_nonce f.address (touch address w)
+
+    is_new : Bool
+    is_new = is_empty (account w address)
+
+    is_free : Bool
+    is_free = is_deployable (account w address)
+
+    chosen : (b : Bool) (child : Frame) (place : ℕ × ℕ) (h : Frame) (v : World)
+        → kept.accounts child.address ≡ true → kept.accounts address ≡ true → kept.accounts h.address ≡ true
+        → Keeps kept (some (pick b (enters child place (some address) is_new none, h, v) (stays, h, next)))
+    chosen true _ _ _ _ child its mine = ((child, its), mine)
+    chosen false _ _ _ _ _ _ mine = (tt, mine)
+
+    rest : Entered
+    rest = built value address code is_new is_free next (λ fork from. begin_creation fork from address value next) f
+
+    by : (b : Bool) → KeptIf kept (cond b none (some address)) → Keeps kept (cond b (some (stays, f, w)) rest)
+    by true _ = (tt, own)
+    by false its =
+      let more = when is_new (account_state f.fork) in
+      then_keeps kept (pay_state more f) _ λ g added.
+      then_keeps kept (pay (most g.meter.gas.left) g) _ λ h paid.
+      chosen is_free _ (0, 0) h _ its its
+        (moved kept f h (pay-stays (most g.meter.gas.left) g h paid ∙ pay_state-stays more f g added) own)
+
+create-keeps : (kept : Kept) (op : ℕ) (is_full : Bool) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true
+    → KeptIf kept (creating_with op f λ value salt code f. looks_for op is_full value salt code f w)
+    → Keeps kept (create op is_full f w)
+create-keeps kept op is_full f w own looks =
+    let look : NextNew ℕ = λ value salt code f. looks_for op is_full value salt code f w in
+    let act : NextNew (Entry × Frame × World) = λ value salt code f. deploy op is_full value salt code f w in
+    elim (decided_new ℕ (Entry × Frame × World) (eqb op 0xf5) f) [
+    | inl stops ↦ subst (Keeps kept) (sym (stops.1 act)) tt
+    | inr (value, salt, code, g, same, one, other) ↦
+        subst (Keeps kept) (sym (other act))
+          (deploy-keeps kept op is_full value salt code g w (moved kept f g same own)
+            (subst (KeptIf kept) (one look) looks))
+    ]
+
+-- ---- The marks of an entry
+
+looks_to-same : (op : ℕ) (f : Frame) (w : World) (it : Option (ℕ × Frame))
+    → looks_to op f (seen_behind it w) ≡ looks_to op f w
+looks_to-same _ _ _ none = refl
+looks_to-same op f w (some (to, g)) = by (looks_behind to g w)
+  where
+    by : (at : Option ℕ) → looks_to op f (see_if at (see to w)) ≡ looks_to op f w
+    by none = refl
+    by (some _) = refl
+
+-- Where the code comes from, with what is known of whether the account is warm already. Marks don't matter to that.
+abbrev behind : (to : ℕ) → (is_warm_yet : Bool) → Frame → World → Option ℕ
+behind to is_warm_yet f w =
+    elim (delegate_of (account w to).code) [
+    | none ↦ none
+    | some it ↦ then (pay (access_cost f.fork (cond is_warm_yet w (warm_up to w)) it) f) λ _. some it
+    ]
+
+seen_once : (to : ℕ) (f : Frame) (w : World) (is_warm_yet : Bool)
+    → behind to is_warm_yet f (see to w) ≡ behind to is_warm_yet f w
+seen_once _ _ _ true = refl
+seen_once _ _ _ false = refl
+
+seen_twice : (to : ℕ) (f : Frame) (w : World) (at : ℕ) (is_warm_yet : Bool)
+    → behind to is_warm_yet f (see at (see to w)) ≡ behind to is_warm_yet f w
+seen_twice _ _ _ _ true = refl
+seen_twice _ _ _ _ false = refl
+
+looks_behind-same : (to : ℕ) (f : Frame) (w : World) (at : Option ℕ)
+    → looks_behind to f (see_if at (see to w)) ≡ looks_behind to f w
+looks_behind-same to f w none = seen_once to f w (is_warm w to)
+looks_behind-same to f w (some at) = seen_twice to f w at (is_warm w to)
+
+behind-kept : (kept : Kept) (w : World) (it : Option (ℕ × Frame)) → Covers kept (seen_behind it w)
+    → BehindKept kept (seen_behind it w) it × BehindKept kept w it × Covers kept w
+behind-kept _ _ none covers = (tt, tt, covers)
+behind-kept kept w (some (to, f)) covers =
+    let behind = covers-see_if kept (looks_behind to f w) (see to w) covers in
+    let its = covers-see kept w to behind.1 in
+    ((its.0, subst (KeptIf kept) (sym (looks_behind-same to f w (looks_behind to f w))) behind.0), (its.0, behind.0), its.1)
+
+seen_behind-graft : (kept : Kept) (there : World) (w : World) (it : Option (ℕ × Frame)) → BehindKept kept w it
+    → seen_behind it (graft kept there w) ≡ graft kept there (seen_behind it w)
+seen_behind-graft _ _ _ none _ = refl
+seen_behind-graft kept there w (some (to, f)) (its, _) =
+    let v = graft kept there w in
+    let behind : looks_behind to f v ≡ looks_behind to f w =
+      ap (λ a. elim (delegate_of a.code) [
+          | none ↦ none
+          | some delegate ↦ then (pay (access_cost f.fork (touch to v) delegate) f) λ _. some delegate
+          ])
+        (account-graft kept there w to its)
+      ∙ ap (λ u. elim (delegate_of (account w to).code) [
+          | none ↦ none
+          | some delegate ↦ then (pay (access_cost f.fork u delegate) f) λ _. some delegate
+          ])
+          (sym (touch-graft kept there w to)) in
+    (λ i. see_if (behind i) (see to v))
+    ∙ ap (see_if (looks_behind to f w)) (sym (see-graft kept there w to))
+    ∙ see_if-graft kept there (looks_behind to f w) (see to w)
+
+looks_for-same : (op : ℕ) (is_full : Bool) (f : Frame) (w : World) (at : Option ℕ)
+    → creating_with op f (λ value salt code f. looks_for op is_full value salt code f (see_if at w))
+      ≡ creating_with op f (λ value salt code f. looks_for op is_full value salt code f w)
+looks_for-same _ _ _ _ none = refl
+looks_for-same _ _ _ _ (some _) = refl
+
+looks_for-graft : (kept : Kept) (there : World) (op : ℕ) (is_full : Bool) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true
+    → creating_with op f (λ value salt code f. looks_for op is_full value salt code f (graft kept there w))
+      ≡ creating_with op f (λ value salt code f. looks_for op is_full value salt code f w)
+looks_for-graft kept there op is_full f w own =
+    let look : World → NextNew ℕ = λ w value salt code f. looks_for op is_full value salt code f w in
+    elim (decided_new ℕ ⊤ (eqb op 0xf5) f) [
+    | inl stops ↦ stops.0 (look (graft kept there w)) ∙ sym (stops.0 (look w))
+    | inr (value, salt, code, g, same, one, _) ↦
+        one (look (graft kept there w))
+        ∙ ap (λ me. cond (is_stopped is_full value me) none (some (address_for op salt code g me)))
+            (account-graft kept there w g.address (moved kept f g same own))
+        ∙ sym (one (look w))
+    ]
+
+-- ---- What a turn has looked at
+
+finish-back : (kept : Kept) (ending : Ending) (m : Machine) (w : World)
+    → Covers kept (world_of (finish ending m w)) → Covers kept w
+finish-back kept ending m w covers =
+    back_by kept w it.1 (settle-marked m.frame.fork m.creates ending w) (by m.below covers)
+  where
+    it : Ending × World
+    it = settle m.frame.fork m.creates ending w
+
+    by : (below : List Waiting)
+        → Covers kept (world_of (elim below [
+          | [] ↦ done it.0 it.1
+          | under ∷ rest ↦
+              goes_on (record {
+                frame = resume m.creates under.is_new under.place it.0 under.frame; creates = under.creates; below = rest
+              }) it.1
+          ]))
+        → Covers kept it.1
+    by [] covers = covers
+    by (_ ∷ _) covers = covers
+
+-- The world that an entry leaves, and the one in which it was tried
+entered-back : (kept : Kept) (it : Entered) (m : Machine) (w : World)
+    → Back kept w it → Covers kept (world_of (entered it m w)) → CoversIf kept it × Covers kept w
+entered-back kept none m w _ covers = (tt, finish-back kept failed m w covers)
+entered-back _ (some (stays, _, _)) _ _ back covers = (covers, back covers)
+entered-back _ (some (enters _ _ _ _ none, _, _)) _ _ back covers = (covers, back covers)
+entered-back _ (some (enters _ _ _ _ (some _), _, _)) _ _ back covers = (covers, back covers)
+
+enter-back : (kept : Kept) (op : ℕ) (m : Machine) (w : World)
+    → Covers kept (world_of (enter op m w)) → Covers kept w
+enter-back kept op m w = by (eqb op 0xf0 || eqb op 0xf5)
+  where
+    f : Frame
+    f = m.frame
+
+    looks : Option ℕ
+    looks = creating_with op f λ value salt code f. looks_for op (is_full m) value salt code f w
+
+    by : (creates : Bool)
+        → let v = cond creates (seen_by_creation op (is_full m) f w) (seen_by_call op f w) in
+          Covers kept (world_of (entered (cond creates (create op (is_full m) f v) (call op (is_full m) f v)) m v))
+        → Covers kept w
+    by true covers =
+      let v = see_if looks w in
+      (covers-see_if kept looks w
+        (entered-back kept (create op (is_full m) f v) m v (create-back kept op (is_full m) f v) covers).1).1
+    by false covers =
+      let v = seen_by_call op f w in
+      (behind-kept kept w (looks_to op f w)
+        (entered-back kept (call op (is_full m) f v) m v (call-back kept op (is_full m) f v) covers).1).2
+
+-- ---- Steps
+
+-- What a step leaves as it is
+abbrev StepStays : Frame → World → running.Outcome → Type 0
+StepStays f w (running.goes_on g v) = (g.address ≡ f.address) × Marked w v
+StepStays _ _ running.halts = ⊤
+StepStays f w (running.ends _ _ g v) = (g.address ≡ f.address) × Marked w v
+StepStays f w (running.leaves _ g v) = (g.address ≡ f.address) × Marked w v
+
+cond_step : (f : Frame) (w : World) (b : Bool) (one other : running.Outcome)
+    → StepStays f w one → StepStays f w other → StepStays f w (cond b one other)
+cond_step _ _ true _ _ is _ = is
+cond_step _ _ false _ _ _ is = is
+
+both_step : (f : Frame) (w : World) (it : Both) (next : Frame → World → running.Outcome)
+    → ((g : Frame) (v : World) → (g.address ≡ f.address) × Marked w v → StepStays f w (next g v))
+    → Stays f w it → StepStays f w (running.or_halts it next)
+both_step _ _ none _ _ _ = tt
+both_step _ _ (some it) _ is same = is it.0 it.1 same
+
+output_step : (is_ok : Bool) (f : Frame) (w : World) (it : Option (List ℕ × Frame)) → output f ≡ it
+    → StepStays f w (elim it [ none ↦ running.halts | some it ↦ running.ends is_ok it.0 it.1 w ])
+output_step _ _ _ none _ = tt
+output_step _ f w (some it) is = (output-stays f it.1 it.0 is, record { access = refl; created = refl })
+
+run_op-stays : (env : Env) (op : ℕ) (f : Frame) (w : World) → StepStays f w (running.run_op env op f w)
+run_op-stays env op f w =
+    let either : (b : Bool) (one other : running.Outcome) → StepStays f w one → StepStays f w other
+        → StepStays f w (cond b one other) = cond_step f w in
+    let here : (f.address ≡ f.address) × Marked w w = (refl, record { access = refl; created = refl }) in
+    either (eqb op 0x00) _ _ here
+    (either (running.is_simple op) _ _
+      (both_step f w (running.simple_op env op f w) running.goes_on (λ _ _ is. is) (simple-stays env op f w))
+    (either (eqb op 0xf3) _ _ (output_step true f w (output f) refl)
+    (either (eqb op 0xfd) _ _ (output_step false f w (output f) refl)
+    (either (eqb op 0xff) _ _
+      (both_step f w (self_destruct f w) (running.ends true []) (λ _ _ is. is) (self_destruct-stays f w))
+    (either (running.is_leaving op) _ _ here tt)))))
+
+step-stays : (env : Env) (f : Frame) (w : World) → StepStays f w (running.step env f w)
+step-stays env f w =
+    cond_step f w (leb (length f.code) f.pc) _ _ (refl, record { access = refl; created = refl })
+      (run_op-stays env (byte_at f.code f.pc) (record f { pc = f.pc + 1 }) w)
+
+after_step-back : (kept : Kept) (it : running.Outcome) (m : Machine) (w : World)
+    → StepStays m.frame w it → Covers kept (world_of (after_step it m w)) → Covers kept w
+after_step-back kept (running.goes_on _ v) _ w is covers = back_by kept w v is.1 covers
+after_step-back kept running.halts m w _ covers = finish-back kept failed m w covers
+after_step-back kept (running.ends is_ok output f v) m w is covers =
+    back_by kept w v is.1 (finish-back kept (ended is_ok f.meter.gas output) (record m { frame = f }) v covers)
+after_step-back kept (running.leaves op f v) m w is covers =
+    back_by kept w v is.1 (enter-back kept op (record m { frame = f }) v covers)
+
+covers-seen_by_next : (kept : Kept) (f : Frame) (w : World) → Covers kept (seen_by_next f w) → Covers kept w
+covers-seen_by_next kept f w = by (leb (length f.code) f.pc)
+  where
+    next : Frame
+    next = record f { pc = f.pc + 1 }
+
+    op : ℕ
+    op = byte_at f.code f.pc
+
+    by : (is_over : Bool) → Covers kept (cond is_over w (seen_by op next w)) → Covers kept w
+    by true covers = covers
+    by false covers =
+      let looked = covers-see_if kept (looks_at op next w) (see_slot_if f.address (looks_into op next w) w) covers in
+      (covers-see_slot_if kept f.address (looks_into op next w) w looked.1).1
+
+-- What the next opcode has seen, and what was seen before it
+turn-back : (kept : Kept) (env : Env) (m : Machine) (w : World)
+    → Covers kept (world_of (turn env m w)) → Covers kept (seen_by_next m.frame w) × Covers kept w
+turn-back kept env m w covers =
+    let v = seen_by_next m.frame w in
+    let seen = after_step-back kept (running.step env m.frame v) m v (step-stays env m.frame v) covers in
+    (seen, covers-seen_by_next kept m.frame w seen)
+
+pub reply-back : (kept : Kept) (is_ok : Bool) (gas : ℕ) (output : List ℕ) (m : Machine) (w : World)
+    → Covers kept (world_of (reply is_ok gas output m w)) → Covers kept w
+reply-back kept is_ok gas output m w = finish-back kept (replied is_ok gas output m.frame.meter.gas) m w
+
+then_turn-back : (kept : Kept) (env : Env) (it : Turn)
+    → Covers kept (world_of (then_turn env it)) → Covers kept (world_of it)
+then_turn-back kept env (goes_on m w) covers = (turn-back kept env m w covers).1
+then_turn-back _ _ (asks _ _ _) covers = covers
+then_turn-back _ _ (done _ _) covers = covers
+
+pub turns-back : (kept : Kept) (n : ℕ) (env : Env) (m : Machine) (w : World)
+    → Covers kept (world_of (turns n env m w)) → Covers kept w
+turns-back _ zero _ _ _ covers = covers
+turns-back kept (suc n) env m w covers = turns-back kept n env m w (then_turn-back kept env (turns n env m w) covers)
+
+-- ---- What a turn does
+
+-- What there is to know of a turn, and of the same turn in a graft of its world
+pub record Carried (kept : Kept) (there : World) (after after' : Turn) : Type 0 where
+  pub same : after' ≡ graft_turn kept there after
+  pub keeps : TurnKept kept after
+
+resume-stays : (creates : Option ℕ) (is_new : Bool) (place : ℕ × ℕ) (ending : Ending) (f : Frame)
+    → (resume creates is_new place ending f).address ≡ f.address
+resume-stays creates is_new place ending f = grind
+
+finish-carried : (kept : Kept) (there : World) (ending : Ending) (m : Machine) (w : World)
+    → RunsKept kept m
+    → Carried kept there (finish ending m w) (finish ending m (graft kept there w))
+finish-carried kept there ending m w (_, creates, below) = by m.below below
+  where
+    fork : Fork
+    fork = m.frame.fork
+
+    it : Ending × World
+    it = settle fork m.creates ending w
+
+    next : Ending × World → List Waiting → Turn
+    next it [] = done it.0 it.1
+    next it (under ∷ rest) =
+        goes_on (record {
+          frame = resume m.creates under.is_new under.place it.0 under.frame; creates = under.creates; below = rest
+        }) it.1
+
+    settled : settle fork m.creates ending (graft kept there w) ≡ (it.0, graft kept there it.1)
+    settled = settle-graft kept there fork m.creates ending w creates
+
+    by : (below : List Waiting) → AreKept kept below
+        → Carried kept there (next it below) (next (settle fork m.creates ending (graft kept there w)) below)
+    by [] _ = record { same = ap (λ it. next it []) settled; keeps = tt }
+    by (under ∷ rest) (own, its, others) = record {
+        same = ap (λ it. next it (under ∷ rest)) settled;
+        keeps =
+          (moved kept under.frame (resume m.creates under.is_new under.place it.0 under.frame)
+              (resume-stays m.creates under.is_new under.place it.0 under.frame) own,
+            its, others)
+      }
+
+entered-carried : (kept : Kept) (there : World) (it : Entered) (m : Machine) (w : World)
+    → RunsKept kept m → Keeps kept it
+    → Carried kept there (entered it m w) (entered (graft_entered kept there it) m (graft kept there w))
+entered-carried kept there none m w runs _ = finish-carried kept there failed m w runs
+entered-carried _ _ (some (stays, _, _)) _ _ runs keeps = record { same = refl; keeps = (keeps.1, runs.1, runs.2) }
+entered-carried _ _ (some (enters _ _ _ _ none, _, _)) _ _ runs keeps =
+    record { same = refl; keeps = (keeps.0.0, keeps.0.1, (keeps.1, runs.1, runs.2)) }
+entered-carried _ _ (some (enters _ _ _ _ (some _), _, _)) _ _ runs keeps =
+    record { same = refl; keeps = (keeps.0.0, keeps.0.1, (keeps.1, runs.1, runs.2)) }
+
+called-carried : (kept : Kept) (there : World) (op : ℕ) (m : Machine) (w : World)
+    → let act : World → Turn = λ w. let v = seen_by_call op m.frame w in entered (call op (is_full m) m.frame v) m v in
+      RunsKept kept m → Covers kept (world_of (act w)) → Carried kept there (act w) (act (graft kept there w))
+called-carried kept there op m w runs covers =
+    let f = m.frame in
+    let looks = looks_to op f w in
+    let v = seen_behind looks w in
+    let it = call op (is_full m) f v in
+    let marks = behind-kept kept w looks (entered-back kept it m v (call-back kept op (is_full m) f v) covers).1 in
+    let behind = subst (BehindKept kept v) (sym (looks_to-same op f w looks)) marks.0 in
+    let all = entered-carried kept there it m v runs (call-keeps kept op (is_full m) f v runs.0 behind) in
+    record {
+      same =
+        ap (λ v. entered (call op (is_full m) f v) m v) (seen_behind-graft kept there w looks marks.1)
+        ∙ ap (λ it. entered it m (graft kept there v)) (call-graft kept there op (is_full m) f v runs.0 behind)
+        ∙ all.same;
+      keeps = all.keeps
+    }
+
+created-carried : (kept : Kept) (there : World) (op : ℕ) (m : Machine) (w : World)
+    → let act : World → Turn = λ w.
+        let v = seen_by_creation op (is_full m) m.frame w in entered (create op (is_full m) m.frame v) m v in
+      RunsKept kept m → Covers kept (world_of (act w)) → Carried kept there (act w) (act (graft kept there w))
+created-carried kept there op m w runs covers =
+    let f = m.frame in
+    let looks : World → Option ℕ =
+      λ w. creating_with op f λ value salt code f. looks_for op (is_full m) value salt code f w in
+    let at = looks w in
+    let v = see_if at w in
+    let it = create op (is_full m) f v in
+    let back = entered-back kept it m v (create-back kept op (is_full m) f v) covers in
+    let marks = covers-see_if kept at w back.1 in
+    let its = subst (KeptIf kept) (sym (looks_for-same op (is_full m) f w at)) marks.0 in
+    let all = entered-carried kept there it m v runs (create-keeps kept op (is_full m) f v runs.0 its) in
+    let act : World → Turn = λ v. entered (create op (is_full m) f v) m v in
+    record {
+      same =
+        ap (λ at. act (see_if at (graft kept there w))) (looks_for-graft kept there op (is_full m) f w runs.0)
+        ∙ ap act (see_if-graft kept there at w)
+        ∙ ap (λ it. entered it m (graft kept there v))
+            (create-graft kept there op (is_full m) f v runs.0 its back.0)
+        ∙ all.same;
+      keeps = all.keeps
+    }
+
+enter-carried : (kept : Kept) (there : World) (op : ℕ) (m : Machine) (w : World)
+    → RunsKept kept m → Covers kept (world_of (enter op m w))
+    → Carried kept there (enter op m w) (enter op m (graft kept there w))
+enter-carried kept there op m w runs = by (eqb op 0xf0 || eqb op 0xf5)
+  where
+    act : Bool → World → Turn
+    act creates w =
+      let v = cond creates (seen_by_creation op (is_full m) m.frame w) (seen_by_call op m.frame w) in
+      entered (cond creates (create op (is_full m) m.frame v) (call op (is_full m) m.frame v)) m v
+
+    by : (creates : Bool) → Covers kept (world_of (act creates w))
+        → Carried kept there (act creates w) (act creates (graft kept there w))
+    by true = created-carried kept there op m w runs
+    by false = called-carried kept there op m w runs
+
+after_step-carried : (kept : Kept) (there : World) (it : running.Outcome) (m : Machine) (w : World)
+    → RunsKept kept m → StepStays m.frame w it → Covers kept (world_of (after_step it m w))
+    → Carried kept there (after_step it m w) (after_step (graft_outcome kept there it) m (graft kept there w))
+after_step-carried kept _ (running.goes_on f _) m _ runs is _ =
+    record { same = refl; keeps = (moved kept m.frame f is.0 runs.0, runs.1, runs.2) }
+after_step-carried kept there running.halts m w runs _ _ = finish-carried kept there failed m w runs
+after_step-carried kept there (running.ends is_ok output f v) m _ runs is _ =
+    finish-carried kept there (ended is_ok f.meter.gas output) (record m { frame = f }) v
+      (moved kept m.frame f is.0 runs.0, runs.1, runs.2)
+after_step-carried kept there (running.leaves op f v) m _ runs is covers =
+    enter-carried kept there op (record m { frame = f }) v (moved kept m.frame f is.0 runs.0, runs.1, runs.2) covers
+
+turn-carried : (kept : Kept) (there : World) (env : Env) (m : Machine) (w : World)
+    → RunsKept kept m → Covers kept (world_of (turn env m w))
+    → Carried kept there (turn env m w) (turn env m (graft kept there w))
+turn-carried kept there env m w runs covers =
+    let f = m.frame in
+    let v = seen_by_next f w in
+    let it = running.step env f v in
+    let seen = (turn-back kept env m w covers).0 in
+    let all = after_step-carried kept there it m v runs (step-stays env f v) covers in
+    record {
+      same =
+        ap (λ v. after_step (running.step env f v) m v) (seen_by_next-graft kept there f w)
+        ∙ ap (λ it. after_step it m (graft kept there v)) (step-graft kept there env f w runs.0 seen)
+        ∙ all.same;
+      keeps = all.keeps
+    }
+
+pub reply-carried : (kept : Kept) (there : World) (is_ok : Bool) (gas : ℕ) (output : List ℕ) (m : Machine) (w : World)
+    → RunsKept kept m
+    → Carried kept there (reply is_ok gas output m w) (reply is_ok gas output m (graft kept there w))
+reply-carried kept there is_ok gas output m w = finish-carried kept there (replied is_ok gas output m.frame.meter.gas) m w
+
+then_turn-carried : (kept : Kept) (there : World) (env : Env) (it : Turn)
+    → TurnKept kept it → Covers kept (world_of (then_turn env it))
+    → Carried kept there (then_turn env it) (then_turn env (graft_turn kept there it))
+then_turn-carried kept there env (goes_on m w) runs covers = turn-carried kept there env m w runs covers
+then_turn-carried _ _ _ (asks _ _ _) runs _ = record { same = refl; keeps = runs }
+then_turn-carried _ _ _ (done _ _) runs _ = record { same = refl; keeps = runs }
+
+pub turns-carried : (kept : Kept) (there : World) (n : ℕ) (env : Env) (m : Machine) (w : World)
+    → RunsKept kept m → Covers kept (world_of (turns n env m w))
+    → Carried kept there (turns n env m w) (turns n env m (graft kept there w))
+turns-carried _ _ zero _ _ _ runs _ = record { same = refl; keeps = runs }
+turns-carried kept there (suc n) env m w runs covers =
+    let it = turns n env m w in
+    let before = turns-carried kept there n env m w runs (then_turn-back kept env it covers) in
+    let last = then_turn-carried kept there env it before.keeps covers in
+    record { same = ap (then_turn env) before.same ∙ last.same; keeps = last.keeps }

@@ -1,0 +1,192 @@
+-- What an opcode leaves as it is: the account that a frame runs for, and, if it stays in its frame, which accounts and
+-- slots the block has looked at and which accounts the transaction created.
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.evm.specs.Frames use Env, Frame
+from Rattle.evm.specs.Opcodes use
+    blob_hash, block_hash, copy_padded, copy_returned, copy_within, dup, dup_far, exchange, hash_memory, input_word,
+    jump, jump_if, load, output, push_bytes, store, store_byte, swap, swap_far
+from Rattle.evm.specs.Options use both
+from Rattle.evm.specs.Running use
+    arithmetic_op, bit_op, block_op, far_op, flow_op, frame_op, is_world_op, simple_op, world_op
+from Rattle.evm.specs.Shared use
+    Both, balance, code_hash_of, code_size, copy_code_of, load_slot, load_transient, log, own_balance, self_destruct,
+    store_slot, store_transient
+from Rattle.world.specs use World
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- ---- Opcodes that concern only their frame
+
+jump-stays : (f g : Frame) → jump f ≡ some g → g.address ≡ f.address
+jump-stays f g is = grind only (is)
+
+jump_if-stays : (f g : Frame) → jump_if f ≡ some g → g.address ≡ f.address
+jump_if-stays f g is = grind only (is)
+
+load-stays : (f g : Frame) → load f ≡ some g → g.address ≡ f.address
+load-stays f g is = grind only (is)
+
+store-stays : (f g : Frame) → store f ≡ some g → g.address ≡ f.address
+store-stays f g is = grind only (is)
+
+store_byte-stays : (f g : Frame) → store_byte f ≡ some g → g.address ≡ f.address
+store_byte-stays f g is = grind only (is)
+
+copy_within-stays : (f g : Frame) → copy_within f ≡ some g → g.address ≡ f.address
+copy_within-stays f g is = grind only (is)
+
+copy_returned-stays : (f g : Frame) → copy_returned f ≡ some g → g.address ≡ f.address
+copy_returned-stays f g is = grind only (is)
+
+input_word-stays : (f g : Frame) → input_word f ≡ some g → g.address ≡ f.address
+input_word-stays f g is = grind only (is)
+
+hash_memory-stays : (f g : Frame) → hash_memory f ≡ some g → g.address ≡ f.address
+hash_memory-stays f g is = grind only (is)
+
+push_bytes-stays : (size : ℕ) (f g : Frame) → push_bytes size f ≡ some g → g.address ≡ f.address
+push_bytes-stays size f g is = grind only (is)
+
+dup-stays : (n : ℕ) (f g : Frame) → dup n f ≡ some g → g.address ≡ f.address
+dup-stays n f g is = grind only (is)
+
+swap-stays : (n : ℕ) (f g : Frame) → swap n f ≡ some g → g.address ≡ f.address
+swap-stays n f g is = grind only (is)
+
+copy_padded-stays : (base : ℕ) (source : List ℕ) (f g : Frame) → copy_padded base source f ≡ some g → g.address ≡ f.address
+copy_padded-stays base source f g is = grind only (is)
+
+blob_hash-stays : (env : Env) (f g : Frame) → blob_hash env f ≡ some g → g.address ≡ f.address
+blob_hash-stays env f g is = grind only (is)
+
+block_hash-stays : (env : Env) (f g : Frame) → block_hash env f ≡ some g → g.address ≡ f.address
+block_hash-stays env f g is = grind only (is)
+
+dup_far-stays : (f g : Frame) → dup_far f ≡ some g → g.address ≡ f.address
+dup_far-stays f g is = grind only (is)
+
+swap_far-stays : (f g : Frame) → swap_far f ≡ some g → g.address ≡ f.address
+swap_far-stays f g is = grind only (is)
+
+exchange-stays : (f g : Frame) → exchange f ≡ some g → g.address ≡ f.address
+exchange-stays f g is = grind only (is)
+
+pub output-stays : (f g : Frame) (bytes : List ℕ) → output f ≡ some (bytes, g) → g.address ≡ f.address
+output-stays f g bytes is = grind only (is)
+
+arithmetic-stays : (op : ℕ) (f g : Frame) → arithmetic_op op f ≡ some g → g.address ≡ f.address
+arithmetic-stays op f g is = grind only (is)
+
+bit-stays : (op : ℕ) (f g : Frame) → bit_op op f ≡ some g → g.address ≡ f.address
+bit-stays op f g is = grind only (is, hash_memory-stays f g)
+
+frame_op-stays : (env : Env) (op : ℕ) (f g : Frame) → frame_op env op f ≡ some g → g.address ≡ f.address
+frame_op-stays env op f g is =
+    grind only (is, input_word-stays f g, copy_returned-stays f g, copy_padded-stays 3 f.input f g,
+      copy_padded-stays 3 f.code f g)
+
+block_op-stays : (env : Env) (op : ℕ) (f g : Frame) → block_op env op f ≡ some g → g.address ≡ f.address
+block_op-stays env op f g is = grind only (is, block_hash-stays env f g, blob_hash-stays env f g)
+
+flow_op-stays : (op : ℕ) (f g : Frame) → flow_op op f ≡ some g → g.address ≡ f.address
+flow_op-stays op f g is =
+    grind only (is, load-stays f g, store-stays f g, store_byte-stays f g, jump-stays f g, jump_if-stays f g,
+      copy_within-stays f g)
+
+far_op-stays : (op : ℕ) (f g : Frame) → far_op op f ≡ some g → g.address ≡ f.address
+far_op-stays op f g is = grind only (is, dup_far-stays f g, swap_far-stays f g, exchange-stays f g)
+
+-- ---- Opcodes that concern the world
+
+-- The world `v` has the same marks as `w`.
+pub record Marked (w v : World) : Type 0 where
+  pub access : v.access ≡ w.access
+  pub created : v.created ≡ w.created
+
+-- What an opcode leaves, if it doesn't stop the frame
+abbrev pub Stays : Frame → World → Both → Type 0
+Stays _ _ none = Unit {0}
+Stays f w (some it) = (it.0.address ≡ f.address) × Marked w it.1
+
+stays_if : (f : Frame) (w : World) (it : Both)
+    → ((g : Frame) (v : World) → it ≡ some (g, v)
+      → (g.address ≡ f.address) × (v.access ≡ w.access) × (v.created ≡ w.created))
+    → Stays f w it
+stays_if _ _ none _ = tt
+stays_if _ _ (some it) is = let its = is it.0 it.1 refl in (its.0, record { access = its.1; created = its.2 })
+
+balance-stays : (f : Frame) (w : World) → Stays f w (balance f w)
+balance-stays f w = stays_if f w (balance f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+code_size-stays : (f : Frame) (w : World) → Stays f w (code_size f w)
+code_size-stays f w = stays_if f w (code_size f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+code_hash_of-stays : (f : Frame) (w : World) → Stays f w (code_hash_of f w)
+code_hash_of-stays f w = stays_if f w (code_hash_of f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+own_balance-stays : (f : Frame) (w : World) → Stays f w (own_balance f w)
+own_balance-stays f w = stays_if f w (own_balance f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+copy_code_of-stays : (f : Frame) (w : World) → Stays f w (copy_code_of f w)
+copy_code_of-stays f w = stays_if f w (copy_code_of f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+load_slot-stays : (f : Frame) (w : World) → Stays f w (load_slot f w)
+load_slot-stays f w = stays_if f w (load_slot f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+store_slot-stays : (f : Frame) (w : World) → Stays f w (store_slot f w)
+store_slot-stays f w = stays_if f w (store_slot f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+load_transient-stays : (f : Frame) (w : World) → Stays f w (load_transient f w)
+load_transient-stays f w = stays_if f w (load_transient f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+store_transient-stays : (f : Frame) (w : World) → Stays f w (store_transient f w)
+store_transient-stays f w = stays_if f w (store_transient f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+pub self_destruct-stays : (f : Frame) (w : World) → Stays f w (self_destruct f w)
+self_destruct-stays f w = stays_if f w (self_destruct f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+log-stays : (n : ℕ) (f : Frame) (w : World) → Stays f w (log n f w)
+log-stays n f w = stays_if f w (log n f w) λ g v is. (grind only (is), grind only (is), grind only (is))
+
+frame_both : (it : Option Frame) (f : Frame) (w : World)
+    → ((g : Frame) → it ≡ some g → g.address ≡ f.address) → Stays f w (both it w)
+frame_both none _ _ _ = tt
+frame_both (some g) _ _ is = (is g refl, record { access = refl; created = refl })
+
+stays_either : (f : Frame) (w : World) (b : Bool) (x y : Both) → Stays f w x → Stays f w y → Stays f w (cond b x y)
+stays_either _ _ true _ _ left _ = left
+stays_either _ _ false _ _ _ right = right
+
+world_op-stays : (op : ℕ) (f : Frame) (w : World) → Stays f w (world_op op f w)
+world_op-stays op f w =
+    let either : (b : Bool) (x y : Both) → Stays f w x → Stays f w y → Stays f w (cond b x y) = stays_either f w in
+    either (eqb op 0x31) _ _ (balance-stays f w)
+    (either (eqb op 0x3b) _ _ (code_size-stays f w)
+    (either (eqb op 0x3c) _ _ (copy_code_of-stays f w)
+    (either (eqb op 0x3f) _ _ (code_hash_of-stays f w)
+    (either (eqb op 0x47) _ _ (own_balance-stays f w)
+    (either (eqb op 0x54) _ _ (load_slot-stays f w)
+    (either (eqb op 0x55) _ _ (store_slot-stays f w)
+    (either (eqb op 0x5c) _ _ (load_transient-stays f w)
+    (either (eqb op 0x5d) _ _ (store_transient-stays f w) tt))))))))
+
+pub simple-stays : (env : Env) (op : ℕ) (f : Frame) (w : World) → Stays f w (simple_op env op f w)
+simple-stays env op f w =
+    let either : (b : Bool) (x y : Both) → Stays f w x → Stays f w y → Stays f w (cond b x y) = stays_either f w in
+    let own : (it : Option Frame) → ((g : Frame) → it ≡ some g → g.address ≡ f.address) → Stays f w (both it w) =
+      λ it. frame_both it f w in
+    either (leb op 0x0b) _ _ (own (arithmetic_op op f) (arithmetic-stays op f))
+    (either (leb op 0x20) _ _ (own (bit_op op f) (bit-stays op f))
+    (either (leb op 0x5f) _ _
+      (either (is_world_op op) _ _ (world_op-stays op f w)
+      (either (leb op 0x3f) _ _ (own (frame_op env op f) (frame_op-stays env op f))
+      (either (leb op 0x4f) _ _ (own (block_op env op f) (block_op-stays env op f))
+        (own (flow_op op f) (flow_op-stays op f)))))
+    (either (leb op 0x7f) _ _ (own (push_bytes (op - 0x5f) f) (push_bytes-stays (op - 0x5f) f))
+    (either (leb op 0x8f) _ _ (own (dup (op - 0x7f) f) (dup-stays (op - 0x7f) f))
+    (either (leb op 0x9f) _ _ (own (swap (op - 0x8f) f) (swap-stays (op - 0x8f) f))
+    (either (leb op 0xa4) _ _ (log-stays (op - 0xa0) f w) (own (far_op op f) (far_op-stays op f))))))))

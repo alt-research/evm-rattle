@@ -1,0 +1,361 @@
+-- A message does the same in a graft of its world, if all that it looks at is kept.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.code.specs use byte_at
+from Rattle.evm.specs.Forks use Fork, account_state, burns, code_access, cold_account, new_heir
+from Rattle.evm.specs.Frames use Env, Frame, pay, pay_state
+from Rattle.evm.specs.Grafts use KeptIf
+from Rattle.evm.specs.Lemmas.Stays use Stays
+from Rattle.evm.specs.Looks use
+    asked_about, copied_from, heir, loaded, looks_at, looks_into, see_if, see_slot_if, seen_by, seen_by_next, stored
+from Rattle.evm.specs.Opcodes use dup, output, push_bytes, swap
+from Rattle.evm.specs.Options use both, then
+use Rattle.evm.specs.Running as running
+from Rattle.evm.specs.Running use
+    arithmetic_op, bit_op, block_op, far_op, flow_op, frame_op, is_leaving, is_simple, is_world_op, or_halts, run_op,
+    simple_op, step, world_op
+from Rattle.evm.specs.Shared use
+    Both, about, balance, copy_code_of, load_slot, load_transient, log, log_transfer, own_balance, self_destruct,
+    store_slot, store_transient, to_address, when
+from Rattle.world.specs use Account, World, account, code_hash, is_empty, is_warm, retire, touch
+from Rattle.world.specs.Grafts use Covers, Kept, graft
+from Rattle.world.specs.Lemmas.Grafts use
+    account-graft, covers-see, covers-see_slot, graft-cond, original-graft, retire-graft, see-graft, see_slot-graft,
+    set_storage-graft, storage-graft, touch-graft, touch_slot-graft
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Opcodes that stay in their frame
+
+abbrev graft_both : Kept → (there : World) → Both → Both
+graft_both _ _ none = none
+graft_both kept there (some it) = some (it.0, graft kept there it.1)
+
+then-graft : (kept : Kept) (there : World) (it : Option Frame) (next next' : Frame → Both)
+    → ((g : Frame) → it ≡ some g → next' g ≡ graft_both kept there (next g))
+    → then it next' ≡ graft_both kept there (then it next)
+then-graft _ _ none _ _ _ = refl
+then-graft _ _ (some g) _ _ same = same g refl
+
+both-graft : (kept : Kept) (there : World) (it : Option Frame) (w : World)
+    → both it (graft kept there w) ≡ graft_both kept there (both it w)
+both-graft _ _ none _ = refl
+both-graft _ _ (some _) _ = refl
+
+-- What is asked about is kept, whatever stopped the frame after that.
+about-graft : (kept : Kept) (there : World) (extra : Fork → ℕ) (what : Account → ℕ) (f : Frame) (w : World)
+    → KeptIf kept (asked_about extra f w)
+    → about extra what f (graft kept there w) ≡ graft_both kept there (about extra what f w)
+about-graft kept there extra what f w is =
+    grind only (is, account-graft kept there w, touch-graft kept there w)
+
+own_balance-graft : (kept : Kept) (there : World) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true
+    → own_balance f (graft kept there w) ≡ graft_both kept there (own_balance f w)
+own_balance-graft kept there f w is = grind only (account-graft kept there w f.address is)
+
+load_slot-graft : (kept : Kept) (there : World) (f : Frame) (w : World)
+    → ((key : ℕ) → loaded f w ≡ some key → kept.slots f.address key ≡ true)
+    → load_slot f (graft kept there w) ≡ graft_both kept there (load_slot f w)
+load_slot-graft kept there f w is =
+    grind only (is, storage-graft kept there w f.address, touch_slot-graft kept there w f.address)
+
+load_transient-graft : (kept : Kept) (there : World) (f : Frame) (w : World)
+    → load_transient f (graft kept there w) ≡ graft_both kept there (load_transient f w)
+load_transient-graft kept there f w = grind
+
+store_transient-graft : (kept : Kept) (there : World) (f : Frame) (w : World)
+    → store_transient f (graft kept there w) ≡ graft_both kept there (store_transient f w)
+store_transient-graft kept there f w = grind
+
+log-graft : (kept : Kept) (there : World) (n : ℕ) (f : Frame) (w : World)
+    → log n f (graft kept there w) ≡ graft_both kept there (log n f w)
+log-graft kept there n f w = grind
+
+copy_code_of-graft : (kept : Kept) (there : World) (f : Frame) (w : World)
+    → KeptIf kept (copied_from f w)
+    → copy_code_of f (graft kept there w) ≡ graft_both kept there (copy_code_of f w)
+copy_code_of-graft kept there f w is =
+    grind only (is, account-graft kept there w, touch-graft kept there w)
+
+store_slot-graft : (kept : Kept) (there : World) (f : Frame) (w : World)
+    → ((key : ℕ) → stored f ≡ some key → kept.slots f.address key ≡ true)
+    → store_slot f (graft kept there w) ≡ graft_both kept there (store_slot f w)
+store_slot-graft kept there f w is =
+    grind only (is, storage-graft kept there w f.address, original-graft kept there w f.address,
+      touch_slot-graft kept there w f.address, set_storage-graft kept there)
+
+pub log_transfer-graft : (kept : Kept) (there : World) (fork : Fork) (from_address to value : ℕ) (w : World)
+    → graft kept there (log_transfer fork from_address to value w)
+      ≡ log_transfer fork from_address to value (graft kept there w)
+log_transfer-graft kept there fork from_address to value w = graft-cond kept there _ _ w
+
+-- What SELFDESTRUCT does once it knows its costs and what it leaves
+abbrev bequeath : (cost : ℕ) → (state : Fork → ℕ) → (left : Fork → ℕ → World) → Frame → Both
+bequeath cost state left f =
+    then (pay cost f) λ f. then (pay_state (state f.fork) f) λ f. cond f.is_static none (some (f, left f.fork f.address))
+
+bequeath-none : (least more to : ℕ) (state : Fork → ℕ) (left : Fork → ℕ → World) (f : Frame)
+    → then (pay least f) (λ f. cond f.is_static none (some to)) ≡ none → bequeath (least + more) state left f ≡ none
+bequeath-none least more to state left f is = grind only (is)
+
+bequeath-graft : (kept : Kept) (there : World) (cost : ℕ) (state : Fork → ℕ) (left left' : Fork → ℕ → World) (f : Frame)
+    → left' f.fork f.address ≡ graft kept there (left f.fork f.address)
+    → bequeath cost state left' f ≡ graft_both kept there (bequeath cost state left f)
+bequeath-graft kept there cost state left left' f same = grind only (same)
+
+abbrev retired : (to : ℕ) → (own its : Account) → Frame → World → Both
+retired to own its f w =
+    let is_new = is_empty its && not (eqb own.balance 0) in
+    bequeath (5000 + cond (is_warm w to) 0 (cold_account f.fork) + cond is_new (new_heir f.fork) 0)
+      (λ fork. when is_new (account_state fork))
+      (λ fork address. log_transfer fork address to own.balance (retire (burns fork) address to (touch to w))) f
+
+retired-graft : (kept : Kept) (there : World) (to : ℕ) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true
+    → KeptIf kept (then (pay (5000 + cond (is_warm w to) 0 (cold_account f.fork)) f) λ f. cond f.is_static none (some to))
+    → retired to (account (graft kept there w) f.address) (account (graft kept there w) to) f (graft kept there w)
+      ≡ graft_both kept there (retired to (account w f.address) (account w to) f w)
+retired-graft kept there to f w own =
+    by (then (pay (5000 + cond (is_warm w to) 0 (cold_account f.fork)) f) λ f. cond f.is_static none (some to)) refl
+  where
+    v : World
+    v = graft kept there w
+
+    by : (looks : Option ℕ)
+        → (then (pay (5000 + cond (is_warm w to) 0 (cold_account f.fork)) f) λ f. cond f.is_static none (some to)) ≡ looks
+        → KeptIf kept looks
+        → retired to (account v f.address) (account v to) f v
+          ≡ graft_both kept there (retired to (account w f.address) (account w to) f w)
+    by none stops _ =
+      bequeath-none _ _ to _ _ f stops ∙ sym (ap (graft_both kept there) (bequeath-none _ _ to _ _ f stops))
+    by (some at) is kept_at =
+      let same : at ≡ to = grind only (is) in
+      let its : kept.accounts to ≡ true = subst (λ at. kept.accounts at ≡ true) same kept_at in
+      let all = (account w f.address).balance in
+      ap (λ a. retired to a (account v to) f v) (account-graft kept there w f.address own)
+      ∙ ap (λ a. retired to (account w f.address) a f v) (account-graft kept there w to its)
+      ∙ bequeath-graft kept there _ _ _ _ f
+          (ap (λ u. log_transfer f.fork f.address to all (retire (burns f.fork) f.address to u))
+              (sym (touch-graft kept there w to))
+            ∙ ap (log_transfer f.fork f.address to all)
+                (sym (retire-graft kept there (touch to w) (burns f.fork) f.address to own its))
+            ∙ sym (log_transfer-graft kept there f.fork f.address to all (retire (burns f.fork) f.address to (touch to w))))
+
+self_destruct-graft : (kept : Kept) (there : World) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true → KeptIf kept (heir f w)
+    → self_destruct f (graft kept there w) ≡ graft_both kept there (self_destruct f w)
+self_destruct-graft kept there f w own = by f.stack
+  where
+    by : (words : List ℕ) → KeptIf kept (heir (record f { stack = words }) w)
+        → self_destruct (record f { stack = words }) (graft kept there w)
+          ≡ graft_both kept there (self_destruct (record f { stack = words }) w)
+    by [] _ = refl
+    by (word ∷ rest) is = retired-graft kept there (to_address word) (record f { stack = rest }) w own is
+
+-- ---- What an opcode looks at
+
+-- Marks change nothing that an opcode looks at first.
+looks_at-same : (op : ℕ) (f : Frame) (w : World) (at key : Option ℕ)
+    → looks_at op f (see_if at (see_slot_if f.address key w)) ≡ looks_at op f w
+looks_at-same _ _ _ none none = refl
+looks_at-same _ _ _ none (some _) = refl
+looks_at-same _ _ _ (some _) none = refl
+looks_at-same _ _ _ (some _) (some _) = refl
+
+looks_into-same : (op : ℕ) (f : Frame) (w : World) (at key : Option ℕ)
+    → looks_into op f (see_if at (see_slot_if f.address key w)) ≡ looks_into op f w
+looks_into-same _ _ _ none none = refl
+looks_into-same _ _ _ none (some _) = refl
+looks_into-same _ _ _ (some _) none = refl
+looks_into-same _ _ _ (some _) (some _) = refl
+
+-- Whether EXTCODECOPY can pay doesn't depend on the code that it copies.
+copied_from-graft : (kept : Kept) (there : World) (f : Frame) (w : World)
+    → copied_from f (graft kept there w) ≡ copied_from f w
+copied_from-graft kept there f w = grind
+
+looks_at-graft : (kept : Kept) (there : World) (op : ℕ) (f : Frame) (w : World)
+    → looks_at op f (graft kept there w) ≡ looks_at op f w
+looks_at-graft kept there op f w =
+    ap (λ copied. cond (eqb op 0x31) (asked_about (λ _. 0) f w)
+        (cond (eqb op 0x3b) (asked_about code_access f w)
+        (cond (eqb op 0x3c) copied
+        (cond (eqb op 0x3f) (asked_about (λ _. 0) f w)
+        (cond (eqb op 0xff) (heir f w) none)))))
+      (copied_from-graft kept there f w)
+
+pub see_if-graft : (kept : Kept) (there : World) (at : Option ℕ) (w : World)
+    → see_if at (graft kept there w) ≡ graft kept there (see_if at w)
+see_if-graft _ _ none _ = refl
+see_if-graft kept there (some address) w = sym (see-graft kept there w address)
+
+see_slot_if-graft : (kept : Kept) (there : World) (address : ℕ) (key : Option ℕ) (w : World)
+    → see_slot_if address key (graft kept there w) ≡ graft kept there (see_slot_if address key w)
+see_slot_if-graft _ _ _ none _ = refl
+see_slot_if-graft kept there address (some key) w = sym (see_slot-graft kept there w address key)
+
+seen_by-graft : (kept : Kept) (there : World) (op : ℕ) (f : Frame) (w : World)
+    → seen_by op f (graft kept there w) ≡ graft kept there (seen_by op f w)
+seen_by-graft kept there op f w =
+    let at = looks_at op f w in
+    let key = looks_into op f w in
+    ap (λ at. see_if at (see_slot_if f.address key (graft kept there w))) (looks_at-graft kept there op f w)
+    ∙ ap (see_if at) (see_slot_if-graft kept there f.address key w)
+    ∙ see_if-graft kept there at (see_slot_if f.address key w)
+
+pub seen_by_next-graft : (kept : Kept) (there : World) (f : Frame) (w : World)
+    → seen_by_next f (graft kept there w) ≡ graft kept there (seen_by_next f w)
+seen_by_next-graft kept there f w =
+    ap (cond (leb (length f.code) f.pc) (graft kept there w))
+      (seen_by-graft kept there (byte_at f.code f.pc) (record f { pc = f.pc + 1 }) w)
+    ∙ sym (graft-cond kept there _ w _)
+
+-- ---- What the marks say
+
+pub covers-see_if : (kept : Kept) (at : Option ℕ) (w : World)
+    → Covers kept (see_if at w) → KeptIf kept at × Covers kept w
+covers-see_if _ none _ covers = (tt, covers)
+covers-see_if kept (some address) w covers = covers-see kept w address covers
+
+abbrev SlotKeptIf : Kept → (address : ℕ) → Option ℕ → Type 0
+SlotKeptIf kept address looked = (key : ℕ) → looked ≡ some key → kept.slots address key ≡ true
+
+pub covers-see_slot_if : (kept : Kept) (address : ℕ) (key : Option ℕ) (w : World)
+    → Covers kept (see_slot_if address key w) → SlotKeptIf kept address key × Covers kept w
+covers-see_slot_if _ _ none _ covers = (λ key is. absurd (grind only (is)), covers)
+covers-see_slot_if kept address (some key) w covers =
+    let both = covers-see_slot kept w address key covers in
+    (λ other is.
+        let same : key ≡ other = grind only (is) in subst (λ key. kept.slots address key ≡ true) same both.0,
+      both.1)
+
+-- ---- A step of one frame
+
+row : (kept : Kept) (there : World) (b : Bool) (x y x' y' : Both)
+    → (b ≡ true → x' ≡ graft_both kept there x) → y' ≡ graft_both kept there y
+    → cond b x' y' ≡ graft_both kept there (cond b x y)
+row _ _ true _ _ _ _ left _ = left refl
+row _ _ false _ _ _ _ _ right = right
+
+same_op : (op n : ℕ) → eqb op n ≡ true → op ≡ n
+same_op op n is = grind only (is)
+
+world_op-graft : (kept : Kept) (there : World) (op : ℕ) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true → KeptIf kept (looks_at op f w) → SlotKeptIf kept f.address (looks_into op f w)
+    → world_op op f (graft kept there w) ≡ graft_both kept there (world_op op f w)
+world_op-graft kept there op f w own at into =
+    let v = graft kept there w in
+    let at_op : (n : ℕ) → eqb op n ≡ true → KeptIf kept (looks_at n f w) =
+      λ n is. subst (λ op. KeptIf kept (looks_at op f w)) (same_op op n is) at in
+    let into_op : (n : ℕ) → eqb op n ≡ true → SlotKeptIf kept f.address (looks_into n f w) =
+      λ n is. subst (λ op. SlotKeptIf kept f.address (looks_into op f w)) (same_op op n is) into in
+    let or : (b : Bool) (x y x' y' : Both)
+        → (b ≡ true → x' ≡ graft_both kept there x) → y' ≡ graft_both kept there y
+        → cond b x' y' ≡ graft_both kept there (cond b x y) = row kept there in
+    or (eqb op 0x31) _ _ _ _ (λ is. about-graft kept there (λ _. 0) (λ a. a.balance) f w (at_op 0x31 is))
+    (or (eqb op 0x3b) _ _ _ _ (λ is. about-graft kept there code_access (λ a. length a.code) f w (at_op 0x3b is))
+    (or (eqb op 0x3c) _ _ _ _ (λ is. copy_code_of-graft kept there f w (at_op 0x3c is))
+    (or (eqb op 0x3f) _ _ _ _ (λ is. about-graft kept there (λ _. 0) code_hash f w (at_op 0x3f is))
+    (or (eqb op 0x47) _ _ _ _ (λ _. own_balance-graft kept there f w own)
+    (or (eqb op 0x54) _ _ _ _ (λ is. load_slot-graft kept there f w (into_op 0x54 is))
+    (or (eqb op 0x55) _ _ _ _ (λ is. store_slot-graft kept there f w (into_op 0x55 is))
+    (or (eqb op 0x5c) _ _ _ _ (λ _. load_transient-graft kept there f w)
+    (or (eqb op 0x5d) _ _ _ _ (λ _. store_transient-graft kept there f w) refl))))))))
+
+simple-graft : (kept : Kept) (there : World) (env : Env) (op : ℕ) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true → KeptIf kept (looks_at op f w) → SlotKeptIf kept f.address (looks_into op f w)
+    → simple_op env op f (graft kept there w) ≡ graft_both kept there (simple_op env op f w)
+simple-graft kept there env op f w own at into =
+    let or : (b : Bool) (x y x' y' : Both)
+        → (b ≡ true → x' ≡ graft_both kept there x) → y' ≡ graft_both kept there y
+        → cond b x' y' ≡ graft_both kept there (cond b x y) = row kept there in
+    let alone : (it : Option Frame) → both it (graft kept there w) ≡ graft_both kept there (both it w) =
+      λ it. both-graft kept there it w in
+    or (leb op 0x0b) _ _ _ _ (λ _. alone (arithmetic_op op f))
+    (or (leb op 0x20) _ _ _ _ (λ _. alone (bit_op op f))
+    (or (leb op 0x5f) _ _ _ _ (λ _.
+      or (is_world_op op) _ _ _ _ (λ _. world_op-graft kept there op f w own at into)
+      (or (leb op 0x3f) _ _ _ _ (λ _. alone (frame_op env op f))
+      (or (leb op 0x4f) _ _ _ _ (λ _. alone (block_op env op f)) (alone (flow_op op f)))))
+    (or (leb op 0x7f) _ _ _ _ (λ _. alone (push_bytes (op - 0x5f) f))
+    (or (leb op 0x8f) _ _ _ _ (λ _. alone (dup (op - 0x7f) f))
+    (or (leb op 0x9f) _ _ _ _ (λ _. alone (swap (op - 0x8f) f))
+    (or (leb op 0xa4) _ _ _ _ (λ _. log-graft kept there (op - 0xa0) f w) (alone (far_op op f))))))))
+
+abbrev pub graft_outcome : Kept → (there : World) → running.Outcome → running.Outcome
+graft_outcome kept there (running.goes_on f w) = running.goes_on f (graft kept there w)
+graft_outcome _ _ running.halts = running.halts
+graft_outcome kept there (running.ends is_ok output f w) = running.ends is_ok output f (graft kept there w)
+graft_outcome kept there (running.leaves op f w) = running.leaves op f (graft kept there w)
+
+out_row : (kept : Kept) (there : World) (b : Bool) (x y x' y' : running.Outcome)
+    → (b ≡ true → x' ≡ graft_outcome kept there x) → y' ≡ graft_outcome kept there y
+    → cond b x' y' ≡ graft_outcome kept there (cond b x y)
+out_row _ _ true _ _ _ _ left _ = left refl
+out_row _ _ false _ _ _ _ _ right = right
+
+goes_on-graft : (kept : Kept) (there : World) (it it' : Both) → it' ≡ graft_both kept there it
+    → or_halts it' running.goes_on ≡ graft_outcome kept there (or_halts it running.goes_on)
+goes_on-graft kept there none it' same = ap (λ it. or_halts it running.goes_on) same
+goes_on-graft kept there (some _) it' same = ap (λ it. or_halts it running.goes_on) same
+
+ends-graft : (kept : Kept) (there : World) (it it' : Both) → it' ≡ graft_both kept there it
+    → or_halts it' (running.ends true []) ≡ graft_outcome kept there (or_halts it (running.ends true []))
+ends-graft kept there none it' same = ap (λ it. or_halts it (running.ends true [])) same
+ends-graft kept there (some _) it' same = ap (λ it. or_halts it (running.ends true [])) same
+
+output-graft : (kept : Kept) (there : World) (is_ok : Bool) (it : Option (List ℕ × Frame)) (w : World)
+    → elim it [ none ↦ running.halts | some it ↦ running.ends is_ok it.0 it.1 (graft kept there w) ]
+      ≡ graft_outcome kept there (elim it [ none ↦ running.halts | some it ↦ running.ends is_ok it.0 it.1 w ])
+output-graft _ _ _ none _ = refl
+output-graft _ _ _ (some _) _ = refl
+
+op-graft : (kept : Kept) (there : World) (env : Env) (op : ℕ) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true → KeptIf kept (looks_at op f w) → SlotKeptIf kept f.address (looks_into op f w)
+    → run_op env op f (graft kept there w) ≡ graft_outcome kept there (run_op env op f w)
+op-graft kept there env op f w own at into =
+    let v = graft kept there w in
+    let or : (b : Bool) (x y x' y' : running.Outcome)
+        → (b ≡ true → x' ≡ graft_outcome kept there x) → y' ≡ graft_outcome kept there y
+        → cond b x' y' ≡ graft_outcome kept there (cond b x y) = out_row kept there in
+    or (eqb op 0x00) _ _ _ _ (λ _. refl)
+    (or (is_simple op) _ _ _ _
+      (λ _. goes_on-graft kept there (simple_op env op f w) (simple_op env op f v)
+        (simple-graft kept there env op f w own at into))
+    (or (eqb op 0xf3) _ _ _ _ (λ _. output-graft kept there true (output f) w)
+    (or (eqb op 0xfd) _ _ _ _ (λ _. output-graft kept there false (output f) w)
+    (or (eqb op 0xff) _ _ _ _
+      (λ is. ends-graft kept there (self_destruct f w) (self_destruct f v)
+        (self_destruct-graft kept there f w own
+          (subst (λ op. KeptIf kept (looks_at op f w)) (same_op op 0xff is) at)))
+    (or (is_leaving op) _ _ _ _ (λ _. refl) refl)))))
+
+-- A step in the world in which its opcode has looked
+pub step-graft : (kept : Kept) (there : World) (env : Env) (f : Frame) (w : World)
+    → kept.accounts f.address ≡ true → Covers kept (seen_by_next f w)
+    → step env f (graft kept there (seen_by_next f w)) ≡ graft_outcome kept there (step env f (seen_by_next f w))
+step-graft kept there env f w own = by (leb (length f.code) f.pc)
+  where
+    op : ℕ
+    op = byte_at f.code f.pc
+
+    next : Frame
+    next = record f { pc = f.pc + 1 }
+
+    by : (is_over : Bool) → let v = cond is_over w (seen_by op next w) in Covers kept v
+        → cond is_over (running.ends true [] f (graft kept there v)) (run_op env op next (graft kept there v))
+          ≡ graft_outcome kept there (cond is_over (running.ends true [] f v) (run_op env op next v))
+    by true _ = refl
+    by false covers =
+      let at = looks_at op next w in
+      let key = looks_into op next w in
+      let looked = covers-see_if kept at (see_slot_if next.address key w) covers in
+      let slot = covers-see_slot_if kept next.address key w looked.1 in
+      op-graft kept there env op next (seen_by op next w) own
+        (subst (KeptIf kept) (sym (looks_at-same op next w at key)) looked.0)
+        (subst (SlotKeptIf kept next.address) (sym (looks_into-same op next w at key)) slot.0)

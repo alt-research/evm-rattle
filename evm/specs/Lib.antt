@@ -1,4 +1,4 @@
--- A reviewer can skip `Lemmas`.
+-- A reviewer can skip `Lemmas`, and `Grafts`, which only lemmas use.
 pub mod Lemmas
 pub mod Options
 pub from Options use *
@@ -19,5 +19,6 @@ pub use Rattle.evm.specs.Looks as looks
 pub mod Running
 pub use Rattle.evm.specs.Running as running
 pub mod Machines
+pub mod Grafts
 pub use Rattle.evm.specs.Machines as machines
 pub use Rattle.word.specs as word

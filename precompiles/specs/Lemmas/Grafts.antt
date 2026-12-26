@@ -1,0 +1,36 @@
+-- A message comes to the same end in a graft of its world, if all that it looks at is kept.
+
+from Prim.Native.Nat use ℕ
+from Rattle.evm.specs.Calls use Ending
+from Rattle.evm.specs.Frames use Env
+from Rattle.evm.specs.Grafts use TurnKept, graft_turn, world_of
+from Rattle.evm.specs.Lemmas.Turns use reply-back, reply-carried, turns-back, turns-carried
+from Rattle.evm.specs.Machines use Turn
+from Rattle.precompiles.specs.Runs use Comes, Reply, answered, later, over
+from Rattle.world.specs use World
+from Rattle.world.specs.Grafts use Covers, Kept, graft
+from std.List use List
+from std.Path use subst, sym
+
+pub comes-back : {Answers : ℕ → List ℕ → ℕ → Reply → Type 0} {env : Env} {it : Turn} {ending : Ending} {after : World}
+    (kept : Kept) → Comes Answers env it ending after → Covers kept after → Covers kept (world_of it)
+comes-back _ (over _ _) covers = covers
+comes-back {env = env} kept (later n m w rest) covers = turns-back kept n env m w (comes-back kept rest covers)
+comes-back kept (answered _ m w it _ rest) covers =
+    reply-back kept it.is_ok it.gas it.output m w (comes-back kept rest covers)
+
+pub comes-graft : {Answers : ℕ → List ℕ → ℕ → Reply → Type 0} {env : Env} {it : Turn} {ending : Ending} {after : World}
+    (kept : Kept) (there : World)
+    → TurnKept kept it → Comes Answers env it ending after → Covers kept after
+    → Comes Answers env (graft_turn kept there it) ending (graft kept there after)
+comes-graft kept there _ (over ending w) _ = over ending (graft kept there w)
+comes-graft {Answers} {env} {ending = ending} {after} kept there runs (later n m w rest) covers =
+    let all = turns-carried kept there n env m w runs (comes-back kept rest covers) in
+    later n m (graft kept there w)
+      (subst (λ it. Comes Answers env it ending (graft kept there after)) (sym all.same)
+        (comes-graft kept there all.keeps rest covers))
+comes-graft {Answers} {env} {ending = ending} {after} kept there runs (answered address m w it answers rest) covers =
+    let all = reply-carried kept there it.is_ok it.gas it.output m w runs in
+    answered address m (graft kept there w) it answers
+      (subst (λ it. Comes Answers env it ending (graft kept there after)) (sym all.same)
+        (comes-graft kept there all.keeps rest covers))

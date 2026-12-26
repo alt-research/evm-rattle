@@ -1,0 +1,10 @@
+-- A transaction that ran ahead, in a world that wasn't the right one yet
+
+from Rattle.evm.specs.Frames use Env
+from Rattle.transactions.specs use Transaction, charge, warmed
+from Rattle.world.specs use World, see
+
+-- The world in which its message gets ready. `prepared` marks the block's author, too. A run ahead leaves that out, since
+-- every transaction pays the author: only if the message itself looks at that account does it matter what it holds.
+abbrev pub begun : Env → Transaction → World → World
+begun env tx w = see tx.sender (warmed env tx (charge env tx w))

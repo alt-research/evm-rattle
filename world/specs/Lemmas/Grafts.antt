@@ -1,0 +1,345 @@
+-- Whatever changes a world does the same to a graft of it, if it concerns only what is kept.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.tables.specs use Journal, is_held, nothing, put, update
+use Rattle.tables.specs as tables
+from Rattle.world.specs use
+    Account, World, account, bump_nonce, checkpoint, commit, destroy, is_in, keep_first, next_transaction, original,
+    retire, revert, see, see_slot, set, set_account, set_code, set_storage, start_creation, storage, touch, touch_slot,
+    transfer, was_created, with_balance
+from Rattle.world.specs.Accesses use Access
+from Rattle.world.specs.Grafts use Agrees, Covers, Kept, choose, choose_each, either, graft, graft_journal, in_first
+use Rattle.word.specs as word
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+put-choose : {V : Type 0} (keeps : ℕ → ℕ → Bool) (there here : ℕ → ℕ → Option V) (row key : ℕ) (value : Option V)
+    → keeps row key ≡ true → (r k : ℕ)
+    → choose keeps there (put here row key value) r k ≡ put (choose keeps there here) row key value r k
+put-choose keeps there here row key value kept r k = grind only (kept)
+
+set-graft : {V : Type 0} (keeps : ℕ → ℕ → Bool) (there here : Journal V) (row key : ℕ) (value : V)
+    → keeps row key ≡ true
+    → graft_journal keeps there (set row key value here) ≡ set row key value (graft_journal keeps there here)
+set-graft keeps there here row key value kept =
+    λ i. record {
+      now = λ r k. put-choose keeps there.now here.now row key (some value) kept r k i;
+      saved = choose_each keeps there.now here.saved;
+      start = there.start;
+      base = there.base
+    }
+
+pub account-graft : (kept : Kept) (there w : World) (address : ℕ)
+    → kept.accounts address ≡ true → account (graft kept there w) address ≡ account w address
+account-graft kept there w address is = grind only (is)
+
+pub set_account-graft : (kept : Kept) (there w : World) (address : ℕ) (new : Account)
+    → kept.accounts address ≡ true
+    → graft kept there (set_account address new w) ≡ set_account address new (graft kept there w)
+set_account-graft kept there w address new is =
+    λ i. record (graft kept there w) {
+      accounts = set-graft (in_first kept.accounts) there.accounts w.accounts 0 address new is i
+    }
+
+-- ---- Accounts
+
+pub transfer-graft : (kept : Kept) (there w : World) (from_address to value : ℕ)
+    → kept.accounts from_address ≡ true → kept.accounts to ≡ true
+    → graft kept there (transfer from_address to value w) ≡ transfer from_address to value (graft kept there w)
+transfer-graft kept there w from_address to value is_from is_to =
+    let payer = account w from_address in
+    let less = with_balance (word.sub payer.balance value) payer in
+    let v = set_account from_address less w in
+    let payee = account v to in
+    let more = with_balance (word.add payee.balance value) payee in
+    let first : graft kept there v ≡ set_account from_address less (graft kept there w) =
+      set_account-graft kept there w from_address less is_from in
+    let paid : set_account from_address less (graft kept there w)
+        ≡ set_account from_address
+            (with_balance (word.sub (account (graft kept there w) from_address).balance value)
+              (account (graft kept there w) from_address)) (graft kept there w) =
+      ap (λ a. set_account from_address (with_balance (word.sub a.balance value) a) (graft kept there w))
+        (sym (account-graft kept there w from_address is_from)) in
+    let start : graft kept there (set_account to more v) ≡ set_account to more (graft kept there v) =
+      set_account-graft kept there v to more is_to in
+    let owed : set_account to more (graft kept there v)
+        ≡ set_account to
+            (with_balance (word.add (account (graft kept there v) to).balance value) (account (graft kept there v) to))
+            (graft kept there v) =
+      ap (λ a. set_account to (with_balance (word.add a.balance value) a) (graft kept there v))
+        (sym (account-graft kept there v to is_to)) in
+    start ∙ owed
+    ∙ ap (λ u. set_account to (with_balance (word.add (account u to).balance value) (account u to)) u) (first ∙ paid)
+
+pub bump_nonce-graft : (kept : Kept) (there w : World) (address : ℕ) → kept.accounts address ≡ true
+    → graft kept there (bump_nonce address w) ≡ bump_nonce address (graft kept there w)
+bump_nonce-graft kept there w address is =
+    let a = account w address in
+    set_account-graft kept there w address (record a { nonce = a.nonce + 1 }) is
+    ∙ ap (λ a. set_account address (record a { nonce = a.nonce + 1 }) (graft kept there w))
+        (sym (account-graft kept there w address is))
+
+pub set_code-graft : (kept : Kept) (there w : World) (address : ℕ) (code : List ℕ) → kept.accounts address ≡ true
+    → graft kept there (set_code address code w) ≡ set_code address code (graft kept there w)
+set_code-graft kept there w address code is =
+    set_account-graft kept there w address (record (account w address) { code = code }) is
+    ∙ ap (λ a. set_account address (record a { code = code }) (graft kept there w))
+        (sym (account-graft kept there w address is))
+
+-- ---- Storage
+
+pub storage-graft : (kept : Kept) (there w : World) (address key : ℕ)
+    → kept.slots address key ≡ true → storage (graft kept there w) address key ≡ storage w address key
+storage-graft kept there w address key is = grind only (is)
+
+pub original-graft : (kept : Kept) (there w : World) (address key : ℕ)
+    → kept.slots address key ≡ true → original (graft kept there w) address key ≡ original w address key
+original-graft kept there w address key is =
+    ap (λ now. cond (is_in (w.created address)) 0 (elim (w.originals address key) [ none ↦ now | some value ↦ value ]))
+      (storage-graft kept there w address key is)
+
+pub set_storage-graft : (kept : Kept) (there w : World) (address key value : ℕ) → kept.slots address key ≡ true
+    → graft kept there (set_storage address key value w) ≡ set_storage address key value (graft kept there w)
+set_storage-graft kept there w address key value is =
+    λ i. record (graft kept there w) {
+      slots = set-graft kept.slots there.slots w.slots address key value is i;
+      originals = keep_first address key (sym (storage-graft kept there w address key is) i) w.originals
+    }
+
+clear-choose : {V : Type 0} (keeps : ℕ → ℕ → Bool) (there here : ℕ → ℕ → Option V) (row : ℕ)
+    → ((key : ℕ) → keeps row key ≡ true) → (r k : ℕ)
+    → choose keeps there (update here row nothing) r k ≡ update (choose keeps there here) row nothing r k
+clear-choose keeps there here row kept r k = grind only (kept k)
+
+pub start_creation-graft : (kept : Kept) (there w : World) (address : ℕ)
+    → ((key : ℕ) → kept.slots address key ≡ true)
+    → graft kept there (start_creation address w) ≡ start_creation address (graft kept there w)
+start_creation-graft kept there w address is =
+    λ i. record (graft kept there w) {
+      slots = record (graft_journal kept.slots there.slots w.slots) {
+        now = λ r k. clear-choose kept.slots there.slots.now w.slots.now address is r k i
+      };
+      created = update w.created address (some tt)
+    }
+
+-- ---- What the graft doesn't change
+
+pub graft-cond : (kept : Kept) (there : World) (b : Bool) (v w : World)
+    → graft kept there (cond b v w) ≡ cond b (graft kept there v) (graft kept there w)
+graft-cond _ _ true _ _ = refl
+graft-cond _ _ false _ _ = refl
+
+pub touch-graft : (kept : Kept) (there w : World) (address : ℕ)
+    → graft kept there (touch address w) ≡ touch address (graft kept there w)
+touch-graft kept there w address = graft-cond kept there _ w _
+
+pub touch_slot-graft : (kept : Kept) (there w : World) (address key : ℕ)
+    → graft kept there (touch_slot address key w) ≡ touch_slot address key (graft kept there w)
+touch_slot-graft kept there w address key = graft-cond kept there _ w _
+
+-- Moves ether away from an account that may be deleted.
+pub retire-graft : (kept : Kept) (there w : World) (burns : Bool) (address to : ℕ)
+    → kept.accounts address ≡ true → kept.accounts to ≡ true
+    → graft kept there (retire burns address to w) ≡ retire burns address to (graft kept there w)
+retire-graft kept there w burns address to is is_to =
+    let moved : (value : ℕ)
+        → graft kept there (transfer address to value w) ≡ transfer address to value (graft kept there w) =
+      λ value. transfer-graft kept there w address to value is is_to in
+    let all = (account w address).balance in
+    let v = transfer address to all w in
+    let left : (u : World) → World = λ u. cond burns (set_account address (with_balance 0 (account u address)) u) u in
+    let left-graft : graft kept there (left v) ≡ left (graft kept there v) =
+      graft-cond kept there burns (set_account address (with_balance 0 (account v address)) v) v
+      ∙ ap (λ u. cond burns u (graft kept there v))
+          (set_account-graft kept there v address (with_balance 0 (account v address)) is
+            ∙ ap (λ a. set_account address (with_balance 0 a) (graft kept there v))
+                (sym (account-graft kept there v address is))) in
+    let same : graft kept there v ≡ transfer address to (account (graft kept there w) address).balance (graft kept there w) =
+      moved all
+      ∙ ap (λ a. transfer address to a.balance (graft kept there w)) (sym (account-graft kept there w address is)) in
+    graft-cond kept there (was_created w address) (destroy address (left v)) v
+    ∙ ap (λ u. cond (was_created w address) (destroy address u) (graft kept there v)) left-graft
+    ∙ ap (λ u. cond (was_created w address) (destroy address (left u)) u) same
+
+-- ---- Checkpoints
+
+commit-journal : {V : Type 0} (keeps : ℕ → ℕ → Bool) (there it : Journal V)
+    → graft_journal keeps there (tables.commit it) ≡ tables.commit (graft_journal keeps there it)
+commit-journal _ _ record { now = _; saved = []; start = _; base = _ } = refl
+commit-journal _ _ record { now = _; saved = _ ∷ _; start = _; base = _ } = refl
+
+revert-journal : {V : Type 0} (keeps : ℕ → ℕ → Bool) (there it : Journal V)
+    → graft_journal keeps there (tables.revert it) ≡ tables.revert (graft_journal keeps there it)
+revert-journal _ _ record { now = _; saved = []; start = _; base = _ } = refl
+revert-journal _ _ record { now = _; saved = _ ∷ _; start = _; base = _ } = refl
+
+pub checkpoint-graft : (kept : Kept) (there w : World)
+    → graft kept there (checkpoint w) ≡ checkpoint (graft kept there w)
+checkpoint-graft _ _ _ = refl
+
+pub commit-graft : (kept : Kept) (there w : World) → graft kept there (commit w) ≡ commit (graft kept there w)
+commit-graft kept there w =
+    λ i. record (commit (graft kept there w)) {
+      accounts = commit-journal (in_first kept.accounts) there.accounts w.accounts i;
+      slots = commit-journal kept.slots there.slots w.slots i
+    }
+
+pub revert-graft : (kept : Kept) (there w : World) → graft kept there (revert w) ≡ revert (graft kept there w)
+revert-graft kept there w =
+    λ i. record (revert (graft kept there w)) {
+      accounts = revert-journal (in_first kept.accounts) there.accounts w.accounts i;
+      slots = revert-journal kept.slots there.slots w.slots i
+    }
+
+-- ---- What was looked at
+
+see-either : (there here : ℕ → Option ⊤) (address other : ℕ)
+    → either (there other) (update here address (some tt) other)
+      ≡ update (λ a. either (there a) (here a)) address (some tt) other
+see-either there here address other = both (eqb other address) (there other) (here other)
+  where
+    both : (b : Bool) (x y : Option ⊤) → either x (cond b (some tt) y) ≡ cond b (some tt) (either x y)
+    both true none _ = refl
+    both true (some _) _ = refl
+    both false _ _ = refl
+
+pub see-graft : (kept : Kept) (there w : World) (address : ℕ)
+    → graft kept there (see address w) ≡ see address (graft kept there w)
+see-graft kept there w address =
+    λ i. record (graft kept there w) {
+      access = record ((graft kept there w).access) {
+        accounts = λ other. see-either there.access.accounts w.access.accounts address other i
+      }
+    }
+
+see_slot-either : (there here : ℕ → ℕ → Option ⊤) (address key r k : ℕ)
+    → either (there r k) (put here address key (some tt) r k)
+      ≡ put (λ a b. either (there a b) (here a b)) address key (some tt) r k
+see_slot-either there here address key r k = both (eqb r address) refl
+  where
+    both : (b : Bool) → eqb r address ≡ b
+        → either (there r k) (cond b (update (here address) key (some tt)) (here r) k)
+          ≡ cond b (update (λ b. either (there address b) (here address b)) key (some tt))
+              (λ b. either (there r b) (here r b)) k
+    both true is =
+      let same : r ≡ address = grind only (is) in
+      subst (λ r. either (there r k) (update (here address) key (some tt) k)
+          ≡ update (λ b. either (there address b) (here address b)) key (some tt) k)
+        (sym same) (see-either (there address) (here address) key k)
+    both false _ = refl
+
+pub see_slot-graft : (kept : Kept) (there w : World) (address key : ℕ)
+    → graft kept there (see_slot address key w) ≡ see_slot address key (graft kept there w)
+see_slot-graft kept there w address key =
+    λ i. record (graft kept there w) {
+      access = record ((graft kept there w).access) {
+        slots = λ r k. see_slot-either there.access.slots w.access.slots address key r k i
+      }
+    }
+
+-- ---- The end of a transaction
+
+-- ---- What is kept
+
+pub covers-see : (kept : Kept) (w : World) (address : ℕ)
+    → Covers kept (see address w) → (kept.accounts address ≡ true) × Covers kept w
+covers-see kept w address covers =
+    (covers.accounts address grind,
+      record {
+        accounts = λ other held. covers.accounts other (grind only (held));
+        slots = covers.slots;
+        created = covers.created
+      })
+
+pub covers-see_slot : (kept : Kept) (w : World) (address key : ℕ)
+    → Covers kept (see_slot address key w) → (kept.slots address key ≡ true) × Covers kept w
+covers-see_slot kept w address key covers =
+    (covers.slots address key grind,
+      record {
+        accounts = covers.accounts;
+        slots = λ other k held. covers.slots other k (grind only (held));
+        created = covers.created
+      })
+
+pub covers-start_creation : (kept : Kept) (w : World) (address : ℕ)
+    → Covers kept (start_creation address w) → ((key : ℕ) → kept.slots address key ≡ true) × Covers kept w
+covers-start_creation kept w address covers =
+    (λ key. covers.created address key grind,
+      record {
+        accounts = covers.accounts;
+        slots = covers.slots;
+        created = λ other k was. covers.created other k (grind only (was))
+      })
+
+-- Only the marks matter for that.
+pub covers-same : (kept : Kept) (w v : World)
+    → v.access ≡ w.access → v.created ≡ w.created → Covers kept v → Covers kept w
+covers-same kept w v access created covers = record {
+    accounts =
+      subst (λ (it : Access). (a : ℕ) → is_held (it.accounts a) ≡ true → kept.accounts a ≡ true) access covers.accounts;
+    slots = subst (λ (it : Access). (a k : ℕ) → is_held (it.slots a k) ≡ true → kept.slots a k ≡ true) access covers.slots;
+    created = subst (λ (it : ℕ → Option ⊤). (a k : ℕ) → is_in (it a) ≡ true → kept.slots a k ≡ true) created covers.created
+  }
+
+-- ---- At the start of a transaction
+
+either-none : (it other : Option ⊤) → other ≡ none → either it other ≡ it
+either-none none _ is = is
+either-none (some _) _ _ = refl
+
+same_journal : {V : Type 0} (keeps : ℕ → ℕ → Bool) (there here : Journal V)
+    → ((row key : ℕ) → keeps row key ≡ true → here.now row key ≡ there.now row key)
+    → (row key : ℕ) → choose keeps there.now here.now row key ≡ there.now row key
+same_journal keeps there here same row key = by (keeps row key) (same row key)
+  where
+    by : (is : Bool) → (is ≡ true → here.now row key ≡ there.now row key)
+        → cond is (here.now row key) (there.now row key) ≡ there.now row key
+    by true same = same refl
+    by false _ = refl
+
+-- If both worlds agree on what is kept, nothing comes from the one where the transaction is to run ahead.
+pub graft-same : (kept : Kept) (there here : World) → Agrees kept there here → graft kept there here ≡ there
+graft-same kept there here agrees =
+    ap (graft kept there) agrees.is_first_here
+    ∙ ap (λ there. graft kept there (next_transaction here)) agrees.is_first
+    ∙ (λ i. record (next_transaction there) {
+        accounts = record (tables.restart there.accounts) { now = λ row key. accounts row key i };
+        slots = record (tables.restart there.slots) {
+          now = λ row key. same_journal kept.slots there.slots here.slots agrees.slots row key i
+        };
+        access = record (there.access) {
+          accounts = λ address.
+            either-none (there.access.accounts address) (here.access.accounts address) (agrees.unseen address) i;
+          slots = λ address key.
+            either-none (there.access.slots address key) (here.access.slots address key) (agrees.unseen_slots address key) i
+        }
+      })
+    ∙ sym agrees.is_first
+  where
+    in_row : (row key : ℕ) → in_first kept.accounts row key ≡ true
+        → here.accounts.now row key ≡ there.accounts.now row key
+    in_row row key is =
+      let first : row ≡ 0 = grind only (is) in
+      let held : kept.accounts key ≡ true = grind only (is) in
+      subst (λ row. here.accounts.now row key ≡ there.accounts.now row key) (sym first) (agrees.accounts key held)
+
+    accounts : (row key : ℕ)
+        → choose (in_first kept.accounts) there.accounts.now here.accounts.now row key ≡ there.accounts.now row key
+    accounts = same_journal (in_first kept.accounts) there.accounts here.accounts in_row
+
+-- A mark that the other world has comes along.
+pub see-there : (kept : Kept) (there here : World) (address : ℕ)
+    → graft kept (see address there) here ≡ see address (graft kept there here)
+see-there kept there here address =
+    λ i. record (graft kept there here) {
+      access = record ((graft kept there here).access) { accounts = λ other. marks other i }
+    }
+  where
+    marks : (other : ℕ)
+        → either (update there.access.accounts address (some tt) other) (here.access.accounts other)
+          ≡ update (λ other. either (there.access.accounts other) (here.access.accounts other)) address (some tt) other
+    marks other = grind

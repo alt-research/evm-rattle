@@ -131,12 +131,12 @@ guess-impl-Field-inverse-returns known prime =
     let odd = known.bounded.ensures.value.0 in
     elim known.if-is_same.branch [
       | inl way ↦
-        let same : value p known.mul-2.result ≡ value p known.one.result =
+        let same : value p known.mul.result ≡ value p known.one.result =
           grind_qf only (known.is_same.ensures.value, way.if-is_same.is) in
         ap (value p) way.value-is
-        ∙ guessed p (value p known.args.a) (value p known.mul-guess.result) prime
-            (value-below p known.args.a odd) (value-below p known.mul-guess.result odd)
-            (sym known.mul-2.ensures.value ∙ same ∙ known.one.ensures.value)
+        ∙ guessed p (value p known.args.a) (value p known.guessed-guess.result) prime
+            (value-below p known.args.a odd) (value-below p known.guessed-guess.result odd)
+            (sym known.mul.ensures.value ∙ same ∙ known.one.ensures.value)
       | inr way ↦ ap (value p) way.value-is ∙ way.invert.ensures.value
     ]
 

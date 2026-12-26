@@ -112,6 +112,30 @@ fn of_bn254()
     assert!(agrees(&case));
 }
 
+/// Whether the guess is the inverse, so that `inverse` needs no power
+fn is_guessed(modulus: U256, number: u64) -> bool
+    requires { specs.IsModulus modulus }
+{
+    let field = Field::new(modulus);
+    let a = field.element(U256::from_u64(number));
+    field.is_same(field.mul(a, field.guessed(a)), field.one())
+}
+
+/// Numbers for which the steps end with a small number below 0, whose last digit is 0 unless the others are carried
+#[test]
+fn guesses_inverses()
+    panics_only_if { ⊤ }
+{
+    let p = U256::new(0x3c208c16d87cfd47, 0x97816a916871ca8d, 0xb85045b68181585d, 0x30644e72e131a029);
+    assert!(is_guessed(p, 1) && is_guessed(p, 2) && is_guessed(p, 3));
+    let n = U256::new(0x43e1f593f0000001, 0x2833e84879b97091, 0xb85045b68181585d, 0x30644e72e131a029);
+    assert!(is_guessed(n, 229) && is_guessed(n, 258));
+    let n = U256::new(0xbfd25e8cd0364141, 0xbaaedce6af48a03b, 0xfffffffffffffffe, 0xffffffffffffffff);
+    assert!(is_guessed(n, 342) && is_guessed(n, 556));
+    let p = U256::new(0xffffffffffffffff, 0x00000000ffffffff, 0x0000000000000000, 0xffffffff00000001);
+    assert!(is_guessed(p, 11) && is_guessed(p, 13));
+}
+
 /// Not a prime: 2^256 - 1, with the largest number below it
 #[test]
 fn of_the_largest_modulus()

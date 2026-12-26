@@ -127,26 +127,36 @@ fn reduced(a: i64, x: Digits, b: i64, y: Digits, p: Digits, inverse: u64) -> Dig
     Digits { d0: low(s1), d1: low(s2), d2: low(s3), d3: low(s4), d4: word(s4 >> 62).cast_signed() }
 }
 
-/// Carries what is over in each digit, once p is added if the number is below 0.
+/// The same number, with 0 to 2^62 - 1 in each digit but the last. So only the last one has a sign.
+fn carried(a: Digits) -> Digits {
+    let d1 = a.d1.wrapping_add(a.d0 >> 62);
+    let d2 = a.d2.wrapping_add(d1 >> 62);
+    let d3 = a.d3.wrapping_add(d2 >> 62);
+    let d4 = a.d4.wrapping_add(d3 >> 62);
+    let mask = MASK as i64;
+    Digits { d0: a.d0 & mask, d1: d1 & mask, d2: d2 & mask, d3: d3 & mask, d4 }
+}
+
+/// Adds p if the number is below 0, as the last digit says.
 fn settled(a: Digits, p: Digits) -> Digits {
     let below = a.d4 >> 63;
-    let d0 = a.d0.wrapping_add(p.d0 & below);
-    let d1 = a.d1.wrapping_add(p.d1 & below).wrapping_add(d0 >> 62);
-    let d2 = a.d2.wrapping_add(p.d2 & below).wrapping_add(d1 >> 62);
-    let d3 = a.d3.wrapping_add(p.d3 & below).wrapping_add(d2 >> 62);
-    let d4 = a.d4.wrapping_add(p.d4 & below).wrapping_add(d3 >> 62);
-    let mask = MASK as i64;
-    Digits { d0: d0 & mask, d1: d1 & mask, d2: d2 & mask, d3: d3 & mask, d4 }
+    carried(Digits {
+        d0: a.d0.wrapping_add(p.d0 & below),
+        d1: a.d1.wrapping_add(p.d1 & below),
+        d2: a.d2.wrapping_add(p.d2 & below),
+        d3: a.d3.wrapping_add(p.d3 & below),
+        d4: a.d4.wrapping_add(p.d4 & below),
+    })
 }
 
 fn negated(a: Digits) -> Digits {
-    Digits {
+    carried(Digits {
         d0: a.d0.wrapping_neg(),
         d1: a.d1.wrapping_neg(),
         d2: a.d2.wrapping_neg(),
         d3: a.d3.wrapping_neg(),
         d4: a.d4.wrapping_neg(),
-    }
+    })
 }
 
 /// Most likely the inverse of a number below an odd p, where `inverse` is that of p modulo 2^62
@@ -173,6 +183,15 @@ pub(crate) fn guess(a: Limbs, modulus: Limbs, inverse: u64) -> Limbs {
 }
 
 impl Field {
+    /// Most likely the inverse, but for 0
+    pub(crate) fn guessed(&self, a: Limbs) -> Limbs
+        ensures { result < self.now }
+    {
+        // `a` is 2^256 times what it stands for, and so has to be the inverse. Each product here multiplies by 2^256.
+        let guess = guess(a, self.modulus, self.factor.wrapping_neg() & MASK);
+        self.mul(self.square, self.mul(self.square, guess))
+    }
+
     /// The inverse, if p is a prime. For 0 it is 0. It takes less time than `invert`, but for 0.
     pub fn inverse(&self, a: Limbs) -> Limbs
         requires { a < self.now }
@@ -184,9 +203,7 @@ impl Field {
         ensures below { result < self.now }
     {
         self.bounded();
-        // `a` is 2^256 times what it stands for, and so has to be the inverse. Each product here multiplies by 2^256.
-        let guess = guess(a, self.modulus, self.factor.wrapping_neg() & MASK);
-        let guess = self.mul(self.square, self.mul(self.square, guess));
+        let guess = self.guessed(a);
         if self.is_same(self.mul(a, guess), self.one()) { guess } else { self.invert(a) }
     }
 }

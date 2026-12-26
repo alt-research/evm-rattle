@@ -1,4 +1,4 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, inl, inr, refl
 mod Ahead ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
@@ -12,9 +12,9 @@ from Rattle.tables.contracts use Table-read-Hidden
 use Rattle.transactions.crate.needs as needs
 from Rattle.transactions.crate.proofs.Running use ends
 from Rattle.transactions.specs use
-    Executes, Transaction, Used, account, base_cost, blob_hashes, block_part, env_for, floor_cost, is_valid, launched,
-    paid, receipt, refused, remaining, settled
-from Rattle.transactions.specs.Ahead use Plan, RanAhead, RanThere, taken_over
+    Executes, Receipt, Transaction, Used, account, base_cost, blob_hashes, block_part, env_for, floor_cost, is_valid,
+    launched, paid, receipt, refused, remaining, settled
+from Rattle.transactions.specs.Ahead use IsLike, Leaves, Plan, RanAhead, RanThere, taken_over
 from Rattle.transactions.specs.Costs use capped
 from Rattle.transactions.specs.Grafts use begun
 from Rattle.transactions.specs.Lemmas.Traces use takes-over
@@ -23,8 +23,12 @@ from Rattle.world.specs use World, see
 from Rattle.world.specs.Traces use Trace, ended
 from native.List use get_elem?, length
 from std.Bool use true
-from std.Option use some, some-injective
+from std.Option use Option, none, some, some-injective
 from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+like_itself : (receipt : Option Receipt) (w : World) → IsLike receipt w w
+like_itself none _ = refl
+like_itself (some _) _ = refl
 
 -- What the first step needs of a valid transaction
 begins : (env : Env) (used : Used) (tx : Transaction) (w : World) → is_valid env used tx w ≡ true
@@ -132,3 +136,15 @@ mod _ {𝓁} ⦃the-Table-read : Table-read-Hidden {𝓁}⦄ ⦃the-world-World-
         subst (λ it. Executes env used tx w (some it) after)
           (sym (closed.0 ∙ ap (receipt env.fork tx left ending) here)) executes,
         ap ended (closed.1 ∙ ap (settled env tx left) here) ∙ like)
+
+  -- Whether it waited or not, the world is still the one from before.
+  pub ahead-execute_taking-returns : needs.ahead-execute_taking-returns-goal {𝓁}
+  ahead-execute_taking-returns known =
+      let same : known.after-match-ahead.world ≡ known.args.world.old =
+        elim known.after-match-ahead.branch
+          [ inl way ↦ way.world-is ∙ way.use_wait.ensures.value
+          | inr way ↦ way.world-is ] in
+      subst (λ w. Leaves known.args.env.old known.args.used.now known.args.tx w known.execute_knowing.result
+          known.args.world.new)
+        same (known.args.world.new, known.execute_knowing.ensures.value,
+          like_itself known.execute_knowing.result known.args.world.new)

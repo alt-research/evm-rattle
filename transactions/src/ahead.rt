@@ -154,6 +154,16 @@ impl Results {
         }
     }
 
+    /// Whether a helper is at it right now
+    #[partial]
+    fn is_busy(&self, place: usize) -> bool {
+        let Some(it) = self.places.get(place) else {
+            return false;
+        };
+        let state = it.state.lock();
+        if let State::Started = &*state { true } else { false }
+    }
+
     /// What is left at this place. If a helper is at it, this waits.
     #[partial]
     fn take(&self, place: usize) -> Option<Ran>
@@ -184,6 +194,17 @@ impl Results {
     }
 }
 
+/// Before this thread waits for a helper, it brings the tries under the state's root up to date. That has to be done
+/// anyway, and then less of it is left for the end of the block.
+#[partial]
+fn use_wait(world: &mut World, ahead: &Results, place: usize)
+    ensures { world.new ≡ world.old }
+{
+    if ahead.is_busy(place) {
+        world.root();
+    }
+}
+
 /// The same as `execute_knowing`, up to what the block forgets when a transaction ends. If the transaction at this
 /// place ran ahead and all that it looked at is the same here, this takes over what it did.
 #[partial]
@@ -197,6 +218,7 @@ pub fn execute_taking(
     ensures block { specs.block_part env.new ≡ specs.block_part env.old }
 {
     if let Some(ahead) = ahead {
+        use_wait(world, ahead, place);
         if let Some(ran) = ahead.take(place) {
             if world.suits(&ran.trace) {
                 return take_over(world, env, used, &tx, ran);

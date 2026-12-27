@@ -364,7 +364,8 @@ impl Machine {
     }
 
     /// Runs until the first frame ends, or a precompiled contract is called. One of them always comes, since each turn
-    /// uses gas up. `watch` sees each opcode first.
+    /// uses gas up. `watch` sees each opcode first, if it wants to. Otherwise the blocks of a contract that is run a lot
+    /// go in one go.
     pub fn run<W: Watch>(&mut self, env: &Env, world: &mut World, watch: &mut W) -> Turn
         ensures {
             (n : ℕ)
@@ -373,6 +374,9 @@ impl Machine {
         ensures finished { result ≢ specs.machines.going }
     {
         loop {
+            if !watch.sees_steps() {
+                self.frame.run_blocks(env);
+            }
             watch.step(self);
             match self.turn(env, world) {
                 Turn::GoesOn => {}

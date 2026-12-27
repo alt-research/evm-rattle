@@ -9,6 +9,11 @@ pub trait Watch {
     /// The message of a valid transaction begins, with what is left of the gas.
     fn start(&mut self, gas: Gas) {}
 
+    /// Whether `step` has to be called before each opcode. If not, a run may take many opcodes at once.
+    fn sees_steps(&self) -> bool {
+        true
+    }
+
     /// The machine is about to run the opcode at `machine.pc()`. Precompiled contracts have no such steps.
     fn step(&mut self, machine: &Machine);
 
@@ -17,6 +22,11 @@ pub trait Watch {
 }
 
 impl Watch for () {
+    #[inline]
+    fn sees_steps(&self) -> bool {
+        false
+    }
+
     #[inline]
     fn step(&mut self, machine: &Machine) {}
 }

@@ -331,7 +331,7 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 | Does whoever runs a block read its transactions with `signed`? | `whole::apply` does. For whoever calls `execute` or `execute_block` it is theirs to do, and [the next section](#what-the-caller-has-to-see-to) lists what else is |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory or of stack? | Gas limits what a contract can use, but nothing proves that your machine has it. Calls and creations of contracts don't use the program's stack. The functions that call themselves go as deep as a key of a trie has nibbles, which is 64, or halve a list. A program that runs out of either dies |
-| Is it fast? | That is measured, not proved. The 400 blocks of the private network in the [README's table](README.md#testing), with 72 transactions on average, take about 45 ms each on one thread and 9 ms with 15 threads more, on an Intel Xeon at 2.2 GHz. That says nothing about a block that somebody has made to be slow |
+| Is it fast? | That is measured, not proved. The 400 blocks of the private network in the [README's table](README.md#testing), with 72 transactions on average, take about 45 ms each on one thread and 10 ms with 15 threads more, on an Intel Xeon at 2.2 GHz. A full block of the test network Hoodi, with contracts that run for long, takes 80 ms on one thread. That says nothing about a block that somebody has made to be slow |
 
 ## What the caller has to see to
 

@@ -250,7 +250,9 @@ impl Room {
     }
 }
 
-/// Some threads that help to apply blocks, one block after the other. They end after it is dropped.
+/// Some threads that help to apply blocks, one block after the other. They end by themselves soon after it is dropped,
+/// and nobody waits for that. It is meant for one caller at a time. If two threads apply blocks with it at once, the
+/// results are the same, but each may take away the other's help, and waits until its helpers are done.
 pub struct Crew {
     room: Arc<Room>,
     size: usize,

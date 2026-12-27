@@ -190,6 +190,10 @@ thread waits for that one. It also waits for a thread that is running the transa
 is. Before that, it brings the tries under the state's root up to date, which is proved to leave the
 world as it is.
 
+Both have a limit. The threads that help with a block begin with no more transactions once they have
+used three times the gas that its header names, and `Known` keeps at most 64 times 256 answers. A block
+comes to the same with any limit, which is proved. That the limits hold is tested.
+
 The threads share all this under locks, whose contracts are Rattle's own. They don't promise that a
 thread gets its turn, and `apply` isn't proved to end either. While a thread runs a transaction ahead or
 works out an answer it can only wait for an answer that another one is working out, and whoever does that

@@ -1,4 +1,4 @@
-//! Calls with large inputs, which the new frame reads where they are
+//! Calls with large inputs, which the new frame reads where they are, and code that runs block by block
 
 use super::*;
 use tables::Table;
@@ -26,8 +26,26 @@ fn env() -> Env {
     }
 }
 
+/// Counts the opcodes, and so has them run one by one.
+#[derive(Drop)]
+struct Steps {
+    seen: u64,
+}
+
+impl Watch for Steps {
+    fn step(&mut self, machine: &Machine) {
+        self.seen = self.seen.saturating_add(1);
+    }
+}
+
 /// Calls the first of two contracts, at 1 and 2 + 2^8.
 fn run(first: &[u8], second: &[u8], gas: u64) -> Option<Ending>
+    panics_only_if { ⊤ }
+{
+    watched(first, second, gas, &mut ())
+}
+
+fn watched<W: Watch>(first: &[u8], second: &[u8], gas: u64, watch: &mut W) -> Option<Ending>
     panics_only_if { ⊤ }
 {
     let me = U256::from_u64(0x101);
@@ -36,7 +54,7 @@ fn run(first: &[u8], second: &[u8], gas: u64) -> Option<Ending>
     world.set_account(me, Account::new(1, none, first.to_vec()));
     world.set_account(U256::from_u64(0x102), Account::new(1, none, second.to_vec()));
     let (mut machine, _) = Machine::call(Fork::Osaka, &mut world, none, me, none, Vec::new(), Gas::new(gas, 0));
-    match machine.run(&env(), &mut world, &mut ()) {
+    match machine.run(&env(), &mut world, watch) {
         Turn::Done(ending) => Some(ending),
         _ => None,
     }
@@ -76,4 +94,83 @@ fn of_many_inputs()
     ];
     let ending = run(&first, &[], 200_000_000).unwrap();
     assert!(!ending.is_ok && ending.gas.left() == 0);
+}
+
+/// Runs code block by block and step by step, and checks that both come to the same.
+fn agree(code: &[u8], gas: u64) -> (Ending, u64)
+    panics_only_if { ⊤ }
+{
+    let mut steps = Steps { seen: 0 };
+    let one = run(code, &[], gas).unwrap();
+    let other = watched(code, &[], gas, &mut steps).unwrap();
+    assert!(one.is_ok == other.is_ok && one.gas.left() == other.gas.left() && one.output == other.output);
+    (one, steps.seen)
+}
+
+/// 256 rounds with arithmetic, memory, the gas that is left, copies and swaps, and a comparison before the jump
+const ROUNDS: [u8; 52] = [
+    0x5f, 0x5b, // i = 0, and the start of a round
+    0x80, 0x60, 0x05, 0x02, 0x61, 0xff, 0xff, 0x16, // i * 5 & 0xffff
+    0x81, 0x90, 0x03, 0x60, 0x20, 0x52, // MSTORE(32, that - i)
+    0x60, 0x20, 0x51, 0x5f, 0x51, 0x01, 0x5f, 0x52, // MSTORE(0, MLOAD(0) + MLOAD(32))
+    0x5a, 0x60, 0x40, 0x51, 0x18, 0x60, 0x40, 0x52, // MSTORE(64, MLOAD(64) ^ GAS)
+    0x60, 0x01, 0x01, 0x80, 0x61, 0x01, 0x00, 0x11, // i += 1, and whether 256 > i
+    0x60, 0x01, 0x57, // Once more
+    0x60, 0x60, 0x5f, 0xf3, // RETURN(0, 96)
+    0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn of_blocks()
+    panics_only_if { ⊤ }
+{
+    let (ending, steps) = agree(&ROUNDS, 1_000_000);
+    assert!(ending.is_ok && ending.output.len() == 96 && steps == 256 * 31 + 4);
+    // 4 * (0 + 1 + .. + 255)
+    assert!(U256::read(&ending.output, 0) == U256::from_u64(130_560));
+}
+
+/// The gas runs out at each place in a round, and just doesn't.
+#[test]
+fn of_blocks_without_gas()
+    panics_only_if { ⊤ }
+{
+    let (ending, _) = agree(&ROUNDS, 1_000_000);
+    let used = 1_000_000u64.saturating_sub(ending.gas.left());
+    for less in 0..300u64 {
+        let (short, _) = agree(&ROUNDS, used.saturating_sub(less));
+        assert!(short.is_ok == (less == 0));
+    }
+}
+
+/// Each round leaves a word on the stack, until there is no room for one more. Another code takes one too many.
+#[test]
+fn of_blocks_without_room()
+    panics_only_if { ⊤ }
+{
+    let (full, steps) = agree(&[0x5b, 0x5a, 0x5f, 0x56], 1_000_000);
+    assert!(!full.is_ok && steps > 3000);
+    // 200 rounds that leave a word each, and then rounds that take one each, for good
+    let code = [
+        0x5f, 0x5b, 0x60, 0x01, 0x01, 0x80, 0x80, 0x60, 0xc8, 0x11, 0x60, 0x01, 0x57, // Leaves words
+        0x5b, 0x50, 0x60, 0x0d, 0x56, // Takes them
+    ];
+    let (empty, steps) = agree(&code, 1_000_000);
+    assert!(!empty.is_ok && steps > 2000);
+}
+
+/// Memory far away costs more gas than there is, wherever it is.
+#[test]
+fn of_blocks_far_away()
+    panics_only_if { ⊤ }
+{
+    for far in [0x20u8, 0x40, 0x80, 0xff] {
+        // 64 rounds that write to memory, further away the higher the round
+        let code = [
+            0x5f, 0x5b, 0x80, 0x80, 0x60, far, 0x02, 0x52, 0x60, 0x01, 0x01, 0x80, 0x60, 0x40, 0x11, 0x60, 0x01, 0x57,
+            0x5f, 0x5f, 0x80, 0x19, 0x52, 0x00, // And once to the last place that there is
+        ];
+        let (ending, _) = agree(&code, 1_000_000);
+        assert!(!ending.is_ok && ending.gas.left() == 0);
+    }
 }

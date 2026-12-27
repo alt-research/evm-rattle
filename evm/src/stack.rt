@@ -1,13 +1,17 @@
 //! The stack of words
 //!
-//! Each frame needs a stack of 32 KB, which takes longer to allocate and to fill than many a contract runs. So a frame
-//! keeps the buffers of the frames that ran above it, and the next one writes over what is left there.
+//! A full stack has 32 KB, which take longer to allocate and to fill than many a contract runs. So a stack's buffer
+//! starts small, and grows when it is full. A frame also keeps the buffers of the frames that ran above it, and the
+//! next one writes over what is left there.
 
 use std::marker::Model;
 use word::U256;
 
 ghost { from native.List use get_elem?, length, take };
 ghost { from std.List use reverse };
+
+/// How many words a new buffer has room for. This was faster than 64 or 128.
+const SMALL: usize = 32;
 
 /// Up to 1024 words. A clause sees them from the top down.
 #[derive(Drop)]
@@ -18,8 +22,8 @@ pub struct Stack {
     /// Buffers for the frames above this one, which mean nothing either
     spare: Vec<Vec<U256>>,
     ghost fits: {
-        (length items ≡ 1024) × (len ≤ 1024)
-        × ((i : ℕ) (words : List ℕ) → get_elem? spare i ≡ Some words → length words ≡ 1024)
+        (len ≤ length items) × (length items ≤ 1024)
+        × ((i : ℕ) (words : List ℕ) → get_elem? spare i ≡ Some words → length words ≤ 1024)
     },
 }
 
@@ -28,11 +32,47 @@ impl Model for Stack {
     ghost Stack = { λ items len spare. reverse (take len items) };
 }
 
+/// Makes room in a stack's buffer for `more` words after the first `len`, which stay as they are.
+///
+/// A clause can't tell how much room a `Stack` has. So this takes its fields, for code that then writes to them.
+#[inline(always)]
+pub(crate) fn reserve(items: &mut Vec<U256>, len: usize, more: usize)
+    requires { len + more ≤ 1024 }
+    requires fits { (len ≤ length items.old) × (length items.old ≤ 1024) }
+    ensures { take len items.new ≡ take len items.old }
+    ensures room { len + more ≤ length items.new }
+    ensures fits { length items.new ≤ 1024 }
+{
+    if items.len() < len + more {
+        grow(items, len + more);
+    }
+}
+
+/// Makes a buffer large enough for `needed` words, and at least twice as large if that isn't too much. Only the new
+/// words are filled. If no stack may have that many, nothing changes and the result is false.
+#[cold]
+#[inline(never)]
+fn grow(items: &mut Vec<U256>, needed: usize) -> bool
+    requires { (length items.old < needed) × (length items.old ≤ 1024) }
+    ensures { take (length items.old) items.new ≡ items.old }
+    ensures fits { length items.new ≤ 1024 }
+    ensures room { result ≡ true → needed ≤ length items.new }
+    ensures full { result ≡ false → 1024 < needed }
+{
+    if needed > 1024 {
+        return false;
+    }
+    let double = 2 * items.len();
+    let size = if double < needed { needed } else if double < 1024 { double } else { 1024 };
+    items.resize(size, U256::from_u64(0));
+    true
+}
+
 impl Stack {
     pub fn new() -> Stack
         ensures { result ≡ [] }
     {
-        Stack { items: vec![U256::from_u64(0); 1024], len: 0, spare: Vec::new() }
+        Stack { items: vec![U256::from_u64(0); SMALL], len: 0, spare: Vec::new() }
     }
 
     /// The stack of a frame above this one. All the spare buffers go along, until `below` gives them back.
@@ -43,7 +83,7 @@ impl Stack {
         let mut spare = std::mem::replace(&mut self.spare, Vec::new());
         let items = match spare.pop() {
             Some(items) => items,
-            None => vec![U256::from_u64(0); 1024],
+            None => vec![U256::from_u64(0); SMALL],
         };
         Stack { items, len: 0, spare }
     }
@@ -80,7 +120,7 @@ impl Stack {
     pub fn push(&mut self, word: U256) -> Option<()>
         ensures { specs.after result self.new ≡ specs.stack.push word self.old }
     {
-        if self.len >= 1024 {
+        if self.len >= self.items.len() && !grow(&mut self.items, self.len + 1) {
             return None;
         }
         self.items[self.len] = word;

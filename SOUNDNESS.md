@@ -166,12 +166,15 @@ proof that this is right. The block's own thread takes it only if the bytes are 
 itself, and otherwise opens them again. Nothing is proved of who does what in which order, and nothing
 rests on it.
 
-Then they run the block's transactions ahead of it, those of one sender in order. They start from the
-state before the block, so what they find out about the world may well be wrong. They leave two things.
+They also run the block's transactions ahead of it. Each one runs as soon as its signer is known, while
+others are still being opened. When all are known, those of a sender with several run once more, in
+order. All of them start from the state before the block, so what they find out about the world may well
+be wrong. They leave two things.
 
 One is how each transaction went (`Ran` in `transactions`): what it looked at, what it changed and how
-it ended, with the proof that it went like this in some world. The block's own thread compares all that
-the transaction looked at with its own world: each account, each slot, and for an account that the
+it ended, with the proof that it went like this in some world. The block's own thread takes it only if
+the transaction and the block's surroundings are the very ones that it has itself. Then it compares all
+that the transaction looked at with its own world: each account, each slot, and for an account that the
 transaction created, that it has no storage. Only if all of that is the same does it take over the
 changes. Otherwise it runs the transaction itself. `takes-over` in
 `transactions/specs/Lemmas/Traces.antt` proves that this comes to what `Executes` says, and `Applies`

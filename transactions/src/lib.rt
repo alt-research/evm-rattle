@@ -11,7 +11,7 @@ mod running;
 mod types;
 mod warming;
 
-pub use ahead::{Results, execute_taking};
+pub use ahead::{Results, Runs, execute_taking};
 pub use running::{execute, execute_knowing, execute_watched};
 pub use types::{Access, Authorization, Blobs, Receipt, Transaction, Used};
 pub use warming::touch_builtins;

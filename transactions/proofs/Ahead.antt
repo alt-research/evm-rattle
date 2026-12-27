@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget, inl, inr, refl
 mod Ahead ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.evm.contracts use machine-Machine-read-Hidden
 from Rattle.evm.specs.Calls use Ending
 from Rattle.evm.specs.Frames use Env
@@ -14,16 +14,16 @@ from Rattle.transactions.crate.proofs.Running use ends
 from Rattle.transactions.specs use
     Executes, Receipt, Transaction, Used, account, base_cost, blob_hashes, block_part, env_for, floor_cost, is_valid,
     launched, paid, receipt, refused, remaining, settled
-from Rattle.transactions.specs.Ahead use IsLike, Leaves, Plan, RanAhead, RanThere, taken_over
+from Rattle.transactions.specs.Ahead use IsLike, Leaves, RanAhead, taken_over
 from Rattle.transactions.specs.Costs use capped
 from Rattle.transactions.specs.Grafts use begun
 from Rattle.transactions.specs.Lemmas.Traces use takes-over
 from Rattle.world.contracts use world-World-read-Hidden
 from Rattle.world.specs use World, see
 from Rattle.world.specs.Traces use Trace, ended
-from native.List use get_elem?, length
+from native.List use length
 from std.Bool use true
-from std.Option use Option, none, some, some-injective
+from std.Option use Option, none, some
 from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
 
 like_itself : (receipt : Option Receipt) (w : World) → IsLike receipt w w
@@ -36,12 +36,11 @@ begins : (env : Env) (used : Used) (tx : Transaction) (w : World) → is_valid e
       × ((account w tx.sender).nonce < 2 ^ 64 - 1)
 begins env used tx w valid = grind
 
--- Whatever ran at this place of the plan is this transaction in this block.
-ahead_here : (plan : Plan) (place : ℕ) (env : Env) (tx : Transaction) (trace : Trace) (ending : Ending) (left : Gas)
-    → block_part plan.env ≡ block_part env → get_elem? plan.transactions place ≡ some tx
-    → RanThere plan place trace ending left → RanAhead env tx trace ending left
-ahead_here _ _ env tx trace ending left block there (it, here, ran) =
-    let same : it ≡ tx = some-injective it tx (sym here ∙ there) in
+-- Whatever ran in surroundings like these is this transaction in this block.
+ahead_here : (seen env : Env) (it tx : Transaction) (trace : Trace) (ending : Ending) (left : Gas)
+    → block_part seen ≡ block_part env → it ≡ tx
+    → RanAhead (block_part seen) it trace ending left → RanAhead env tx trace ending left
+ahead_here _ env it tx trace ending left block same ran =
     let all : RanAhead (block_part env) tx trace ending left =
       subst (λ tx. RanAhead (block_part env) tx trace ending left) same
         (subst (λ env. RanAhead env it trace ending left) block ran) in
@@ -70,13 +69,11 @@ mod _ {𝓁}
   ahead-run_ahead-invariant_of-result known =
       let env = known.args.env.old in
       let tx = known.copy_of-tx.result in
-      let plan : Plan = known.clone.result in
       let first = known.args.world.old in
       let last = known.borrow-run-2.new in
       let ending = known.run-ending.result.0 in
       let left = known.run-ending.result.1 in
       let trace = known.in_ok-trace.field-0 in
-      let same_plan : plan ≡ known.args.plan.now = known.clone.ensures.value in
       let shown = known.show.ensures.value in
       let begun_is = known.begin.ensures.value in
       let comes : Comes Answers (env_for env tx) (launched env tx (begun env tx first)).1 ending last =
@@ -90,11 +87,14 @@ mod _ {𝓁}
         first = first; last = last; alone = known.requires.world; comes = comes; leaves = leaves;
         traced = known.trace-trace.ensures.value trace known.in_ok-trace.is
       } in
-      let there : get_elem? plan.transactions known.args.place ≡ some tx = grind in
-      let block : block_part env ≡ block_part plan.env =
-        known.requires.block ∙ ap (λ (plan : Plan). block_part plan.env) (sym same_plan) in
+      let block : block_part env ≡ block_part known.clone.result =
+        known.requires.block ∙ ap block_part (sym known.clone.ensures.value) in
+      let same : tx ≡ known.clone-2.result =
+        known.copy_of-tx.ensures.value ∙ known.deref-shared.ensures.value ∙ sym known.clone-2.ensures.value in
       record {
-        is_right = (tx, there, subst (λ env. RanAhead env tx trace ending left) block ran);
+        is_right =
+          subst (λ tx. RanAhead (block_part known.clone.result) tx trace ending left) same
+            (subst (λ env. RanAhead env tx trace ending left) block ran);
         small = known.run-ending.ensures.small
       }
 
@@ -115,9 +115,8 @@ mod _ {𝓁} ⦃the-Table-read : Table-read-Hidden {𝓁}⦄ ⦃the-world-World-
       let left = known.args.ran.left in
       let last = known.borrow-see.new in
       let valid : is_valid env used tx w ≡ true = sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is in
-      let planned = known.requires.planned in
-      let ran = ahead_here known.args.ran.plan known.args.ran.place env tx trace ending left planned.0 planned.1
-        known.ranges.ran-invariant.is_right in
+      let ran = ahead_here known.args.ran.env env known.args.ran.tx tx trace ending left known.requires.block
+        known.requires.same known.ranges.ran-invariant.is_right in
       let (after, executes, like) =
         takes-over env used tx trace ending left w ran known.requires.suits known.requires.fresh valid in
       let shown = known.show.ensures.value in

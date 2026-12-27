@@ -1,0 +1,28 @@
+-- The steps of the code that runs a block with helpers. Nothing here matters to whoever applies one: that comes to
+-- `Accepted`, with or without them.
+
+from Prim.Native.Nat use ℕ
+use Rattle.blocks.specs as blocks
+use Rattle.chain.specs as chain
+from Rattle.evm.specs.Frames use Env
+from Rattle.headers.specs use Header
+from Rattle.transactions.specs use Transaction
+from Rattle.whole.specs use Rules, env
+from std.Bool use true
+from std.List use List
+from std.Option use Option, some
+from std.Path use ◌≡◌
+
+-- The header may follow its parent, and this is what the EVM knows of the block.
+abbrev pub Is_around : Rules → (parent : Header) → (hashes : ℕ → Option ℕ) → Header → Env → Type 0
+Is_around rules parent hashes header around =
+    (chain.valid rules.schedule rules.parent_is_amsterdam parent header ≡ some true)
+    × (price : ℕ) × (chain.blob_price rules.schedule header.excess_blob_gas ≡ some price)
+    × (around ≡ env rules header price hashes)
+
+-- A block with this header, whose withdrawals are ready to be paid
+abbrev pub made : Header → List Transaction → List blocks.Withdrawal → blocks.Block
+made header txs withdrawals =
+    record {
+      parent_hash = header.parent_hash; beacon_root = header.beacon_root; transactions = txs; withdrawals = withdrawals
+    }

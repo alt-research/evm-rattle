@@ -16,31 +16,21 @@ use std::marker::Model;
 use std::sync::{Arc, Condvar, Mutex};
 use world::{Trace, World};
 
-ghost { from Rattle.transactions.specs.Ahead use IsPlanned, Leaves, Plans, RanThere };
+ghost { use Rattle.evm.specs.Frames as frames };
+ghost { from Rattle.transactions.specs.Ahead use IsPlanned, Leaves, Plans, RanAhead };
 ghost { use Rattle.transactions.specs.Ahead as plans };
 ghost { from Rattle.world.specs use next_transaction };
 ghost { from Rattle.world.specs.Traces use Suits, apart };
 
-#[derive(Drop)]
-struct Plan {
-    env: Env,
-    transactions: Vec<Transaction>,
-}
-
-impl Model for Plan {
-    ghost Value = { plans.Plan };
-    ghost Plan = { λ env transactions. record { env = env; transactions = transactions } };
-}
-
-/// How the transaction at that place of the plan ran
+/// How a transaction ran in a block with these surroundings
 #[derive(Drop)]
 struct Ran {
-    plan: Arc<Plan>,
-    place: usize,
+    env: Arc<Env>,
+    tx: Arc<Transaction>,
     trace: Trace,
     ending: Ending,
     left: Gas,
-    ghost is_right: { RanThere plan place trace ending left },
+    ghost is_right: { RanAhead (specs.block_part env) tx trace ending left },
     ghost small: { left.spilled ≤ 2 ^ 24 },
 }
 
@@ -62,16 +52,29 @@ struct Place {
     news: Condvar,
 }
 
-/// A block's transactions for others to run ahead, and what they have left
+/// The places of a block's transactions, where helpers leave how each of them ran. They can begin while nobody knows
+/// all transactions yet.
+#[derive(Drop)]
+pub struct Runs {
+    env: Arc<Env>,
+    places: Vec<Place>,
+}
+
+impl Model for Runs {
+    ghost Value = { frames.Env };
+    ghost Runs = { λ env places. env };
+}
+
+/// All transactions of a block, with what helpers have left of them
 #[derive(Drop)]
 pub struct Results {
-    plan: Arc<Plan>,
-    places: Vec<Place>,
+    runs: Arc<Runs>,
+    transactions: Vec<Arc<Transaction>>,
 }
 
 impl Model for Results {
     ghost Value = { plans.Plan };
-    ghost Results = { λ plan places. plan };
+    ghost Results = { λ runs transactions. record { env = runs; transactions = transactions } };
 }
 
 /// A clone, whose contract says that it equals the original
@@ -84,14 +87,15 @@ fn copy_of<T: Clone + ExactClone>(it: &T) -> T
 
 /// Runs a transaction in a world of its own, and leaves that world ready for the sender's next one.
 #[partial]
-fn run_ahead(plan: &Arc<Plan>, place: usize, world: &mut World, env: &mut Env, known: &Known) -> Option<Ran>
+fn run_ahead(
+    block: &Arc<Env>, shared: &Arc<Transaction>, world: &mut World, env: &mut Env, known: &Known,
+) -> Option<Ran>
     requires world { world.old ≡ apart world.old }
-    requires block { specs.block_part env.old ≡ specs.block_part plan.now.env }
-    ensures { (it : _) → result ≡ Some it → (it.plan ≡ plan.now) × (it.place ≡ place) }
+    requires block { specs.block_part env.old ≡ specs.block_part block.now }
     ensures world { world.new ≡ apart world.new }
     ensures block { specs.block_part env.new ≡ specs.block_part env.old }
 {
-    let tx = copy_of(plan.transactions.get(place)?);
+    let tx = copy_of::<Transaction>(shared);
     let (base, floor) = costs(&tx, env.fork);
     if !is_valid(&tx, base, floor, env, &Used { gas: 0, state_gas: 0, blob_gas: 0 }, world) {
         return None;
@@ -106,28 +110,38 @@ fn run_ahead(plan: &Arc<Plan>, place: usize, world: &mut World, env: &mut Env, k
     let used = spent(gas.saturating_sub(left.left()).saturating_sub(left.state()), refund, floor);
     settle(world, env, sender, gas.saturating_sub(used), used);
     world.next_apart();
-    Some(Ran { plan: plan.clone(), place, trace: trace?, ending, left })
+    Some(Ran { env: block.clone(), tx: shared.clone(), trace: trace?, ending, left })
 }
 
-impl Results {
+impl Runs {
+    /// For a block with these surroundings and this many transactions
     #[total]
-    pub fn new(env: &Env, transactions: &Vec<Transaction>) -> Results
-        ensures { result ≡ record { env = specs.block_part env.now; transactions = transactions.now } }
+    pub fn new(env: &Env, count: usize) -> Runs
+        ensures { result ≡ specs.block_part env.now }
     {
         let mut places = Vec::new();
-        for _ in 0..transactions.len() {
+        for _ in 0..count {
             places.push(Place { state: Mutex::new(State::Free), news: Condvar::new() });
         }
-        let plan = Plan { env: env.alike(), transactions: copy_of(transactions) };
-        Results { plan: Arc::new(plan), places }
+        Runs { env: Arc::new(env.alike()), places }
     }
 
-    /// The block, for one helper
+    /// The block's surroundings, for one helper
     #[total]
     pub fn env(&self) -> Env
-        ensures { specs.block_part result ≡ specs.block_part self.now.env }
+        ensures { specs.block_part result ≡ specs.block_part self.now }
     {
-        self.plan.env.alike()
+        self.env.alike()
+    }
+
+    /// Whether nobody has begun with this transaction, or it can't be taken over
+    #[partial]
+    pub fn is_free(&self, place: usize) -> bool {
+        let Some(it) = self.places.get(place) else {
+            return false;
+        };
+        let state = it.state.lock();
+        if let State::Free = &*state { true } else { false }
     }
 
     #[partial]
@@ -166,31 +180,45 @@ impl Results {
 
     /// What is left at this place. If a helper is at it, this waits.
     #[partial]
-    fn take(&self, place: usize) -> Option<Ran>
-        ensures { (it : _) → result ≡ Some it → (it.plan ≡ self.now) × (it.place ≡ place) }
-    {
+    fn take(&self, place: usize) -> Option<Ran> {
         let it = self.places.get(place)?;
         let mut state = it.state.lock();
         while let State::Started = &*state {
             state = it.news.wait(state);
         }
-        let State::Done(ran) = std::mem::replace(&mut *state, State::Over) else {
-            return None;
-        };
-        if Arc::ptr_eq(&ran.plan, &self.plan) && ran.place == place { Some(ran) } else { None }
+        if let State::Done(ran) = std::mem::replace(&mut *state, State::Over) { Some(ran) } else { None }
     }
 
-    /// Runs the transaction at this place in a world of the helper's own, and leaves how it went.
+    /// Runs the transaction of this place in a world of the helper's own, and leaves how it went.
     #[partial]
-    pub fn run(&self, place: usize, world: &mut World, env: &mut Env, known: &Known)
+    pub fn run(&self, place: usize, tx: &Arc<Transaction>, world: &mut World, env: &mut Env, known: &Known)
         requires world { world.old ≡ apart world.old }
-        requires block { specs.block_part env.old ≡ specs.block_part self.now.env }
+        requires block { specs.block_part env.old ≡ specs.block_part self.now }
         ensures world { world.new ≡ apart world.new }
         ensures block { specs.block_part env.new ≡ specs.block_part env.old }
     {
         self.start(place);
-        let ran = run_ahead(&self.plan, place, world, env, known);
+        let ran = run_ahead(&self.env, tx, world, env, known);
         self.leave(place, ran);
+    }
+}
+
+impl Results {
+    #[total]
+    pub fn new(runs: &Arc<Runs>, transactions: Vec<Arc<Transaction>>) -> Results
+        ensures { result ≡ record { env = runs.now; transactions = transactions } }
+    {
+        Results { runs: runs.clone(), transactions }
+    }
+
+    /// What is left of the transaction at this place, after waiting for it
+    #[partial]
+    fn take(&self, place: usize) -> Option<Ran>
+        ensures { (it : _) → result ≡ Some it → Plans self.now it.env place it.tx }
+    {
+        let tx = self.transactions.get(place)?;
+        let ran = self.runs.take(place)?;
+        if Arc::ptr_eq(&ran.env, &self.runs.env) && Arc::ptr_eq(&ran.tx, tx) { Some(ran) } else { None }
     }
 }
 
@@ -200,7 +228,7 @@ impl Results {
 fn use_wait(world: &mut World, ahead: &Results, place: usize)
     ensures { world.new ≡ world.old }
 {
-    if ahead.is_busy(place) {
+    if ahead.runs.is_busy(place) {
         world.root();
     }
 }
@@ -231,7 +259,8 @@ pub fn execute_taking(
 #[total]
 fn take_over(world: &mut World, env: &mut Env, used: &Used, tx: &Transaction, ran: Ran) -> Option<Receipt>
     requires fresh { world.old ≡ next_transaction world.old }
-    requires planned { Plans ran.plan env.old ran.place tx.now }
+    requires block { specs.block_part ran.env ≡ specs.block_part env.old }
+    requires same { ran.tx ≡ tx.now }
     requires suits { Suits ran.trace world.old }
     ensures { Leaves env.old used.now tx.now world.old result world.new }
     ensures block { specs.block_part env.new ≡ specs.block_part env.old }
@@ -241,7 +270,7 @@ fn take_over(world: &mut World, env: &mut Env, used: &Used, tx: &Transaction, ra
         return None;
     }
     show(env, tx, gas_price(tx, env));
-    let Ran { plan: _, place: _, trace, ending, left } = ran;
+    let Ran { env: _, tx: _, trace, ending, left } = ran;
     world.take_over(trace);
     world.see(env.coinbase);
     Some(end(world, env, tx.sender, tx.gas, base, floor, left, ending))

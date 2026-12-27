@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Checking ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
-from Rattle.blocks.specs use Applies, Block, Outcome
+from Rattle.blocks.specs use Applies, Outcome
+use Rattle.blocks.specs as blocks
 from Rattle.blocks.specs.Lemmas.Counts use outcome-counts
 from Rattle.blocks.specs.Openings use Leaves_open_block
 from Rattle.evm.specs.Forks use Fork
@@ -30,6 +31,7 @@ from std.List use List
 from std.Option use Option, none, some
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.whole.specs.Ahead use Is_around, made
 use Rattle.whole.crate.needs as needs
 from Rattle.whole.specs use AllOpened, RestMatches, RootIs, StateIs
 from native.List use drop, elements, lengths, take, take-append-drop
@@ -328,38 +330,57 @@ opened-count (_ ∷ entries) (_ ∷ txs) all = grind (opened-count entries txs a
 no_read : {it : Body × Header} → none ≡ some it → ⊥
 no_read {it} is = grind only (is)
 
-no_ready : {it : Env × Block × ℕ} → none ≡ some it → ⊥
-no_ready {it} is = grind only (is)
+no_env : {it : Env} → none ≡ some it → ⊥
+no_env {it} is = grind only (is)
+
+no_gets : {it : List Transaction × List blocks.Withdrawal × ℕ} → none ≡ some it → ⊥
+no_gets {it} is = grind only (is)
 
 no_outcome : {it : Outcome} → none ≡ some it → ⊥
 no_outcome {it} is = grind only (is)
 
--- What the step before the EVM comes to for a valid block, whatever the code has read
-ready_is : (rules : Rules) (parent : Header) (hashes : ℕ → Option ℕ) (bytes : List ℕ) (before after : World)
+-- What the EVM knows of a valid block, whatever the code has read
+around_is : (rules : Rules) (parent : Header) (hashes : ℕ → Option ℕ) (bytes : List ℕ) (before after : World)
     (header : Header) (all : Accepted rules parent hashes bytes before header after)
-    (read : Body × Header) (ready : Option (Env × Block × ℕ))
+    (read : Body × Header) (around : Option Env)
     → read ≡ (all.1, header)
     → Has_prices rules.schedule → Fits_words parent
-    → (Has_prices rules.schedule → Fits_words parent → Fits_words read.1 → All_fit read.0.withdrawals
-      → (it : Env × Block × ℕ) → Is_ready rules parent hashes read.0 read.1 it.0 it.1 it.2 → it.2 < 2 ^ 64
-      → (ready ≡ some it) ⊎ Is_dear rules.schedule parent read.1)
-    → (ready
-        ≡ some
-          (env rules header all.9 hashes, block header all.7 all.1.withdrawals, all_blob_gas all.7))
-      ⊎ Is_dear rules.schedule parent header
-ready_is rules parent hashes bytes before after header all read ready same prices room only =
+    → (Has_prices rules.schedule → Fits_words parent → Fits_words read.1
+      → (it : Env) → Is_around rules parent hashes read.1 it
+      → (around ≡ some it) ⊎ Is_dear rules.schedule parent read.1)
+    → (around ≡ some (env rules header all.9 hashes)) ⊎ Is_dear rules.schedule parent header
+around_is rules parent hashes bytes before after header all read around same prices room only =
+    let words = words_fit (is_amsterdam rules.fork) header all.5 in
+    subst
+      (λ (it : Body × Header).
+        (Fits_words it.1 → (that : Env) → Is_around rules parent hashes it.1 that
+          → (around ≡ some that) ⊎ Is_dear rules.schedule parent it.1))
+      same (only prices room) words (env rules header all.9 hashes) (all.6, all.9, all.10, refl)
+
+-- What it runs
+abbrev Gets : Type 0
+Gets = List Transaction × List blocks.Withdrawal × ℕ
+
+got_is : (rules : Rules) (parent : Header) (hashes : ℕ → Option ℕ) (bytes : List ℕ) (before after : World)
+    (header : Header) (all : Accepted rules parent hashes bytes before header after)
+    (read : Body × Header) (got : Option Gets)
+    → read ≡ (all.1, header)
+    → (All_fit read.0.withdrawals
+      → (txs : List Transaction) → AllOpened read.0.transactions txs → all_blob_gas txs < 2 ^ 64
+      → got ≡ some (txs, all_paid read.0.withdrawals, all_blob_gas txs))
+    → got ≡ some (all.7, all_paid all.1.withdrawals, all_blob_gas all.7)
+got_is rules parent hashes bytes before after header all read got same only =
     let words = words_fit (is_amsterdam rules.fork) header all.5 in
     let few : all_blob_gas all.7 < 2 ^ 64 = omega only (all.13.1, words.3) in
     subst
       (λ (it : Body × Header).
-        (Fits_words it.1 → All_fit it.0.withdrawals
-          → (that : Env × Block × ℕ) → Is_ready rules parent hashes it.0 it.1 that.0 that.1 that.2 → that.2 < 2 ^ 64
-          → (ready ≡ some that) ⊎ Is_dear rules.schedule parent it.1))
-      same (only prices room) words all.3
-      (env rules header all.9 hashes, block header all.7 all.1.withdrawals, all_blob_gas all.7)
-      (ready_of rules parent hashes bytes before after header all) few
+        (All_fit it.0.withdrawals
+          → (txs : List Transaction) → AllOpened it.0.transactions txs → all_blob_gas txs < 2 ^ 64
+          → got ≡ some (txs, all_paid it.0.withdrawals, all_blob_gas txs)))
+      same only all.3 all.7 all.8 few
 
-pub checking-apply_ahead-returns-in_err-body-clause-only {𝓁} : needs.checking-apply_ahead-returns-in_err-body-clause-only-goal {𝓁}
+pub checking-apply_ahead-returns-in_err-body-clause-only {𝓁}
+    : needs.checking-apply_ahead-returns-in_err-body-clause-only-goal {𝓁}
 checking-apply_ahead-returns-in_err-body-clause-only known header after all _ _ =
     let rules = known.args.rules.now in
     let fork : rules.fork ≡ known.fields_of-rules.fork = ap (λ (it : Rules). it.fork) known.fields_of-rules.is in
@@ -385,7 +406,8 @@ read_is rules parent hashes bytes before after header all fork result read same 
         (subst (λ it. Is_read it bytes all.1 header) same
           (read_of rules parent hashes bytes before after header all)))
 
-pub checking-apply_ahead-returns-in_err-env-clause-only {𝓁} : needs.checking-apply_ahead-returns-in_err-env-clause-only-goal {𝓁}
+pub checking-apply_ahead-returns-in_err-env-clause-only {𝓁}
+    : needs.checking-apply_ahead-returns-in_err-env-clause-only-goal {𝓁}
 checking-apply_ahead-returns-in_err-env-clause-only known header after all prices room =
     let rules = known.args.rules.now in
     let parent = known.args.parent.now in
@@ -398,41 +420,61 @@ checking-apply_ahead-returns-in_err-env-clause-only known header after all price
       read_is rules parent hashes bytes before after header all known.fields_of-rules.fork known.read-body.result
         read fork known.in_ok-body.is known.read-body.ensures.only in
     elim
-      (ready_is rules parent hashes bytes before after header all read known.prepared-env.result same prices room
-        known.prepared-env.ensures.only) [
-    | inl is ↦ absurd (no_ready (sym known.in_err-env.is ∙ is))
+      (around_is rules parent hashes bytes before after header all read known.surroundings-env.result same prices room
+        known.surroundings-env.ensures.only) [
+    | inl is ↦ absurd (no_env (sym known.in_err-env.is ∙ is))
     | inr dear ↦ inr (inl dear)
     ]
+
+pub checking-apply_ahead-returns-in_err-transactions-clause-only {𝓁}
+    : needs.checking-apply_ahead-returns-in_err-transactions-clause-only-goal {𝓁}
+checking-apply_ahead-returns-in_err-transactions-clause-only known header after all _ _ =
+    let rules = known.args.rules.now in
+    let parent = known.args.parent.now in
+    let hashes = known.args.hashes in
+    let bytes = known.args.bytes.now in
+    let before = known.args.world.old in
+    let fork : rules.fork ≡ known.fields_of-rules.fork = ap (λ (it : Rules). it.fork) known.fields_of-rules.is in
+    let read = known.in_ok-body.field-0 in
+    let same : read ≡ (all.1, header) =
+      read_is rules parent hashes bytes before after header all known.fields_of-rules.fork known.read-body.result
+        read fork known.in_ok-body.is known.read-body.ensures.only in
+    absurd
+      (no_gets
+        (sym known.in_err-transactions.is
+        ∙ got_is rules parent hashes bytes before after header all read known.prepared-transactions.result same
+          known.prepared-transactions.ensures.only))
 
 -- What running a valid block comes to, whatever the code has prepared
 ran_is : (rules : Rules) (parent : Header) (hashes : ℕ → Option ℕ) (bytes : List ℕ) (before after : World)
     (header : Header) (all : Accepted rules parent hashes bytes before header after)
-    (ready : Option (Env × Block × ℕ)) (made : Env × Block × ℕ) (ran : Option Outcome) (now : World)
-    → ready ≡ some made
-    → (ready
-        ≡ some
-          (env rules header all.9 hashes, block header all.7 all.1.withdrawals, all_blob_gas all.7))
-      ⊎ Is_dear rules.schedule parent header
-    → ((it : Option Outcome) (that : World) → Applies made.0 made.1 before it that
-      → ((ran ≡ it) × (now ≡ that)) ⊎ Leaves_open_block made.0 made.1 before)
-    → ((ran ≡ some all.11) × (now ≡ after) × (made.2 ≡ all_blob_gas all.7))
+    (read : Body × Header) (around : Option Env) (here : Env) (got : Option Gets) (gets : Gets)
+    (ran : Option Outcome) (start now : World)
+    → read ≡ (all.1, header) → around ≡ some here → got ≡ some gets → start ≡ before
+    → (around ≡ some (env rules header all.9 hashes)) ⊎ Is_dear rules.schedule parent header
+    → got ≡ some (all.7, all_paid all.1.withdrawals, all_blob_gas all.7)
+    → ((it : Option Outcome) (that : World) → Applies here (made read.1 gets.0 gets.1) start it that
+      → ((ran ≡ it) × (now ≡ that)) ⊎ Leaves_open_block here (made read.1 gets.0 gets.1) start)
+    → ((ran ≡ some all.11) × (now ≡ after) × (gets.2 ≡ all_blob_gas all.7))
       ⊎ Is_left_out rules parent hashes bytes before header
-ran_is rules parent hashes bytes before after header all ready made ran now is prepared only =
-    elim prepared [
+ran_is rules parent hashes bytes before after header all read around here got gets ran start now same is got_it begins
+    known_as gets_as only =
+    elim known_as [
     | inr dear ↦ inr (inl dear)
-    | inl ready_is ↦
-        let same :
-          made ≡ (env rules header all.9 hashes, block header all.7 all.1.withdrawals, all_blob_gas all.7) =
-          some-injective made
-            (env rules header all.9 hashes, block header all.7 all.1.withdrawals, all_blob_gas all.7)
-            (sym is ∙ ready_is) in
+    | inl around_as ↦
+        let here_is : here ≡ env rules header all.9 hashes =
+          some-injective here (env rules header all.9 hashes) (sym is ∙ around_as) in
+        let gets_is : gets ≡ (all.7, all_paid all.1.withdrawals, all_blob_gas all.7) =
+          some-injective gets (all.7, all_paid all.1.withdrawals, all_blob_gas all.7) (sym got_it ∙ gets_as) in
+        let block_is : made read.1 gets.0 gets.1 ≡ block header all.7 all.1.withdrawals =
+          λ i. made (same i).1 (gets_is i).0 (gets_is i).1 in
         elim
-          (subst
-            (λ (it : Env × Block × ℕ).
-              ((ran ≡ some all.11) × (now ≡ after)) ⊎ Leaves_open_block it.0 it.1 before) same
+          (transport
+            (λ i. ((ran ≡ some all.11) × (now ≡ after)) ⊎ Leaves_open_block (here_is i) (block_is i) (begins i))
             (only (some all.11) after
-              (subst (λ (it : Env × Block × ℕ). Applies it.0 it.1 before (some all.11) after) (sym same) all.12))) [
-        | inl ends ↦ inl (ends.0, ends.1, ap (λ (it : Env × Block × ℕ). it.2) same)
+              (transport
+                (λ i. Applies (sym here_is i) (sym block_is i) (sym begins i) (some all.11) after) all.12))) [
+        | inl ends ↦ inl (ends.0, ends.1, ap (λ (it : Gets). it.2) gets_is)
         | inr leaves ↦
             inr
               (inr
@@ -456,10 +498,14 @@ checking-apply_ahead-returns-in_err-outcome-clause-only known header after all p
       read_is rules parent hashes bytes before after header all known.fields_of-rules.fork known.read-body.result
         read fork known.in_ok-body.is known.read-body.ensures.only in
     elim
-      (ran_is rules parent hashes bytes before after header all known.prepared-env.result known.in_ok-env.field-0
-        known.execute_ahead-outcome.result known.borrow-execute_ahead.new known.in_ok-env.is
-        (ready_is rules parent hashes bytes before after header all read known.prepared-env.result same prices room
-          known.prepared-env.ensures.only)
+      (ran_is rules parent hashes bytes before after header all read known.surroundings-env.result
+        known.in_ok-env.field-0 known.prepared-transactions.result known.in_ok-transactions.field-0
+        known.execute_ahead-outcome.result known.borrow-begin.new known.borrow-execute_ahead.new same known.in_ok-env.is
+        known.in_ok-transactions.is known.begin-begun.ensures.same
+        (around_is rules parent hashes bytes before after header all read known.surroundings-env.result same prices room
+          known.surroundings-env.ensures.only)
+        (got_is rules parent hashes bytes before after header all read known.prepared-transactions.result same
+          known.prepared-transactions.ensures.only)
         known.execute_ahead-outcome.ensures.only) [
     | inl ends ↦ absurd (no_outcome (sym known.in_err-outcome.is ∙ ends.0))
     | inr left ↦ inr left
@@ -479,10 +525,14 @@ checking-apply_ahead-returns-then-not-matches-clause-only known header after all
       read_is rules parent hashes bytes before after header all known.fields_of-rules.fork known.read-body.result
         read fork known.in_ok-body.is known.read-body.ensures.only in
     elim
-      (ran_is rules parent hashes bytes before after header all known.prepared-env.result known.in_ok-env.field-0
-        known.execute_ahead-outcome.result known.borrow-execute_ahead.new known.in_ok-env.is
-        (ready_is rules parent hashes bytes before after header all read known.prepared-env.result same prices room
-          known.prepared-env.ensures.only)
+      (ran_is rules parent hashes bytes before after header all read known.surroundings-env.result
+        known.in_ok-env.field-0 known.prepared-transactions.result known.in_ok-transactions.field-0
+        known.execute_ahead-outcome.result known.borrow-begin.new known.borrow-execute_ahead.new same known.in_ok-env.is
+        known.in_ok-transactions.is known.begin-begun.ensures.same
+        (around_is rules parent hashes bytes before after header all read known.surroundings-env.result same prices room
+          known.surroundings-env.ensures.only)
+        (got_is rules parent hashes bytes before after header all read known.prepared-transactions.result same
+          known.prepared-transactions.ensures.only)
         known.execute_ahead-outcome.ensures.only) [
     | inr left ↦ inr left
     | inl ends ↦
@@ -490,7 +540,7 @@ checking-apply_ahead-returns-then-not-matches-clause-only known header after all
           some-injective known.in_ok-outcome.field-0 all.11 (sym known.in_ok-outcome.is ∙ ends.0) in
         let counts = outcome-counts all.11 all.12 refl in
         let named :
-          Matches known.fields_of-rules.fork read.1 read.0 known.in_ok-env.field-0.2 known.in_ok-outcome.field-0
+          Matches known.fields_of-rules.fork read.1 read.0 known.in_ok-transactions.field-0.2 known.in_ok-outcome.field-0
             known.borrow-execute_ahead.new =
           transport
             (λ i.
@@ -522,10 +572,14 @@ checking-apply_ahead-returns-clause-only known header after all prices room =
       read_is rules parent hashes bytes before after header all known.fields_of-rules.fork known.read-body.result
         read fork known.in_ok-body.is known.read-body.ensures.only in
     elim
-      (ran_is rules parent hashes bytes before after header all known.prepared-env.result known.in_ok-env.field-0
-        known.execute_ahead-outcome.result known.borrow-execute_ahead.new known.in_ok-env.is
-        (ready_is rules parent hashes bytes before after header all read known.prepared-env.result same prices room
-          known.prepared-env.ensures.only)
+      (ran_is rules parent hashes bytes before after header all read known.surroundings-env.result
+        known.in_ok-env.field-0 known.prepared-transactions.result known.in_ok-transactions.field-0
+        known.execute_ahead-outcome.result known.borrow-begin.new known.borrow-execute_ahead.new same known.in_ok-env.is
+        known.in_ok-transactions.is known.begin-begun.ensures.same
+        (around_is rules parent hashes bytes before after header all read known.surroundings-env.result same prices room
+          known.surroundings-env.ensures.only)
+        (got_is rules parent hashes bytes before after header all read known.prepared-transactions.result same
+          known.prepared-transactions.ensures.only)
         known.execute_ahead-outcome.ensures.only) [
     | inr left ↦ inr left
     | inl ends ↦ inl (ap (λ (it : Body × Header). some it.1) same, known.matches.ensures.same ∙ ends.1)
@@ -543,23 +597,27 @@ checking-apply_ahead-returns known given is =
       sym (ap (λ (it : Rules). it.fork) known.fields_of-rules.is) in
     let body = known.in_ok-body.field-0.0 in
     let header = known.in_ok-body.field-0.1 in
-    let made = known.in_ok-env.field-0 in
+    let around = known.in_ok-env.field-0 in
+    let gets = known.in_ok-transactions.field-0 in
     let outcome = known.in_ok-outcome.field-0 in
     let read : Is_read rules.fork bytes body header =
       subst (λ it. Is_read it bytes body header) fork
         (known.read-body.ensures.value known.in_ok-body.field-0 known.in_ok-body.is) in
-    let ready = known.prepared-env.ensures.value made known.in_ok-env.is in
-    let txs = ready.1 in
-    let price = ready.3 in
+    let seen = known.surroundings-env.ensures.value around known.in_ok-env.is in
+    let price = seen.1 in
+    let got = known.prepared-transactions.ensures.value gets known.in_ok-transactions.is in
+    let txs = gets.0 in
     let ran :
       Applies (env rules header price hashes) (block header txs body.withdrawals) before (some outcome) now =
-      transport (λ i. Applies (ready.5 i) (ready.6 i) before (known.in_ok-outcome.is i) now)
+      transport
+        (λ i. Applies (seen.3 i) (made header txs (got.1 i)) (known.begin-begun.ensures.same i)
+          (known.in_ok-outcome.is i) now)
         known.execute_ahead-outcome.ensures.value in
     let agrees : Matches rules.fork header body (all_blob_gas txs) outcome now =
-      transport (λ i. Matches (fork i) header body (ready.7 i) outcome now)
+      transport (λ i. Matches (fork i) header body (got.2 i) outcome now)
         (known.matches.ensures.value known.if-not-matches.is) in
     let all : Accepted rules parent hashes bytes before header now =
-      (read.0, body, read.1, read.2, read.3, read.4, ready.0, txs, ready.2, price, ready.4, outcome, ran, agrees) in
+      (read.0, body, read.1, read.2, read.3, read.4, seen.0, txs, got.0, price, seen.2, outcome, ran, agrees) in
     transport
       (λ i. Accepted rules parent hashes bytes before (some-injective header given is i)
         (sym (known.matches.ensures.same) i)) all

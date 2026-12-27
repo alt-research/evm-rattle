@@ -1,11 +1,12 @@
 //! Reads a block, runs it, and compares what comes of it with the block's header.
 
 use std::marker::Model;
+use std::sync::Arc;
 use std::thread;
 use crate::access_list_bytes;
 use crate::ahead::execute_ahead;
-use crate::crew::{Crew, Opening};
-use blocks::{Block, Executed, Outcome, Withdrawal};
+use crate::crew::{Begun, Crew, Opening};
+use blocks::{Executed, Outcome, Withdrawal};
 use bodies::{Body, Entry, decode, listed, sent, withdrawal_bytes};
 use chain::{Schedule, blob_price, valid};
 use evm::{Env, Fork};
@@ -21,6 +22,8 @@ use word::U256;
 use world::{AccountAccess, Log, World};
 
 ghost { from Rattle.core.specs.Numbers.Bits use big_endian };
+ghost { from Rattle.transactions.specs use block_part };
+ghost { from Rattle.whole.specs.Ahead use Is_around };
 
 /// The rules that a block follows
 #[derive(Drop)]
@@ -103,7 +106,7 @@ fn all_sent(entries: &[Entry]) -> Vec<Vec<u8>>
 /// Each transaction as the EVM runs it. Nothing if one isn't a transaction or is badly signed. `opening` may have some
 /// of them open already.
 #[partial]
-fn opened(entries: &[Entry], opening: &Opening) -> Option<Vec<Transaction>>
+fn opened(entries: &[Entry], opening: &Opening) -> Option<Vec<Arc<Transaction>>>
     ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
     ensures only { (txs : _) → specs.AllOpened entries.now txs → result ≡ Some txs }
 {
@@ -116,7 +119,7 @@ fn opened(entries: &[Entry], opening: &Opening) -> Option<Vec<Transaction>>
 
 /// The same as `opened`, with the work shared among up to 2^depth threads: most of it is finding who signed.
 #[partial]
-fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
+fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Arc<Transaction>>>
     ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
     ensures only { (txs : _) → specs.AllOpened entries.now txs → result ≡ Some txs }
 {
@@ -142,21 +145,21 @@ fn opened_by(entries: &[Entry], depth: u32) -> Option<Vec<Transaction>>
     Some(all)
 }
 
-/// The same with the threads of a crew
+/// The same with the threads of a crew, which also run them if they have begun with the block
 #[partial]
-fn opened_with(crew: &Crew, entries: &[Entry]) -> Option<Vec<Transaction>>
+fn opened_with(crew: &Crew, begun: Option<&Begun>, entries: &[Entry]) -> Option<Vec<Arc<Transaction>>>
     ensures { (txs : _) → result ≡ Some txs → specs.AllOpened entries.now txs }
     ensures only { (txs : _) → specs.AllOpened entries.now txs → result ≡ Some txs }
 {
     if crew.is_empty() || entries.len() < 4 {
         return opened_by(entries, 4);
     }
-    opened(entries, &crew.open(entries))
+    opened(entries, &crew.open(entries, begun))
 }
 
 /// The blob gas of all transactions, if it fits in 64 bits
 #[total]
-fn blob_gas(txs: &[Transaction]) -> Option<u64>
+fn blob_gas(txs: &[Arc<Transaction>]) -> Option<u64>
     ensures { (gas : ℕ) → result ≡ Some gas → gas ≡ specs.all_blob_gas txs.now }
     ensures missing { result ≡ None → 2 ^ 64 ≤ specs.all_blob_gas txs.now }
 {
@@ -394,31 +397,21 @@ fn read(fork: Fork, bytes: &[u8]) -> Option<(Body, Header)>
     Some((body, header))
 }
 
-/// What the EVM needs to run a block whose header may follow `parent`, and the blob gas of its transactions
-#[partial]
-fn prepared(
-    crew: &Crew, rules: &Rules, parent: &Header, hashes: Table<U256>, body: &Body, header: &Header,
-) -> Option<(Env, Block, u64)>
-    ensures {
-        (it : _) → result ≡ Some it →
-        specs.Is_ready rules.now parent.now hashes body.now header.now it.0 it.1 it.2
-    }
+/// What the EVM knows of a block whose header may follow `parent`
+#[total]
+fn surroundings(rules: &Rules, parent: &Header, hashes: Table<U256>, header: &Header) -> Option<Env>
+    ensures { (it : _) → result ≡ Some it → Is_around rules.now parent.now hashes header.now it }
     ensures only {
         specs.Has_prices rules.now.schedule → specs.Fits_words parent.now → specs.Fits_words header.now →
-        specs.All_fit body.now.withdrawals →
-        (it : _) → specs.Is_ready rules.now parent.now hashes body.now header.now it.0 it.1 it.2 →
-        it.2 < 2 ^ 64 →
+        (it : _) → Is_around rules.now parent.now hashes header.now it →
         result ≡ Some it ⊎ specs.Is_dear rules.now.schedule parent.now header.now
     }
 {
     if !valid(&rules.schedule, rules.parent_is_amsterdam, parent, header)? {
         return None;
     }
-    let transactions = opened_with(crew, &body.transactions)?;
-    let blobs = blob_gas(&transactions)?;
-    let withdrawals = paid_out(&body.withdrawals)?;
     let price = blob_price(&rules.schedule, header.excess_blob_gas.to_u64()?)?;
-    let env = Env {
+    Some(Env {
         fork: rules.fork,
         origin: U256::from_u64(0),
         gas_price: U256::from_u64(0),
@@ -434,9 +427,27 @@ fn prepared(
         blob_limit: blob_limit(&rules.schedule),
         slot_number: header.slot_number,
         hashes,
-    };
-    let block = Block { parent_hash: header.parent_hash, beacon_root: header.beacon_root, transactions, withdrawals };
-    Some((env, block, blobs))
+    })
+}
+
+/// The block's transactions, what its withdrawals pay, and the blob gas of the transactions
+#[partial]
+fn prepared(crew: &Crew, begun: Option<&Begun>, body: &Body) -> Option<(Vec<Arc<Transaction>>, Vec<Withdrawal>, u64)>
+    ensures {
+        (it : _) → result ≡ Some it →
+        specs.AllOpened body.now.transactions it.0
+        × (it.1 ≡ specs.all_paid body.now.withdrawals) × (it.2 ≡ specs.all_blob_gas it.0)
+    }
+    ensures only {
+        specs.All_fit body.now.withdrawals →
+        (txs : _) → specs.AllOpened body.now.transactions txs → specs.all_blob_gas txs < 2 ^ 64 →
+        result ≡ Some (txs, specs.all_paid body.now.withdrawals, specs.all_blob_gas txs)
+    }
+{
+    let withdrawals = paid_out(&body.withdrawals)?;
+    let shared = opened_with(crew, begun, &body.transactions)?;
+    let blobs = blob_gas(&shared)?;
+    Some((shared, withdrawals, blobs))
 }
 
 /// Applies the block with these bytes to the world that the block before has left, and gives its header. Nothing if
@@ -462,6 +473,19 @@ pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U2
 /// How much gas a block has to use for other threads to run ahead. Below that, it costs more time than it saves.
 const WORTH_THREADS: u64 = 4_000_000;
 
+/// Lets the crew begin with a block, if there is a crew and the block is worth it.
+#[total]
+fn begin(crew: &Crew, world: &mut World, env: &Env, body: &Body, header: &Header) -> Option<Begun>
+    ensures { (it : _) → result ≡ Some it → it.ahead.runs ≡ block_part env.now }
+    ensures same { world.new ≡ world.old }
+{
+    let count = body.transactions.len();
+    if crew.is_empty() || count < 4 || header.gas_used.is_below(U256::from_u64(WORTH_THREADS)) {
+        return None;
+    }
+    Some(crew.begin(world, env, count))
+}
+
 /// The same with the help of a crew. Its threads find who signed the transactions, and unless the block is small, they
 /// run them ahead. That is faster where so many processors are free, and slower where they aren't. It changes nothing
 /// else: the block takes over what a transaction did there only if all that it looked at is the same here.
@@ -482,9 +506,10 @@ pub fn apply_ahead(
     }
 {
     let (body, header) = read(rules.fork, bytes)?;
-    let (env, block, blobs) = prepared(crew, rules, parent, hashes, &body, &header)?;
-    let is_small = header.gas_used.is_below(U256::from_u64(WORTH_THREADS));
-    let outcome = execute_ahead(if is_small { None } else { Some(crew) }, world, env, block)?;
+    let env = surroundings(rules, parent, hashes, &header)?;
+    let begun = begin(crew, world, &env, &body, &header);
+    let (transactions, withdrawals, blobs) = prepared(crew, begun.as_ref(), &body)?;
+    let outcome = execute_ahead(begun, world, env, &header, transactions, withdrawals)?;
     if !matches(rules.fork, &header, &body, blobs, &outcome, world) {
         return None;
     }

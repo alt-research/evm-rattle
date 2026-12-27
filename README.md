@@ -291,7 +291,9 @@ hashes of the blocks before, or an answer that isn't there yet but counts as a r
 over transactions that ran ahead, such as a storage slot that has changed since and isn't compared, a
 created account that had storage, or a refund that is lost on the way, and 20 in hashing four messages at
 once and in its uses, such as two lanes that get each other's bytes, a lane that isn't waited for, or a
-child with the hash of another. Rattle refused each one.
+child with the hash of another, and 14 in running each transaction as soon as its signer is known, such as
+a result from another block or of another transaction, or withdrawals that nobody pays. Rattle refused each
+one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found

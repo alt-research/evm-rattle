@@ -1,14 +1,15 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌*◌, ◌+◌, ◌^◌, ◌≤◌
 from Rattle.transactions.specs use Transaction, block_part
 from Rattle.whole.crate.given use
-    ahead-impl-Ahead-work-given, checking-add_logs-given, checking-all_returned-given, checking-all_sent-given,
-    checking-blob_gas-given, checking-kinds-given, checking-logs_of-given, checking-opened-given,
-    checking-paid_out-given, checking-receipts_of-given, checking-state_of-given, checking-work_of-given,
-    crew-impl-Crew-wait-given, crew-impl-Room-take-given, crew-impl-Task-wait-given, lists-access_list_bytes-given,
-    lists-put_account-given, lists-put_changes-given
+    ahead-copies-given, ahead-impl-Ahead-work-given, ahead-owned-given, checking-add_logs-given,
+    checking-all_returned-given, checking-all_sent-given, checking-blob_gas-given, checking-kinds-given,
+    checking-logs_of-given, checking-opened-given, checking-paid_out-given, checking-receipts_of-given,
+    checking-state_of-given, checking-work_of-given, crew-impl-Opening-help-given, crew-impl-Room-take-given,
+    crew-impl-Room-wait-given, crew-impl-Task-wait-given, lists-access_list_bytes-given, lists-put_account-given,
+    lists-put_changes-given
 from Rattle.whole.specs use
     account, all_blob_gas, All_fit, all_paid, all_returned, all_sent, AllOpened, block_gas, change, code_change, each,
     kinds, logs, number, receipts, state_gas, write
@@ -103,20 +104,33 @@ checking-logs_of = record {
   loop-it = λ now. now.all ++ logs now.it-iterator ≡ logs now.results.now;
 }
 
--- A helper's world is ready for the next transaction, and its environment is the block's.
+-- A helper's environment is the block's, and its world is ready for the next transaction.
 abbrev pub ahead-impl-Ahead-work {𝓁} : ahead-impl-Ahead-work-given {𝓁, _}
 ahead-impl-Ahead-work = record {
-  loop-self = λ now. block_part now.env ≡ block_part now.args.self.now.results.env;
+  loop-groups = λ now. block_part now.env ≡ block_part now.args.self.now.runs;
   loop-place = λ now.
-    (block_part now.env ≡ block_part now.args.self.now.results.env) × (now.world ≡ apart now.world);
+    (block_part now.env ≡ block_part now.args.self.now.runs) × (now.world ≡ apart now.world);
 }
+
+abbrev pub ahead-copies {𝓁} : ahead-copies-given {𝓁, _}
+ahead-copies = record { loop-tx = λ now. now.all ++ now.tx-iterator ≡ now.args.txs.now; }
+
+abbrev pub ahead-owned {𝓁} : ahead-owned-given {𝓁, _}
+ahead-owned = record { loop-tx = λ now. now.all ++ now.tx-iterator ≡ now.args.txs; }
 
 -- A lock that a thread waits with has no level, so it owes nothing.
 abbrev pub crew-impl-Task-wait {𝓁} : crew-impl-Task-wait-given {𝓁, _}
 crew-impl-Task-wait = record { loop-done = λ now. now.done.debt.is_owed ≡ false; }
 
+-- A helper runs in the block's environment.
+abbrev pub crew-impl-Opening-help {𝓁} : crew-impl-Opening-help-given {𝓁, _}
+crew-impl-Opening-help = record {
+  loop-self = λ _. ⊤;
+  loop-self-2 = λ now. block_part now.env ≡ block_part now.ahead.now.runs;
+}
+
 abbrev pub crew-impl-Room-take {𝓁} : crew-impl-Room-take-given {𝓁, _}
 crew-impl-Room-take = record { loop-board = λ now. now.board.debt.is_owed ≡ false; }
 
-abbrev pub crew-impl-Crew-wait {𝓁} : crew-impl-Crew-wait-given {𝓁, _}
-crew-impl-Crew-wait = record { loop-board = λ now. now.board.debt.is_owed ≡ false; }
+abbrev pub crew-impl-Room-wait {𝓁} : crew-impl-Room-wait-given {𝓁, _}
+crew-impl-Room-wait = record { loop-board = λ now. now.board.debt.is_owed ≡ false; }

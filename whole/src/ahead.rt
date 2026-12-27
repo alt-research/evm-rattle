@@ -3,68 +3,95 @@
 //! Each of those threads has worlds of its own, which start from the state before the block, so it may see things that
 //! turn out differently in the block. The block checks that, and takes over a transaction only if all that it looked at
 //! is the same. Even if not, the answers of precompiled contracts stay, and those are right for their inputs, whoever
-//! asked. ethrex runs transactions ahead like this.
+//! asked. ethrex runs transactions ahead like this, and also begins with each one as soon as its sender is known.
 
-use crate::crew::Crew;
-use blocks::{Block, Outcome, execute_block, execute_block_knowing};
+use crate::crew::Begun;
+use blocks::{Block, Outcome, Withdrawal, execute_block, execute_block_knowing};
 use evm::Env;
+use headers::Header;
 use precompiles::Known;
+use std::clone::ExactClone;
 use std::sync::{Arc, Mutex};
 use tables::Table;
-use transactions::{Results, Transaction};
+use transactions::{Results, Runs, Transaction};
 use world::{Base, World};
 
 ghost { from Rattle.blocks.specs use Applies };
 ghost { from Rattle.blocks.specs.Openings use Leaves_open_block };
+ghost { from Rattle.transactions.specs use block_part };
+ghost { from Rattle.whole.specs.Ahead use made };
 
 /// Transactions of one sender, which one thread runs one after the other
 #[derive(Drop)]
 struct Group {
     /// What all of them may use
     gas: u64,
-    /// Where they are in the block
-    places: Vec<usize>,
+    /// Each with its place in the block
+    members: Vec<(usize, Arc<Transaction>)>,
 }
 
-/// What the threads that run ahead share
+/// The groups that nobody has taken. Those that may take long are at the end.
 #[derive(Drop)]
-pub(crate) struct Ahead {
-    base: Base,
-    results: Results,
-    /// Those that may take long first
-    groups: Vec<Group>,
-    /// The first group that no thread has taken
-    next: Mutex<usize>,
-    /// Whether the block is done, so that nobody needs more results
-    is_over: Mutex<bool>,
+pub(crate) struct Groups {
+    left: Mutex<Vec<Group>>,
+}
+
+impl Groups {
+    #[partial]
+    fn take(&self) -> Option<Group> {
+        self.left.lock().pop()
+    }
 }
 
 #[total]
-fn by_sender(transactions: &[Transaction]) -> Vec<Group> {
+fn by_sender(transactions: &[Arc<Transaction>]) -> Groups {
     let mut groups: Vec<Group> = Vec::new();
     let mut found: Table<usize> = Table::new();
     for (place, tx) in transactions.iter().enumerate() {
         let known = found.get(tx.sender).copied();
         if let Some(group) = known.and_then(|at| groups.get_mut(at)) {
             group.gas = group.gas.saturating_add(tx.gas);
-            group.places.push(place);
+            group.members.push((place, tx.clone()));
         } else {
             found.insert(tx.sender, groups.len());
-            groups.push(Group { gas: tx.gas, places: vec![place] });
+            groups.push(Group { gas: tx.gas, members: vec![(place, tx.clone())] });
         }
     }
-    groups.sort_unstable_by_key(|group| u64::MAX - group.gas);
-    groups
+    groups.sort_unstable_by_key(|group| group.gas);
+    Groups { left: Mutex::new(groups) }
+}
+
+/// What the threads that run ahead share
+#[derive(Drop)]
+pub(crate) struct Ahead {
+    base: Base,
+    runs: Arc<Runs>,
+    known: Known,
+    /// Whether the block is done, so that nobody needs more results
+    is_over: Mutex<bool>,
 }
 
 impl Ahead {
-    /// The next group, for one thread only
-    #[partial]
-    fn take(&self) -> Option<&Group> {
-        let mut next = self.next.lock();
-        let place = *next;
-        *next = place.wrapping_add(1);
-        self.groups.get(place)
+    /// For a block of this many transactions, which starts from this world
+    #[total]
+    pub(crate) fn new(world: &mut World, env: &Env, count: usize) -> Ahead
+        ensures { result.runs ≡ block_part env.now }
+        ensures same { world.new ≡ world.old }
+    {
+        Ahead {
+            base: world.share(),
+            runs: Arc::new(Runs::new(env, count)),
+            known: Known::new(),
+            is_over: Mutex::new(false),
+        }
+    }
+
+    /// The block's surroundings, for one helper
+    #[total]
+    pub(crate) fn env(&self) -> Env
+        ensures { block_part result ≡ block_part self.now.runs }
+    {
+        self.runs.env()
     }
 
     #[partial]
@@ -73,54 +100,106 @@ impl Ahead {
     }
 
     #[partial]
-    fn finish(&self) {
+    pub(crate) fn finish(&self) {
         *self.is_over.lock() = true;
     }
 
-    /// Runs one group after the other until none is left or the block is done.
+    /// Runs one transaction as if it were the first of its sender. If it isn't, this comes to nothing, and `work` runs
+    /// it after the others.
     #[partial]
-    pub(crate) fn work(&self, known: &Known) {
-        let mut env = self.results.env();
-        while let Some(group) = self.take() {
+    pub(crate) fn run(&self, place: usize, tx: &Arc<Transaction>, env: &mut Env)
+        requires { block_part env.old ≡ block_part self.now.runs }
+        ensures { block_part env.new ≡ block_part env.old }
+    {
+        if !self.is_over() {
+            self.runs.run(place, tx, &mut World::over(&self.base), env, &self.known);
+        }
+    }
+
+    /// Runs one group after the other until none is left or the block is done. It leaves out a transaction that somebody
+    /// has begun with, unless more of the same sender follow.
+    #[partial]
+    pub(crate) fn work(&self, groups: &Groups) {
+        let mut env = self.env();
+        while let Some(group) = groups.take() {
+            if group.members.len() == 1 && !self.runs.is_free(group.members[0].0) {
+                continue;
+            }
             let mut world = World::over(&self.base);
-            for place in &group.places {
+            for (place, tx) in &group.members {
                 if self.is_over() {
                     return;
                 }
-                self.results.run(*place, &mut world, &mut env, known);
+                self.runs.run(*place, tx, &mut world, &mut env, &self.known);
             }
         }
     }
 }
 
-/// Applies the block like `execute_block`, while the crew runs its transactions ahead
+/// A clone, whose contract says that it equals the original
+#[total]
+fn copy_of<T: Clone + ExactClone>(it: &T) -> T
+    ensures { result ≡ it.now }
+{
+    it.clone()
+}
+
+#[total]
+fn copies(txs: &[Arc<Transaction>]) -> Vec<Transaction>
+    ensures { result ≡ txs.now }
+{
+    let mut all = Vec::with_capacity(txs.len());
+    for tx in txs {
+        all.push(copy_of::<Transaction>(tx));
+    }
+    all
+}
+
+/// The transactions themselves. This copies those that somebody else still holds.
+#[total]
+fn owned(txs: Vec<Arc<Transaction>>) -> Vec<Transaction>
+    ensures { result ≡ txs }
+{
+    let mut all = Vec::with_capacity(txs.len());
+    for tx in txs {
+        all.push(owned_one::<Transaction>(tx));
+    }
+    all
+}
+
+#[total]
+fn owned_one<T: Clone + ExactClone + Drop>(it: Arc<T>) -> T
+    ensures { result ≡ it }
+{
+    Arc::unwrap_or_clone(it)
+}
+
+/// Applies the block with this header and these transactions like `execute_block`. If helpers have begun with it, they
+/// go on meanwhile.
 #[partial]
-pub(crate) fn execute_ahead(crew: Option<&Crew>, world: &mut World, env: Env, block: Block) -> Option<Outcome>
-    ensures { Applies env block world.old result world.new }
+pub(crate) fn execute_ahead(
+    begun: Option<Begun>, world: &mut World, env: Env, header: &Header, transactions: Vec<Arc<Transaction>>,
+    withdrawals: Vec<Withdrawal>,
+) -> Option<Outcome>
+    requires begun { (it : _) → begun ≡ Some it → it.ahead.runs ≡ block_part env }
+    ensures { Applies env (made header.now transactions withdrawals) world.old result world.new }
     ensures only {
-        (it : _) (after : _) → Applies env block world.old it after →
-        (result ≡ it) × (world.new ≡ after) ⊎ Leaves_open_block env block world.old
+        (it : _) (after : _) → Applies env (made header.now transactions withdrawals) world.old it after →
+        (result ≡ it) × (world.new ≡ after)
+        ⊎ Leaves_open_block env (made header.now transactions withdrawals) world.old
     }
 {
     let mut env = env;
-    let Some(crew) = crew else {
-        return execute_block(world, &mut env, block);
+    let (parent_hash, beacon_root) = (header.parent_hash, header.beacon_root);
+    let Some(begun) = begun else {
+        let transactions = owned(transactions);
+        return execute_block(world, &mut env, Block { parent_hash, beacon_root, transactions, withdrawals });
     };
-    if crew.is_empty() || block.transactions.len() < 2 {
-        return execute_block(world, &mut env, block);
-    }
-    let known = Arc::new(Known::new());
-    let ahead = Arc::new(Ahead {
-        base: world.share(),
-        results: Results::new(&env, &block.transactions),
-        groups: by_sender(&block.transactions),
-        next: Mutex::new(0),
-        is_over: Mutex::new(false),
-    });
-    crew.run(&ahead, &known);
-    let outcome = execute_block_knowing(world, &mut env, block, &known, Some(&ahead.results));
-    ahead.finish();
+    begun.run(by_sender(&transactions));
+    let block = Block { parent_hash, beacon_root, transactions: copies(&transactions), withdrawals };
+    let results = Results::new(&begun.ahead.runs, transactions);
+    let outcome = execute_block_knowing(world, &mut env, block, &begun.ahead.known, Some(&results));
     // If anyone still held the base, the world would have to keep it, and what has changed since on top.
-    crew.wait();
+    drop(begun);
     outcome
 }

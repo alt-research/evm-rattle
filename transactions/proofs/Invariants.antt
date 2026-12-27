@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌
 from Rattle.transactions.crate.given use
-    ahead-impl-Results-take-given, checks-are_versioned-given, costs-access_cost-given, costs-tokens-given,
+    ahead-impl-Runs-take-given, checks-are_versioned-given, costs-access_cost-given, costs-tokens-given,
     opening-delegated-given, opening-has-given, opening-impl-Opening-delegate_each-given,
     warming-touch_builtins-given, warming-touch_listed-given, warming-touch_slots-given
 from Rattle.transactions.specs use
@@ -68,5 +68,5 @@ opening-impl-Opening-delegate_each = record {
     ≡ delegate_each now.args.fork now.args.chain_id now.args.list.now now.args.self.old now.args.world.old;
 }
 
-abbrev pub ahead-impl-Results-take {𝓁} : ahead-impl-Results-take-given {𝓁, _}
-ahead-impl-Results-take = record { loop-state = λ now. now.state.debt.is_owed ≡ false; }
+abbrev pub ahead-impl-Runs-take {𝓁} : ahead-impl-Runs-take-given {𝓁, _}
+ahead-impl-Runs-take = record { loop-state = λ now. now.state.debt.is_owed ≡ false; }

@@ -37,12 +37,6 @@ pub record Plan : Type 0 where
   pub env : Env
   pub transactions : List Transaction
 
--- This is how the transaction at that place of the plan ran.
-abbrev pub RanThere : Plan → (place : ℕ) → Trace → Ending → Gas → Type 0
-RanThere plan place trace ending left =
-    (tx : Transaction) × (get_elem? plan.transactions place ≡ some tx)
-    × RanAhead (block_part plan.env) tx trace ending left
-
 -- The plan is for this block, and has this transaction at this place.
 abbrev pub Plans : Plan → Env → (place : ℕ) → Transaction → Type 0
 Plans plan env place tx = (block_part plan.env ≡ block_part env) × (get_elem? plan.transactions place ≡ some tx)

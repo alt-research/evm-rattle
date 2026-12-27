@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Ahead ⦃this_target : ThisTarget⦄ where
+
+use Rattle.whole.crate.needs as needs
+
+pub ahead-copy_of-returns {𝓁} : needs.ahead-copy_of-returns-goal {𝓁}
+ahead-copy_of-returns generics known =
+    generics.T-Clone-exact (Unit {𝓁}) known.args.it.now known.clone.result known.clone.ensures.value
+
+-- Moved out or cloned, it is the same.
+pub ahead-owned_one-returns {𝓁} : needs.ahead-owned_one-returns-goal {𝓁}
+ahead-owned_one-returns generics known =
+    elim known.unwrap_or_clone.ensures.value [
+    | inl same ↦ same
+    | inr clone ↦ generics.T-Clone-exact (Unit {𝓁}) known.args.it known.unwrap_or_clone.result clone
+    ]

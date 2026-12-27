@@ -31,6 +31,8 @@ from std.Logic use ◌⊎◌
 from std.Option use Option, some
 from std.Path use ◌≡◌
 
+pub mod Ahead
+
 -- ---- The bytes of a block's access list, whose hash the header names. EIP-7928. EELS: `block_access_lists.py`
 
 -- A new value, with the index of the transaction that set it, or of the protocol's own calls before and after them.

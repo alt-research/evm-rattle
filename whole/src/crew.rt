@@ -4,19 +4,23 @@
 //! nothing to do. They get plain data, and what they leave carries the proof that it is right. So it doesn't matter
 //! who does what, or when. ethrex keeps threads like this for the same reason.
 
-use crate::ahead::Ahead;
+use crate::ahead::{Ahead, Groups};
 use bodies::{Entry, sent};
-use precompiles::Known;
-use signed::transaction;
+use evm::Env;
+use signed::{decode, transaction};
+use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use transactions::Transaction;
+use world::World;
+
+ghost { from Rattle.transactions.specs use block_part };
 
 /// What the bytes of a transaction open to
 #[derive(Drop)]
 struct Opened {
     bytes: Arc<Vec<u8>>,
-    tx: Option<Transaction>,
+    tx: Option<Arc<Transaction>>,
     ghost is_right: { specs.Opens bytes tx },
 }
 
@@ -32,18 +36,25 @@ struct Task {
 #[derive(Drop)]
 pub(crate) struct Opening {
     tasks: Vec<Task>,
-    /// The places of all tasks, those that take long first
-    order: Vec<usize>,
-    /// How many of them are taken
-    next: Mutex<usize>,
+    /// The places of those that nobody has taken. The ones that may take long are in front.
+    left: Mutex<VecDeque<usize>>,
+    /// Where the helpers run each of them, if that is worth it
+    ahead: Option<Arc<Ahead>>,
 }
 
 /// EIP-7702. Such a transaction has the signatures of its authorizations too.
 const SET_CODE: u8 = 4;
 
+/// How early to begin with a transaction: the more gas it may use, the longer it may take.
 #[total]
-fn is_long(bytes: &[u8]) -> bool {
-    bytes.len() > 0 && bytes[0] == SET_CODE
+fn weight(bytes: &[u8]) -> u64 {
+    if bytes.len() > 0 && bytes[0] == SET_CODE {
+        return u64::MAX;
+    }
+    match decode(bytes) {
+        Some((tx, _)) => tx.gas.saturating_u64(),
+        None => 0,
+    }
 }
 
 #[total]
@@ -55,7 +66,10 @@ fn same(a: &[u8], b: &[u8]) -> bool
 
 #[total]
 fn open(bytes: &Arc<Vec<u8>>) -> Opened {
-    let tx = transaction(bytes);
+    let tx = match transaction(bytes) {
+        Some(tx) => Some(Arc::new(tx)),
+        None => None,
+    };
     Opened { bytes: bytes.clone(), tx }
 }
 
@@ -76,49 +90,76 @@ impl Opening {
     /// Without any task
     #[total]
     pub(crate) fn none() -> Opening {
-        Opening { tasks: Vec::new(), order: Vec::new(), next: Mutex::new(0) }
+        Opening { tasks: Vec::new(), left: Mutex::new(VecDeque::new()), ahead: None }
     }
 
     #[total]
-    fn new(entries: &[Entry]) -> Opening {
+    fn new(entries: &[Entry], ahead: Option<Arc<Ahead>>) -> Opening {
         let mut tasks = Vec::new();
         let mut order = Vec::new();
-        let mut later = Vec::new();
         for entry in entries {
             let bytes = sent(entry);
-            if is_long(&bytes) {
-                order.push(tasks.len());
-            } else {
-                later.push(tasks.len());
-            }
+            order.push((weight(&bytes), tasks.len()));
             tasks.push(Task { bytes: Arc::new(bytes), done: Mutex::new(None), news: Condvar::new() });
         }
-        order.append(&mut later);
-        Opening { tasks, order, next: Mutex::new(0) }
+        order.sort_unstable_by_key(|it| it.0);
+        let mut left = VecDeque::new();
+        for (_, place) in order {
+            left.push_front(place);
+        }
+        Opening { tasks, left: Mutex::new(left), ahead }
     }
 
-    /// The next task, for one thread only
     #[partial]
-    fn take(&self) -> Option<&Task> {
-        let mut next = self.next.lock();
-        let turn = *next;
-        *next = turn.wrapping_add(1);
-        self.tasks.get(*self.order.get(turn)?)
+    fn first(&self) -> Option<usize> {
+        self.left.lock().pop_front()
     }
 
+    #[partial]
+    fn last(&self) -> Option<usize> {
+        self.left.lock().pop_back()
+    }
+
+    /// Opens the transaction at this place, and leaves it for whoever waits for it.
+    #[partial]
+    fn open(&self, place: usize) -> Option<Arc<Transaction>> {
+        let task = self.tasks.get(place)?;
+        let opened = open(&task.bytes);
+        let tx = opened.tx.clone();
+        *task.done.lock() = Some(opened);
+        task.news.notify_all();
+        tx
+    }
+
+    /// The block's own thread opens those from the end, so that the helpers get the long ones.
     #[partial]
     fn work(&self) {
-        while let Some(task) = self.take() {
-            let opened = open(&task.bytes);
-            *task.done.lock() = Some(opened);
-            task.news.notify_all();
+        while let Some(place) = self.last() {
+            self.open(place);
+        }
+    }
+
+    /// A helper also runs each one that it has opened, without waiting for the others.
+    #[partial]
+    fn help(&self) {
+        let Some(ahead) = &self.ahead else {
+            while let Some(place) = self.first() {
+                self.open(place);
+            }
+            return;
+        };
+        let mut env = ahead.env();
+        while let Some(place) = self.first() {
+            if let Some(tx) = self.open(place) {
+                ahead.run(place, &tx, &mut env);
+            }
         }
     }
 
     /// The same as `transaction`. If these are the bytes of the task at this place, it waits for whoever does that, and
     /// takes the result. So nobody can ask for the same place again.
     #[partial]
-    pub(crate) fn find(&self, place: usize, bytes: &[u8]) -> Option<Transaction>
+    pub(crate) fn find(&self, place: usize, bytes: &[u8]) -> Option<Arc<Transaction>>
         ensures { specs.Opens bytes.now result }
     {
         if let Some(task) = self.tasks.get(place) {
@@ -127,14 +168,14 @@ impl Opening {
                 return tx;
             }
         }
-        transaction(bytes)
+        Some(Arc::new(transaction(bytes)?))
     }
 }
 
 #[derive(Drop)]
 enum Job {
     Open(Arc<Opening>),
-    Run(Arc<Ahead>, Arc<Known>),
+    Run(Arc<Ahead>, Arc<Groups>),
 }
 
 #[derive(Drop)]
@@ -184,10 +225,27 @@ impl Room {
     fn work(&self) {
         while let Some(job) = self.take() {
             match job {
-                Job::Open(opening) => opening.work(),
-                Job::Run(ahead, known) => ahead.work(&known),
+                Job::Open(opening) => opening.help(),
+                Job::Run(ahead, groups) => ahead.work(&groups),
             }
             self.finish();
+        }
+    }
+
+    #[partial]
+    fn post(&self, jobs: Vec<Job>) {
+        let mut jobs = jobs;
+        self.board.lock().jobs.append(&mut jobs);
+        self.news.notify_all();
+    }
+
+    /// Takes the jobs back that nobody has begun, and waits for the others.
+    #[partial]
+    fn wait(&self) {
+        let mut board = self.board.lock();
+        board.jobs = Vec::new();
+        while board.busy > 0 {
+            board = self.quiet.wait(board);
         }
     }
 }
@@ -224,43 +282,59 @@ impl Crew {
         self.size == 0
     }
 
+    /// Opens the transactions, together with this thread. When it returns, each one is done or someone does it. If the
+    /// crew has begun with the block, the helpers also run them.
     #[partial]
-    fn post(&self, jobs: Vec<Job>) {
-        let mut jobs = jobs;
-        self.room.board.lock().jobs.append(&mut jobs);
-        self.room.news.notify_all();
-    }
-
-    /// Opens the transactions, together with this thread. When it returns, each one is done or someone does it.
-    #[partial]
-    pub(crate) fn open(&self, entries: &[Entry]) -> Arc<Opening> {
-        let opening = Arc::new(Opening::new(entries));
+    pub(crate) fn open(&self, entries: &[Entry], begun: Option<&Begun>) -> Arc<Opening> {
+        let ahead = match begun {
+            Some(begun) => Some(begun.ahead.clone()),
+            None => None,
+        };
+        let opening = Arc::new(Opening::new(entries, ahead));
         let mut jobs = Vec::new();
         for _ in 0..self.size {
             jobs.push(Job::Open(opening.clone()));
         }
-        self.post(jobs);
+        self.room.post(jobs);
         opening.work();
         opening
     }
 
-    /// Lets everyone run the block's transactions ahead.
+    /// Lets the crew begin with a block of this many transactions, which starts from this world. It gets them by `open`.
+    #[total]
+    pub(crate) fn begin(&self, world: &mut World, env: &Env, count: usize) -> Begun
+        ensures { result.ahead.runs ≡ block_part env.now }
+        ensures same { world.new ≡ world.old }
+    {
+        Begun { room: self.room.clone(), size: self.size, ahead: Arc::new(Ahead::new(world, env, count)) }
+    }
+}
+
+/// A block that a crew has begun with. When this is dropped, the helpers are done with it, and hold nothing of the
+/// world any more.
+pub(crate) struct Begun {
+    room: Arc<Room>,
+    size: usize,
+    pub(crate) ahead: Arc<Ahead>,
+}
+
+impl Drop for Begun {
     #[partial]
-    pub(crate) fn run(&self, ahead: &Arc<Ahead>, known: &Arc<Known>) {
+    fn drop(&mut self) {
+        self.ahead.finish();
+        self.room.wait();
+    }
+}
+
+impl Begun {
+    /// Lets everyone run what nobody has begun with.
+    #[partial]
+    pub(crate) fn run(&self, groups: Groups) {
+        let groups = Arc::new(groups);
         let mut jobs = Vec::new();
         for _ in 0..self.size {
-            jobs.push(Job::Run(ahead.clone(), known.clone()));
+            jobs.push(Job::Run(self.ahead.clone(), groups.clone()));
         }
-        self.post(jobs);
-    }
-
-    /// Takes the jobs back that nobody has begun, and waits for the others.
-    #[partial]
-    pub(crate) fn wait(&self) {
-        let mut board = self.room.board.lock();
-        board.jobs = Vec::new();
-        while board.busy > 0 {
-            board = self.room.quiet.wait(board);
-        }
+        self.room.post(jobs);
     }
 }

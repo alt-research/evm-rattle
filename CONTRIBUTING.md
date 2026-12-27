@@ -135,6 +135,22 @@ bazel-bin/tests/parts/parts parts.txt
 That should end with `0 differ`. `make.py` also says how many blocks that a test takes for valid execution-specs can't
 read, which should be 0.
 
+Bytes that someone has spoiled on purpose, random blocks sealed from signed transactions, and blocks with a legacy
+transaction as a string, which nobody may accept:
+
+```sh
+for of in decoding heads parts; do
+    python3 tests/hostile/make.py $of hostile.txt 20000 7 fixtures    # OUT COUNT SEED FIXTURES
+    bazel-bin/tests/$of/$of hostile.txt
+done
+python3 tests/hostile/sealed.py sealed.txt 1000 7 fixtures/blockchain_tests/for_osaka
+bazel-bin/tests/official/official sealed.txt
+python3 tests/parts/strings.py strings.txt fixtures/blockchain_tests/for_osaka/berlin
+bazel-bin/tests/official/official strings.txt
+```
+
+They should end with `0 differ` and `0 failed`.
+
 The deposits in 20,000 lists of random logs, and the hash of the requests:
 
 ```sh

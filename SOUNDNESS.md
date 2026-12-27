@@ -403,8 +403,13 @@ on paper, and not a proof.
   10^65.
 - **A header's numbers** have a size here: the difficulty and the base fee are below 2^256, and
   the block's number, its gas limit, the gas that it used and its time are below 2^64.
-  execution-specs reads larger ones, and refuses such a block when it checks the header, or for
-  the gas never comes to it. `decode` gives nothing for them.
+  execution-specs reads larger ones. It refuses such a block when it checks the header, except for
+  a time of 2^64 or more, which no chain reaches, and for the gas used, which it never comes to.
+  `decode` gives nothing for them.
+- **A legacy transaction as a string.** In a block it is a list, and only one with a type is a
+  string. A string that starts with 0x80 or more is no transaction here, as EIP-2718 says.
+  execution-specs refuses it too for Osaka. For Amsterdam it reads one that starts with 0xc0 or
+  more as a legacy transaction.
 - **A trie's entries** are a list here and a dictionary in execution-specs, so the keys have to
   differ, and that is for the caller to see to. The specification also counts how many nodes may
   be inside each other, and `root` allows as many as the longest key has nibbles. With keys that

@@ -3,7 +3,7 @@
 //! A short child stands there itself, and a longer one as its hash. The long ones wait until all children are there,
 //! and are hashed together. ethrex does so too.
 
-use keccak::keccak256_each;
+use keccak::{keccak256, keccak256_each};
 use std::marker::Model;
 
 ghost { from Rattle.keccak.specs use keccak256 };
@@ -36,6 +36,13 @@ impl Short {
         let mut bytes = [0; 33];
         bytes.split_at_mut(from.len()).0.copy_from_slice(from);
         Short { bytes, len: from.len() }
+    }
+
+    /// A node as it stands in the one above. EELS: encode_internal_node
+    pub(crate) fn of(node: &[u8]) -> Short
+        ensures { result ≡ specs.child node.now }
+    {
+        if node.len() < 32 { Short::new(node) } else { Short::hashed(&keccak256(node)) }
     }
 
     /// A hash as an RLP string

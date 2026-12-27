@@ -64,3 +64,125 @@ fn of_changes()
         assert!(kept.root() == root(&all));
     }
 }
+
+/// The next of many numbers without a pattern
+fn next(state: &mut u64) -> u64 {
+    let mut x = *state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+fn hash_like(state: &mut u64) -> [u8; 32]
+    panics_only_if { ⊤ }
+{
+    let mut key = [0; 32];
+    for at in 0..4usize {
+        let bytes = next(state).to_be_bytes();
+        for i in 0..8usize {
+            key[at * 8 + i] = bytes[i];
+        }
+    }
+    key
+}
+
+/// Keys that part late: only a few nibbles differ, so there are extensions at every level, and entries come and go.
+#[test]
+fn of_keys_that_part_late()
+    panics_only_if { ⊤ }
+{
+    let mut state = 88172645463325252u64;
+    for round in 0..12u64 {
+        let mut kept = Kept::new();
+        let mut all: Vec<Entry> = Vec::new();
+        for step in 0..160u64 {
+            let mut key = [0x11; 32];
+            let pick = next(&mut state);
+            key[(round % 4 * 7) as usize] = (pick % 3) as u8;
+            key[(round % 5 * 6 + 1) as usize] = ((pick >> 8) % 2 * 16) as u8;
+            key[31] = ((pick >> 16) % 4) as u8;
+            let path = key_of(&key);
+            let mut left: Vec<Entry> = Vec::new();
+            for entry in &all {
+                if entry.path != path {
+                    left.push(Entry { path: entry.path.clone(), value: entry.value.clone() });
+                }
+            }
+            // First more come than go, and then the other way round.
+            let goes = if step < 80 { (pick >> 24) % 4 == 0 } else { (pick >> 24) % 4 != 0 };
+            if goes {
+                kept.remove(&path);
+            } else {
+                let size = 1 + ((pick >> 32) % 40) as usize;
+                let value = vec![((pick >> 40) % 256) as u8; size];
+                left.push(entry(&key, &value));
+                kept.put(path, value);
+            }
+            all = left;
+            assert!(kept.root() == root(&all));
+        }
+    }
+}
+
+/// Whoever picks the keys can pick hashes that all begin alike. A root after one change mustn't look at all of them:
+/// it did once, and took a time that grew with their number.
+#[test]
+fn of_many_keys_that_begin_alike()
+    panics_only_if { ⊤ }
+{
+    let mut state = 88172645463325252u64;
+    let mut kept = Kept::new();
+    let mut hashes: Vec<[u8; 32]> = Vec::new();
+    let mut before: Vec<Entry> = Vec::new();
+    let mut after: Vec<Entry> = Vec::new();
+    for at in 0..30_000u64 {
+        let mut hash = hash_like(&mut state);
+        hash[0] = 0;
+        hash[1] %= 16;
+        kept.put(key_of(&hash), vec![1; 33]);
+        before.push(entry(&hash, &[1; 33]));
+        after.push(entry(&hash, &[if at < 3_000 { 2 } else { 1 }; 33]));
+        if at < 3_000 {
+            hashes.push(hash);
+        }
+    }
+    assert!(kept.root() == root(&before));
+    let mut last = kept.root();
+    for hash in &hashes {
+        kept.put(key_of(hash), vec![2; 33]);
+        let now = kept.root();
+        assert!(now != last);
+        last = now;
+    }
+    assert!(last == root(&after));
+}
+
+/// Entries that are gone mustn't slow down later roots.
+#[test]
+fn of_many_keys_that_go()
+    panics_only_if { ⊤ }
+{
+    let mut state = 88172645463325252u64;
+    let mut kept = Kept::new();
+    let mut hashes: Vec<[u8; 32]> = Vec::new();
+    for _ in 0..50_000u64 {
+        let hash = hash_like(&mut state);
+        kept.put(key_of(&hash), vec![1]);
+        hashes.push(hash);
+    }
+    for hash in &hashes {
+        kept.remove(&key_of(hash));
+    }
+    assert!(kept.root() == root(&[]));
+    let one = [3; 32];
+    for change in 0..200_000u64 {
+        let value = (change % 251) as u8 + 1;
+        kept.put(key_of(&one), vec![value]);
+        let now = kept.root();
+        if change % 50_000 == 0 {
+            assert!(now == root(&[entry(&one, &[value])]));
+        }
+    }
+}

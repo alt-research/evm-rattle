@@ -165,7 +165,7 @@ under_order level nibble (swap {a = x} {b = y} {a' = v} {b' = w} {l = l} one two
         (ltb level (length y.path) && eqb (get_or y.path level 0) nibble) x y (under level nibble l)))
 under_order level nibble (trans first then) = trans (under_order level nibble first) (under_order level nibble then)
 
-all_kept : (P : Entry → Type 0) (keep : Bool) (entry : Entry) (rest : List Entry) → (keep ≡ true → P entry)
+pub all_kept : (P : Entry → Type 0) (keep : Bool) (entry : Entry) (rest : List Entry) → (keep ≡ true → P entry)
   → All P rest → All P (cond keep [ entry ] [] ++ rest)
 all_kept _ true _ _ here all = (here refl , all)
 all_kept _ false _ _ _ all = all

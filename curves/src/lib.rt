@@ -1,22 +1,19 @@
-//! The elliptic curves BN254 and BLS12-381, behind precompiled contracts
+//! Pairings on the elliptic curves BN254 and BLS12-381, and the maps to BLS12-381, behind precompiled contracts
 //!
-//! Rattle proves that nothing here has undefined behaviour. That the results are right is tested, and not proved.
+//! Nothing here panics, and everything ends: that is proved. That the results are right is tested, and not proved, but
+//! for the arithmetic and the reading of points, which come from `fp254`, `fp381`, `bn254` and `bls12381`.
 //!
 //! Nothing here runs in constant time. An EVM only handles public data, so that is no loss, but don't sign with this
 //! code.
 #![targets("x86_64-linux")]
+#![total]
 
 mod bls12381;
 mod bn254;
 mod constants;
 mod contracts;
-mod field;
 mod mapping;
-mod pairing;
-mod point;
+#[cfg(test)]
+mod tests;
 
 pub use contracts::{evaluate_point, output};
-
-/// An input that isn't a field element, a point of the curve, or a point of the right subgroup
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct InvalidInput;

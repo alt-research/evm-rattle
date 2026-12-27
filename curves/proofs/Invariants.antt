@@ -1,12 +1,43 @@
+-- Every loop ends. Nothing is claimed about what `curves` computes.
+
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use ⊤
-from Rattle.curves.crate.given use bls12381-impl-Bls12381-pairing-given, bn254-impl-Bn254-pairing-given
+from RattleGenerated.Prelude use ⊤, length, ◌≤◌
+from Rattle.curves.crate.given use
+    bls12381-is_above-given, bls12381-map_to_g2-given, bls12381-miller_loop-given, bls12381-pairing-given,
+    bls12381-to_x-given, bn254-miller_loop-given, bn254-pairing-given, bn254-to_u-given, mapping-evaluate-given,
+    mapping-evaluate2-given, mapping-pow2-given
 
--- The test of each loop says that a whole pair of points is left.
-abbrev pub bls12381-impl-Bls12381-pairing {𝓁} : bls12381-impl-Bls12381-pairing-given {𝓁, _}
-bls12381-impl-Bls12381-pairing = record { loop-rest = λ _. ⊤; }
+abbrev pub bls12381-is_above {𝓁} : bls12381-is_above-given {𝓁, _}
+bls12381-is_above = record { loop-i = λ now. now.i ≤ 6; loop-i-measure = λ now. now.i; }
 
-abbrev pub bn254-impl-Bn254-pairing {𝓁} : bn254-impl-Bn254-pairing-given {𝓁, _}
-bn254-impl-Bn254-pairing = record { loop-rest = λ _. ⊤; }
+abbrev pub bls12381-map_to_g2 {𝓁} : bls12381-map_to_g2-given {𝓁, _}
+bls12381-map_to_g2 = record { loop-left = λ now. now.left ≤ 640; loop-left-measure = λ now. now.left; }
+
+abbrev pub bls12381-miller_loop {𝓁} : bls12381-miller_loop-given {𝓁, _}
+bls12381-miller_loop = record { loop-left = λ now. now.left ≤ 63; loop-left-measure = λ now. now.left; }
+
+abbrev pub bls12381-pairing {𝓁} : bls12381-pairing-given {𝓁, _}
+bls12381-pairing = record { loop-rest = λ _. ⊤; loop-rest-measure = λ now. length now.rest; }
+
+abbrev pub bls12381-to_x {𝓁} : bls12381-to_x-given {𝓁, _}
+bls12381-to_x = record { loop-left = λ now. now.left ≤ 64; loop-left-measure = λ now. now.left; }
+
+abbrev pub bn254-miller_loop {𝓁} : bn254-miller_loop-given {𝓁, _}
+bn254-miller_loop = record { loop-left = λ now. now.left ≤ 64; loop-left-measure = λ now. now.left; }
+
+abbrev pub bn254-pairing {𝓁} : bn254-pairing-given {𝓁, _}
+bn254-pairing = record { loop-rest = λ _. ⊤; loop-rest-measure = λ now. length now.rest; }
+
+abbrev pub bn254-to_u {𝓁} : bn254-to_u-given {𝓁, _}
+bn254-to_u = record { loop-left = λ now. now.left ≤ 64; loop-left-measure = λ now. now.left; }
+
+abbrev pub mapping-evaluate {𝓁} : mapping-evaluate-given {𝓁, _}
+mapping-evaluate = record { loop-i = λ now. now.i ≤ length now.coefficients.now; loop-i-measure = λ now. now.i; }
+
+abbrev pub mapping-evaluate2 {𝓁} : mapping-evaluate2-given {𝓁, _}
+mapping-evaluate2 = record { loop-i = λ now. now.i ≤ length now.coefficients.now; loop-i-measure = λ now. now.i; }
+
+abbrev pub mapping-pow2 {𝓁} : mapping-pow2-given {𝓁, _}
+mapping-pow2 = record { loop-left = λ now. now.left ≤ 384; loop-left-measure = λ now. now.left; }

@@ -50,7 +50,6 @@ fn ripemd_word(input: &[u8]) -> Vec<u8>
 }
 
 /// What a contract answers once its price is paid, or nothing if it refuses the input
-#[partial]
 fn output(address: u64, input: &[u8]) -> Option<Vec<u8>>
     requires { address ≡ 0x05 → specs.is_too_long input.now ≡ false }
     requires { address ≡ 0x0a → length input.now ≡ 192 }

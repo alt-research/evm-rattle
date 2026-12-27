@@ -1,7 +1,8 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "curves",
+    const_eval = True,
     visibility = ["//visibility:public"],
     deps = [
         "//bls12381",
@@ -11,4 +12,10 @@ rattle_library(
         "//word",
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "curves_test",
+    size = "small",
+    crate = ":curves",
 )

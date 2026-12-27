@@ -1,9 +1,11 @@
 //! What goes into a block, and what comes out
 
 use std::marker::Model;
-use transactions::{Receipt, Transaction};
+use transactions::{Receipt, Transaction, Used};
 use word::U256;
 use world::{AccountAccess, Log};
+
+ghost { use Rattle.blocks.specs.Steps as steps };
 
 /// Ether that comes back from the beacon chain. EIP-4895
 #[derive(Drop)]
@@ -48,6 +50,18 @@ pub struct Executed {
 impl Model for Executed {
     ghost Value = { specs.Executed };
     ghost Executed = { λ receipt logs. record { receipt = receipt; logs = logs } };
+}
+
+/// What the first transactions of a block came to, for the others to follow
+#[derive(Drop)]
+pub struct Started {
+    pub(crate) used: Used,
+    pub(crate) results: Vec<Executed>,
+}
+
+impl Model for Started {
+    ghost Value = { steps.Started };
+    ghost Started = { λ used results. record { used = used; results = results } };
 }
 
 #[derive(Drop)]

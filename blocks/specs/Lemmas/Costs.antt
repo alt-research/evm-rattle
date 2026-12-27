@@ -1,0 +1,34 @@
+-- What the transactions of a valid block pay before they run: no more than one transaction may use.
+
+from Prim.Native.Nat use ℕ, ◌^◌, ◌≤◌
+from Rattle.blocks.specs use
+    Applies, Block, Executed, Outcome, Runs, applies, finished, goes_on, has_no_answer, is_refused, is_too_large,
+    refuses
+from Rattle.blocks.specs.Lemmas.Moving use affords
+from Rattle.evm.specs.Forks use Fork
+from Rattle.evm.specs.Frames use Env
+from Rattle.transactions.specs use Transaction, Used, base_cost
+from Rattle.world.specs use World
+from RattleGenerated.Prelude use ⊤
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev pub Each_affords : Fork → List Transaction → Type 0
+Each_affords _ [] = ⊤
+Each_affords fork (tx ∷ rest) = (base_cost fork tx ≤ 2 ^ 24) × Each_affords fork rest
+
+runs-afford : {env : Env} {index : ℕ} {used : Used} {txs : List Transaction} {w after : World}
+              {it : Option (List Executed)} (results : List Executed)
+    → Runs env index used txs w it after → it ≡ some results → Each_affords env.fork txs
+runs-afford _ finished _ = tt
+runs-afford results (refuses _) is = absurd (grind only (is))
+runs-afford results (goes_on {results = none} _ _) is = absurd (grind only (is))
+runs-afford results (goes_on {results = some rest} one more) _ = (affords one, runs-afford rest more refl)
+
+pub block-affords : {env : Env} {block : Block} {w after : World} {it : Option Outcome} (outcome : Outcome)
+    → Applies env block w it after → it ≡ some outcome → Each_affords env.fork block.transactions
+block-affords _ (is_too_large _) is = absurd (grind only (is))
+block-affords _ (is_refused _ _ _) is = absurd (grind only (is))
+block-affords _ (has_no_answer _ _ _ _) is = absurd (grind only (is))
+block-affords _ (applies {results = results} _ _ runs _ _ _) _ = runs-afford results runs refl

@@ -14,7 +14,7 @@ from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some, some-injective
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-runs-count : {env : Env} {index : ℕ} {used : Used} {txs : List Transaction} {w after : World}
+pub runs-count : {env : Env} {index : ℕ} {used : Used} {txs : List Transaction} {w after : World}
              {it : Option (List Executed)} (results : List Executed)
     → Runs env index used txs w it after → it ≡ some results → length results ≡ length txs
 runs-count results finished is = grind (is)

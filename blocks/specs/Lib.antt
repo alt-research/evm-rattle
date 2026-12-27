@@ -32,6 +32,7 @@ from std.Path use ◌≡◌
 
 pub mod Lemmas
 pub mod Openings
+pub mod Steps
 
 -- Ether that comes back from the beacon chain, in units of 10^9 wei. EIP-4895
 pub record Withdrawal : Type 0 where

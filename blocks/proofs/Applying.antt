@@ -5,11 +5,13 @@ from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, 
 use Rattle.blocks.crate.needs as needs
 from Rattle.blocks.specs use
     Applies, IsList, fits, Asks, Asks_each, Begins, Block, Calls, Executed, Outcome, Runs, all_asked, answers, applies, beacon_roots,
-    fails, followed, history, is_missing, is_refused, is_too_large, no_answer, nothing, one_answer,
+    fails, finished, followed, history, is_missing, is_refused, is_too_large, no_answer, nothing, one_answer,
     Withdrawal, close, has_no_answer, pay_each, queues
+from Rattle.blocks.specs.Lemmas.Counts use runs-count
 from Rattle.blocks.specs.Lemmas.Moving use
-    moved_ask, moved_call, moved_each, moved_runs, one_more, preceded, with_code, without_code
+    moved_applies, moved_ask, moved_call, moved_each, moved_runs, one_more, preceded, with_code, without_code
 from Rattle.blocks.specs.Lemmas.Once use applies-once
+from Rattle.blocks.specs.Steps use Follows, Started, Starts, unstarted
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.evm.specs.Calls use Ending
@@ -20,10 +22,10 @@ from Rattle.world.specs use AccountAccess, World, account, has_no_code, items
 from native.Bool use leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, true
-from std.List use List, [], append-nil, ◌∷◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
-from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ap₂, refl, subst, sym, transport, ◌∙◌, ◌≡◌
 
 pub applying-ask-returns-then-len-eq0 {𝓁} : needs.applying-ask-returns-then-len-eq0-goal {𝓁}
 applying-ask-returns-then-len-eq0 known =
@@ -137,47 +139,102 @@ applying-ask_each-returns known =
 -- ---- The whole block
 
 -- What the test of the gas limit says
-too_large : (limit : ℕ) → cond (ltb limit (2 ^ 64)) (some limit) none ≡ none → leb (2 ^ 64) limit ≡ true
-too_large limit is = grind
+is_large : (limit : ℕ) (it : Option ℕ) (gone : Bool) → it ≡ cond (ltb limit (2 ^ 64)) (some limit) none
+    → gone ≡ elim it [ some _ ↦ false | none ↦ true ] → gone ≡ true → leb (2 ^ 64) limit ≡ true
+is_large limit it gone it_is gone_is is = grind only (it_is, gone_is, is)
 
-not_too_large : (limit small : ℕ) → cond (ltb limit (2 ^ 64)) (some limit) none ≡ some small
-    → (leb (2 ^ 64) limit ≡ false) × (small ≡ limit)
-not_too_large limit small is = (grind, grind)
+isn't_large : (limit : ℕ) (it : Option ℕ) (gone : Bool) → it ≡ cond (ltb limit (2 ^ 64)) (some limit) none
+    → gone ≡ elim it [ some _ ↦ false | none ↦ true ] → gone ≡ false → limit < 2 ^ 64
+isn't_large limit it gone it_is gone_is is = grind only (it_is, gone_is, is)
 
-pub applying-applied-returns-else-to_u64 {𝓁} : needs.applying-applied-returns-else-to_u64-goal {𝓁}
-applying-applied-returns-else-to_u64 known =
+small : (limit : ℕ) → limit < 2 ^ 64 → leb (2 ^ 64) limit ≡ false
+small limit is = grind only (is)
+
+limit_of : (left right : Env) → block_part left ≡ block_part right → left.gas_limit ≡ right.gas_limit
+limit_of left right same = ap (λ (env : Env). env.gas_limit) same
+
+pub applying-applied-returns-then-is_none {𝓁} : needs.applying-applied-returns-then-is_none-goal {𝓁}
+applying-applied-returns-then-is_none known =
     let env = known.args.env.old in
-    let w = known.args.world.old in
     let limit : known.fields_of-env.gas_limit ≡ env.gas_limit =
       sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is) in
     let is : leb (2 ^ 64) env.gas_limit ≡ true =
-      too_large env.gas_limit
-        (subst (λ limit. cond (ltb limit (2 ^ 64)) (some limit) none ≡ none) limit
-          (sym known.to_u64-gas_limit.ensures.value ∙ known.in-None.is)) in
-    subst (λ after. Applies env known.args.block w none after) (sym known.end-world) (is_too_large is)
+      subst (λ limit. leb (2 ^ 64) limit ≡ true) limit
+        (is_large known.fields_of-env.gas_limit known.to_u64.result known.is_none.result known.to_u64.ensures.value
+          known.is_none.ensures.value known.if-is_none.is) in
+    subst (λ after. Applies env known.args.block known.args.world.old none after) (sym known.end-world)
+      (is_too_large is)
 
--- A block that isn't too large, up to its transactions
-pub applying-applied-returns-in_err-results {𝓁} : needs.applying-applied-returns-in_err-results-goal {𝓁}
-applying-applied-returns-in_err-results known =
+-- ---- The first step
+
+in_front : (more : Option (List Executed)) → preceded [] more ≡ more
+in_front none = refl
+in_front (some _) = refl
+
+-- What follows when nothing has run yet is all.
+from_start : (env : Env) (txs : List Transaction) (w : World) (results : Option (List Executed)) (last : World)
+    → Follows env (some unstarted) txs w results last → Runs env 1 nothing txs w results last
+from_start env txs w results last (more, runs, is) =
+    subst (λ it. Runs env 1 nothing txs w it last) (sym (is ∙ in_front more)) runs
+
+-- The beginning doesn't depend on the transactions.
+begins_like : (env : Env) (block whole : Block) (w after : World)
+    → whole.parent_hash ≡ block.parent_hash → whole.beacon_root ≡ block.beacon_root
+    → Begins env block w after → Begins env whole w after
+begins_like env block whole w after hash root begins =
+    transport (λ i. Begins env (record block { parent_hash = sym hash i; beacon_root = sym root i }) w after) begins
+
+starts_with : (env now : Env) {whole : Block} {w start after : World} (result : Option Started)
+        {txs rest : List Transaction}
+    → block_part now ≡ block_part env → leb (2 ^ 64) env.gas_limit ≡ false → Begins env whole w start
+    → whole.transactions ≡ txs ++ rest
+    → ((rest : List Transaction) (results : Option (List Executed)) (last : World)
+      → Follows now result rest after results last → Follows now (some unstarted) (txs ++ rest) start results last)
+    → Starts env whole w result rest after
+starts_with env now {whole} {w} {start} {after} none {txs} {rest} same is begins txs_is value =
+    is_refused is begins
+      (subst (λ txs. Runs env 1 nothing txs start none after) (sym txs_is)
+        (moved_runs same (from_start now (txs ++ rest) start none after (value rest none after (refl, refl)))))
+starts_with env now {whole} {w} {start} {after} (some it) {txs} {rest} same is begins txs_is value =
+    (is, start, begins, λ results last follows.
+      subst (λ txs. Runs env 1 nothing txs start results last) (sym txs_is)
+        (moved_runs same
+          (from_start now (txs ++ rest) start results last
+            (value rest results last (follows.0, moved_runs (sym same) follows.1, follows.2)))))
+
+pub applying-start_block-returns-then-is_none {𝓁} : needs.applying-start_block-returns-then-is_none-goal {𝓁}
+applying-start_block-returns-then-is_none known whole _ _ _ _ =
     let env = known.args.env.old in
-    let block = known.args.block in
-    let w = known.args.world.old in
-    let start = known.borrow-begin.new in
-    let after = known.borrow-run_each.new in
     let limit : known.fields_of-env.gas_limit ≡ env.gas_limit =
       sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is) in
-    let is = (not_too_large env.gas_limit known.in-Some.field-0
-        (subst (λ limit. cond (ltb limit (2 ^ 64)) (some limit) none ≡ some known.in-Some.field-0) limit
-          (sym known.to_u64-gas_limit.ensures.value ∙ known.in-Some.is))).0 in
-    let runs : Runs env 1 nothing block.transactions start none after =
-      moved_runs known.begin.ensures.block
-        (subst (λ txs. Runs known.borrow-begin-2.new 1 nothing txs start none after)
-          (ap (λ (it : Block). it.transactions) (sym known.fields_of-block.is))
-          (subst
-            (λ results. Runs known.borrow-begin-2.new 1 nothing known.fields_of-block.transactions start results after)
-            known.in_err-results.is known.run_each-results.ensures.value)) in
-    subst (λ after. Applies env block w none after) (sym known.end-world)
-      (is_refused is known.begin.ensures.value runs)
+    let is : leb (2 ^ 64) env.gas_limit ≡ true =
+      subst (λ limit. leb (2 ^ 64) limit ≡ true) limit
+        (is_large known.fields_of-env.gas_limit known.to_u64.result known.is_none.result known.to_u64.ensures.value
+          known.is_none.ensures.value known.if-is_none.is) in
+    subst (λ after. Applies env whole known.args.world.old none after) (sym known.end-world) (is_too_large is)
+
+pub applying-start_block-returns {𝓁} : needs.applying-start_block-returns-goal {𝓁}
+applying-start_block-returns known whole rest hash root txs =
+    let env = known.args.env.old in
+    let now = known.borrow-begin-2.new in
+    let block = known.args.block in
+    let limit : known.fields_of-env.gas_limit ≡ env.gas_limit =
+      sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is) in
+    let is : leb (2 ^ 64) env.gas_limit ≡ false =
+      small env.gas_limit
+        (subst (λ limit. limit < 2 ^ 64) limit
+          (isn't_large known.fields_of-env.gas_limit known.to_u64.result known.is_none.result
+            known.to_u64.ensures.value known.is_none.ensures.value known.if-is_none.is)) in
+    starts_with env now {start = known.borrow-begin.new} known.run_each.result known.begin.ensures.block is
+      (begins_like env block whole known.args.world.old known.borrow-begin.new hash root known.begin.ensures.value)
+      (txs ∙ ap (λ (it : Block). it.transactions ++ rest) known.fields_of-block.is)
+      (subst
+        (λ started. (rest : List Transaction) (results : Option (List Executed)) (last : World)
+          → Follows now known.run_each.result rest known.args.world.new results last
+          → Follows now (some started) (known.fields_of-block.transactions ++ rest) known.borrow-begin.new results last)
+        known.unstarted.ensures.value known.run_each.ensures.value)
+
+-- ---- The second step
 
 -- What the parts of a block came to, until its last index ends
 abbrev Parts : Env → Block → World → List Executed → (asked : Option (List (List ℕ))) → World → Type 0
@@ -188,53 +245,66 @@ Parts env block w found asked last =
     × Runs env 1 nothing block.transactions start (some found) middle
     × Asks_each env (queues env.fork) (pay_each block.withdrawals middle) asked last
 
-ended : (env env₁ env₂ : Env) {block : Block} {hash root : ℕ} {txs : List Transaction} {paid : List Withdrawal}
-        {fork : Fork} {to : List ℕ} {w start middle ready last : World} {results : Option (List Executed)}
+-- What the loop leaves is what all transactions of the block come to.
+abbrev Goes_on : Env → Started → List Transaction → World → Option Started → World → Type 0
+Goes_on env started txs old result now =
+    (rest : List Transaction) (results : Option (List Executed)) (last : World)
+    → Follows env result rest now results last → Follows env (some started) (txs ++ rest) old results last
+
+came_to : (env : Env) {block : Block} {w start old now last : World} {started : Started} {result : Option Started}
+        {txs : List Transaction} {results : Option (List Executed)}
+    → ((results : Option (List Executed)) (last : World)
+      → Follows env (some started) txs old results last → Runs env 1 nothing block.transactions start results last)
+    → Goes_on env started txs old result now → Follows env result [] now results last
+    → Runs env 1 nothing block.transactions start results last
+came_to env {old = old} {last = last} {started = started} {txs = txs} {results = results} all value follows =
+    all results last
+      (subst (λ txs. Follows env (some started) txs old results last) (append-nil txs) (value [] results last follows))
+
+ended : (env asking : Env) {block : Block} {txs : List Transaction} {paid : List Withdrawal} {fork : Fork} {to : List ℕ}
+        {w old now ready last : World} {started it : Started} {result : Option Started}
         {found : List Executed} {asked : Option (List (List ℕ))}
-    → leb (2 ^ 64) env.gas_limit ≡ false
-    → block ≡ record { parent_hash = hash; beacon_root = root; transactions = txs; withdrawals = paid }
-    → Begins env block w start → block_part env₁ ≡ block_part env
-    → Runs env₁ 1 nothing txs start results middle → results ≡ some found → block_part env₂ ≡ block_part env₁
-    → ready ≡ pay_each paid middle → fork ≡ env.fork → to ≡ queues fork → Asks_each env₂ to ready asked last
-    → Parts env block w found asked last
-ended env env₁ env₂ {block} {txs = txs} {paid} {start = start} {middle} {ready} {last} {found = found} {asked} is block_is
-    begins begun runs found_is ran pays fork asks said =
-    let runs : Runs env 1 nothing block.transactions start (some found) middle =
-      moved_runs begun
-        (subst (λ txs. Runs env₁ 1 nothing txs start (some found) middle)
-          (ap (λ (it : Block). it.transactions) (sym block_is))
-          (subst (λ results. Runs env₁ 1 nothing txs start results middle) found_is runs)) in
-    let paid : ready ≡ pay_each block.withdrawals middle =
-      pays ∙ ap (λ (it : Block). pay_each it.withdrawals middle) (sym block_is) in
-    let all : Asks_each env (queues env.fork) (pay_each block.withdrawals middle) asked last =
-      moved_each (ran ∙ begun)
-        (subst (λ w. Asks_each env₂ (queues env.fork) w asked last) paid
-          (subst (λ to. Asks_each env₂ to ready asked last) (asks ∙ ap queues fork) said)) in
-    (start, middle, is, begins, runs, all)
+    → block.withdrawals ≡ paid → Starts env block w (some started) txs old
+    → Goes_on env started txs old result now → result ≡ some it → it.results ≡ found
+    → block_part asking ≡ block_part env → ready ≡ pay_each paid now → fork ≡ env.fork → to ≡ queues fork
+    → Asks_each asking to ready asked last → Parts env block w found asked last
+ended env asking {block} {txs} {paid} {to = to} {w} {old} {now} {ready} {last} {started} {it} {found = found} {asked}
+    paid_is starts value is found_is same pays fork asks said =
+    let runs : Runs env 1 nothing block.transactions starts.1 (some found) now =
+      came_to env {block = block} {w = w} starts.3 value
+        (subst (λ result. Follows env result [] now (some found) now) (sym is)
+          (some [], finished, ap some (sym found_is ∙ sym (append-nil it.results)))) in
+    let all : Asks_each env (queues env.fork) (pay_each block.withdrawals now) asked last =
+      moved_each same
+        (subst (λ w. Asks_each asking (queues env.fork) w asked last)
+          (pays ∙ ap (λ paid. pay_each paid now) (sym paid_is))
+          (subst (λ to. Asks_each asking to ready asked last) (asks ∙ ap queues fork) said)) in
+    (starts.1, now, starts.0, starts.2, runs, all)
 
-small_enough : (env : Env) (limit small : ℕ) (it : Option ℕ) → limit ≡ env.gas_limit
-    → it ≡ cond (ltb limit (2 ^ 64)) (some limit) none → it ≡ some small
-    → (leb (2 ^ 64) env.gas_limit ≡ false) × (small ≡ env.gas_limit)
-small_enough env limit small it limit_is it_is is =
-    not_too_large env.gas_limit small
-      (subst (λ limit. cond (ltb limit (2 ^ 64)) (some limit) none ≡ some small) limit_is (sym it_is ∙ is))
-
-pub applying-applied-returns-in_err-requests {𝓁} : needs.applying-applied-returns-in_err-requests-goal {𝓁}
-applying-applied-returns-in_err-requests known =
+pub applying-finish-returns-in_err-results {𝓁} : needs.applying-finish-returns-in_err-results-goal {𝓁}
+applying-finish-returns-in_err-results known block w _ starts =
     let env = known.args.env.old in
-    let list : known.deref.result.now ≡ known.fields_of-block.withdrawals = grind in
-    let parts : Parts env known.args.block known.args.world.old known.in_ok-results.field-0 none
-        known.borrow-ask_each.new =
-      ended env known.borrow-begin-2.new known.borrow-run_each-2.new {w = known.args.world.old}
-        (small_enough env _ _ _ (sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is))
-          known.to_u64-gas_limit.ensures.value known.in-Some.is).0
-        known.fields_of-block.is known.begin.ensures.value known.begin.ensures.block known.run_each-results.ensures.value
-        known.in_ok-results.is known.run_each-results.ensures.block
-        (known.pay_each.ensures.value ∙ ap (λ paid. pay_each paid known.borrow-run_each.new) list)
+    let after = known.borrow-run_each-2.new in
+    let runs : Runs env 1 nothing block.transactions starts.1 none after =
+      came_to env {block = block} {w = w} starts.3 known.run_each-results.ensures.value
+        (subst (λ result. Follows env result [] after none after) (sym known.in_err-results.is) (refl, refl)) in
+    subst (λ after. Applies env block w none after) (sym known.end-world) (is_refused starts.0 starts.2 runs)
+
+pub applying-finish-returns-in_err-requests {𝓁} : needs.applying-finish-returns-in_err-requests-goal {𝓁}
+applying-finish-returns-in_err-requests known block w paid starts =
+    let env = known.args.env.old in
+    let list : known.deref.result.now ≡ known.args.withdrawals = grind in
+    let parts : Parts env block w known.fields_of-value.results none known.borrow-ask_each.new =
+      ended env known.borrow-run_each.new {w = w} paid starts known.run_each-results.ensures.value
+        known.in_ok-results.is
+        (ap (λ (it : Started). it.results) known.fields_of-value.is) known.run_each-results.ensures.block
+        (known.pay_each.ensures.value ∙ ap (λ paid. pay_each paid known.borrow-run_each-2.new) list)
         (sym (ap (λ (env : Env). env.fork) known.fields_of-env.is)) known.queues.ensures.value
-        (subst (λ asked. Asks_each known.borrow-run_each-2.new known.queues.result known.borrow-pay_each.new asked known.borrow-ask_each.new)
+        (subst
+          (λ asked. Asks_each known.borrow-run_each.new known.queues.result known.borrow-pay_each.new asked
+            known.borrow-ask_each.new)
           known.in_err-requests.is known.ask_each-requests.ensures.value) in
-    subst (λ after. Applies env known.args.block known.args.world.old none after) (sym known.end-world)
+    subst (λ after. Applies env block w none after) (sym known.end-world)
       (has_no_answer parts.2 parts.3 parts.4 parts.5)
 
 -- The whole block, with its list
@@ -250,92 +320,117 @@ finishes env {block} {w} {after = after} answer parts closes lists is =
       (applies parts.2 parts.3 parts.4 parts.5 closes lists)
 
 -- The list is counted as far as 64 bits go, and that is enough.
-too_many : (n count small limit : ℕ) → leb (2 ^ 64) limit ≡ false → small ≡ limit → count ≡ min n (2 ^ 64 - 1)
-    → small / 2000 < count → leb n (limit / 2000) ≡ false
-too_many n count small limit few same is more = grind only (few, same, is, more)
+count_fits : (n count small limit : ℕ) → limit < 2 ^ 64 → small ≡ limit → count ≡ min n (2 ^ 64 - 1)
+    → leb n (limit / 2000) ≡ leb count (small / 2000)
+count_fits n count small limit few same is = grind only (few, same, is)
 
-few_enough : (n count small limit : ℕ) → leb (2 ^ 64) limit ≡ false → small ≡ limit → count ≡ min n (2 ^ 64 - 1)
-    → count ≤ small / 2000 → leb n (limit / 2000) ≡ true
-few_enough n count small limit few same is most = grind only (few, same, is, most)
+above : (count most : ℕ) → most < count → leb count most ≡ false
+above count most is = grind only (is)
 
-pub applying-applied-returns-then-items-gas_limit {𝓁}
-    : needs.applying-applied-returns-then-items-gas_limit-goal {𝓁}
-applying-applied-returns-then-items-gas_limit known =
+within_limit : (count most : ℕ) → count ≤ most → leb count most ≡ true
+within_limit count most is = grind only (is)
+
+-- The end of the block, whichever way the count goes
+ends_as : (env : Env) {block : Block} {w last after : World} {found : List Executed} {requests : List (List ℕ)}
+        {accesses : List AccountAccess} {fork : Fork} {limit small count : ℕ} (fitting : Bool)
+    → Parts env block w found (some requests) last → env.gas_limit < 2 ^ 64
+    → fork ≡ env.fork → after ≡ close fork (length found + 1) last → IsList fork after accesses
+    → limit ≡ env.gas_limit → small ≡ min limit (2 ^ 64 - 1) → count ≡ min (items accesses) (2 ^ 64 - 1)
+    → leb count (small / 2000) ≡ fitting
+    → Applies env block w
+        (cond fitting (some (record { results = found; requests = requests; accesses = accesses })) none) after
+ends_as env {block} {w} {last} {after} {found} {requests} {accesses} {fork} {limit} {small} {count} fitting parts few
+    fork_is closes lists limit_is small_is count_is is =
+    let counted : length found ≡ length block.transactions = runs-count found parts.4 refl in
+    let closed : after ≡ close env.fork (length block.transactions + 1) last =
+      closes ∙ ap₂ (λ fork n. close fork (n + 1) last) fork_is counted in
+    let same : small ≡ env.gas_limit = omega only (small_is, limit_is, few) in
+    let fits_is : fits env.gas_limit accesses ≡ fitting =
+      count_fits (items accesses) count small env.gas_limit few same count_is ∙ is in
+    let outcome : Outcome = record { results = found; requests = requests; accesses = accesses } in
+    finishes env (cond fitting (some outcome) none) parts closed
+      (subst (λ fork. IsList fork after accesses) fork_is lists) (ap (λ it. cond it (some outcome) none) fits_is)
+
+pub applying-finish-returns-then-items-gas_limit {𝓁} : needs.applying-finish-returns-then-items-gas_limit-goal {𝓁}
+applying-finish-returns-then-items-gas_limit known block w paid starts =
     let env = known.args.env.old in
-    let block = known.args.block in
-    let list : known.deref.result.now ≡ known.fields_of-block.withdrawals = grind in
-    let parts : Parts env block known.args.world.old known.in_ok-results.field-0 (some known.in_ok-requests.field-0)
-        known.borrow-ask_each.new =
-      ended env known.borrow-begin-2.new known.borrow-run_each-2.new {w = known.args.world.old}
-        (small_enough env _ _ _ (sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is))
-          known.to_u64-gas_limit.ensures.value known.in-Some.is).0
-        known.fields_of-block.is known.begin.ensures.value known.begin.ensures.block known.run_each-results.ensures.value
-        known.in_ok-results.is known.run_each-results.ensures.block
-        (known.pay_each.ensures.value ∙ ap (λ paid. pay_each paid known.borrow-run_each.new) list)
-        (sym (ap (λ (env : Env). env.fork) known.fields_of-env.is)) known.queues.ensures.value
-        (subst (λ asked. Asks_each known.borrow-run_each-2.new known.queues.result known.borrow-pay_each.new asked known.borrow-ask_each.new)
-          known.in_ok-requests.is known.ask_each-requests.ensures.value) in
+    let list : known.deref.result.now ≡ known.args.withdrawals = grind in
     let fork : known.fields_of-env.fork ≡ env.fork = sym (ap (λ (env : Env). env.fork) known.fields_of-env.is) in
-    let limit = small_enough env _ _ _ (sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is))
-        known.to_u64-gas_limit.ensures.value known.in-Some.is in
-    let closes : known.borrow-close.new ≡ close env.fork (length block.transactions + 1) known.borrow-ask_each.new =
-      known.close.ensures.value
-      ∙ ap₂ (λ fork index. close fork index known.borrow-ask_each.new) fork
-          (known.last.is ∙ ap (λ n. n + 1)
-            (known.len.ensures.value ∙ ap (λ (it : Block). length it.transactions) (sym known.fields_of-block.is))) in
-    let lists : IsList env.fork known.borrow-close.new known.listed-accesses.result =
-      subst (λ fork. IsList fork known.borrow-close.new known.listed-accesses.result) fork
-        known.listed-accesses.ensures.value in
-    let count : known.items.result ≡ min (items known.listed-accesses.result) (2 ^ 64 - 1) =
-      known.items.ensures.value ∙ ap (λ list. min (items list) (2 ^ 64 - 1)) (grind) in
-    let fitting : fits env.gas_limit known.listed-accesses.result ≡ false =
-      too_many (items known.listed-accesses.result) known.items.result known.in-Some.field-0 env.gas_limit
-        limit.0 limit.1 count known.if-items-gas_limit.is in
+    let parts : Parts env block w known.fields_of-value.results (some known.in_ok-requests.field-0)
+        known.borrow-ask_each.new =
+      ended env known.borrow-run_each.new {w = w} paid starts known.run_each-results.ensures.value
+        known.in_ok-results.is
+        (ap (λ (it : Started). it.results) known.fields_of-value.is) known.run_each-results.ensures.block
+        (known.pay_each.ensures.value ∙ ap (λ paid. pay_each paid known.borrow-run_each-2.new) list) fork
+        known.queues.ensures.value
+        (subst
+          (λ asked. Asks_each known.borrow-run_each.new known.queues.result known.borrow-pay_each.new asked
+            known.borrow-ask_each.new)
+          known.in_ok-requests.is known.ask_each-requests.ensures.value) in
+    subst (λ after. Applies env block w none after) (sym known.end-world)
+      (ends_as env false parts known.requires.gas fork
+        (known.close.ensures.value
+        ∙ ap (λ n. close known.fields_of-env.fork (n + 1) known.borrow-ask_each.new) known.len.ensures.value)
+        known.listed-accesses.ensures.value (sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is))
+        known.saturating_u64.ensures.value
+        (known.items.ensures.value ∙ ap (λ list. min (items list) (2 ^ 64 - 1)) (grind))
+        (above known.items.result (known.saturating_u64.result / 2000) known.if-items-gas_limit.is))
+
+pub applying-finish-returns {𝓁} : needs.applying-finish-returns-goal {𝓁}
+applying-finish-returns known block w paid starts =
+    let env = known.args.env.old in
+    let list : known.deref.result.now ≡ known.args.withdrawals = grind in
+    let fork : known.fields_of-env.fork ≡ env.fork = sym (ap (λ (env : Env). env.fork) known.fields_of-env.is) in
+    let parts : Parts env block w known.fields_of-value.results (some known.in_ok-requests.field-0)
+        known.borrow-ask_each.new =
+      ended env known.borrow-run_each.new {w = w} paid starts known.run_each-results.ensures.value
+        known.in_ok-results.is
+        (ap (λ (it : Started). it.results) known.fields_of-value.is) known.run_each-results.ensures.block
+        (known.pay_each.ensures.value ∙ ap (λ paid. pay_each paid known.borrow-run_each-2.new) list) fork
+        known.queues.ensures.value
+        (subst
+          (λ asked. Asks_each known.borrow-run_each.new known.queues.result known.borrow-pay_each.new asked
+            known.borrow-ask_each.new)
+          known.in_ok-requests.is known.ask_each-requests.ensures.value) in
     let outcome : Outcome = record {
-      results = known.in_ok-results.field-0; requests = known.in_ok-requests.field-0;
+      results = known.fields_of-value.results; requests = known.in_ok-requests.field-0;
       accesses = known.listed-accesses.result
     } in
-    subst (λ after. Applies env block known.args.world.old none after) (sym known.end-world)
-      (finishes env none parts closes lists (ap (λ it. cond it (some outcome) none) fitting))
+    subst (λ after. Applies env block w (some outcome) after) (sym known.end-world)
+      (ends_as env true parts known.requires.gas fork
+        (known.close.ensures.value
+        ∙ ap (λ n. close known.fields_of-env.fork (n + 1) known.borrow-ask_each.new) known.len.ensures.value)
+        known.listed-accesses.ensures.value (sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is))
+        known.saturating_u64.ensures.value
+        (known.items.ensures.value ∙ ap (λ list. min (items list) (2 ^ 64 - 1)) (grind))
+        (within_limit known.items.result (known.saturating_u64.result / 2000) known.if-items-gas_limit.is))
 
 pub applying-applied-returns {𝓁} : needs.applying-applied-returns-goal {𝓁}
 applying-applied-returns known =
     let env = known.args.env.old in
+    let now = known.borrow-begin-2.new in
     let block = known.args.block in
-    let list : known.deref.result.now ≡ known.fields_of-block.withdrawals = grind in
-    let parts : Parts env block known.args.world.old known.in_ok-results.field-0 (some known.in_ok-requests.field-0)
-        known.borrow-ask_each.new =
-      ended env known.borrow-begin-2.new known.borrow-run_each-2.new {w = known.args.world.old}
-        (small_enough env _ _ _ (sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is))
-          known.to_u64-gas_limit.ensures.value known.in-Some.is).0
-        known.fields_of-block.is known.begin.ensures.value known.begin.ensures.block known.run_each-results.ensures.value
-        known.in_ok-results.is known.run_each-results.ensures.block
-        (known.pay_each.ensures.value ∙ ap (λ paid. pay_each paid known.borrow-run_each.new) list)
-        (sym (ap (λ (env : Env). env.fork) known.fields_of-env.is)) known.queues.ensures.value
-        (subst (λ asked. Asks_each known.borrow-run_each-2.new known.queues.result known.borrow-pay_each.new asked known.borrow-ask_each.new)
-          known.in_ok-requests.is known.ask_each-requests.ensures.value) in
-    let fork : known.fields_of-env.fork ≡ env.fork = sym (ap (λ (env : Env). env.fork) known.fields_of-env.is) in
-    let limit = small_enough env _ _ _ (sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is))
-        known.to_u64-gas_limit.ensures.value known.in-Some.is in
-    let closes : known.borrow-close.new ≡ close env.fork (length block.transactions + 1) known.borrow-ask_each.new =
-      known.close.ensures.value
-      ∙ ap₂ (λ fork index. close fork index known.borrow-ask_each.new) fork
-          (known.last.is ∙ ap (λ n. n + 1)
-            (known.len.ensures.value ∙ ap (λ (it : Block). length it.transactions) (sym known.fields_of-block.is))) in
-    let lists : IsList env.fork known.borrow-close.new known.listed-accesses.result =
-      subst (λ fork. IsList fork known.borrow-close.new known.listed-accesses.result) fork
-        known.listed-accesses.ensures.value in
-    let count : known.items.result ≡ min (items known.listed-accesses.result) (2 ^ 64 - 1) =
-      known.items.ensures.value ∙ ap (λ list. min (items list) (2 ^ 64 - 1)) (grind) in
-    let fitting : fits env.gas_limit known.listed-accesses.result ≡ true =
-      few_enough (items known.listed-accesses.result) known.items.result known.in-Some.field-0 env.gas_limit
-        limit.0 limit.1 count known.if-items-gas_limit.is in
-    let outcome : Outcome = record {
-      results = known.in_ok-results.field-0; requests = known.in_ok-requests.field-0;
-      accesses = known.listed-accesses.result
-    } in
-    subst (λ after. Applies env block known.args.world.old (some outcome) after) (sym known.end-world)
-      (finishes env (some outcome) parts closes lists (ap (λ it. cond it (some outcome) none) fitting))
+    let w = known.args.world.old in
+    let start = known.borrow-begin.new in
+    let same : block_part now ≡ block_part env = known.begin.ensures.block in
+    let limit : known.fields_of-env.gas_limit ≡ now.gas_limit =
+      sym (ap (λ (env : Env). env.gas_limit) known.fields_of-env.is) ∙ sym (limit_of now env same) in
+    let is : leb (2 ^ 64) now.gas_limit ≡ false =
+      small now.gas_limit
+        (subst (λ limit. limit < 2 ^ 64) limit
+          (isn't_large known.fields_of-env.gas_limit known.to_u64.result known.is_none.result
+            known.to_u64.ensures.value known.is_none.ensures.value known.if-is_none.is)) in
+    let begins : Begins now block w start =
+      subst (λ (part : Env). Begins part block w start) (sym same) known.begin.ensures.value in
+    let starts : Starts now block w (some known.unstarted.result) known.fields_of-block.transactions start =
+      (is, start, begins, λ results last follows.
+        subst (λ txs. Runs now 1 nothing txs start results last)
+          (ap (λ (it : Block). it.transactions) (sym known.fields_of-block.is))
+          (from_start now known.fields_of-block.transactions start results last
+            (subst (λ started. Follows now (some started) known.fields_of-block.transactions start results last)
+              known.unstarted.ensures.value follows))) in
+    moved_applies same
+      (known.finish.ensures.value block w (ap (λ (it : Block). it.withdrawals) known.fields_of-block.is) starts)
 
 pub applying-execute_block_knowing-returns-clause-only {𝓁} : needs.applying-execute_block_knowing-returns-clause-only-goal {𝓁}
 applying-execute_block_knowing-returns-clause-only known _ _ other = applies-once known.applied.ensures.value other

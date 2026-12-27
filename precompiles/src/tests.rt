@@ -1,7 +1,7 @@
 //! Answers that are known, and calls that get them
 
 use super::*;
-use crate::known::key;
+use crate::known::{LIMIT, key};
 use std::thread;
 use word::U256;
 
@@ -52,6 +52,30 @@ fn of_waiting()
     assert!(same(&found.unwrap(), &[9]));
     // Another input with this key isn't there, and nobody waits for it.
     assert!(known.recall(key, 8, &[1, 3], true).is_none() && known.recall(key, 8, &[1, 3], true).is_none());
+}
+
+/// A part that is full takes no new keys, and nobody waits for one that it didn't take. Those that it has still change.
+#[test]
+#[partial]
+fn of_a_full_part()
+    panics_only_if { ⊤ }
+{
+    let known = Known::new();
+    // All of these belong to the first part.
+    let key = |i: usize| U256::new(0, i as u64, 0, 0);
+    for i in 0..LIMIT {
+        known.keep(key(i), 8, &[1], &Some(vec![9]), false);
+    }
+    assert!(known.recall(key(LIMIT - 1), 8, &[1], false).is_some());
+    known.keep(key(LIMIT), 8, &[1], &Some(vec![9]), false);
+    assert!(known.recall(key(LIMIT), 8, &[1], false).is_none());
+    // If this left word that someone is at it, the second call would never end.
+    assert!(known.recall(key(LIMIT), 8, &[1], true).is_none() && known.recall(key(LIMIT), 8, &[1], true).is_none());
+    known.keep(key(0), 8, &[1], &Some(vec![7]), false);
+    assert!(same(&known.recall(key(0), 8, &[1], false).unwrap(), &[7]));
+    // Another part has room.
+    known.keep(U256::from_u64(1), 8, &[1], &Some(vec![9]), false);
+    assert!(known.recall(U256::from_u64(1), 8, &[1], false).is_some());
 }
 
 #[test]

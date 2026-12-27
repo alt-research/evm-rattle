@@ -323,6 +323,7 @@ impl Frame {
             if op == 0xf4 { self.value } else { value },
             self.is_static || op == 0xfa,
             self.lend(gas),
+            self.stack.above(),
         );
         world.checkpoint();
         send(self.fork, world, self.address, address, value);
@@ -391,7 +392,9 @@ impl Frame {
         if !is_free {
             return Some(Entry::Stays);
         }
-        let child = Frame::new(fork, Arc::new(Code::new(code)), Input::none(), address, me, value, false, self.lend(gas));
+        let gas = self.lend(gas);
+        let stack = self.stack.above();
+        let child = Frame::new(fork, Arc::new(Code::new(code)), Input::none(), address, me, value, false, gas, stack);
         begin_creation(fork, world, me, address, value);
         Some(Entry::Enters { child, place: (0, 0), creates: Some(address), is_new, builtin: None })
     }

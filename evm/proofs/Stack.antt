@@ -2,22 +2,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod Stack ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take, take_next, written_next
 use Rattle.evm.crate.needs as needs
-from Rattle.evm.specs.Options use then
-from Rattle.evm.specs.Options use both
-from Rattle.evm.specs.Stack use Pops, dup, push, set_top, split, swap
-from Rattle.word.specs.Lemmas.Ends use Popped, popped_none, popped_some, reverse-pop, reverse-push
-from native.List use drop, drop_left, get_elem?, get_elem?-eq-none, length, length-append, length-reverse, length-set, set, take, take_left
-from std.List use List, [], append_assoc, reverse, reverse-append, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
-from std.Option use Option, none, some
+from Rattle.evm.specs.Options use both, then
+from Rattle.evm.specs.Stack use Pops, push, set_top, split, swap
+from Rattle.word.specs.Lemmas.Ends use reverse-push
+from native.List use
+    drop, drop_left, get_elem?, get_elem?-eq-none, length, length-append, length-reverse, length-set, length-take,
+    length-take_of_le, set, take, take-set, take_left
+from std.List use List, [], append_assoc, reverse, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
+from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
-
-pub stack-impl-Stack-words-returns {𝓁} : needs.stack-impl-Stack-words-returns-goal {𝓁}
-stack-impl-Stack-words-returns known =
-    let items = known.fields_of-self.items in
-    let below : known.args.self.now ≡ reverse items = known.fields_of-self.is in
-    known.deref.ensures.value ∙ sym (ap reverse below ∙ reverse-reverse items)
 
 -- ---- Lists from the other end
 
@@ -60,61 +56,167 @@ set_reversed (x ∷ xs) (suc i) j v is =
     ∙ sym (set_before (reverse xs) x j v (omega only (is, length-reverse xs)))
     ∙ ap (λ it. set it j v) (sym (reverse-cons x xs))
 
-pops : (stack : List ℕ)
-    → let xs = reverse stack in Pops stack (get_elem? xs (length xs - 1)) (reverse (take (length xs - 1) xs))
-pops [] = refl
-pops (top ∷ rest) =
-    let xs = reverse rest in
-    let ends : reverse (top ∷ rest) ≡ xs ++ [ top ] = reverse-cons top rest in
-    let last : length (reverse (top ∷ rest)) - 1 ≡ length xs =
-      omega only (ap length ends, length-append xs [ top ]) in
-    (ap₂ get_elem? ends last ∙ at_end xs top,
-      ap reverse (ap₂ take last ends ∙ take_left xs [ top ]) ∙ reverse-reverse rest)
+-- ---- A buffer whose first `len` words are a stack, from the bottom up
+
+-- The word after them becomes the top once it counts as well.
+pub one_more : (items : List ℕ) (len : ℕ) (word : ℕ) → get_elem? items len ≡ some word
+    → reverse (take (len + 1) items) ≡ word ∷ reverse (take len items)
+one_more items len word found = ap reverse (take_next items len found) ∙ reverse-push (take len items) word
+
+pub one_written : (items : List ℕ) (len : ℕ) (word : ℕ) → len < length items
+    → reverse (take (len + 1) (set items len word)) ≡ word ∷ reverse (take len items)
+one_written items len word inside =
+    ap reverse (written_next items len word inside) ∙ reverse-push (take len items) word
+
+pub height : (items : List ℕ) (len : ℕ) → len ≤ length items → length (reverse (take len items)) ≡ len
+height items len fits = length-reverse (take len items) ∙ length-take_of_le len items fits
+
+-- A word that is found `j` places below the top
+pub from_top : (items stack : List ℕ) (len i j : ℕ) (word : ℕ) → stack ≡ reverse (take len items) → len ≤ length items
+    → i + j + 1 ≡ len → get_elem? items i ≡ some word → get_elem? stack j ≡ some word
+from_top items stack len i j word is fits place found =
+    ap (λ it. get_elem? it j) is
+    ∙ at_reversed (take len items) i j (place ∙ sym (length-take_of_le len items fits))
+    ∙ at_take items len i (omega only (place)) ∙ found
+
+pub too_deep : (items stack : List ℕ) (len j : ℕ) → stack ≡ reverse (take len items) → len ≤ j
+    → get_elem? stack j ≡ none
+too_deep items stack len j is past =
+    get_elem?-eq-none stack
+      (omega only (ap length is, length-reverse (take len items), length-take len items, past))
+
+pub set_from_top : (items : List ℕ) (len i j word : ℕ) → len ≤ length items → i + j + 1 ≡ len
+    → reverse (take len (set items i word)) ≡ set (reverse (take len items)) j word
+set_from_top items len i j word fits place =
+    ap reverse (take-set len items i word)
+    ∙ set_reversed (take len items) i j word (place ∙ sym (length-take_of_le len items fits))
+
+-- ---- The spare buffers
+
+-- Each has room for a whole stack.
+abbrev Full : List (List ℕ) → Type 0
+Full spare = (i : ℕ) (words : List ℕ) → get_elem? spare i ≡ some words → length words ≡ 1024
+
+full_front : (spare : List (List ℕ)) (n : ℕ) → Full spare → Full (take n spare)
+full_front spare n full i words found =
+    let inside : i < n = omega only (at_bound (take n spare) i found, length-take n spare) in
+    full i words (sym (at_take spare n i inside) ∙ found)
+
+full_push : (spare : List (List ℕ)) (items : List ℕ) → Full spare → length items ≡ 1024 → Full (spare ++ [ items ])
+full_push [] items _ is zero words found = ap length (some-injective _ _ (sym found)) ∙ is
+full_push [] items _ _ (suc i) words found = absurd (none-ne-some words found)
+full_push (_ ∷ _) items full _ zero words found = full zero words found
+full_push (_ ∷ rest) items full is (suc i) words found =
+    full_push rest items (λ i. full (suc i)) is i words found
+
+pub stack-impl-Stack-above-invariant_of-result {𝓁} : needs.stack-impl-Stack-above-invariant_of-result-goal {𝓁}
+stack-impl-Stack-above-invariant_of-result known =
+    let full = known.invariant_of-self.fits.2 in
+    let was = known.replace-spare.ensures.value in
+    let spare = known.fields_of-self.spare in
+    let last = length spare - 1 in
+    let size : length known.match-pop.items ≡ 1024 =
+      elim known.match-pop.branch [
+      | inl way ↦
+          ap length way.items-is
+          ∙ full last way.in-Some.field-0
+              (ap (λ it. get_elem? it (length it - 1)) (sym was) ∙ sym known.pop.ensures.last ∙ way.in-Some.is)
+      | inr way ↦ ap length way.items-is ∙ way.vec!from_elem-items.ensures.len
+      ] in
+    record {
+      fits = (size, omega,
+        subst Full (sym (known.pop.ensures.rest ∙ ap (λ it. take (length it - 1) it) was)) (full_front spare last full))
+    }
+
+pub stack-impl-Stack-below-invariant_of-self {𝓁} : needs.stack-impl-Stack-below-invariant_of-self-goal {𝓁}
+stack-impl-Stack-below-invariant_of-self known =
+    let self = known.invariant_of-self.fits in
+    let above = known.invariant_of-above.fits in
+    record {
+      fits = (self.0, self.1,
+        subst Full (sym known.push.ensures.value)
+          (full_push known.fields_of-above.spare known.fields_of-above.items above.2 above.0))
+    }
+
+-- ---- One word, or two
+
+pub stack-impl-Stack-words-returns {𝓁} : needs.stack-impl-Stack-words-returns-goal {𝓁}
+stack-impl-Stack-words-returns known =
+    let self = known.fields_of-self in
+    known.index.ensures.value ∙ ap (take self.len) known.deref.ensures.value
+    ∙ sym (ap reverse self.is ∙ reverse-reverse (take self.len self.items))
 
 pub stack-impl-Stack-pop-returns {𝓁} : needs.stack-impl-Stack-pop-returns-goal {𝓁}
 stack-impl-Stack-pop-returns known =
-    let xs = known.fields_of-self.items in
-    let back : reverse (reverse xs) ≡ xs = reverse-reverse xs in
-    let all = subst (λ it. Pops (reverse xs) (get_elem? it (length it - 1)) (reverse (take (length it - 1) it))) back (pops (reverse xs)) in
-    let was : known.args.self.old ≡ reverse xs = known.fields_of-self.is in
-    let is : known.args.self.new ≡ reverse known.borrow-pop.new = known.end-self in
-    subst (λ it. Pops it known.pop.result known.args.self.new) (sym was)
-      (subst (λ it. Pops (reverse xs) it known.args.self.new) (sym known.pop.ensures.last)
-        (subst (Pops (reverse xs) _) (ap reverse (sym known.pop.ensures.rest) ∙ sym is) all))
+    let self = known.fields_of-self in
+    let top = known.element-value.value in
+    let left = self.len - 1 in
+    let found : get_elem? self.items left ≡ some top =
+      ap (λ it. get_elem? it left) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let next : self.len ≡ left + 1 = omega only (known.if-len-eq0.is) in
+    let was : known.args.self.old ≡ top ∷ reverse (take left self.items) =
+      self.is ∙ ap (λ n. reverse (take n self.items)) next ∙ one_more self.items left top found in
+    subst (λ it. Pops it (some top) known.args.self.new) (sym was) (refl, known.end-self)
 
 pub stack-impl-Stack-push-returns {𝓁} : needs.stack-impl-Stack-push-returns-goal {𝓁}
 stack-impl-Stack-push-returns known =
-    let xs = known.fields_of-self.items in
+    let self = known.fields_of-self in
     let word = known.args.word in
-    let was : known.args.self.old ≡ reverse xs = known.fields_of-self.is in
-    let is : known.args.self.new ≡ word ∷ reverse xs =
-      known.end-self ∙ ap reverse known.push.ensures.value ∙ reverse-push xs word in
-    let room : length (reverse xs) < 1024 =
-      omega only (known.if-len-ge1024.is, known.len.ensures.value, length-reverse xs) in
-    let pushed : push word (reverse xs) ≡ some (word ∷ reverse xs) = grind only (room) in
-    ap some is ∙ sym pushed ∙ ap (push word) (sym was)
+    let stack = reverse (take self.len self.items) in
+    let fits = known.invariant_of-self.fits in
+    let room : self.len < 1024 = known.if-len-ge1024.is in
+    let items : known.borrow-deref_mut.new ≡ set self.items self.len word =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+      ∙ ap (λ it. set it self.len word) known.deref_mut.ensures.before in
+    let is : known.args.self.new ≡ word ∷ stack =
+      known.end-self ∙ ap (λ it. reverse (take (self.len + 1) it)) items
+      ∙ one_written self.items self.len word (omega only (room, fits.0)) in
+    let free : length stack < 1024 = omega only (height self.items self.len (omega only (room, fits.0)), room) in
+    let pushed : push word stack ≡ some (word ∷ stack) = grind only (free) in
+    ap some is ∙ sym pushed ∙ ap (push word) (sym self.is)
 
--- A word that is found `j` places below the top
-from_top : (xs : List ℕ) (stack : List ℕ) (i j : ℕ) (word : ℕ)
-    → stack ≡ reverse xs → i + j + 1 ≡ length xs → get_elem? xs i ≡ some word → get_elem? stack j ≡ some word
-from_top xs stack i j word is place found = ap (λ it. get_elem? it j) is ∙ at_reversed xs i j place ∙ found
-
-too_deep : (xs : List ℕ) (stack : List ℕ) (j : ℕ) → stack ≡ reverse xs → length xs ≤ j → get_elem? stack j ≡ none
-too_deep xs stack j is past = get_elem?-eq-none stack (omega only (ap length is, length-reverse xs, past))
+pub stack-impl-Stack-set_top-returns {𝓁} : needs.stack-impl-Stack-set_top-returns-goal {𝓁}
+stack-impl-Stack-set_top-returns known =
+    let self = known.fields_of-self in
+    let word = known.args.word in
+    let left = self.len - 1 in
+    let fits = known.invariant_of-self.fits in
+    known.end-self
+    ∙ elim known.if-len-gt0.branch [
+      | inl way ↦
+          let top = way.element-value.value in
+          let next : self.len ≡ left + 1 = omega only (way.if-len-gt0.is) in
+          let found : get_elem? self.items left ≡ some top =
+            ap (λ it. get_elem? it left) (sym way.deref_mut.ensures.before) ∙ way.element-value.is in
+          let items : known.if-len-gt0.self-items ≡ set self.items left word =
+            way.self-items-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+            ∙ ap (λ it. set it left word) way.deref_mut.ensures.before in
+          let was : known.args.self.old ≡ top ∷ reverse (take left self.items) =
+            self.is ∙ ap (λ n. reverse (take n self.items)) next ∙ one_more self.items left top found in
+          ap₂ (λ n it. reverse (take n it)) next items
+          ∙ one_written self.items left word (omega only (next, fits.0, fits.1))
+          ∙ ap (set_top word) (sym was)
+      | inr way ↦
+          let nothing : self.len ≡ 0 = omega only (way.if-len-gt0.is) in
+          ap (λ n. reverse (take n known.if-len-gt0.self-items)) nothing
+          ∙ ap (set_top word) (sym (self.is ∙ ap (λ n. reverse (take n self.items)) nothing))
+      ]
 
 pub stack-impl-Stack-dup-returns-then-n-len {𝓁} : needs.stack-impl-Stack-dup-returns-then-n-len-goal {𝓁}
 stack-impl-Stack-dup-returns-then-n-len known =
-    let xs = known.fields_of-self.items in
-    let nothing = too_deep xs known.args.self.old (known.args.n - 1) known.fields_of-self.is
-      (omega only (known.if-n-len.is, known.len-len.ensures.value)) in
+    let self = known.fields_of-self in
+    let deep : self.len ≤ known.args.n - 1 = omega only (known.if-n-len.is) in
+    let nothing = too_deep self.items known.args.self.old self.len (known.args.n - 1) self.is deep in
     ap (λ it. then it λ word. push word known.args.self.old) (sym nothing)
 
 pub stack-impl-Stack-dup-returns {𝓁} : needs.stack-impl-Stack-dup-returns-goal {𝓁}
 stack-impl-Stack-dup-returns known =
-    let xs = known.fields_of-self.items in
-    let found = from_top xs known.args.self.old (known.len-len.result - known.args.n) (known.args.n - 1) known.element-value.value
-      known.fields_of-self.is (omega only (known.if-n-len.is, known.len-len.ensures.value, known.requires))
-      (ap (λ it. get_elem? it (known.len-len.result - known.args.n)) (sym known.deref-word.ensures.value) ∙ known.element-value.is) in
+    let self = known.fields_of-self in
+    let at = self.len - known.args.n in
+    let fits = known.invariant_of-self.fits in
+    let found = from_top self.items known.args.self.old self.len at (known.args.n - 1) known.element-value.value self.is
+      (omega only (fits.0, fits.1)) (omega only (known.if-n-len.is, known.requires))
+      (ap (λ it. get_elem? it at) (sym known.deref-word.ensures.value) ∙ known.element-value.is) in
     known.push.ensures.value ∙ ap (λ it. then it λ word. push word known.args.self.old) (sym found)
 
 no_swap : (stack : List ℕ) (n : ℕ) → get_elem? stack n ≡ none → none ≡ swap n stack
@@ -124,51 +226,56 @@ no_swap (top ∷ rest) n nothing =
 
 pub stack-impl-Stack-swap-returns-then-n-len {𝓁} : needs.stack-impl-Stack-swap-returns-then-n-len-goal {𝓁}
 stack-impl-Stack-swap-returns-then-n-len known =
-    let xs = known.fields_of-self.items in
+    let self = known.fields_of-self in
     let stack = known.args.self.old in
-    let nothing = too_deep xs stack known.args.n known.fields_of-self.is
-      (omega only (known.if-n-len.is, known.len-len.ensures.value)) in
-    no_swap stack known.args.n nothing
+    let n = known.args.n in
+    no_swap stack n (too_deep self.items stack self.len n self.is known.if-n-len.is)
+
+-- The two words that were set, as the stack sees them
+both_set : (items stack : List ℕ) (len i j n m a b : ℕ) → stack ≡ reverse (take len items) → len ≤ length items
+    → i + n + 1 ≡ len → j + m + 1 ≡ len
+    → reverse (take len (set (set items i b) j a)) ≡ set (set stack n b) m a
+both_set items stack len i j n m a b is fits first second =
+    set_from_top (set items i b) len j m a (omega only (fits, length-set items i b)) second
+    ∙ ap (λ it. set it m a) (set_from_top items len i n b fits first ∙ ap (λ it. set it n b) (sym is))
 
 pub stack-impl-Stack-swap-returns {𝓁} : needs.stack-impl-Stack-swap-returns-goal {𝓁}
 stack-impl-Stack-swap-returns known =
-    let xs = known.fields_of-self.items in
+    let self = known.fields_of-self in
     let stack = known.args.self.old in
     let n = known.args.n in
-    let len = known.len-len.result in
+    let len = self.len in
     let a = known.element-value.value in
     let b = known.element-value-2.value in
-    let size : len ≡ length xs = known.len-len.ensures.value in
-    let top = from_top xs stack (len - 1) 0 a known.fields_of-self.is (omega only (known.if-n-len.is, size))
+    let inside : n < len = known.if-n-len.is in
+    let fits : len ≤ length self.items = omega only (known.invariant_of-self.fits.0, known.invariant_of-self.fits.1) in
+    let top = from_top self.items stack len (len - 1) 0 a self.is fits (omega only (inside))
       (ap (λ it. get_elem? it (len - 1)) (sym known.deref-top.ensures.value) ∙ known.element-value.is) in
-    let below = from_top xs stack (len - 1 - n) n b known.fields_of-self.is (omega only (known.if-n-len.is, size))
+    let below = from_top self.items stack len (len - 1 - n) n b self.is fits (omega only (inside))
       (ap (λ it. get_elem? it (len - 1 - n)) (sym known.deref-below.ensures.value) ∙ known.element-value-2.is) in
-    let once : known.borrow-deref_mut.new ≡ set xs (len - 1) b =
-      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it (len - 1) b) known.deref_mut.ensures.before in
-    let twice : known.borrow-deref_mut-2.new ≡ set (set xs (len - 1) b) (len - 1 - n) a =
+    let once : known.borrow-deref_mut.new ≡ set self.items (len - 1) b =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+      ∙ ap (λ it. set it (len - 1) b) known.deref_mut.ensures.before in
+    let twice : known.borrow-deref_mut-2.new ≡ set (set self.items (len - 1) b) (len - 1 - n) a =
       sym known.deref_mut-2.ensures.after ∙ known.end-value-2
       ∙ ap (λ it. set it (len - 1 - n) a) (known.deref_mut-2.ensures.before ∙ once) in
-    let first : reverse (set xs (len - 1) b) ≡ set stack 0 b =
-      set_reversed xs (len - 1) 0 b (omega only (known.if-n-len.is, size)) ∙ ap (λ it. set it 0 b) (sym known.fields_of-self.is) in
-    let last : known.args.self.new ≡ set (set stack 0 b) n a =
-      known.end-self ∙ ap reverse twice
-      ∙ set_reversed (set xs (len - 1) b) (len - 1 - n) n a (omega only (known.if-n-len.is, size, length-set xs (len - 1) b))
-      ∙ ap (λ it. set it n a) first in
-    ap some last ∙ sym (ap₂ (λ x y. then x λ top. then y λ below. some (set (set stack 0 below) n top)) top below)
+    let is : known.args.self.new ≡ set (set stack 0 b) n a =
+      known.end-self ∙ ap (λ it. reverse (take len it)) twice
+      ∙ both_set self.items stack len (len - 1) (len - 1 - n) 0 n a b self.is fits
+          (omega only (inside)) (omega only (inside)) in
+    ap some is ∙ sym (ap₂ (λ x y. then x λ top. then y λ below. some (set (set stack 0 below) n top)) top below)
 
 pub stack-impl-Stack-exchange-returns-then-m-len {𝓁} : needs.stack-impl-Stack-exchange-returns-then-m-len-goal {𝓁}
 stack-impl-Stack-exchange-returns-then-m-len known =
-    let xs = known.fields_of-self.items in
+    let self = known.fields_of-self in
     let stack = known.args.self.old in
     let n = known.args.n in
     let m = known.args.m in
     elim known.after-if-n-len-2.branch [
     | inl way ↦
-        let nothing = too_deep xs stack n known.fields_of-self.is (omega only (way.if-n-len.is, known.len-len.ensures.value)) in
+        let nothing = too_deep self.items stack self.len n self.is way.if-n-len.is in
         ap (λ it. then it λ a. then (get_elem? stack m) λ b. some (set (set stack n b) m a)) (sym nothing)
-    | inr way ↦
-        let nothing = too_deep xs stack m known.fields_of-self.is (omega only (way.if-m-len.is, known.len-len.ensures.value)) in
-        no_exchange (get_elem? stack n) stack n m nothing
+    | inr way ↦ no_exchange (get_elem? stack n) stack n m (too_deep self.items stack self.len m self.is way.if-m-len.is)
     ]
   where
     no_exchange : (a : Option ℕ) (stack : List ℕ) (n m : ℕ) → get_elem? stack m ≡ none
@@ -178,99 +285,76 @@ stack-impl-Stack-exchange-returns-then-m-len known =
 
 pub stack-impl-Stack-exchange-returns {𝓁} : needs.stack-impl-Stack-exchange-returns-goal {𝓁}
 stack-impl-Stack-exchange-returns known =
-    let xs = known.fields_of-self.items in
+    let self = known.fields_of-self in
     let stack = known.args.self.old in
     let n = known.args.n in
     let m = known.args.m in
-    let len = known.len-len.result in
+    let len = self.len in
     let a = known.element-value.value in
     let b = known.element-value-2.value in
-    let size : len ≡ length xs = known.len-len.ensures.value in
-    let first = from_top xs stack (len - 1 - n) n a known.fields_of-self.is (omega only (known.if-n-len.is, size))
+    let one : len - 1 - n + n + 1 ≡ len = omega only (known.if-n-len.is) in
+    let other : len - 1 - m + m + 1 ≡ len = omega only (known.if-m-len.is) in
+    let fits : len ≤ length self.items = omega only (known.invariant_of-self.fits.0, known.invariant_of-self.fits.1) in
+    let first = from_top self.items stack len (len - 1 - n) n a self.is fits one
       (ap (λ it. get_elem? it (len - 1 - n)) (sym known.deref-a.ensures.value) ∙ known.element-value.is) in
-    let second = from_top xs stack (len - 1 - m) m b known.fields_of-self.is (omega only (known.if-m-len.is, size))
+    let second = from_top self.items stack len (len - 1 - m) m b self.is fits other
       (ap (λ it. get_elem? it (len - 1 - m)) (sym known.deref-b.ensures.value) ∙ known.element-value-2.is) in
-    let once : known.borrow-deref_mut.new ≡ set xs (len - 1 - n) b =
-      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it (len - 1 - n) b) known.deref_mut.ensures.before in
-    let twice : known.borrow-deref_mut-2.new ≡ set (set xs (len - 1 - n) b) (len - 1 - m) a =
+    let once : known.borrow-deref_mut.new ≡ set self.items (len - 1 - n) b =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+      ∙ ap (λ it. set it (len - 1 - n) b) known.deref_mut.ensures.before in
+    let twice : known.borrow-deref_mut-2.new ≡ set (set self.items (len - 1 - n) b) (len - 1 - m) a =
       sym known.deref_mut-2.ensures.after ∙ known.end-value-2
       ∙ ap (λ it. set it (len - 1 - m) a) (known.deref_mut-2.ensures.before ∙ once) in
-    let one : reverse (set xs (len - 1 - n) b) ≡ set stack n b =
-      set_reversed xs (len - 1 - n) n b (omega only (known.if-n-len.is, size)) ∙ ap (λ it. set it n b) (sym known.fields_of-self.is) in
-    let both_set : known.args.self.new ≡ set (set stack n b) m a =
-      known.end-self ∙ ap reverse twice
-      ∙ set_reversed (set xs (len - 1 - n) b) (len - 1 - m) m a
-          (omega only (known.if-m-len.is, size, length-set xs (len - 1 - n) b))
-      ∙ ap (λ it. set it m a) one in
-    ap some both_set ∙ sym (ap₂ (λ x y. then x λ a. then y λ b. some (set (set stack n b) m a)) first second)
+    let is : known.args.self.new ≡ set (set stack n b) m a =
+      known.end-self ∙ ap (λ it. reverse (take len it)) twice
+      ∙ both_set self.items stack len (len - 1 - n) (len - 1 - m) n m a b self.is fits one other in
+    ap some is ∙ sym (ap₂ (λ x y. then x λ a. then y λ b. some (set (set stack n b) m a)) first second)
 
 -- ---- Popping many
 
+pub popped : (stack : List ℕ) (result : Option ℕ) (left : List ℕ) (word : ℕ)
+    → Pops stack result left → result ≡ some word → stack ≡ word ∷ left
+popped [] _ _ word pops is = absurd (none-ne-some word (sym pops ∙ is))
+popped (top ∷ rest) _ _ word pops is = ap₂ ◌∷◌ (some-injective _ _ (sym pops.0 ∙ is)) (sym pops.1)
+
+pops_none : (stack : List ℕ) (result : Option ℕ) (left : List ℕ) → Pops stack result left → result ≡ none → stack ≡ []
+pops_none [] _ _ _ _ = refl
+pops_none (top ∷ _) _ _ pops is = absurd (none-ne-some top (sym is ∙ pops.0))
+
 pub stack-impl-Stack-pop_many-loop-self-preserved {𝓁} : needs.stack-impl-Stack-pop_many-loop-self-preserved-goal {𝓁}
 stack-impl-Stack-pop_many-loop-self-preserved known =
-    let items = known.loop-self.self-items in
     let words = known.loop-self.words in
     let word = known.in_ok-pop.field-0 in
-    let left = reverse known.borrow-pop.new in
-    let popped = reverse-pop items known.pop.result known.borrow-pop.new known.pop.ensures.last known.pop.ensures.rest in
-    let top = popped_some (reverse items) left known.pop.result word popped known.in_ok-pop.is in
+    let left = known.borrow-pop.new in
+    let top = popped known.loop-self.self known.pop.result left word known.pop.ensures.value known.in_ok-pop.is in
     let before = known.loop-self.invariant in
-    (ap length known.push.ensures.value ∙ length-append words [ word ] ∙ grind (before.0, known.loop-self-test.is, known.ranges.n, known.wide_words.address_space),
+    (ap length known.push.ensures.value ∙ length-append words [ word ]
+      ∙ grind (before.0, known.loop-self-test.is, known.ranges.n, known.wide_words.address_space),
       ap (λ it. it ++ left) known.push.ensures.value ∙ append_assoc words [ word ] left
       ∙ ap (λ it. words ++ it) (sym top) ∙ before.1)
 
 pub stack-impl-Stack-pop_many-returns-in_err-pop {𝓁} : needs.stack-impl-Stack-pop_many-returns-in_err-pop-goal {𝓁}
 stack-impl-Stack-pop_many-returns-in_err-pop known =
-    let items = known.loop-self.self-items in
-    let popped = reverse-pop items known.pop.result known.borrow-pop.new known.pop.ensures.last known.pop.ensures.rest in
-    let none_left = (popped_none (reverse items) (reverse known.borrow-pop.new) known.pop.result popped known.in_err-pop.is).0 in
+    let self = known.fields_of-self in
+    let fits = known.invariant_of-self.fits in
+    let left = known.loop-self.self in
+    let nothing = pops_none left known.pop.result known.borrow-pop.new known.pop.ensures.value known.in_err-pop.is in
     let before = known.loop-self.invariant in
-    absurd (omega only (ap length before.1, length-append known.loop-self.words (reverse items), ap length none_left,
-      before.0, length-reverse known.fields_of-self.items, known.len.ensures.value, known.if-n-len.is, known.loop-self-test.is))
+    absurd (omega only (ap length before.1, length-append known.loop-self.words left, ap length nothing, before.0,
+      ap length self.is, height self.items self.len (omega only (fits.0, fits.1)), known.if-n-len.is,
+      known.loop-self-test.is))
 
 pub stack-impl-Stack-pop_many-returns {𝓁} : needs.stack-impl-Stack-pop_many-returns-goal {𝓁}
 stack-impl-Stack-pop_many-returns known =
     let n = known.args.n in
     let stack = known.args.self.old in
     let words = known.loop-self.words in
-    let left = reverse known.loop-self.self-items in
+    let left = known.loop-self.self in
     let before = known.loop-self.invariant in
-    let was : stack ≡ words ++ left = known.fields_of-self.is ∙ sym before.1 in
+    let was : stack ≡ words ++ left = sym before.1 in
     let count : n ≡ length words = omega only (before.0, known.loop-self-test.is, known.loop-self.is-between) in
     let first : take n stack ≡ words = ap₂ take count was ∙ take_left words left in
     let rest : drop n stack ≡ left = ap₂ drop count was ∙ drop_left words left in
     let enough : n ≤ length stack = omega only (ap length was, length-append words left, count) in
     let splits : split n stack ≡ some (take n stack, drop n stack) = grind only (enough) in
     ap (both (some words)) known.end-self ∙ sym (splits ∙ ap₂ (λ a b. some (a, b)) first rest)
-
--- ---- The answer of a call
-
-set_some : (stack left : List ℕ) (found : Option ℕ) (word top : ℕ) → Popped stack found left → found ≡ some top
-    → set_top word stack ≡ word ∷ left
-set_some stack left found word top pops is = ap (set_top word) (popped_some stack left found top pops is)
-
-set_none : (stack left : List ℕ) (found : Option ℕ) (word : ℕ) → Popped stack found left → found ≡ none
-    → set_top word stack ≡ left
-set_none stack left found word pops is =
-    let nothing = popped_none stack left found pops is in ap (set_top word) nothing.0 ∙ sym nothing.1
-
-set_found : (stack left : List ℕ) (found : Option ℕ) (word : ℕ) → Popped stack found left
-    → set_top word stack ≡ elim found [ some _ ↦ word ∷ left | none ↦ left ]
-set_found stack left none word pops = set_none stack left none word pops refl
-set_found stack left (some top) word pops = set_some stack left (some top) word top pops refl
-
-pub stack-impl-Stack-set_top-returns {𝓁} : needs.stack-impl-Stack-set_top-returns-goal {𝓁}
-stack-impl-Stack-set_top-returns known =
-    let items = known.fields_of-self.items in
-    let word = known.args.word in
-    let rest = known.borrow-pop.new in
-    let pops = reverse-pop items known.pop.result rest known.pop.ensures.last known.pop.ensures.rest in
-    let spec : set_top word known.args.self.old ≡ elim known.pop.result [ some _ ↦ word ∷ reverse rest | none ↦ reverse rest ] =
-      ap (set_top word) known.fields_of-self.is ∙ set_found (reverse items) (reverse rest) known.pop.result word pops in
-    known.end-self
-    ∙ elim known.if-is_some.branch [
-      | inl way ↦
-          ap reverse (way.self-items-is ∙ way.push.ensures.value) ∙ reverse-push rest word
-          ∙ grind only (spec, known.is_some.ensures.value, way.if-is_some.is)
-      | inr way ↦ ap reverse way.self-items-is ∙ grind only (spec, known.is_some.ensures.value, way.if-is_some.is)
-      ]

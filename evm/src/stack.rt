@@ -1,26 +1,60 @@
 //! The stack of words
+//!
+//! Each frame needs a stack of 32 KB, which takes longer to allocate and to fill than many a contract runs. So a frame
+//! keeps the buffers of the frames that ran above it, and the next one writes over what is left there.
 
 use std::marker::Model;
 use word::U256;
 
+ghost { from native.List use get_elem?, length, take };
+ghost { from std.List use reverse };
+
 /// Up to 1024 words. A clause sees them from the top down.
 #[derive(Drop)]
 pub struct Stack {
-    items: Vec<U256>,
+    /// The words from the bottom up. What comes after the first `len` means nothing.
+    pub(crate) items: Vec<U256>,
+    pub(crate) len: usize,
+    /// Buffers for the frames above this one, which mean nothing either
+    spare: Vec<Vec<U256>>,
+    ghost fits: {
+        (length items ≡ 1024) × (len ≤ 1024)
+        × ((i : ℕ) (words : List ℕ) → get_elem? spare i ≡ Some words → length words ≡ 1024)
+    },
 }
 
 impl Model for Stack {
     ghost Value = { List ℕ };
-    ghost Stack = { λ items. reverse items };
+    ghost Stack = { λ items len spare. reverse (take len items) };
 }
-
-ghost { from std.List use reverse };
 
 impl Stack {
     pub fn new() -> Stack
         ensures { result ≡ [] }
     {
-        Stack { items: Vec::with_capacity(1024) }
+        Stack { items: vec![U256::from_u64(0); 1024], len: 0, spare: Vec::new() }
+    }
+
+    /// The stack of a frame above this one. All the spare buffers go along, until `below` gives them back.
+    pub fn above(&mut self) -> Stack
+        ensures { result ≡ [] }
+        ensures same { self.new ≡ self.old }
+    {
+        let mut spare = std::mem::replace(&mut self.spare, Vec::new());
+        let items = match spare.pop() {
+            Some(items) => items,
+            None => vec![U256::from_u64(0); 1024],
+        };
+        Stack { items, len: 0, spare }
+    }
+
+    /// Takes the spare buffers back from the frame above this one, which has ended, and its own as well.
+    pub fn below(&mut self, above: Stack)
+        ensures { self.new ≡ self.old }
+    {
+        let Stack { items, len: _, spare } = above;
+        self.spare = spare;
+        self.spare.push(items);
     }
 
     /// From the bottom up
@@ -28,34 +62,39 @@ impl Stack {
     pub fn words(&self) -> &[U256]
         ensures { result.now ≡ reverse self.now }
     {
-        &self.items
+        &self.items[..self.len]
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn pop(&mut self) -> Option<U256>
         ensures { specs.stack.Pops self.old result self.new }
     {
-        self.items.pop()
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        Some(self.items[self.len])
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn push(&mut self, word: U256) -> Option<()>
         ensures { specs.after result self.new ≡ specs.stack.push word self.old }
     {
-        if self.items.len() >= 1024 {
+        if self.len >= 1024 {
             return None;
         }
-        self.items.push(word);
+        self.items[self.len] = word;
+        self.len += 1;
         Some(())
     }
 
     /// Puts another word in place of the top, if there is one.
-    #[inline]
+    #[inline(always)]
     pub fn set_top(&mut self, word: U256)
         ensures { self.new ≡ specs.stack.set_top word self.old }
     {
-        if self.items.pop().is_some() {
-            self.items.push(word);
+        if self.len > 0 {
+            self.items[self.len - 1] = word;
         }
     }
 
@@ -63,37 +102,36 @@ impl Stack {
     pub fn pop_many(&mut self, n: usize) -> Option<Vec<U256>>
         ensures { specs.both result self.new ≡ specs.stack.split n self.old }
     {
-        if n > self.items.len() {
+        if n > self.len {
             return None;
         }
         let mut words = Vec::with_capacity(n);
         for _ in 0..n {
-            words.push(self.items.pop()?);
+            words.push(self.pop()?);
         }
         Some(words)
     }
 
     /// Pushes a copy of the nth word from the top, counted from 1.
-    #[inline]
+    #[inline(always)]
     pub fn dup(&mut self, n: usize) -> Option<()>
         requires { 0 < n }
         ensures { specs.after result self.new ≡ specs.stack.dup n self.old }
     {
-        let len = self.items.len();
-        if n > len {
+        if n > self.len {
             return None;
         }
-        let word = self.items[len - n];
+        let word = self.items[self.len - n];
         self.push(word)
     }
 
     /// Swaps the top with the nth word below it.
-    #[inline]
+    #[inline(always)]
     pub fn swap(&mut self, n: usize) -> Option<()>
         requires { 0 < n }
         ensures { specs.after result self.new ≡ specs.stack.swap n self.old }
     {
-        let len = self.items.len();
+        let len = self.len;
         if n >= len {
             return None;
         }
@@ -108,7 +146,7 @@ impl Stack {
     pub fn exchange(&mut self, n: usize, m: usize) -> Option<()>
         ensures { specs.after result self.new ≡ specs.stack.exchange n m self.old }
     {
-        let len = self.items.len();
+        let len = self.len;
         if n >= len || m >= len {
             return None;
         }

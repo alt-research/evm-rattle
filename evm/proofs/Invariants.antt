@@ -13,7 +13,7 @@ from Rattle.tables.specs use has
 from Rattle.world.contracts use world-World-read-Hidden
 from native.List use length
 from std.Bool use true
-from std.List use List, reverse, ◌++◌
+from std.List use List, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Option use none
 from std.Path use ◌≡◌
@@ -22,8 +22,7 @@ from std.Path use ◌≡◌
 abbrev pub stack-impl-Stack-pop_many {𝓁} : stack-impl-Stack-pop_many-given {𝓁, _}
 stack-impl-Stack-pop_many = record {
   loop-self = λ now.
-    (length now.words ≡ now.for-counter)
-    × (now.words ++ reverse now.fields_of-self.items ≡ reverse now.fields_of-self-initial.items);
+    (length now.words ≡ now.for-counter) × (now.words ++ now.self.old ≡ now.args.self.old);
 }
 
 -- The machine and the world are those after some number of turns, after each of which it went on.

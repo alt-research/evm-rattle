@@ -154,10 +154,18 @@ machine-impl-Machine-finish-returns known =
             value = its.value; is_static = its.is_static; returned = its.returned; pc = its.pc;
             meter = way.take_back-meter.result; stack = its.stack
           } in
+          -- The buffers that it takes back change nothing about the words on its stack.
+          let last = way.fields_of-self-frame-2 in
+          let with_stack : List ℕ → Frame = λ stack. record {
+            fork = last.fork; code = last.code; input = last.input; address = last.address; caller = last.caller;
+            value = last.value; is_static = last.is_static; returned = last.returned; pc = last.pc; meter = last.meter;
+            stack = stack
+          } in
           let below : reverse self.below ≡ under ∷ reverse left =
             popped_some (reverse self.below) (reverse left) _ under pops way.in-Some.is in
           let frame : known.match-pop.self-frame ≡ resume self.creates under.is_new under.place ended under.frame =
-            way.self-frame-is ∙ way.resume-frame.ensures.value
+            way.self-frame-is ∙ ap with_stack way.below.ensures.value ∙ sym last.is
+            ∙ way.replace-ended.ensures.unnamed-2 ∙ way.resume-frame.ensures.value
             ∙ ap (resume self.creates under'.is_new under'.place ended)
                 (ap (λ meter. record frame' { meter = meter }) way.take_back-meter.ensures.value
                 ∙ ap (λ (f : Frame). record f { meter = back under'.lent f.meter }) (sym way.fields_of-frame.is))

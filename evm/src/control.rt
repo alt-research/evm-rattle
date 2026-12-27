@@ -28,7 +28,7 @@ fn two_places(byte: u8) -> Option<(usize, usize)>
 }
 
 impl Frame {
-    #[inline]
+    #[inline(always)]
     pub fn drop_top(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.drop_top self.old }
     {
@@ -37,7 +37,7 @@ impl Frame {
         Some(())
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn push_zero(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.push_zero self.old }
     {
@@ -45,7 +45,7 @@ impl Frame {
         self.stack.push(U256::from_u64(0))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn push_bytes(&mut self, size: usize) -> Option<()>
         requires { (self.old.pc ≤ length self.old.code) × (0 < size) × (size ≤ 32) }
         ensures { specs.after result self.new ≡ specs.op.push_bytes size self.old }
@@ -56,7 +56,7 @@ impl Frame {
         Some(())
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn dup(&mut self, n: usize) -> Option<()>
         requires { 0 < n }
         ensures { specs.after result self.new ≡ specs.op.dup n self.old }
@@ -65,7 +65,7 @@ impl Frame {
         self.stack.dup(n)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn swap(&mut self, n: usize) -> Option<()>
         requires { 0 < n }
         ensures { specs.after result self.new ≡ specs.op.swap n self.old }
@@ -110,7 +110,7 @@ impl Frame {
         Some(())
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn known(&mut self, cost: u64, word: U256) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.known cost word self.old }
     {
@@ -118,7 +118,7 @@ impl Frame {
         self.stack.push(word)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn place(&mut self) -> Option<()>
         requires { 0 < self.old.pc }
         ensures { specs.after result self.new ≡ specs.op.place self.old }
@@ -126,7 +126,7 @@ impl Frame {
         self.known(2, U256::from_u64((self.pc - 1) as u64))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn gas_left(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.gas_left self.old }
     {
@@ -134,7 +134,7 @@ impl Frame {
         self.stack.push(U256::from_u64(self.meter.gas().left()))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn jump_to(&mut self, place: U256) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.jump_to place self.old }
     {
@@ -145,7 +145,7 @@ impl Frame {
         Some(())
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn jump(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.jump self.old }
     {
@@ -154,7 +154,7 @@ impl Frame {
         self.jump_to(place)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn jump_if(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.jump_if self.old }
     {
@@ -167,7 +167,7 @@ impl Frame {
         self.jump_to(place)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn jumpdest(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.jumpdest self.old }
     {

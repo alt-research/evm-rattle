@@ -1,0 +1,89 @@
+//! What a frame was called with
+//!
+//! A call pays for its input only once, when the caller's memory grows to hold it. So a caller may hand on the same
+//! large input over and over for little gas, and a copy each time would take far longer than the gas is worth. While a
+//! frame waits for the one that it called, its memory can't change. So the new frame reads a large input right there.
+
+use memory::{Gas, Meter};
+use std::marker::Model;
+use std::sync::Arc;
+
+ghost { from Rattle.word.specs.Reading use found };
+ghost { from native.List use length };
+
+/// Up to this size a copy takes less time than what it takes to share the memory.
+const SMALL: usize = 1024;
+
+/// Part of the memory of a frame that waits
+#[derive(Drop)]
+pub struct Part {
+    meter: Arc<Meter>,
+    start: usize,
+    size: usize,
+    ghost fits: { start + size ≤ length meter.memory },
+}
+
+impl Model for Part {
+    ghost Value = { List ℕ };
+    ghost Part = { λ meter start size. found meter.memory start size };
+}
+
+#[derive(Drop)]
+pub enum Input {
+    Own(Vec<u8>),
+    Shared(Part),
+}
+
+impl Model for Input {
+    ghost Value = { List ℕ };
+    ghost Own = { λ bytes. bytes };
+    ghost Shared = { λ part. part };
+}
+
+impl Input {
+    #[inline]
+    pub fn none() -> Input
+        ensures { result ≡ [] }
+    {
+        Input::Own(Vec::new())
+    }
+
+    #[inline]
+    pub fn bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+    {
+        match self {
+            Input::Own(bytes) => bytes,
+            Input::Shared(part) => part.meter.memory().read(part.start, part.size),
+        }
+    }
+}
+
+/// Makes the input of a call from a place in the memory of the frame that calls. If that is large, the frame lends its
+/// meter, and has another one until it goes on.
+pub fn lend(meter: &mut Meter, at: (usize, usize)) -> (Input, Option<Arc<Meter>>)
+    requires { at.0 + at.1 ≤ length meter.old.memory }
+    ensures input { result.0 ≡ found meter.old.memory at.0 at.1 }
+    ensures meter { specs.inputs.back result.1 meter.new ≡ meter.old }
+{
+    if at.1 <= SMALL {
+        return (Input::Own(meter.memory().read(at.0, at.1).to_vec()), None);
+    }
+    let lent = Arc::new(std::mem::replace(meter, Meter::new(Gas::new(0, 0))));
+    let part = Part { meter: lent.clone(), start: at.0, size: at.1 };
+    (Input::Shared(part), Some(lent))
+}
+
+/// The meter of a frame that goes on. Nobody else has it any more, once the frame that it called is gone.
+#[inline]
+pub fn take_back(lent: Option<Arc<Meter>>, own: Meter) -> Meter
+    ensures { result ≡ specs.inputs.back lent own }
+{
+    match lent {
+        None => own,
+        Some(lent) => match Arc::try_unwrap(lent) {
+            Ok(meter) => meter,
+            Err(shared) => shared.copied(),
+        },
+    }
+}

@@ -1,6 +1,7 @@
 //! A running contract
 
 use crate::fork::Fork;
+use crate::input::Input;
 use crate::stack::Stack;
 use code::Code;
 use memory::{Gas, Meter};
@@ -12,7 +13,7 @@ use word::U256;
 pub struct Frame {
     pub fork: Fork,
     pub code: Arc<Code>,
-    pub input: Vec<u8>,
+    pub input: Input,
     /// The account that runs
     pub address: U256,
     pub caller: U256,
@@ -38,7 +39,7 @@ impl Model for Frame {
 
 impl Frame {
     pub fn new(
-        fork: Fork, code: Arc<Code>, input: Vec<u8>, address: U256, caller: U256, value: U256, is_static: bool,
+        fork: Fork, code: Arc<Code>, input: Input, address: U256, caller: U256, value: U256, is_static: bool,
         gas: Gas,
     ) -> Frame
         ensures { result ≡ specs.start fork code input address caller value is_static gas }

@@ -11,6 +11,7 @@ from Rattle.evm.specs.Calls use
     creating_with, created_address, delegate_cost, delegate_of, deploy, enters, hand_on, lend, most, pop_salt, rlp, salted_address, send, stays,
     warm_both, with_entry
 from Rattle.evm.specs.Forks use Fork, account_state, creating, first_code_limit, new_account
+from Rattle.evm.specs.Inputs use along, filled
 from Rattle.evm.specs.Frames use Frame, pay, pay_state, pop, push, reach, start
 from Rattle.evm.specs.Looks use is_found, looks_behind, looks_for, paid_for, paid_to_look, see_if, seen_behind, seen_by_call, seen_by_creation
 from Rattle.evm.specs.Options use then
@@ -324,10 +325,9 @@ calls-impl-Frame-call-returns known =
     let allowed : (eqb op 0xf1 && (old.is_static && not (eqb value 0))) ≡ false =
       grind only (known.not-then-op-eq241.branch, sends_is, static_is) in
     -- ---- What it hands on
-    let input : known.to_vec-input.result ≡ found m4.memory in_start in_size =
-      grind (with_elements, known.to_vec-input.ensures.value, known.read.ensures.value, known.memory.ensures.value,
-        found-asked in_start in_size from known.borrow-reach.new.memory m4.memory
-          (known.reach-from.ensures.place from known.in_ok-from.is)) in
+    let input : found m4.memory from.0 from.1 ≡ found m4.memory in_start in_size =
+      found-asked in_start in_size from known.borrow-reach.new.memory m4.memory
+        (known.reach-from.ensures.place from known.in_ok-from.is) in
     let output : place ≡ (cond (eqb out_size 0) 0 out_start, out_size) =
       place_is out_start out_size place m2.memory (known.reach-place.ensures.place place known.in_ok-place.is) in
     let goes : Frame = record f { meter = m4 } in
@@ -347,9 +347,13 @@ calls-impl-Frame-call-returns known =
     } in
     let last_is : last ≡ goes =
       ap (λ (it : Frame). record it { meter = m4 }) (sym known.fields_of-self-2.is) ∙ sym goes_is in
-    let input_is = known.to_vec-input.result in
-    ap (λ f. with_entry known.hand_on.result f known.args.world.new) known.end-self
-    ∙ known.hand_on.ensures.value
+    let input_is = found m4.memory from.0 from.1 in
+    ap (λ f. with_entry (filled (some (known.in_ok-entry.field-0, from)) f.meter.memory) f known.args.world.new) known.end-self
+    ∙ ap (λ memory. with_entry (filled (some (known.in_ok-entry.field-0, from)) memory) known.borrow-hand_on-2.new known.args.world.new)
+        known.hand_on-entry.ensures.same
+    ∙ ap (λ entry. with_entry (filled (along entry from) m4.memory) known.borrow-hand_on-2.new known.args.world.new)
+        (sym known.in_ok-entry.is)
+    ∙ known.hand_on-entry.ensures.value
     ∙ ap₂ (λ is_new to. hand_on op is_full is_new asked to value input_is place last w) new_is to_is
     ∙ ap₂ (λ input place. hand_on op is_full is_new asked to value input place last w) input output
     ∙ ap (λ f. hand_on op is_full is_new asked to value (found m4.memory in_start in_size)
@@ -603,7 +607,7 @@ calls-impl-Frame-deploy-returns known =
     let child : known.new-child.result ≡ start old.fork code [] address old.address value false (lend gas now) =
       known.new-child.ensures.value
       ∙ ap₂ (λ code input. start self.fork code input address self.address value false known.lend.result)
-          code_is known.new-3.ensures.value
+          code_is known.none.ensures.value
       ∙ ap₂ (λ fork me. start fork code [] address me value false known.lend.result) (sym fork_is) (sym me)
       ∙ ap (start old.fork code [] address old.address value false) lent_is in
     ap₂ (λ child is_new. some (enters child (0, 0) (some address) is_new none, known.args.self.new, known.args.world.new))

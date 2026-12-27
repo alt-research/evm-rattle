@@ -1,0 +1,31 @@
+-- How the code hands on the input of a call. The specification of the EVM doesn't need any of this.
+
+from Prim.Native.Nat use ℕ
+from Rattle.evm.specs.Calls use Entry, enters, stays
+from Rattle.memory.specs use Meter
+from Rattle.word.specs.Reading use found
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List
+from std.Option use Option, none, some
+
+-- The meter of a frame that may have lent its own
+abbrev pub back : (lent : Option Meter) → (own : Meter) → Meter
+back none own = own
+back (some lent) _ = lent
+
+abbrev pub with_input : List ℕ → Entry → Entry
+with_input _ stays = stays
+with_input input (enters child place creates is_new builtin) =
+    enters (record child { input = input }) place creates is_new builtin
+
+-- A call that goes on to an entry, if it does, and the place of its input
+abbrev pub along : Option Entry → (at : ℕ × ℕ) → Option (Entry × (ℕ × ℕ))
+along none _ = none
+along (some entry) at = some (entry, at)
+
+-- What a call comes to, if the new frame still lacks its input, which is at a place in the caller's memory
+abbrev pub filled : Option (Entry × (ℕ × ℕ)) → (memory : List ℕ) → Option Entry
+filled none _ = none
+filled (some (entry, at)) memory =
+    some (cond (eqb at.1 0) entry (with_input (found memory at.0 at.1) entry))

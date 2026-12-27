@@ -99,7 +99,7 @@ impl Frame {
         let size = self.stack.pop()?;
         let at = self.meter.reach(to, size)?;
         self.meter.pay(copy_cost(at.1))?;
-        self.meter.write(at.0, &self.input, from, at.1);
+        self.meter.write(at.0, self.input.bytes(), from, at.1);
         Some(())
     }
 
@@ -127,7 +127,7 @@ impl Frame {
     {
         self.meter.pay(3)?;
         let start = self.stack.pop()?;
-        self.stack.push(U256::read_padded(&self.input, start))
+        self.stack.push(U256::read_padded(self.input.bytes(), start))
     }
 
     pub fn hash_memory(&mut self) -> Option<()>

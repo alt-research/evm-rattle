@@ -78,7 +78,7 @@ impl Frame {
             0x33 => self.known(2, self.caller),
             0x34 => self.known(2, self.value),
             0x35 => self.input_word(),
-            0x36 => self.known(2, U256::from_u64(self.input.len() as u64)),
+            0x36 => self.known(2, U256::from_u64(self.input.bytes().len() as u64)),
             0x37 => self.copy_input(),
             0x38 => self.known(2, U256::from_u64(self.code.len() as u64)),
             0x39 => self.copy_code(),

@@ -3,6 +3,7 @@
 use crate::accounts::{access_cost, log_transfer};
 use crate::fork::Fork;
 use crate::frame::Frame;
+use crate::input::Input;
 use code::Code;
 use keccak::keccak256;
 use memory::Gas;
@@ -12,6 +13,7 @@ use word::U256;
 use world::World;
 
 ghost { from Rattle.world.specs use account };
+ghost { from Rattle.word.specs.Reading use found };
 ghost { from native.List use length };
 
 /// What an opcode that calls or creates comes to
@@ -239,14 +241,16 @@ impl Frame {
         Some(target)
     }
 
-    /// CALL, CALLCODE, DELEGATECALL and STATICCALL. `is_full` says that no other frame may run above this one.
-    pub fn call(&mut self, op: u8, is_full: bool, world: &mut World) -> Option<Entry>
+    /// CALL, CALLCODE, DELEGATECALL and STATICCALL. `is_full` says that no other frame may run above this one. A frame
+    /// that it starts still lacks its input, and the place of that in the memory of this one comes along.
+    pub fn call(&mut self, op: u8, is_full: bool, world: &mut World) -> Option<(Entry, (usize, usize))>
         ensures {
-            specs.calls.with_entry result self.new world.new
+            specs.calls.with_entry (specs.inputs.filled result self.new.meter.memory) self.new world.new
             ≡ specs.calls.call op is_full self.old (specs.looks.seen_by_call op self.old world.old)
         }
         ensures kept { result ≡ None → world.new ≡ specs.looks.seen_by_call op self.old world.old }
-        ensures fits { specs.calls.Fits result self.new }
+        ensures fits { specs.calls.Fits (specs.inputs.filled result self.new.meter.memory) self.new }
+        ensures inside { (it : _) → result ≡ Some it → it.1.0 + it.1.1 ≤ length self.new.meter.memory }
     {
         let asked = self.stack.pop()?;
         let to = self.stack.pop()?.to_address();
@@ -268,13 +272,13 @@ impl Frame {
         let is_new = op == 0xf1 && sends && world.is_empty(to);
         self.meter.pay(if is_new { fork.new_account() } else { 0 })?;
         self.meter.pay_state(if is_new { fork.account_state() } else { 0 })?;
-        let input = self.meter.memory().read(from.0, from.1).to_vec();
-        self.hand_on(op, is_full, is_new, asked, to, value, input, place, target, world)
+        let entry = self.hand_on(op, is_full, is_new, asked, to, value, from, place, target, world)?;
+        Some((entry, from))
     }
 
     /// A call that is paid for, but for the gas that it hands on
     fn hand_on(
-        &mut self, op: u8, is_full: bool, is_new: bool, asked: U256, to: U256, value: U256, input: Vec<u8>,
+        &mut self, op: u8, is_full: bool, is_new: bool, asked: U256, to: U256, value: U256, from: (usize, usize),
         place: (usize, usize), target: Target, world: &mut World,
     ) -> Option<Entry>
         requires {
@@ -282,11 +286,12 @@ impl Frame {
         }
         requires fits { place.0 + place.1 ≤ length self.old.meter.memory }
         ensures {
-            specs.calls.with_entry result self.new world.new
-            ≡ specs.calls.hand_on op is_full is_new asked to value input place self.old world.old
+            specs.calls.with_entry (specs.inputs.filled (specs.inputs.along result from) self.old.meter.memory) self.new world.new
+            ≡ specs.calls.hand_on op is_full is_new asked to value (found self.old.meter.memory from.0 from.1) place self.old world.old
         }
         ensures kept { result ≡ None → world.new ≡ world.old }
         ensures fits { specs.calls.Fits result self.new }
+        ensures same { self.new.meter.memory ≡ self.old.meter.memory }
     {
         let sends = !value.is_zero();
         let most = most(self.meter.gas().left());
@@ -312,7 +317,7 @@ impl Frame {
         let child = Frame::new(
             self.fork,
             target.code,
-            input,
+            Input::none(),
             address,
             if op == 0xf4 { self.caller } else { self.address },
             if op == 0xf4 { self.value } else { value },
@@ -386,7 +391,7 @@ impl Frame {
         if !is_free {
             return Some(Entry::Stays);
         }
-        let child = Frame::new(fork, Arc::new(Code::new(code)), Vec::new(), address, me, value, false, self.lend(gas));
+        let child = Frame::new(fork, Arc::new(Code::new(code)), Input::none(), address, me, value, false, self.lend(gas));
         begin_creation(fork, world, me, address, value);
         Some(Entry::Enters { child, place: (0, 0), creates: Some(address), is_new, builtin: None })
     }

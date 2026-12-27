@@ -392,8 +392,16 @@ on paper, and not a proof.
 - **A block's access list** has the accounts and slots that something looked at.
   execution-specs also adds those that only changed. Here every change comes after a look.
 
+One difference can be seen, in the first block of Amsterdam. execution-specs reads the parent's
+blob gas only if the parent is a block of BPO5 or of Amsterdam, and takes it for 0 after a block of
+BPO2 ([issue 3840](https://github.com/ethereum/execution-specs/issues/3840)). Here it is read from
+any parent. Sepolia and Hoodi went from BPO2 to Amsterdam. With their real parents, execution-specs
+refuses the first block of Amsterdam on both, and `valid` accepts it, as the networks did.
+
 execution-specs is read at commit `10b6ce9c664e44099bca63387faf88504fa68e1f`, in its
-forks `osaka` and `amsterdam`. Amsterdam isn't live yet, and its rules may still change.
+forks `osaka` and `amsterdam`. On 27 December 2026 nothing in these two had changed since. Amsterdam
+is live on the test networks Sepolia and Hoodi. It isn't on mainnet yet, and its rules may still
+change.
 
 ## What the proofs rest on
 

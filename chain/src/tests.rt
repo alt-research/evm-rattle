@@ -98,6 +98,10 @@ fn excesses()
     assert!(is(excess(&osaka, &header(5, 0, 1000, 7, 917504, 1_000_000)), small(1131072)));
     assert!(is(excess(&osaka, &header(5, 0, 1000, 1_000_000_000, 0, 0)), small(0)));
     assert!(is(excess(&osaka, &header(5, 0, 1000, 1_000_000_000, 917504, 700_000_000)), small(700131072)));
+    // The first blocks of Amsterdam on Sepolia (11856337) and on Hoodi (4219717), each after a block of BPO2
+    let bpo2 = Schedule::bpo2();
+    assert!(is(excess(&bpo2, &header(11856336, 0, 1000, 916_458_832, 1179648, 209221140)), small(208565780)));
+    assert!(is(excess(&bpo2, &header(4219716, 0, 1000, 911_209_589, 131072, 208852807)), small(207148871)));
 }
 
 #[test]

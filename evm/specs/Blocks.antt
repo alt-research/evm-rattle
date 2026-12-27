@@ -1,0 +1,162 @@
+-- What the ops of a plan do to a frame. A reviewer can check `Steps`: whatever blocks do, they only take a frame along
+-- the steps that `Running` gives it. The rest says how, and is proved to agree with that in `Lemmas.Blocks`.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌+◌, ◌-◌
+from Rattle.code.specs.Plans use Shape, fused, shape
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.evm.specs.Frames use Env, Frame
+from Rattle.evm.specs.Looks use seen_by_next
+from Rattle.evm.specs.Options use then
+use Rattle.evm.specs.Running as running
+from Rattle.evm.specs.Stack use dup, swap
+from Rattle.memory.specs use written
+use Rattle.word.specs as word
+from Rattle.word.specs.Reading use found, padded
+from Rattle.world.specs use World
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, not, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The step that a frame takes next leads to another frame, whatever the world is, and has nothing to do with that.
+abbrev pub Next : Env → (before after : Frame) → Type 0
+Next env f g = (w : World) → (running.step env f w ≡ running.goes_on g w) × (seen_by_next f w ≡ w)
+
+-- Some number of such steps
+pub data Steps (env : Env) : Frame → Frame → Type 0 where
+  stays : {f : Frame} → Steps env f f
+  then_next : {f g h : Frame} → Steps env f g → Next env g h → Steps env f h
+
+-- The same frame at another place, with other gas, memory and stack
+abbrev pub at : Frame → (pc left : ℕ) → (memory stack : List ℕ) → Frame
+at f pc left memory stack = record f {
+  pc = pc; meter = record { gas = record (f.meter.gas) { left = left }; memory = memory }; stack = stack
+}
+
+-- ---- What an instruction makes of the memory and the stack, if there are enough words
+
+abbrev pub Both : Type 0
+Both = Option (List ℕ × List ℕ)
+
+abbrev pub on_one : (ℕ → ℕ) → (memory stack : List ℕ) → Both
+on_one _ _ [] = none
+on_one op memory (a ∷ rest) = some (memory, op a ∷ rest)
+
+abbrev pub on_two : (ℕ → ℕ → ℕ) → (memory stack : List ℕ) → Both
+on_two _ _ [] = none
+on_two _ _ (_ ∷ []) = none
+on_two op memory (a ∷ b ∷ rest) = some (memory, op a b ∷ rest)
+
+abbrev pub drops : (memory stack : List ℕ) → Both
+drops _ [] = none
+drops memory (_ ∷ rest) = some (memory, rest)
+
+-- MLOAD and MSTORE do nothing here if memory would have to grow.
+abbrev pub loads : (memory stack : List ℕ) → Both
+loads _ [] = none
+loads memory (start ∷ rest) =
+    cond (leb (start + 32) (length memory)) (some (memory, of_big_endian (found memory start 32) ∷ rest)) none
+
+abbrev pub stores : (memory stack : List ℕ) → Both
+stores _ [] = none
+stores _ (_ ∷ []) = none
+stores memory (start ∷ word ∷ rest) =
+    cond (leb (start + 32) (length memory)) (some (written memory start (big_endian 32 word), rest)) none
+
+-- `left` is the gas after the instruction.
+abbrev pub act : Frame → (left byte : ℕ) → (memory stack : List ℕ) → Both
+act f left byte memory stack = running.pick byte (
+    (0x01, on_two word.add memory stack) ∷
+    (0x02, on_two word.mul memory stack) ∷
+    (0x03, on_two word.sub memory stack) ∷
+    (0x04, on_two word.div memory stack) ∷
+    (0x06, on_two word.rem memory stack) ∷
+    (0x10, on_two word.lt memory stack) ∷
+    (0x11, on_two word.gt memory stack) ∷
+    (0x12, on_two word.slt memory stack) ∷
+    (0x13, on_two word.sgt memory stack) ∷
+    (0x14, on_two word.eq memory stack) ∷
+    (0x15, on_one word.is_zero memory stack) ∷
+    (0x16, on_two bit_and memory stack) ∷
+    (0x17, on_two bit_or memory stack) ∷
+    (0x18, on_two bit_xor memory stack) ∷
+    (0x19, on_one word.not memory stack) ∷
+    (0x1a, on_two word.byte memory stack) ∷
+    (0x1b, on_two word.shl memory stack) ∷
+    (0x1c, on_two word.shr memory stack) ∷
+    (0x1d, on_two word.sar memory stack) ∷
+    (0x30, some (memory, f.address ∷ stack)) ∷
+    (0x33, some (memory, f.caller ∷ stack)) ∷
+    (0x34, some (memory, f.value ∷ stack)) ∷
+    (0x35, on_one (λ start. of_big_endian (padded f.input start 32)) memory stack) ∷
+    (0x36, some (memory, length f.input ∷ stack)) ∷
+    (0x50, drops memory stack) ∷
+    (0x51, loads memory stack) ∷
+    (0x52, stores memory stack) ∷
+    (0x5a, some (memory, left ∷ stack)) ∷
+    [])
+
+-- ---- Ops
+
+-- What an op makes of the memory and the stack. `left` is the gas after it, and `words` are the plan's constants.
+abbrev pub ran : Frame → (left : ℕ) → (kind n imm : ℕ) → (words memory stack : List ℕ) → Both
+ran f left kind n imm words memory stack =
+    cond (eqb kind 0x60) (some (memory, get_or words imm 0 ∷ stack))
+    (cond (eqb kind 0x80) (then (dup n stack) λ it. some (memory, it))
+    (cond (eqb kind 0x90) (then (swap n stack) λ it. some (memory, it))
+    (elim (fused kind) [
+      | none ↦ act f left kind memory stack
+      | some byte ↦ act f left byte memory (get_or words imm 0 ∷ stack)
+    ])))
+
+abbrev pub pops_of : Option Shape → ℕ
+pops_of none = 0
+pops_of (some it) = it.pops
+
+abbrev pub grows_by : Option Shape → ℕ
+grows_by none = 0
+grows_by (some it) = it.pushes - it.pops
+
+-- How many words an op needs on the stack
+abbrev pub needs : (kind n : ℕ) → ℕ
+needs kind n =
+    cond (eqb kind 0x60) 0 (cond (eqb kind 0x80) n (cond (eqb kind 0x90) (n + 1)
+      (elim (fused kind) [ none ↦ pops_of (shape kind) | some byte ↦ pops_of (shape byte) - 1 ])))
+
+-- How many more there are at some point
+abbrev pub grows : (kind : ℕ) → ℕ
+grows kind =
+    cond (eqb kind 0x60) 1 (cond (eqb kind 0x80) 1 (cond (eqb kind 0x90) 0
+      (elim (fused kind) [ none ↦ grows_by (shape kind) | some _ ↦ 1 ])))
+
+-- How many constants there have to be
+abbrev pub constants : (kind imm : ℕ) → ℕ
+constants kind imm = cond (eqb kind 0x60) (imm + 1) (elim (fused kind) [ none ↦ 0 | some _ ↦ imm + 1 ])
+
+-- Where an op that got stuck leaves the stack: the constant of a fused one is there already.
+abbrev pub left_by : (kind imm : ℕ) → (words stack : List ℕ) → List ℕ
+left_by kind imm words stack = elim (fused kind) [ none ↦ stack | some _ ↦ get_or words imm 0 ∷ stack ]
+
+-- ---- The end of a block
+
+-- How many words the end of a block needs, and how many constants there have to be
+abbrev pub end_needs : (end : ℕ) → ℕ
+end_needs end = cond (eqb end 0) 0 (cond (eqb end 1) 1 (cond (leb end 4) 2 1))
+
+abbrev pub end_constants : (end imm : ℕ) → ℕ
+end_constants end imm = cond (leb end 4) 0 (imm + 1)
+
+-- Whether a block goes on at its target, and the stack that it leaves
+abbrev pub ended : (end word : ℕ) → (stack : List ℕ) → Option (Bool × List ℕ)
+ended end word stack = running.pick end (
+    (0, some (true, stack)) ∷
+    (1, elim stack [ [] ↦ none | a ∷ rest ↦ some (not (eqb a 0), rest) ]) ∷
+    (2, elim stack [ [] ↦ none | a ∷ under ↦ elim under [ [] ↦ none | b ∷ rest ↦ some (ltb a b, rest) ] ]) ∷
+    (3, elim stack [ [] ↦ none | a ∷ under ↦ elim under [ [] ↦ none | b ∷ rest ↦ some (ltb b a, rest) ] ]) ∷
+    (4, elim stack [ [] ↦ none | a ∷ under ↦ elim under [ [] ↦ none | b ∷ rest ↦ some (eqb a b, rest) ] ]) ∷
+    (5, elim stack [ [] ↦ none | b ∷ rest ↦ some (ltb word b, rest) ]) ∷
+    (6, elim stack [ [] ↦ none | b ∷ rest ↦ some (ltb b word, rest) ]) ∷
+    (7, elim stack [ [] ↦ none | b ∷ rest ↦ some (eqb word b, rest) ]) ∷
+    [])

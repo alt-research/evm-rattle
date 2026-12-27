@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use bodies::{decode, listed, sent, withdrawal_bytes, Body};
+use bodies::{decode, listed, sent, withdrawal_bytes, Body, Entry};
 use lines::{bytes, short};
 
 fn plain(all: &[u8]) -> String {
@@ -17,9 +17,19 @@ fn or_none(all: Vec<String>) -> String {
     if all.is_empty() { "-".to_string() } else { all.join(",") }
 }
 
+fn show_entry(it: &Entry) -> String {
+    let sent = sent(it);
+    if !it.is_typed {
+        format!("l{}", plain(&sent))
+    } else if sent.is_empty() && !it.bytes.is_empty() {
+        format!("x{}", plain(&it.bytes))
+    } else {
+        format!("t{}", plain(&sent))
+    }
+}
+
 fn show(body: &Body) -> String {
-    let transactions =
-        body.transactions.iter().map(|it| format!("{}{}", if it.is_typed { "t" } else { "l" }, plain(&sent(it))));
+    let transactions = body.transactions.iter().map(show_entry);
     let withdrawals = body.withdrawals.iter().map(|it| {
         let numbers = [it.index, it.validator, it.address, it.amount].map(short).join(":");
         format!("{numbers}:{}", plain(&withdrawal_bytes(it)))

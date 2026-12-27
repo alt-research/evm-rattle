@@ -64,6 +64,36 @@ fn reads()
     }
 }
 
+/// The one transaction of a block that has this list of transactions
+fn only_sent(first: u8, list: &[u8]) -> Vec<u8>
+    panics_only_if { ⊤ }
+{
+    match decode(&block(first, &HEADER, list, &[0xc0], &[0xc0])) {
+        Some(body) => {
+            assert!(body.transactions.len() == 1 && body.transactions[0].is_typed);
+            sent(&body.transactions[0])
+        }
+        None => {
+            assert!(false);
+            Vec::new()
+        }
+    }
+}
+
+// A legacy transaction is a list in a block. Its encoding as a string would open to the same transaction, but its
+// receipt would have the type 0xc2.
+#[test]
+fn a_string_without_a_type_is_no_transaction()
+    panics_only_if { ⊤ }
+{
+    assert!(same(&only_sent(0xca, &[0xc4, 0x83, 0xc2, 1, 2]), &[]));
+    assert!(same(&only_sent(0xc8, &[0xc2, 0x81, 0x80]), &[]));
+    assert!(same(&only_sent(0xc8, &[0xc2, 0x81, 0xff]), &[]));
+    assert!(same(&only_sent(0xc7, &[0xc1, 0x80]), &[]));
+    assert!(same(&only_sent(0xc7, &[0xc1, 0x7f]), &[0x7f]));
+    assert!(same(&only_sent(0xc9, &[0xc3, 0x82, 0x7f, 0xc0]), &[0x7f, 0xc0]));
+}
+
 #[test]
 fn refuses()
     panics_only_if { ⊤ }

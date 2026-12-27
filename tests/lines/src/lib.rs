@@ -143,7 +143,8 @@ pub fn read_transaction(fields: &[&str]) -> Transaction {
     }
 }
 
-/// The world from `ADDRESS:NONCE:BALANCE:CODE:KEY=VALUE,..` for each account
+/// The world from `ADDRESS:NONCE:BALANCE:CODE:KEY=VALUE,..` for each account. It leaves out slots that are 0, since
+/// no state holds those.
 pub fn read_world(text: &str) -> World {
     let mut world = World::new();
     for account in parts(text, ';') {
@@ -152,7 +153,10 @@ pub fn read_world(text: &str) -> World {
         world.set_account(address, Account::new(small(its[1]), number(its[2]), bytes(its[3])));
         for slot in parts(its[4], ',') {
             let (key, value) = slot.split_once('=').expect("a slot is KEY=VALUE");
-            world.start_storage(address, number(key), number(value));
+            let value = number(value);
+            if !value.is_zero() {
+                world.start_storage(address, number(key), value);
+            }
         }
     }
     world

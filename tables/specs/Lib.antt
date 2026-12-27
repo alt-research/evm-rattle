@@ -2,15 +2,18 @@
 
 from Prim.Native.Nat use ℕ
 use Rattle.std.specs as std_specs
-from RattleOwnership.References use RefValue
-from native.Bool use eqb
+from Rattle.word.types use keys-Secret as Secret
+from RattleOwnership.References use MutValue, RefValue
 from std.List use List
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 pub mod Grids
 pub from Grids use *
 pub mod Journals
 pub from Journals use *
+pub mod Keyed
+pub from Keyed use *
 pub mod Lemmas
 pub mod Lists
 pub from Lists use *
@@ -19,9 +22,19 @@ pub from Looks use *
 pub mod Order
 pub from Order use *
 
--- What a hash map holds for each key
-abbrev pub held : {V : Type 0} → List (ℕ × V) → ℕ → Option V
-held map key = std_specs.hashed.lookup map (eqb key)
+-- What a hash map whose keys have tags holds for each key
+abbrev pub held : {V : Type 0} → Secret → List ((ℕ × ℕ) × V) → ℕ → Option V
+held secret map key = std_specs.hashed.lookup map (is_same (keyed secret key))
+
+-- What a place that holds something, or else gets `value`, has first
+abbrev pub or_new : {V : Type 0} → V → Option V → V
+or_new value none = value
+or_new _ (some it) = it
+
+-- What lending a key's value does to a table
+abbrev pub Lent : {V : Type 0} → (key : ℕ) → (old new : ℕ → Option V) → Option (MutValue V) → Type 0
+Lent key old new none = (old key ≡ none) × (new ≡ old)
+Lent key old new (some it) = (old key ≡ some it.old) × (new ≡ update old key (some it.new))
 
 abbrev pub seen : {V : Type 0} → Option (RefValue V) → Option V
 seen none = none

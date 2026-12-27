@@ -4,7 +4,8 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌
 from Rattle.keccak.specs use keccak256
 from Rattle.rlp.specs use sequence, string
 from Rattle.trie.specs use
-    All, AllNibbles, Entry, IsKey, Parted, Placed, Tree, child, compact, each, ended, gathered, longest, nibbles,
+    All, AllNibbles, Entry, IsKey, Parted, Placed, Tree, child, compact, each, ended, filled, gathered, longest,
+    nibbles,
     node, prefix, root, same, shared, under, without
 from Rattle.trie.specs.Lemmas.Nodes use node_more
 from Rattle.trie.specs.Lemmas.Order use all_and, all_order, all_under, at_least, least_all
@@ -319,11 +320,6 @@ cut_order level low (entry ∷ rest) keys =
 
 -- ---- A branch
 
--- How many parts have entries
-abbrev pub filled : List Tree → ℕ
-filled [] = 0
-filled (part ∷ rest) = cond (eqb (length part.entries) 0) 0 1 + filled rest
-
 pub filled_take : (parts : List Tree) (count : ℕ) → filled (take count parts) ≤ filled parts
 filled_take [] zero = grind
 filled_take [] (suc _) = grind
@@ -337,7 +333,7 @@ filled_length (part ∷ rest) = grind (lengths, filled_length rest)
 abbrev At : (level nibble : ℕ) → Entry → Type 0
 At level nibble it = get_or it.path level 0 ≡ nibble
 
-all_left : (P : Entry → Type 0) (a b : List Entry) → All P (a ++ b) → All P a × All P b
+pub all_left : (P : Entry → Type 0) (a b : List Entry) → All P (a ++ b) → All P a × All P b
 all_left _ [] _ all = (tt , all)
 all_left P (_ ∷ a) b all = let next = all_left P a b all.1 in ((all.0 , next.0) , next.1)
 

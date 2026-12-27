@@ -1,0 +1,29 @@
+-- Two keys of a table are the same exactly if their tags are too, and all that a table holds has the right tag.
+
+from Prim.Native.Nat use ℕ
+from Rattle.std.specs.Collections.Hashed use value_of
+from Rattle.tables.specs use has, is_held
+from Rattle.tables.specs.Keyed use is_same, keyed
+from Rattle.word.specs use tag
+from Rattle.word.types use keys-Secret as Secret
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+pub same_keyed : (secret : Secret) (x y : ℕ) → eqb (tag secret x) (tag secret y) && eqb x y ≡ eqb y x
+same_keyed secret x y = grind
+
+-- The tags of all keys in a list of entries are right.
+abbrev pub AllTagged : {V : Type 0} → Secret → List ((ℕ × ℕ) × V) → Type 0
+AllTagged secret entries = (it : ℕ × ℕ) → is_held (value_of (is_same it) entries) ≡ true → it.1 ≡ tag secret it.0
+
+-- So they are without the first one, and that one's is right.
+pub tagged-rest : {V : Type 0} (secret : Secret) (first : (ℕ × ℕ) × V) (rest : List ((ℕ × ℕ) × V))
+    → AllTagged secret (first ∷ rest) → AllTagged secret rest
+tagged-rest secret first rest all it is = all it (grind only (is))
+
+pub tagged-first : {V : Type 0} (secret : Secret) (first : (ℕ × ℕ) × V) (rest : List ((ℕ × ℕ) × V))
+    → AllTagged secret (first ∷ rest) → first.0.1 ≡ tag secret first.0.0
+tagged-first secret first rest all = all first.0 (grind)

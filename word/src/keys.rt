@@ -52,3 +52,28 @@ impl Hash for U256 {
         state.write_u64(self.w3);
     }
 }
+
+/// Five numbers that whoever picks the keys of a table must not know. All of a tag depends on them.
+#[derive(Clone, Copy)]
+pub struct Secret {
+    pub a: u64,
+    pub b: u64,
+    pub c: u64,
+    pub d: u64,
+    pub e: u64,
+}
+
+impl U256 {
+    /// A hash of the word that nobody can foresee without the secret.
+    ///
+    /// The products are those of the hash NH, from UMAC (RFC 4418): for any two words, only about one secret in 2^64
+    /// gives both the same halves. The last product joins the halves to one number.
+    #[inline]
+    pub fn tag(self, secret: &Secret) -> u64
+        ensures { result ≡ specs.tag secret.now self }
+    {
+        let (low, high) = self.w0.wrapping_add(secret.a).carrying_mul(self.w1.wrapping_add(secret.b), 0);
+        let (more, higher) = self.w2.wrapping_add(secret.c).carrying_mul(self.w3.wrapping_add(secret.d), 0);
+        low.wrapping_add(more).wrapping_add(high.wrapping_add(higher).wrapping_mul(secret.e))
+    }
+}

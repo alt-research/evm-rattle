@@ -521,10 +521,9 @@ December 2026, it is the first EVM written in Rattle.
 ## Security
 
 Don't use this for anything that matters. It is unfinished and unaudited, and the
-proofs rest on a compiler and a proof assistant that are both new. The hash
-tables use a hash with a fixed seed, so someone who picks the keys can make them
-slow. Please report vulnerabilities in private, as [SECURITY.md](SECURITY.md)
-says.
+proofs rest on a compiler and a proof assistant that are both new. Releases up to
+v0.2.0 have flaws that let anyone stall them, and `main` has the fixes. Please
+report vulnerabilities in private, as [SECURITY.md](SECURITY.md) says.
 
 ### What production use would need
 
@@ -536,7 +535,7 @@ node that holds money. As far as we know, this is missing:
 - **Proofs of the five contracts** in `curves`. It is proved that they end and don't panic, but
   only tests say that a pairing comes out right.
 - **A bound on time.** Nothing proves how long a block takes. Somebody who writes contracts for it
-  can look for the slowest one, and for keys that collide in the hash tables.
+  can look for the slowest one. `tests/worst` times some, and there may be worse ones.
 - **A tool chain that has been used for longer.** Rattle and AnTT are research previews. Rattle's
   front end isn't proved and has known bugs, and its compiler is an executable that you make
   yourself.

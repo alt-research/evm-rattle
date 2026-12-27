@@ -5,8 +5,10 @@ use rlp::{put_list, put_string};
 use std::marker::Model;
 use std::mem;
 
-use crate::nodes::{node, under, Entry};
-use crate::paths::nibbles;
+ghost { from Rattle.rlp.specs use sequence, string };
+
+use crate::nodes::{node, prefix, under, Entry};
+use crate::paths::{compact, nibbles};
 use crate::rows::{put_all, Row, Short, FULL};
 
 /// With more entries, a tree is split by their next nibble.
@@ -58,6 +60,52 @@ fn without(path: &[u8], entries: Vec<Entry>) -> Vec<Entry>
         }
     }
     left
+}
+
+/// How many of these trees have entries, up to 2, and which one if it is 1
+fn full(parts: &[Tree]) -> (u8, usize)
+    ensures one { result.0 ≡ 1 → specs.Alone parts.now result.1 }
+    ensures two { result.0 ≡ 2 → 2 ≤ specs.filled parts.now }
+    ensures few { result.0 ≤ 2 }
+{
+    let mut full = 0u8;
+    let mut only = 0;
+    let mut at = 0;
+    while at < parts.len() && full < 2 {
+        if !parts[at].is_empty() {
+            full += 1;
+            only = at;
+        }
+        at += 1;
+    }
+    (full, only)
+}
+
+/// Whether these trees are lists with so few entries that one list can have them all
+fn are_few(parts: &[Tree]) -> bool {
+    let mut count = 0;
+    for part in parts {
+        if part.parts.len() > 0 || part.entries.len() > MOST {
+            return false;
+        }
+        count += part.entries.len();
+        if count > MOST {
+            return false;
+        }
+    }
+    true
+}
+
+/// The node above another one, for keys that go on with the same nibbles up to there
+fn extension(way: &[u8], child: &Short) -> Vec<u8>
+    ensures { result ≡ sequence (string (specs.compact way.now false) ++ child.now) }
+{
+    let mut inside = Vec::with_capacity(FULL);
+    put_string(&mut inside, &compact(way, false));
+    inside.extend_from_slice(child.all());
+    let mut out = Vec::new();
+    put_list(&mut out, &inside);
+    out
 }
 
 impl Tree {
@@ -128,30 +176,79 @@ impl Tree {
         if self.parts.len() > 0 {
             let nibble = path[self.level] as usize;
             self.parts[nibble].remove(path);
+            self.fold();
             return;
         }
         let entries = mem::replace(&mut self.entries, Vec::new());
         self.entries = without(path, entries);
     }
 
+    /// Makes one list again of parts with few entries. Otherwise the parts would stay when all entries are gone, and
+    /// each root would look at all of them.
+    fn fold(&mut self)
+        ensures { self.new ≡ self.old }
+    {
+        if self.parts.len() == 0 || !are_few(&self.parts) {
+            return;
+        }
+        let mut all = Vec::new();
+        self.gather(&mut all);
+        self.entries = all;
+        self.parts = Vec::new();
+    }
+
+    /// Where the keys part ways, if there are at least two: the nibbles up to there, and the node there as it stands in
+    /// the one above
+    fn reach(&mut self) -> Option<(Vec<u8>, Short)>
+        requires { (self.old.level ≤ 64) × specs.Distinct self.old.level self.old.entries }
+        ensures { (it : _) → result ≡ Some it → specs.Reaches self.old it.0 it.1 }
+        ensures same { self.new ≡ self.old }
+    {
+        if self.parts.len() == 0 {
+            if self.entries.len() < 2 {
+                return None;
+            }
+            let level = self.level + prefix(&self.entries, self.level);
+            let way = self.entries[0].path[self.level..level].to_vec();
+            return Some((way, Short::of(&node(&self.entries, level, 64 - level))));
+        }
+        let (full, only) = full(&self.parts);
+        if full == 1 {
+            let (rest, child) = self.parts[only].reach()?;
+            let mut way = vec![only as u8];
+            way.extend_from_slice(&rest);
+            return Some((way, child));
+        }
+        if full < 2 {
+            return None;
+        }
+        if let Some(known) = self.known {
+            return Some((Vec::new(), known));
+        }
+        let child = Short::of(&self.encode());
+        self.known = Some(child);
+        Some((Vec::new(), child))
+    }
+
     /// The encoding of the node for these entries
     fn encode(&mut self) -> Vec<u8>
-        requires { self.old.level ≤ 64 }
+        requires { (self.old.level ≤ 64) × specs.Distinct self.old.level self.old.entries }
         ensures { (result ≡ specs.node (64 - self.old.level) self.old.entries self.old.level) × (self.new ≡ self.old) }
     {
         let fuel = 64 - self.level;
         if self.parts.len() == 0 {
             return node(&self.entries, self.level, fuel);
         }
-        let mut full = 0u8;
-        let mut at = 0;
-        while at < 16 && full < 2 {
-            if !self.parts[at].is_empty() {
-                full += 1;
-            }
-            at += 1;
-        }
+        let (full, only) = full(&self.parts);
         if full < 2 {
+            if full == 1 {
+                // Whoever chooses the keys can make all of them go on alike. So this mustn't look at all entries.
+                if let Some((rest, child)) = self.parts[only].reach() {
+                    let mut way = vec![only as u8];
+                    way.extend_from_slice(&rest);
+                    return extension(&way, &child);
+                }
+            }
             let mut all = Vec::new();
             self.gather(&mut all);
             return node(&all, self.level, fuel);
@@ -178,7 +275,7 @@ impl Tree {
 
     /// Adds the node of these entries to a branch's children.
     fn join(&mut self, row: &mut Row)
-        requires { self.old.level ≤ 64 }
+        requires { (self.old.level ≤ 64) × specs.Distinct self.old.level self.old.entries }
         ensures {
             (row.new ≡ row.old ++ [ specs.child (specs.node (64 - self.old.level) self.old.entries self.old.level) ])
             × (self.new ≡ self.old)
@@ -214,6 +311,7 @@ pub struct Kept {
     tree: Tree,
     ghost top: { specs.level_of tree ≡ 0 },
     ghost keys: { specs.All (λ it. specs.IsKey (specs.path_of it)) (specs.entries_of tree) },
+    ghost apart: { specs.Distinct 0 (specs.entries_of tree) },
 }
 
 impl Model for Kept {

@@ -34,6 +34,12 @@ impl Memory {
         Memory { bytes: Vec::new() }
     }
 
+    fn copied(&self) -> Memory
+        ensures { result ≡ self.now }
+    {
+        Memory { bytes: self.bytes.to_vec() }
+    }
+
     #[inline]
     pub fn size(&self) -> usize
         ensures { result ≡ length self.now }

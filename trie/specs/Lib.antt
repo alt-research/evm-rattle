@@ -10,10 +10,10 @@ from Rattle.keccak.specs use keccak256
 from Rattle.rlp.specs use number, sequence, string
 from RattleGenerated.Prelude use ⊤
 from native.Bool use eqb, ltb
-from native.List use drop, get_or, length, take
+from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
-from std.Logic use ◌⊎◌
+from std.Logic use ◌⊎◌, ◌≢◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -179,6 +179,29 @@ Placed level nibble (part ∷ rest) =
 abbrev pub Parted : (level : ℕ) → List Entry → List Tree → Type 0
 Parted level entries parts =
   (parts ≡ []) ⊎ ((entries ≡ []) × ((length parts ≡ 16) × ((level < 64) × Placed level 0 parts)))
+
+-- How many parts have entries
+abbrev pub filled : List Tree → ℕ
+filled [] = 0
+filled (part ∷ rest) = cond (eqb (length part.entries) 0) 0 1 + filled rest
+
+-- The part at this place has all of the entries.
+abbrev pub Alone : List Tree → (at : ℕ) → Type 0
+Alone parts at = (part : Tree) × (get_elem? parts at ≡ some part) × (gathered parts ≡ part.entries)
+
+-- From `level` on, the keys differ from each other.
+abbrev pub Distinct : (level : ℕ) → List Entry → Type 0
+Distinct _ [] = ⊤
+Distinct level (entry ∷ rest) =
+  All (λ (it : Entry). drop level entry.path ≢ drop level it.path) rest × Distinct level rest
+
+-- Where the keys of a tree part ways: the nibbles up to there, and the node there as it stands in the one above
+abbrev pub Reaches : Tree → (way known : List ℕ) → Type 0
+Reaches it way known =
+  (2 ≤ length it.entries)
+  × ((length way ≡ prefix it.entries it.level)
+  × (((first : Entry) → get_elem? it.entries 0 ≡ some first → way ≡ take (length way) (drop it.level first.path))
+  × (known ≡ child (node (64 - (it.level + length way)) it.entries (it.level + length way)))))
 
 abbrev pub Knows : (level : ℕ) → List Entry → Option (List ℕ) → Type 0
 Knows _ _ none = ⊤

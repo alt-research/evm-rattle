@@ -4,10 +4,11 @@ use crate::calls::{Entry, begin_creation, builtin, send, target, warm_both};
 use crate::env::Env;
 use crate::fork::Fork;
 use crate::frame::Frame;
+use crate::input::{Input, lend, take_back};
 use crate::running::Outcome;
 use crate::watch::Watch;
 use code::Code;
-use memory::Gas;
+use memory::{Gas, Meter};
 use std::marker::Model;
 use std::sync::Arc;
 use word::U256;
@@ -34,20 +35,25 @@ impl Model for Ending {
 /// A frame that waits for the one above it
 #[derive(Drop)]
 struct Waiting {
+    /// If it has lent its meter to the one above it, the one here isn't its own.
     frame: Frame,
+    lent: Option<Arc<Meter>>,
     /// The contract that this frame creates, if it creates one
     creates: Option<U256>,
     /// Whether it has paid for the account that the frame above it calls or creates, which is new
     is_new: bool,
     /// Where in its memory the output of its call goes, and how much of it at most
     place: (usize, usize),
-    ghost fits: { place.0 + place.1 ≤ length frame.meter.memory },
+    ghost fits: { place.0 + place.1 ≤ length (specs.inputs.back lent frame.meter).memory },
 }
 
 impl Model for Waiting {
     ghost Value = { specs.machines.Waiting };
     ghost Waiting = {
-        λ frame creates is_new place. record { frame = frame; creates = creates; is_new = is_new; place = place }
+        λ frame lent creates is_new place. record {
+            frame = record frame { meter = specs.inputs.back lent frame.meter };
+            creates = creates; is_new = is_new; place = place
+        }
     };
 }
 
@@ -161,7 +167,7 @@ impl Machine {
         let target = target(fork, world, to);
         let builtin = builtin(to, target.delegate);
         let is_poor = world.balance(caller).is_below(value);
-        let frame = Frame::new(fork, target.code, input, to, caller, value, false, gas);
+        let frame = Frame::new(fork, target.code, Input::Own(input), to, caller, value, false, gas);
         let machine = Machine { frame, creates: None, below: Vec::new() };
         if is_poor {
             return (machine, Turn::Done(failed()));
@@ -187,7 +193,7 @@ impl Machine {
     {
         let target = target(fork, world, to);
         let builtin = builtin(to, target.delegate);
-        let frame = Frame::new(fork, target.code, input, to, caller, U256::from_u64(0), false, gas);
+        let frame = Frame::new(fork, target.code, Input::Own(input), to, caller, U256::from_u64(0), false, gas);
         let machine = Machine { frame, creates: None, below: Vec::new() };
         if let Some(delegate) = target.delegate {
             world.touch(delegate);
@@ -211,7 +217,7 @@ impl Machine {
     {
         let is_poor = world.balance(creator).is_below(value);
         let is_free = world.is_deployable(address);
-        let frame = Frame::new(fork, Arc::new(Code::new(code)), Vec::new(), address, creator, value, false, gas);
+        let frame = Frame::new(fork, Arc::new(Code::new(code)), Input::none(), address, creator, value, false, gas);
         let machine = Machine { frame, creates: Some(address), below: Vec::new() };
         if is_poor || !is_free {
             return (machine, Turn::Done(failed()));
@@ -267,7 +273,7 @@ impl Machine {
     pub fn input(&self) -> &[u8]
         ensures { result.now ≡ self.now.frame.input }
     {
-        &self.frame.input
+        self.frame.input.bytes()
     }
 
     /// Ends the frame on top, which belongs to a precompiled contract, with the gas that this left. The frame below it
@@ -292,7 +298,10 @@ impl Machine {
         let ending = settle(self.frame.fork, self.creates, ending, world);
         match self.below.pop() {
             None => Turn::Done(ending),
-            Some(Waiting { frame, creates, is_new, place }) => {
+            Some(Waiting { mut frame, lent, creates, is_new, place }) => {
+                // Otherwise the frame that ends would still share the memory of the one that goes on.
+                self.frame.input = Input::none();
+                frame.meter = take_back(lent, frame.meter);
                 self.frame = resume(self.creates, is_new, place, ending, frame);
                 self.creates = creates;
                 Turn::GoesOn
@@ -306,17 +315,26 @@ impl Machine {
     {
         let is_full = self.below.len() >= 1024;
         let entry = if op == 0xf0 || op == 0xf5 {
-            self.frame.create(op, is_full, world)
+            match self.frame.create(op, is_full, world) {
+                Some(entry) => Some((entry, (0, 0))),
+                None => None,
+            }
         } else {
             self.frame.call(op, is_full, world)
         };
         match entry {
             None => self.finish(failed(), world),
-            Some(Entry::Stays) => Turn::GoesOn,
-            Some(Entry::Enters { child, place, creates, is_new, builtin }) => {
+            Some((Entry::Stays, _)) => Turn::GoesOn,
+            Some((Entry::Enters { mut child, place, creates, is_new, builtin }, at)) => {
+                let mut lent = None;
+                if at.1 > 0 {
+                    let (input, meter) = lend(&mut self.frame.meter, at);
+                    child.input = input;
+                    lent = meter;
+                }
                 let frame = std::mem::replace(&mut self.frame, child);
                 let creates = std::mem::replace(&mut self.creates, creates);
-                self.below.push(Waiting { frame, creates, is_new, place });
+                self.below.push(Waiting { frame, lent, creates, is_new, place });
                 match builtin {
                     None => Turn::GoesOn,
                     Some(address) => Turn::Asks(address),

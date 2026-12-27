@@ -13,6 +13,7 @@ mod powers;
 mod signed;
 
 pub use division::divide_wide;
+pub use keys::Secret;
 
 use std::marker::Model;
 

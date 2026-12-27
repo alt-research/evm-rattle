@@ -54,6 +54,13 @@ impl Meter {
         &self.memory
     }
 
+    /// Another one with the same gas and memory
+    pub fn copied(&self) -> Meter
+        ensures { result ≡ self.now }
+    {
+        Meter { gas: self.gas, spent: self.spent, memory: self.memory.copied() }
+    }
+
     #[inline]
     pub fn pay(&mut self, cost: u64) -> Option<()>
         ensures { specs.after result self.new ≡ specs.pay cost self.old }

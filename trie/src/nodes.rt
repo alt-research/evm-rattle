@@ -21,7 +21,7 @@ impl Model for Entry {
 }
 
 /// How many nibbles all the keys have in common from `level` on
-fn prefix(entries: &[Entry], level: usize) -> usize
+pub(crate) fn prefix(entries: &[Entry], level: usize) -> usize
     ensures { result ≡ specs.prefix entries.now level }
 {
     if entries.len() == 0 {

@@ -9,7 +9,7 @@ from Rattle.std.contracts use
     collections-hash_map-map-HashMap-read-Hidden as HashMap-read-Hidden
 from Rattle.std.specs.Lemmas.Lookups use with_maps
 from Rattle.tables.crate.needs use grid-impl-Grid-V-insert-invariant_of-self-goal
-from Rattle.tables.specs use Finite, grid, has_place, held, is_held, put
+from Rattle.tables.specs use Finite, grid, has_place, is_held, or_new, put
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use ◌∷◌
@@ -29,10 +29,10 @@ finite-put now at key value it = ((at, key) ∷ it.0, λ row other is. in_list r
 pub grid-impl-Grid-V-insert-invariant_of-self {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
     grid-impl-Grid-V-insert-invariant_of-self-goal {𝓁}
 grid-impl-Grid-V-insert-invariant_of-self generics known =
-    let same : grid (held known.borrow-entry.new)
-        ≡ put (grid (held known.fields_of-self.rows)) known.args.row known.args.key (some known.args.value) =
+    let same : grid known.borrow-get_or_insert.new
+        ≡ put (grid known.fields_of-self.rows) known.args.row known.args.key (some known.args.value) =
       grind (with_maps) in
     record { finite =
       subst Finite (sym same)
-        (finite-put (grid (held known.fields_of-self.rows)) known.args.row known.args.key (some known.args.value)
+        (finite-put (grid known.fields_of-self.rows) known.args.row known.args.key (some known.args.value)
           known.invariant_of-self.finite) }

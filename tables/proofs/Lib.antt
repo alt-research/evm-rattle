@@ -14,6 +14,10 @@ pub mod Finite
 pub from Finite use *
 pub mod Keys
 pub from Keys use *
+pub mod Tags
+pub from Rattle.tables.crate.proofs.Tags use same_keyed, tagged-first, tagged-rest
+pub mod Changes
+pub from Changes use *
 pub mod Layers
 pub from Layers use *
-pub ruleset default_tactic = (with_maps, has-push, has_place-push, has-append, append-nil, append_assoc)
+pub ruleset default_tactic = (with_maps, has-push, has_place-push, has-append, append-nil, append_assoc, same_keyed)

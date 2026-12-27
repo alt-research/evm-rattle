@@ -1,7 +1,8 @@
 -- Words as the keys of hash maps. Nothing but speed depends on the hash.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
 from Rattle.core.specs.Traits.Hash use State, unsigned
+from Rattle.word.types use keys-Secret as Secret
 from native.Bool use eqb
 from std.Bool use Bool
 
@@ -13,3 +14,12 @@ abbrev pub hash_of : ℕ → State → State
 hash_of n state =
     unsigned 8 (n / 2 ^ 192) (unsigned 8 (n / 2 ^ 128 % 2 ^ 64) (unsigned 8 (n / 2 ^ 64 % 2 ^ 64)
       (unsigned 8 (n % 2 ^ 64) state)))
+
+-- The sum of two products of two digits each, with a secret number added to each digit. The upper halves are multiplied
+-- by the last secret number. Only speed depends on this too.
+unfoldable pub tag : Secret → ℕ → ℕ
+tag secret n =
+    let first = (n % 2 ^ 64 + secret.a) % 2 ^ 64 * ((n / 2 ^ 64 % 2 ^ 64 + secret.b) % 2 ^ 64) in
+    let second = (n / 2 ^ 128 % 2 ^ 64 + secret.c) % 2 ^ 64 * ((n / 2 ^ 192 + secret.d) % 2 ^ 64) in
+    ((first % 2 ^ 64 + second % 2 ^ 64) % 2 ^ 64
+      + (first / 2 ^ 64 + second / 2 ^ 64) % 2 ^ 64 * secret.e % 2 ^ 64) % 2 ^ 64

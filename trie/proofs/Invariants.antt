@@ -4,17 +4,20 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleOwnership.References use MutValue, RefValue
 from Rattle.trie.crate.given use
-    kept-impl-Tree-encode-given, kept-impl-Tree-gather-given, kept-impl-Tree-is_empty-given,
+    kept-are_few-given, kept-full-given, kept-impl-Tree-encode-given, kept-impl-Tree-gather-given,
+    kept-impl-Tree-is_empty-given,
     kept-impl-Tree-put-given, kept-same-given, kept-without-given,
     nodes-ended-given, nodes-node-given, nodes-ordered_root-given, nodes-prefix-given, nodes-root-given,
     nodes-under-given, paths-compact-given, paths-nibbles-given, paths-shared-given,
     rows-impl-Row-done-given, rows-put_all-given
 from Rattle.rlp.specs use string
 from Rattle.trie.specs use
-    Entry, Tree, child, compact, ended, gathered, indexed, joined, least, listed, longest, nibbles, node, pairs, placed,
+    Entry, Tree, child, compact, ended, filled, gathered, indexed, joined, least, listed, longest, nibbles, node, pairs,
+    placed,
     same, shared, under, waiting, without
-from Rattle.trie.specs.Lemmas.Kept use Leveled, cut, filled
-from native.List use drop, length, take
+from Rattle.trie.specs.Lemmas.Kept use Leveled, cut
+from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?, length, take
 from std.List use List, [], map, ◌++◌
 from std.Path use ◌≡◌
 
@@ -110,6 +113,24 @@ kept-without = record {
   loop-entry = λ now. now.left ++ without now.path.now now.entry-iterator ≡ without now.path.now now.args.entries;
 }
 
+abbrev pub kept-full {𝓁} : kept-full-given {𝓁, _}
+kept-full = record {
+  loop-at = λ now.
+    (now.at ≤ length now.parts.now)
+    × ((now.full ≤ 2)
+    × ((now.full ≡ filled (take now.at now.parts.now))
+    × ((now.full ≡ 0 → gathered (take now.at now.parts.now) ≡ [])
+    × (now.full ≡ 1
+      → (part : Tree)
+        × (get_elem? now.parts.now now.only ≡ Some part) × (gathered (take now.at now.parts.now) ≡ part.entries)))));
+  loop-at-measure = λ now. length now.parts - now.at;
+}
+
+abbrev pub kept-are_few {𝓁} : kept-are_few-given {𝓁, _}
+kept-are_few = record {
+  loop-part = λ now. now.count ≤ 4;
+}
+
 abbrev pub kept-impl-Tree-is_empty-size : RefValue Tree → ℕ
 kept-impl-Tree-is_empty-size self = 64 - self.now.level
 
@@ -146,13 +167,14 @@ kept-impl-Tree-put = record {
 abbrev pub kept-impl-Tree-remove-size : MutValue Tree → RefValue (List ℕ) → ℕ
 kept-impl-Tree-remove-size self _ = 64 - self.old.level
 
+abbrev pub kept-impl-Tree-reach-size : MutValue Tree → ℕ
+kept-impl-Tree-reach-size self = suc (2 * (64 - self.old.level))
+
 abbrev pub kept-impl-Tree-encode-size : MutValue Tree → ℕ
 kept-impl-Tree-encode-size self = 2 * (64 - self.old.level)
 
 abbrev pub kept-impl-Tree-encode {𝓁} : kept-impl-Tree-encode-given {𝓁, _}
 kept-impl-Tree-encode = record {
-  loop-at = λ now. (now.at ≤ 16) × ((now.full ≤ 2) × (now.full ≡ filled (take now.at now.fields_of-self.parts)));
-  loop-at-measure = λ now. 16 - now.at;
   loop-nibble = λ now.
     (now.nibble ≤ 16) × ((now.fields_of-self.level ≡ now.fields_of-self-initial.level)
     × ((now.fields_of-self.entries ≡ now.fields_of-self-initial.entries)

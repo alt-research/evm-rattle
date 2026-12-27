@@ -1,0 +1,79 @@
+//! Calls with large inputs, which the new frame reads where they are
+
+use super::*;
+use tables::Table;
+use word::U256;
+use world::{Account, World};
+
+fn env() -> Env {
+    let zero = U256::from_u64(0);
+    Env {
+        fork: Fork::Osaka,
+        origin: zero,
+        gas_price: zero,
+        blobs: Vec::new(),
+        coinbase: zero,
+        timestamp: zero,
+        number: zero,
+        prev_randao: zero,
+        gas_limit: zero,
+        chain_id: zero,
+        base_fee: zero,
+        blob_base_fee: zero,
+        blob_limit: 0,
+        slot_number: zero,
+        hashes: Table::new(),
+    }
+}
+
+/// Calls the first of two contracts, at 1 and 2 + 2^8.
+fn run(first: &[u8], second: &[u8], gas: u64) -> Option<Ending>
+    panics_only_if { ⊤ }
+{
+    let me = U256::from_u64(0x101);
+    let none = U256::from_u64(0);
+    let mut world = World::new();
+    world.set_account(me, Account::new(1, none, first.to_vec()));
+    world.set_account(U256::from_u64(0x102), Account::new(1, none, second.to_vec()));
+    let (mut machine, _) = Machine::call(Fork::Osaka, &mut world, none, me, none, Vec::new(), Gas::new(gas, 0));
+    match machine.run(&env(), &mut world, &mut ()) {
+        Turn::Done(ending) => Some(ending),
+        _ => None,
+    }
+}
+
+/// The first contract puts 0xbeef at the end of 1,700,000 bytes, and hands on all but the first 32 of them. The second
+/// one adds the size of its input to the last word there. The answer goes to where the memory begins.
+#[test]
+fn of_input()
+    panics_only_if { ⊤ }
+{
+    let first = [
+        0x61, 0xbe, 0xef, 0x62, 0x19, 0xf0, 0x80, 0x52, // MSTORE(0x19f080, 0xbeef)
+        0x60, 0x20, 0x5f, 0x62, 0x19, 0xf0, 0x80, 0x60, 0x20, 0x61, 0x01, 0x02, 0x5a, 0xfa, // STATICCALL
+        0x50, 0x62, 0x19, 0xf0, 0x80, 0x51, 0x60, 0x20, 0x52, // MSTORE(32, MLOAD(0x19f080))
+        0x60, 0x40, 0x5f, 0xf3, // RETURN(0, 64)
+    ];
+    let second = [
+        0x62, 0x19, 0xf0, 0x60, 0x35, 0x36, 0x01, // CALLDATALOAD(0x19f060) + CALLDATASIZE
+        0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3, // RETURN of this word
+    ];
+    let ending = run(&first, &second, 30_000_000).unwrap();
+    assert!(ending.is_ok && ending.output.len() == 64);
+    assert!(U256::read(&ending.output, 0) == U256::from_u64(0x19_f080 + 0xbeef));
+    assert!(U256::read(&ending.output, 32) == U256::from_u64(0xbeef));
+}
+
+/// Hands on 1,700,000 bytes about a million and a half times. With a copy for each call, that takes minutes.
+#[test]
+fn of_many_inputs()
+    panics_only_if { ⊤ }
+{
+    let first = [
+        0x5f, 0x62, 0x19, 0xf0, 0x80, 0x52, // MSTORE(0x19f080, 0)
+        0x5b, 0x5f, 0x5f, 0x62, 0x19, 0xf0, 0xa0, 0x5f, 0x61, 0x01, 0x02, 0x5a, 0xfa, 0x50, // STATICCALL
+        0x60, 0x06, 0x56, // Once more
+    ];
+    let ending = run(&first, &[], 200_000_000).unwrap();
+    assert!(!ending.is_ok && ending.gas.left() == 0);
+}

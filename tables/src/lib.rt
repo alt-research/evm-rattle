@@ -5,6 +5,7 @@
 
 mod grid;
 mod journal;
+mod keyed;
 mod layers;
 mod looks;
 mod order;
@@ -12,36 +13,65 @@ mod tests;
 
 pub use grid::Grid;
 pub use journal::Journal;
+pub use keyed::set_secret;
 pub use layers::Shared;
 pub use looks::Look;
 pub use order::in_order;
+use keyed::{Keyed, secret};
 use std::collections::HashMap;
 use std::marker::Model;
-use word::U256;
+use word::{Secret, U256};
 
 /// A table that holds at most one value for each word
 #[derive(Drop)]
 pub struct Table<V> {
-    map: HashMap<U256, V>,
+    map: HashMap<Keyed, V>,
+    secret: Secret,
+    ghost tagged: { specs.Tagged secret map },
 }
 
 impl<V> Model for Table<V> {
     ghost Value = { ℕ → Option V };
-    ghost Table = { λ map. specs.held map };
+    ghost Table = { λ map secret. specs.held secret map };
 }
 
 impl<V> Table<V> {
     pub fn new() -> Table<V>
         ensures { result ≡ specs.nothing }
     {
-        Table { map: HashMap::new() }
+        Table::with_secret(secret())
+    }
+
+    #[inline]
+    fn with_secret(secret: Secret) -> Table<V>
+        ensures { result ≡ specs.nothing }
+    {
+        Table { map: HashMap::new(), secret }
     }
 
     #[inline]
     pub fn get(&self, key: U256) -> Option<&V>
         ensures { specs.seen result ≡ self.now key }
     {
-        self.map.get(&key)
+        self.map.get(&Keyed::new(key, &self.secret))
+    }
+
+    #[inline]
+    fn get_mut(&mut self, key: U256) -> Option<&mut V>
+        ensures { specs.Lent key self.old self.new result }
+    {
+        self.map.get_mut(&Keyed::new(key, &self.secret))
+    }
+
+    /// What the key holds, which is `value` if it held nothing
+    #[inline]
+    fn get_or_insert(&mut self, key: U256, value: V) -> &mut V
+    where
+        V: Drop,
+        ensures old { result.old ≡ specs.or_new value (self.old key) }
+        ensures new { self.new ≡ specs.update self.old key (Some result.new) }
+    {
+        self.map.entry(Keyed::new(key, &self.secret)).or_insert(value)
     }
 
     /// The keys that hold something, in any order
@@ -50,7 +80,7 @@ impl<V> Table<V> {
     {
         let mut keys = Vec::new();
         for (key, _) in self.map.iter() {
-            keys.push(*key);
+            keys.push(key.key());
         }
         keys
     }
@@ -61,7 +91,7 @@ impl<V> Table<V> {
         ensures old { result ≡ self.old key }
         ensures new { self.new ≡ specs.update self.old key (Some value) }
     {
-        self.map.insert(key, value)
+        self.map.insert(Keyed::new(key, &self.secret), value)
     }
 
     /// Returns what the key held.
@@ -70,6 +100,6 @@ impl<V> Table<V> {
         ensures old { result ≡ self.old key }
         ensures new { self.new ≡ specs.update self.old key None }
     {
-        self.map.remove(&key)
+        self.map.remove(&Keyed::new(key, &self.secret))
     }
 }

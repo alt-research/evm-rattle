@@ -346,6 +346,10 @@ For `whole::apply` and `apply_ahead`:
   a header of Amsterdam, and the chain's id. Nothing here knows a chain's schedule.
 - **After `None` the world is of no use.** Keep another one if you want to go on from the block
   before. A program that has to survive a bad block needs that, and a limit of its own on time.
+  `apply` counts what a block's transactions cost at least before it looks for who signed them.
+  If the first ones already need more gas than the block has, they run before it looks at the
+  others. That the block comes to the same is proved. That such a block is refused early isn't,
+  and only the time rests on it.
 - **Which chain is the right one** is for consensus to say. A block that is valid here has only
   passed the rules of the execution layer. The blobs themselves and their proofs aren't looked at,
   only their hashes.

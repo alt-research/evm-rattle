@@ -96,7 +96,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ Thirteen precompiled contracts, 0x01 to 0x07, 0x09, 0x0b to 0x0e and 0x100, answer what our specification says, and all 18 take the gas that it says | **Proved** |
 | 🧪 The other five, which are pairings and maps to the curve BLS12-381, compute the right thing | **Tested** against execution-specs, also with the official inputs |
 | ✅ The sums, differences, products, inverses and square roots under these five, modulo the primes of BN254 and BLS12-381, are the right numbers, and both moduli are prime. So are the products, squares and inverses in the extensions by a root of minus one, and the products, squares, inverses and maps of Frobenius of degree 12 that the pairings use, by lines too. The easy part of the final exponentiation lands where the cheaper squares of its hard part are the squares. The sums and doubles of points in both groups of BLS12-381 and in G2 of BN254 follow the rules for x and y, and so do their multiples. Both pairings check with proved code that the points of the input are on their curves and in their subgroups | **Proved** |
-| ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, if it calls one of the five contracts without a proof |
+| ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, since it may wait for another thread |
 | ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
 | ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more. A trie that takes changes one at a time, and hashes only what has changed, gives the same root | **Proved** |
 | ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
@@ -129,8 +129,10 @@ has the same mistake as the code, the proof is happy.
 That happened. Our first version charged `EXTCODECOPY` 3 gas too much, in the code
 and in the specification, and the proof passed. Only the comparison with
 execution-specs showed it: 44 of the first 500 random contracts used more gas here
-than there. The authors of [eita](https://github.com/valeryz/eita-evm) met this too.
-Their proofs held, and the mistakes were in their specification.
+than there. Later an audit found a legacy transaction that was accepted as a string of
+bytes, which other clients refuse. No proof and no test had noticed. The authors of
+[eita](https://github.com/valeryz/eita-evm) met this too. Their proofs held, and the
+mistakes were in their specification.
 
 ## Quick start
 
@@ -521,8 +523,8 @@ December 2026, it is the first EVM written in Rattle.
 ## Security
 
 Don't use this for anything that matters. It is unfinished and unaudited, and the
-proofs rest on a compiler and a proof assistant that are both new. Releases up to
-v0.2.0 have flaws that let anyone stall them, and `main` has the fixes. Please
+proofs rest on a compiler and a proof assistant that are both new. Releases before
+v0.3.0 have flaws that let anyone stall them, so don't use those. Please
 report vulnerabilities in private, as [SECURITY.md](SECURITY.md) says.
 
 ### What production use would need

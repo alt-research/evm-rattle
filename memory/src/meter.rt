@@ -68,6 +68,15 @@ impl Meter {
         self.gas.pay(cost)
     }
 
+    /// Lowers what is left, for a caller who has counted the gas on its own.
+    #[inline]
+    pub fn lower(&mut self, left: u64)
+        requires { left ≤ self.old.gas.left }
+        ensures { self.new ≡ record self.old { gas = record (self.old.gas) { left = left } } }
+    {
+        self.gas.left = left;
+    }
+
     /// Pays for something that is new in Ethereum's state.
     #[inline]
     pub fn pay_state(&mut self, cost: u64) -> Option<()>

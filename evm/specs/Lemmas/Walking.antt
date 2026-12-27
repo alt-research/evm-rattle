@@ -4,11 +4,11 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤�
 from Rattle.code.specs use byte_at, is_jumpdest
 from Rattle.code.specs.Plans use
     Does, DoesDup, DoesFused, DoesPlain, DoesPush, DoesSwap, Place, Plain, Pushes, Quiet, Quiets, Shape, first, fused, here,
-    fusions, moved, shape, shapes, then_quiet, Branches, Ends, Runs, Tests, compares, compares_constant
+    fusions, moved, shape, shapes, then_quiet, Branches, Ends, IsBlock, Runs, Tests, compares, compares_constant, ops_of
 from Rattle.code.types use plan-Block as Block, plan-Op as Op
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.evm.specs.Blocks use
-    Next, Steps, act, at, constants, ended, grows, left_by, needs, on_two, ran, stays, then_next
+    Next, Steps, act, at, constants, end_constants, end_needs, ended, grows, known_of, left_by, needs, on_two, ran, stays, then_next
 from Rattle.evm.specs.Frames use Env, Frame
 from Rattle.evm.specs.Lemmas.Blocks use
     duplicated, effect_of, in_table, jumped, jumped_if, marked, pushed_data, pushed_zero, swapped
@@ -56,7 +56,7 @@ leaves total size it next p stack next_stack has fine now = omega only (has, fin
 
 plainly : (env : Env) (f : Frame) (total size byte : ℕ) (p q : Place) (memory stack next_memory next_stack : List ℕ)
     → Reached env f total size p memory stack → Plain f.code byte p q → Within total size q
-    → act f (total - q.used) byte memory stack ≡ some (next_memory, next_stack)
+    → act (known_of f) (total - q.used) byte memory stack ≡ some (next_memory, next_stack)
     → Reached env f total size q next_memory next_stack
 plainly env f total size byte p q memory stack next_memory next_stack at_p (inside, is, it, shaped, goes) fine did =
     let fine = subst (Within total size) goes fine in
@@ -64,7 +64,7 @@ plainly env f total size byte p q memory stack next_memory next_stack at_p (insi
     let found = finds total size it (p.pc + 1) p stack at_p.1 fine in
     let does = effect_of env f byte it shaped p.pc left memory stack next_memory next_stack inside is at_p.2
       found.0 found.1 found.2
-      (ap (λ n. act f n byte memory stack) (found.3 ∙ ap (λ (q : Place). total - q.used) (sym goes)) ∙ did) in
+      (ap (λ n. act (known_of f) n byte memory stack) (found.3 ∙ ap (λ (q : Place). total - q.used) (sym goes)) ∙ did) in
     subst (λ q. Reached env f total size q next_memory next_stack) (sym goes)
       (then_next at_p.0
           (subst (λ n. Next env (at f p.pc left memory stack) (at f (p.pc + 1) n next_memory next_stack)) found.3 does.0),
@@ -170,15 +170,15 @@ constant_is words imm word is =
     some-injective _ _ (sym (get_elem?-eq-get_or words 0 inside) ∙ is)
 
 ran_plain : (f : Frame) (left kind n imm : ℕ) (words memory stack : List ℕ) (it : Shape) → shape kind ≡ some it
-    → ran f left kind n imm words memory stack ≡ act f left kind memory stack
+    → ran (known_of f) left kind n imm words memory stack ≡ act (known_of f) left kind memory stack
 ran_plain f left kind n imm words memory stack it is =
-    in_table (λ kind _. ran f left kind n imm words memory stack ≡ act f left kind memory stack) kind it shapes
+    in_table (λ kind _. ran (known_of f) left kind n imm words memory stack ≡ act (known_of f) left kind memory stack) kind it shapes
       (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt)))))))))))))))))))))))))))) is
 
 ran_fused : (f : Frame) (left kind n imm : ℕ) (words memory stack : List ℕ) (byte : ℕ) → fused kind ≡ some byte
-    → ran f left kind n imm words memory stack ≡ act f left byte memory (get_or words imm 0 ∷ stack)
+    → ran (known_of f) left kind n imm words memory stack ≡ act (known_of f) left byte memory (get_or words imm 0 ∷ stack)
 ran_fused f left kind n imm words memory stack byte is =
-    in_table (λ kind byte. ran f left kind n imm words memory stack ≡ act f left byte memory (get_or words imm 0 ∷ stack))
+    in_table (λ kind byte. ran (known_of f) left kind n imm words memory stack ≡ act (known_of f) left byte memory (get_or words imm 0 ∷ stack))
       kind byte fusions (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))) is
 
 length_dup : (n : ℕ) (stack next : List ℕ) → 0 < n → n ≤ length stack → dup n stack ≡ some next
@@ -206,7 +206,7 @@ before_op total size code words op p q (inr (inr (inr (inr (byte, _, word, _, mi
 pub op_goes : (env : Env) (f : Frame) (total size : ℕ) (words : List ℕ) (op : Op) (p q : Place)
     (memory stack next_memory next_stack : List ℕ)
     → Reached env f total size p memory stack → Does f.code words op p q → Within total size q
-    → ran f (total - q.used) op.kind op.n op.imm words memory stack ≡ some (next_memory, next_stack)
+    → ran (known_of f) (total - q.used) op.kind op.n op.imm words memory stack ≡ some (next_memory, next_stack)
     → Reached env f total size q next_memory next_stack
 op_goes env f total size words op p q memory stack next_memory next_stack at_p (inl (_, plain)) fine did =
     plainly env f total size op.kind p q memory stack next_memory next_stack at_p plain fine
@@ -214,14 +214,14 @@ op_goes env f total size words op p q memory stack next_memory next_stack at_p (
 op_goes env f total size words op p q memory stack next_memory next_stack at_p (inr (inl (kind, word, held, push))) fine did =
     let same : some (memory, word ∷ stack) ≡ some (next_memory, next_stack) =
       ap (λ word. some (memory, word ∷ stack)) (sym (constant_is words op.imm word held))
-      ∙ sym (ap (λ kind. ran f (total - q.used) kind op.n op.imm words memory stack) kind) ∙ did in
+      ∙ sym (ap (λ kind. ran (known_of f) (total - q.used) kind op.n op.imm words memory stack) kind) ∙ did in
     subst (λ now. Reached env f total size q now.0 now.1) (some-injective _ _ same)
       (pushes env f total size word p q memory stack at_p push fine)
 op_goes env f total size words op p q memory stack next_memory next_stack at_p
       (inr (inr (inl (kind, some_words, most, inside, is, goes)))) fine did =
     let it : Shape = record { cost = 3; pops = op.n; pushes = op.n + 1 } in
     let found = at_hand env f total size (p.pc + 1) it p q memory stack at_p goes fine in
-    let did = sym (ap (λ kind. ran f (total - q.used) kind op.n op.imm words memory stack) kind) ∙ did in
+    let did = sym (ap (λ kind. ran (known_of f) (total - q.used) kind op.n op.imm words memory stack) kind) ∙ did in
     let same : (dup op.n stack ≡ some next_stack) × (memory ≡ next_memory) = grind only (did) in
     subst (λ memory. Reached env f total size q memory next_stack) same.1
       (goes_by env f total size (p.pc + 1) it p q memory stack next_stack at_p goes fine
@@ -231,7 +231,7 @@ op_goes env f total size words op p q memory stack next_memory next_stack at_p
       (inr (inr (inr (inl (kind, some_words, most, inside, is, goes))))) fine did =
     let it : Shape = record { cost = 3; pops = op.n + 1; pushes = op.n + 1 } in
     let found = at_hand env f total size (p.pc + 1) it p q memory stack at_p goes fine in
-    let did = sym (ap (λ kind. ran f (total - q.used) kind op.n op.imm words memory stack) kind) ∙ did in
+    let did = sym (ap (λ kind. ran (known_of f) (total - q.used) kind op.n op.imm words memory stack) kind) ∙ did in
     let same : (swap op.n stack ≡ some next_stack) × (memory ≡ next_memory) = grind only (did) in
     subst (λ memory. Reached env f total size q memory next_stack) same.1
       (goes_by env f total size (p.pc + 1) it p q memory stack next_stack at_p goes fine
@@ -242,7 +242,7 @@ op_goes env f total size words op p q memory stack next_memory next_stack at_p
     let at_mid = pushes env f total size word p mid memory stack at_p push
       (before_plain total size byte f.code mid q plain fine) in
     plainly env f total size byte mid q memory (word ∷ stack) next_memory next_stack at_mid plain fine
-      (ap (λ word. act f (total - q.used) byte memory (word ∷ stack)) (sym (constant_is words op.imm word held))
+      (ap (λ word. act (known_of f) (total - q.used) byte memory (word ∷ stack)) (sym (constant_is words op.imm word held))
         ∙ sym (ran_fused f (total - q.used) op.kind op.n op.imm words memory stack byte joined) ∙ did)
 
 -- ---- What an op finds
@@ -310,69 +310,125 @@ op_fits env f total size words op p q memory stack at_p
     let known = needs_fused op.kind op.n byte it joined shaped in
     (omega only (known.0, found.1), omega only (known.1, room), omega only (known.2 op.imm, inside))
 
+-- After a step the stack is no higher than the place says.
+rises : (env : Env) (f : Frame) (total size next : ℕ) (it : Shape) (p q : Place) (memory stack : List ℕ)
+    → Reached env f total size p memory stack → q ≡ moved it next p → it.pops ≤ length stack
+    → (length stack - it.pops + it.pushes ≤ size + q.high) × (p.high ≤ q.high)
+rises env f total size next it p q memory stack at_p goes has =
+    subst (λ (q : Place). (length stack - it.pops + it.pushes ≤ size + q.high) × (p.high ≤ q.high)) (sym goes)
+      (omega only (at_p.1, has), omega only)
+
+rises_push : (env : Env) (f : Frame) (total size word : ℕ) (p q : Place) (memory stack : List ℕ)
+    → Reached env f total size p memory stack → Pushes f.code word p q → length stack + 1 ≤ size + q.high
+rises_push env f total size word p q memory stack at_p (inside, inl (is, _, goes)) =
+    omega only ((rises env f total size (p.pc + 1) (record { cost = 2; pops = 0; pushes = 1 }) p q memory stack at_p goes
+      (omega only)).0)
+rises_push env f total size word p q memory stack at_p (inside, inr (count, _, _, _, _, goes)) =
+    omega only ((rises env f total size (p.pc + 1 + count) (record { cost = 3; pops = 0; pushes = 1 }) p q memory stack
+      at_p goes (omega only)).0)
+
+-- An op stays within any room that holds the stack before it and what the place after it says.
+pub op_room : (env : Env) (f : Frame) (total size : ℕ) (words : List ℕ) (op : Op) (p q : Place) (memory stack : List ℕ)
+    → Reached env f total size p memory stack → Does f.code words op p q → Within total size q
+    → (room : ℕ) → length stack ≤ room → size + q.high ≤ room → length stack + grows op.kind ≤ room
+op_room env f total size words op p q memory stack at_p (inl (_, (inside, is, it, shaped, goes))) fine room holds high =
+    let found = at_hand env f total size (p.pc + 1) it p q memory stack at_p goes fine in
+    let known = needs_plain op.kind op.n it shaped in
+    let top = rises env f total size (p.pc + 1) it p q memory stack at_p goes found.1 in
+    omega only (known.1, found.1, top.0, holds, high)
+op_room env f total size words op p q memory stack at_p (inr (inl (kind, word, held, push))) fine room holds high =
+    let top = rises_push env f total size word p q memory stack at_p push in
+    subst (λ kind. length stack + grows kind ≤ room) (sym kind) (omega only (top, high))
+op_room env f total size words op p q memory stack at_p (inr (inr (inl (kind, some_words, most, inside, is, goes))))
+      fine room holds high =
+    let it : Shape = record { cost = 3; pops = op.n; pushes = op.n + 1 } in
+    let found = at_hand env f total size (p.pc + 1) it p q memory stack at_p goes fine in
+    let top = rises env f total size (p.pc + 1) it p q memory stack at_p goes found.1 in
+    subst (λ kind. length stack + grows kind ≤ room) (sym kind) (omega only (found.1, top.0, high))
+op_room env f total size words op p q memory stack at_p (inr (inr (inr (inl (kind, some_words, most, inside, is, goes)))))
+      fine room holds high =
+    subst (λ kind. length stack + grows kind ≤ room) (sym kind) (omega only (holds))
+op_room env f total size words op p q memory stack at_p
+      (inr (inr (inr (inr (byte, joined, word, held, mid, push, _, (at_byte, is, it, shaped, goes)))))) fine room holds high =
+    let fine_mid = before_plain total size byte f.code mid q (at_byte, is, it, shaped, goes) fine in
+    let at_mid = pushes env f total size word p mid memory stack at_p push fine_mid in
+    let found = at_hand env f total size (mid.pc + 1) it mid q memory (word ∷ stack) at_mid goes fine in
+    let top = rises_push env f total size word p mid memory stack at_p push in
+    let more = rises env f total size (mid.pc + 1) it mid q memory (word ∷ stack) at_mid goes found.1 in
+    let known = needs_fused op.kind op.n byte it joined shaped in
+    omega only (known.1, top, more.1, high)
+
+-- What a place counts only grows.
+higher : (total size : ℕ) (b r : Place) → ((size : ℕ) → Within total size r → Within total size b)
+    → Within total size r → b.high ≤ r.high
+higher total size b r back fine =
+    let it = back (1024 - r.high) (omega only (fine.0), omega only (fine.1, fine.2), omega only (fine.2)) in
+    omega only (it.2, fine.2)
+
 -- Only GAS looks at the gas, and that is what it finds.
 gas_plain : (f : Frame) (before used total : ℕ) (kind n imm : ℕ) (words memory stack : List ℕ) (it : Shape)
     → shape kind ≡ some it → used ≡ before + it.cost
-    → ran f (total - before - 2) kind n imm words memory stack ≡ ran f (total - used) kind n imm words memory stack
+    → ran (known_of f) (total - before - 2) kind n imm words memory stack ≡ ran (known_of f) (total - used) kind n imm words memory stack
 gas_plain f before used total kind n imm words memory stack it is costs =
     in_table (λ kind it. used ≡ before + it.cost
-        → ran f (total - before - 2) kind n imm words memory stack ≡ ran f (total - used) kind n imm words memory stack)
+        → ran (known_of f) (total - before - 2) kind n imm words memory stack ≡ ran (known_of f) (total - used) kind n imm words memory stack)
       kind it shapes (((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ _. refl), ((λ costs. ap (λ left. some (memory, left ∷ stack))
         {x = total - before - 2} {y = total - used} (omega only costs)), tt))))))))))))))))))))))))))))) is costs
 
 gas_fused : (f : Frame) (one other kind n imm byte : ℕ) (words memory stack : List ℕ) → fused kind ≡ some byte
-    → ran f one kind n imm words memory stack ≡ ran f other kind n imm words memory stack
+    → ran (known_of f) one kind n imm words memory stack ≡ ran (known_of f) other kind n imm words memory stack
 gas_fused f one other kind n imm byte words memory stack is =
-    in_table (λ kind _. ran f one kind n imm words memory stack ≡ ran f other kind n imm words memory stack)
+    in_table (λ kind _. ran (known_of f) one kind n imm words memory stack ≡ ran (known_of f) other kind n imm words memory stack)
       kind byte fusions (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))) is
 
 pub gas_seen : (f : Frame) (total : ℕ) (words : List ℕ) (op : Op) (p q : Place) (memory stack : List ℕ)
     → Does f.code words op p q
-    → ran f (total - op.before - 2) op.kind op.n op.imm words memory stack
-      ≡ ran f (total - q.used) op.kind op.n op.imm words memory stack
+    → ran (known_of f) (total - op.before - 2) op.kind op.n op.imm words memory stack
+      ≡ ran (known_of f) (total - q.used) op.kind op.n op.imm words memory stack
 gas_seen f total words op p q memory stack (inl (stands, (_, _, it, shaped, goes))) =
     gas_plain f op.before q.used total op.kind op.n op.imm words memory stack it shaped
       (ap (λ (q : Place). q.used) goes ∙ ap (λ n. n + it.cost) (sym stands.1))
 gas_seen f total words op p q memory stack (inr (inl (kind, _, _, _))) =
-    ap (λ kind. ran f (total - op.before - 2) kind op.n op.imm words memory stack) kind
-    ∙ sym (ap (λ kind. ran f (total - q.used) kind op.n op.imm words memory stack) kind)
+    ap (λ kind. ran (known_of f) (total - op.before - 2) kind op.n op.imm words memory stack) kind
+    ∙ sym (ap (λ kind. ran (known_of f) (total - q.used) kind op.n op.imm words memory stack) kind)
 gas_seen f total words op p q memory stack (inr (inr (inl (kind, _, _, _, _, _)))) =
-    ap (λ kind. ran f (total - op.before - 2) kind op.n op.imm words memory stack) kind
-    ∙ sym (ap (λ kind. ran f (total - q.used) kind op.n op.imm words memory stack) kind)
+    ap (λ kind. ran (known_of f) (total - op.before - 2) kind op.n op.imm words memory stack) kind
+    ∙ sym (ap (λ kind. ran (known_of f) (total - q.used) kind op.n op.imm words memory stack) kind)
 gas_seen f total words op p q memory stack (inr (inr (inr (inl (kind, _, _, _, _, _))))) =
-    ap (λ kind. ran f (total - op.before - 2) kind op.n op.imm words memory stack) kind
-    ∙ sym (ap (λ kind. ran f (total - q.used) kind op.n op.imm words memory stack) kind)
+    ap (λ kind. ran (known_of f) (total - op.before - 2) kind op.n op.imm words memory stack) kind
+    ∙ sym (ap (λ kind. ran (known_of f) (total - q.used) kind op.n op.imm words memory stack) kind)
 gas_seen f total words op p q memory stack (inr (inr (inr (inr (byte, joined, _, _, _, _, _, _))))) =
     gas_fused f (total - op.before - 2) (total - q.used) op.kind op.n op.imm byte words memory stack joined
 
 -- An op that would have to grow memory stops where it says, before that instruction.
-abbrev pub Stuck : Env → Frame → (total size : ℕ) → (words : List ℕ) → Op → (memory stack : List ℕ) → Type 0
-Stuck env f total size words op memory stack =
+abbrev pub Stuck : Env → Frame → (total : ℕ) → (words : List ℕ) → Op → (memory stack : List ℕ) → Type 0
+Stuck env f total words op memory stack =
     Steps env f (at f op.pc (total - op.before) memory (left_by op.kind op.imm words stack))
-    × (length (left_by op.kind op.imm words stack) ≤ 1024)
+    × (length (left_by op.kind op.imm words stack) ≤ 1024) × (op.before ≤ total)
 
 finds_word : (n : ℕ) (stack : List ℕ) → n < length stack → (word : ℕ) × (get_elem? stack n ≡ some word)
 finds_word n stack inside = (get_or stack n 0, get_elem?-eq-get_or stack 0 inside)
 
 pub op_stuck : (env : Env) (f : Frame) (total size : ℕ) (words : List ℕ) (op : Op) (p q : Place) (memory stack : List ℕ)
     → Reached env f total size p memory stack → Does f.code words op p q → Within total size q
-    → ran f (total - q.used) op.kind op.n op.imm words memory stack ≡ none
-    → Stuck env f total size words op memory stack
-op_stuck env f total size words op p q memory stack at_p (inl (stands, (_, _, it, shaped, _))) fine did =
+    → ran (known_of f) (total - q.used) op.kind op.n op.imm words memory stack ≡ none
+    → Stuck env f total words op memory stack
+op_stuck env f total size words op p q memory stack at_p (inl (stands, (inside, is, it, shaped, goes))) fine did =
     let known = needs_plain op.kind op.n it shaped in
     let same : left_by op.kind op.imm words stack ≡ stack =
       ap (λ joined. elim joined [ none ↦ stack | some _ ↦ get_or words op.imm 0 ∷ stack ]) (known.3) in
     ( subst (λ stack. Steps env f (at f op.pc (total - op.before) memory stack)) (sym same)
         (subst₂ (λ pc before. Steps env f (at f pc (total - before) memory stack)) (sym stands.0) (sym stands.1) at_p.0)
-    , subst (λ stack. length stack ≤ 1024) (sym same) at_p.3 )
+    , subst (λ stack. length stack ≤ 1024) (sym same) at_p.3
+    , omega only (stands.1, (before_op total size f.code words op p q (inl (stands, (inside, is, it, shaped, goes))) fine).0) )
 op_stuck env f total size words op p q memory stack at_p (inr (inl (kind, _, _, _))) fine did =
-    absurd (none-ne-some _ (sym did ∙ ap (λ kind. ran f (total - q.used) kind op.n op.imm words memory stack) kind))
+    absurd (none-ne-some _ (sym did ∙ ap (λ kind. ran (known_of f) (total - q.used) kind op.n op.imm words memory stack) kind))
 op_stuck env f total size words op p q memory stack at_p (inr (inr (inl (kind, some_words, most, inside, is, goes)))) fine did =
     let it : Shape = record { cost = 3; pops = op.n; pushes = op.n + 1 } in
     let found = at_hand env f total size (p.pc + 1) it p q memory stack at_p goes fine in
     let word = finds_word (op.n - 1) stack (omega only (some_words, found.1)) in
     let room : length stack < 1024 = omega only (found.1, found.2) in
-    let did = sym (ap (λ kind. ran f (total - q.used) kind op.n op.imm words memory stack) kind) ∙ did in
+    let did = sym (ap (λ kind. ran (known_of f) (total - q.used) kind op.n op.imm words memory stack) kind) ∙ did in
     absurd (grind only (did, word.1, room))
 op_stuck env f total size words op p q memory stack at_p
       (inr (inr (inr (inl (kind, some_words, most, inside, is, goes))))) fine did =
@@ -380,7 +436,7 @@ op_stuck env f total size words op p q memory stack at_p
     let found = at_hand env f total size (p.pc + 1) it p q memory stack at_p goes fine in
     let top = finds_word 0 stack (omega only (found.1)) in
     let below = finds_word op.n stack (omega only (found.1)) in
-    let did = sym (ap (λ kind. ran f (total - q.used) kind op.n op.imm words memory stack) kind) ∙ did in
+    let did = sym (ap (λ kind. ran (known_of f) (total - q.used) kind op.n op.imm words memory stack) kind) ∙ did in
     absurd (grind only (did, top.1, below.1))
 op_stuck env f total size words op p q memory stack at_p
       (inr (inr (inr (inr (byte, joined, word, held, mid, push, stands, plain))))) fine did =
@@ -393,7 +449,8 @@ op_stuck env f total size words op p q memory stack at_p
     ( subst (λ stack. Steps env f (at f op.pc (total - op.before) memory stack)) (sym same)
         (subst₂ (λ pc before. Steps env f (at f pc (total - before) memory (word ∷ stack))) (sym stands.0) (sym stands.1)
           at_mid.0)
-    , subst (λ stack. length stack ≤ 1024) (sym same) (omega only room) )
+    , subst (λ stack. length stack ≤ 1024) (sym same) (omega only room)
+    , omega only (stands.1, fine_mid.0) )
 
 -- ---- All the ops of a block
 
@@ -449,11 +506,11 @@ flag_of false = refl
 -- A comparison of the two top words gives what the end of the block says.
 compared_word : (f : Frame) (memory : List ℕ) (end byte : ℕ) → compares end ≡ some byte
     → (word : ℕ) (stack : List ℕ) (goes : Bool) (rest : List ℕ) → ended end word stack ≡ some (goes, rest)
-    → (left : ℕ) → act f left byte memory stack ≡ some (memory, of_bool goes ∷ rest)
+    → (left : ℕ) → act (known_of f) left byte memory stack ≡ some (memory, of_bool goes ∷ rest)
 compared_word f memory end byte is =
     in_table
       (λ end byte. (word : ℕ) (stack : List ℕ) (goes : Bool) (rest : List ℕ) → ended end word stack ≡ some (goes, rest)
-        → (left : ℕ) → act f left byte memory stack ≡ some (memory, of_bool goes ∷ rest))
+        → (left : ℕ) → act (known_of f) left byte memory stack ≡ some (memory, of_bool goes ∷ rest))
       end byte ((2, 0x10) ∷ (3, 0x11) ∷ (4, 0x14) ∷ [])
       ((λ word stack goes rest did _. by_two (λ a b. ltb a b) stack goes rest did),
         ((λ word stack goes rest did _. by_two (λ a b. ltb b a) stack goes rest did),
@@ -470,11 +527,11 @@ compared_word f memory end byte is =
 
 compared_constant : (f : Frame) (memory : List ℕ) (end byte : ℕ) → compares_constant end ≡ some byte
     → (word : ℕ) (stack : List ℕ) (goes : Bool) (rest : List ℕ) → ended end word stack ≡ some (goes, rest)
-    → (left : ℕ) → act f left byte memory (word ∷ stack) ≡ some (memory, of_bool goes ∷ rest)
+    → (left : ℕ) → act (known_of f) left byte memory (word ∷ stack) ≡ some (memory, of_bool goes ∷ rest)
 compared_constant f memory end byte is =
     in_table
       (λ end byte. (word : ℕ) (stack : List ℕ) (goes : Bool) (rest : List ℕ) → ended end word stack ≡ some (goes, rest)
-        → (left : ℕ) → act f left byte memory (word ∷ stack) ≡ some (memory, of_bool goes ∷ rest))
+        → (left : ℕ) → act (known_of f) left byte memory (word ∷ stack) ≡ some (memory, of_bool goes ∷ rest))
       end byte ((5, 0x10) ∷ (6, 0x11) ∷ (7, 0x14) ∷ [])
       ((λ word stack goes rest did _. by_one (λ a b. ltb a b) word stack goes rest did),
         ((λ word stack goes rest did _. by_one (λ a b. ltb b a) word stack goes rest did),
@@ -511,7 +568,7 @@ tested env f total size words block p q memory stack rest goes at_p
     let does = compared_constant f memory block.end byte compared (get_or words block.imm 0) stack goes rest did (total - q.used) in
     ( of_bool goes
     , plainly env f total size byte mid q memory (word ∷ stack) memory (of_bool goes ∷ rest) at_mid plain fine
-        (ap (λ word. act f (total - q.used) byte memory (word ∷ stack)) (sym (constant_is words block.imm word held)) ∙ does)
+        (ap (λ word. act (known_of f) (total - q.used) byte memory (word ∷ stack)) (sym (constant_is words block.imm word held)) ∙ does)
     , flag_of goes )
 
 -- Where a block leaves the frame
@@ -634,3 +691,163 @@ pub steps_fuel : (env : Env) (f g : Frame) (m : Machine) (w : World) → Steps e
 steps_fuel env f g m w steps =
     let it = turns_by env f g steps in
     subst (λ it. gas_in it ≤ fuel (on_top m f)) (it.1 m w) (turns-most it.0 env (on_top m f) w)
+
+-- ---- What the end of a block finds
+
+flag_there : (env : Env) (f : Frame) (total size target next : ℕ) (q r : Place) (memory stack : List ℕ)
+    → Reached env f total size q memory stack → Branches f.code target next q r → Within total size r → 1 ≤ length stack
+flag_there env f total size target next q r memory stack at_q
+      (false, a, b, to, same, push, inside, is, lands, moves, _, _) fine =
+    let it : Shape = record { cost = 10; pops = 2; pushes = 0 } in
+    let at_a = subst (λ a. Reached env f total size a memory stack) same at_q in
+    let at_b = pushes env f total size to a b memory stack at_a push (earlier total size (b.pc + 1) it b r moves fine) in
+    let found = at_hand env f total size (b.pc + 1) it b r memory (to ∷ stack) at_b moves fine in
+    omega only (found.1)
+flag_there env f total size target next q r memory stack at_q
+      (true, a, b, to, (inside, is, it, shaped, goes), push, _, _, _, moves, _, _) fine =
+    let fine_b = earlier total size (b.pc + 1) (record { cost = 10; pops = 2; pushes = 0 }) b r moves fine in
+    let found = at_hand env f total size (q.pc + 1) it q a memory stack at_q goes
+      (before_push total size to f.code a b push fine_b) in
+    let one : it.pops ≡ 1 = ap (λ (it : Shape). it.pops) (some-injective _ _ (sym shaped)) in
+    omega only (found.1, one)
+
+pub end_fits : (env : Env) (f : Frame) (total size : ℕ) (words : List ℕ) (block : Block) (p r : Place) (memory stack : List ℕ)
+    → Reached env f total size p memory stack → Ends f.code words block p r → Within total size r
+    → (end_needs block.end ≤ length stack) × (end_constants block.end block.imm ≤ length words)
+end_fits env f total size words block p r memory stack at_p (inl (end, _, _)) fine =
+    (subst (λ end. end_needs end ≤ length stack) (sym end) (omega only),
+      subst (λ end. end_constants end block.imm ≤ length words) (sym end) (omega only))
+end_fits env f total size words block p r memory stack at_p (inr (q, tests, branches)) fine =
+    of_tests tests (before_branches total size block.target block.next f.code q r branches fine)
+  where
+    two_words : (byte : ℕ) → compares block.end ≡ some byte
+        → (end_needs block.end ≡ 2) × (end_constants block.end block.imm ≡ 0) × ((it : Shape) → shape byte ≡ some it → it.pops ≡ 2)
+    two_words byte is =
+        in_table (λ end byte. (end_needs end ≡ 2) × (end_constants end block.imm ≡ 0)
+            × ((it : Shape) → shape byte ≡ some it → it.pops ≡ 2))
+          block.end byte ((2, 0x10) ∷ (3, 0x11) ∷ (4, 0x14) ∷ []) ((refl, refl, (λ it is. ap (λ (it : Shape). it.pops) (some-injective _ _ (sym is)))), ((refl, refl, (λ it is. ap (λ (it : Shape). it.pops) (some-injective _ _ (sym is)))), ((refl, refl, (λ it is. ap (λ (it : Shape). it.pops) (some-injective _ _ (sym is)))), tt))) is
+    one_word : (byte : ℕ) → compares_constant block.end ≡ some byte
+        → (end_needs block.end ≡ 1) × (end_constants block.end block.imm ≡ block.imm + 1)
+          × ((it : Shape) → shape byte ≡ some it → it.pops ≡ 2)
+    one_word byte is =
+        in_table (λ end byte. (end_needs end ≡ 1) × (end_constants end block.imm ≡ block.imm + 1)
+            × ((it : Shape) → shape byte ≡ some it → it.pops ≡ 2))
+          block.end byte ((5, 0x10) ∷ (6, 0x11) ∷ (7, 0x14) ∷ []) ((refl, refl, (λ it is. ap (λ (it : Shape). it.pops) (some-injective _ _ (sym is)))), ((refl, refl, (λ it is. ap (λ (it : Shape). it.pops) (some-injective _ _ (sym is)))), ((refl, refl, (λ it is. ap (λ (it : Shape). it.pops) (some-injective _ _ (sym is)))), tt))) is
+    of_tests : Tests f.code words block p q → Within total size q
+        → (end_needs block.end ≤ length stack) × (end_constants block.end block.imm ≤ length words)
+    of_tests (inl (end, same)) fine_q =
+        let one = flag_there env f total size block.target block.next q r memory stack
+          (subst (λ p. Reached env f total size p memory stack) same at_p) branches fine in
+        (subst (λ end. end_needs end ≤ length stack) (sym end) one,
+          subst (λ end. end_constants end block.imm ≤ length words) (sym end) (omega only))
+    of_tests (inr (inl (byte, compared, (inside, is, it, shaped, goes)))) fine =
+        let found = at_hand env f total size (p.pc + 1) it p q memory stack at_p goes fine in
+        let known = two_words byte compared in
+        (omega only (known.0, known.2 it shaped, found.1), omega only (known.1))
+    of_tests (inr (inr (byte, compared, word, held, mid, push, (inside, is, it, shaped, goes)))) fine =
+        let at_mid = pushes env f total size word p mid memory stack at_p push
+          (before_plain total size byte f.code mid q (inside, is, it, shaped, goes) fine) in
+        let found = at_hand env f total size (mid.pc + 1) it mid q memory (word ∷ stack) at_mid goes fine in
+        let known = one_word byte compared in
+        (omega only (known.0, known.2 it shaped, found.1), omega only (known.1, at_bound words block.imm held))
+
+-- ---- In the middle of a block
+
+-- The frame stands before the ops that are left, and the block has what it takes to get to its end.
+abbrev pub Midway : Env → Frame → (words : List ℕ) → Block → (room total : ℕ) → List Op → (memory stack : List ℕ) → Type 0
+Midway env f words block room total ops memory stack =
+    (size : ℕ) × (p r : Place) × Left env f total size words ops p memory stack × Ends f.code words block p r
+    × Within total size r × (size + r.high ≤ room) × (block.gas ≡ r.used)
+
+pub starts_block : (env : Env) (f : Frame) (words : List ℕ) (ops : List Op) (block : Block) (room pc total : ℕ)
+    (memory stack : List ℕ)
+    → Landed env f pc total memory stack → IsBlock f.code words ops pc block
+    → block.gas ≤ total → block.needs ≤ length stack → length stack + block.grows ≤ room → room ≤ 1024
+    → Midway env f words block room total (ops_of block ops) memory stack
+starts_block env f words ops block room pc total memory stack landed (_, _, _, _, p, r, runs, ends, gas, needs, grows, _)
+      pays has fits most =
+    let fine : Within total (length stack) r = (omega only (gas, pays), omega only (needs, has), omega only (grows, fits, most)) in
+    let fine_p = before_end total (length stack) f.code words block p r ends fine in
+    let at_first : Reached env f total (length stack) (first pc) memory stack =
+      ( subst (λ left. Steps env f (at f pc left memory stack)) {x = total} {y = total - 0} (omega only) landed.0
+      , omega only, landed.1, landed.2 ) in
+    (length stack, p, r, (first pc, at_first, runs), ends, fine, omega only (grows, fits), gas)
+
+counted_dup : (kind : ℕ) (it : Shape) → shape kind ≡ some it → ¬ ((kind ≡ 0x80) ⊎ (kind ≡ 0x90))
+counted_dup kind it is (inl dup) = absurd (none-ne-some it (ap shape (sym dup) ∙ is))
+counted_dup kind it is (inr swap) = absurd (none-ne-some it (ap shape (sym swap) ∙ is))
+
+counted_fused : (kind byte : ℕ) → fused kind ≡ some byte → ¬ ((kind ≡ 0x80) ⊎ (kind ≡ 0x90))
+counted_fused kind byte is (inl dup) = absurd (none-ne-some byte (ap fused (sym dup) ∙ is))
+counted_fused kind byte is (inr swap) = absurd (none-ne-some byte (ap fused (sym swap) ∙ is))
+
+counted : (code words : List ℕ) (op : Op) (p q : Place) → Does code words op p q
+    → (op.kind ≡ 0x80) ⊎ (op.kind ≡ 0x90) → 0 < op.n
+counted code words op p q (inl (_, (_, _, it, shaped, _))) is = absurd (counted_dup op.kind it shaped is)
+counted code words op p q (inr (inl (kind, _, _, _))) is = absurd (omega only (kind, is))
+counted code words op p q (inr (inr (inl (_, some_words, _, _, _, _)))) _ = some_words
+counted code words op p q (inr (inr (inr (inl (_, some_words, _, _, _, _))))) _ = some_words
+counted code words op p q (inr (inr (inr (inr (byte, joined, _, _, _, _, _, _))))) is =
+    absurd (counted_fused op.kind byte joined is)
+
+-- What the next op needs
+pub midway_fits : (env : Env) (f : Frame) (words : List ℕ) (block : Block) (room total : ℕ) (op : Op) (ops : List Op)
+    (memory stack : List ℕ)
+    → Midway env f words block room total (op ∷ ops) memory stack → length stack ≤ room
+    → (needs op.kind op.n ≤ length stack) × (length stack + grows op.kind ≤ room)
+      × (constants op.kind op.imm ≤ length words) × ((op.kind ≡ 0x80) ⊎ (op.kind ≡ 0x90) → 0 < op.n)
+midway_fits env f words block room total op ops memory stack (size, p, r, left, ends, fine, high, _) holds =
+    let it = ahead env f total size words op ops p memory stack left (before_end total size f.code words block p r ends fine) in
+    let fits = op_fits env f total size words op it.0 it.1 memory stack it.2 it.3 it.4 in
+    let below = higher total size it.1 r (λ size fine. before_runs total size f.code words ops it.1 p it.5
+      (before_end total size f.code words block p r ends fine)) fine in
+    ( fits.0
+    , op_room env f total size words op it.0 it.1 memory stack it.2 it.3 it.4 room holds (omega only (below, high))
+    , fits.2, counted f.code words op it.0 it.1 it.3 )
+
+pub midway_goes : (env : Env) (f : Frame) (words : List ℕ) (block : Block) (room total : ℕ) (op : Op) (ops : List Op)
+    (memory stack next_memory next_stack : List ℕ)
+    → Midway env f words block room total (op ∷ ops) memory stack
+    → ran (known_of f) (total - op.before - 2) op.kind op.n op.imm words memory stack ≡ some (next_memory, next_stack)
+    → Midway env f words block room total ops next_memory next_stack
+midway_goes env f words block room total op ops memory stack next_memory next_stack (size, p, r, left, ends, fine, high, gas) did =
+    let it = ahead env f total size words op ops p memory stack left (before_end total size f.code words block p r ends fine) in
+    let next = op_goes env f total size words op it.0 it.1 memory stack next_memory next_stack it.2 it.3 it.4
+      (sym (gas_seen f total words op it.0 it.1 memory stack it.3) ∙ did) in
+    (size, p, r, (it.1, next, it.5), ends, fine, high, gas)
+
+-- Where an op that gets stuck leaves the frame
+pub midway_stuck : (env : Env) (f : Frame) (words : List ℕ) (block : Block) (room total : ℕ) (op : Op) (ops : List Op)
+    (memory stack : List ℕ)
+    → Midway env f words block room total (op ∷ ops) memory stack
+    → ran (known_of f) (total - op.before - 2) op.kind op.n op.imm words memory stack ≡ none
+    → Stuck env f total words op memory stack
+midway_stuck env f words block room total op ops memory stack (size, p, r, left, ends, fine, high, gas) did =
+    let it = ahead env f total size words op ops p memory stack left (before_end total size f.code words block p r ends fine) in
+    op_stuck env f total size words op it.0 it.1 memory stack it.2 it.3 it.4
+      (sym (gas_seen f total words op it.0 it.1 memory stack it.3) ∙ did)
+
+end_small : (code words : List ℕ) (block : Block) (p r : Place) → Ends code words block p r → block.end < 8
+end_small code words block p r (inl (end, _, _)) = omega only (end)
+end_small code words block p r (inr (_, inl (end, _), _)) = omega only (end)
+end_small code words block p r (inr (_, inr (inl (byte, is, _)), _)) =
+    in_table (λ end _. end < 8) block.end byte ((2, 0x10) ∷ (3, 0x11) ∷ (4, 0x14) ∷ []) (omega, (omega, (omega, tt))) is
+end_small code words block p r (inr (_, inr (inr (byte, is, _, _, _, _, _)), _)) =
+    in_table (λ end _. end < 8) block.end byte ((5, 0x10) ∷ (6, 0x11) ∷ (7, 0x14) ∷ []) (omega, (omega, (omega, tt))) is
+
+pub midway_end_fits : (env : Env) (f : Frame) (words : List ℕ) (block : Block) (room total : ℕ) (memory stack : List ℕ)
+    → Midway env f words block room total [] memory stack
+    → (end_needs block.end ≤ length stack) × (end_constants block.end block.imm ≤ length words) × (block.end < 8)
+midway_end_fits env f words block room total memory stack (size, p, r, left, ends, fine, high, gas) =
+    let at_p = none_left env f total size words p memory stack left (before_end total size f.code words block p r ends fine) in
+    let fits = end_fits env f total size words block p r memory stack at_p ends fine in
+    (fits.0, fits.1, end_small f.code words block p r ends)
+
+pub midway_ends : (env : Env) (f : Frame) (words : List ℕ) (block : Block) (room total : ℕ) (memory stack rest : List ℕ) (goes : Bool)
+    → Midway env f words block room total [] memory stack
+    → ended block.end (get_or words block.imm 0) stack ≡ some (goes, rest)
+    → Landed env f (cond goes block.target block.next) (total - block.gas) memory rest
+midway_ends env f words block room total memory stack rest goes (size, p, r, left, ends, fine, high, gas) did =
+    let at_p = none_left env f total size words p memory stack left (before_end total size f.code words block p r ends fine) in
+    subst (λ used. Landed env f (cond goes block.target block.next) (total - used) memory rest) (sym gas)
+      (block_ends env f total size words block p r memory stack rest goes at_p ends fine did)

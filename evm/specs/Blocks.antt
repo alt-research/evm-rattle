@@ -14,9 +14,9 @@ use Rattle.word.specs as word
 from Rattle.word.specs.Reading use found, padded
 from Rattle.world.specs use World
 from native.Bool use eqb, leb, ltb
-from native.List use get_or, length
+from native.List use get_or, length, take
 from std.Bool use Bool, cond, not, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], reverse, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -34,6 +34,23 @@ abbrev pub at : Frame → (pc left : ℕ) → (memory stack : List ℕ) → Fram
 at f pc left memory stack = record f {
   pc = pc; meter = record { gas = record (f.meter.gas) { left = left }; memory = memory }; stack = stack
 }
+
+-- What the ops of a block look at in a frame. It never changes.
+pub record Known : Type 0 where
+  pub address : ℕ
+  pub caller : ℕ
+  pub value : ℕ
+  pub input : List ℕ
+
+abbrev pub known_of : Frame → Known
+known_of f = record { address = f.address; caller = f.caller; value = f.value; input = f.input }
+
+abbrev pub known_by : (address caller value : ℕ) → (input : List ℕ) → Known
+known_by address caller value input = record { address = address; caller = caller; value = value; input = input }
+
+-- The stack in a buffer whose first `len` words count, from the bottom up
+abbrev pub above : (len : ℕ) → (words : List ℕ) → List ℕ
+above len words = reverse (take len words)
 
 -- ---- What an instruction makes of the memory and the stack, if there are enough words
 
@@ -66,8 +83,8 @@ stores memory (start ∷ word ∷ rest) =
     cond (leb (start + 32) (length memory)) (some (written memory start (big_endian 32 word), rest)) none
 
 -- `left` is the gas after the instruction.
-abbrev pub act : Frame → (left byte : ℕ) → (memory stack : List ℕ) → Both
-act f left byte memory stack = running.pick byte (
+abbrev pub act : Known → (left byte : ℕ) → (memory stack : List ℕ) → Both
+act known left byte memory stack = running.pick byte (
     (0x01, on_two word.add memory stack) ∷
     (0x02, on_two word.mul memory stack) ∷
     (0x03, on_two word.sub memory stack) ∷
@@ -87,11 +104,11 @@ act f left byte memory stack = running.pick byte (
     (0x1b, on_two word.shl memory stack) ∷
     (0x1c, on_two word.shr memory stack) ∷
     (0x1d, on_two word.sar memory stack) ∷
-    (0x30, some (memory, f.address ∷ stack)) ∷
-    (0x33, some (memory, f.caller ∷ stack)) ∷
-    (0x34, some (memory, f.value ∷ stack)) ∷
-    (0x35, on_one (λ start. of_big_endian (padded f.input start 32)) memory stack) ∷
-    (0x36, some (memory, length f.input ∷ stack)) ∷
+    (0x30, some (memory, known.address ∷ stack)) ∷
+    (0x33, some (memory, known.caller ∷ stack)) ∷
+    (0x34, some (memory, known.value ∷ stack)) ∷
+    (0x35, on_one (λ start. of_big_endian (padded known.input start 32)) memory stack) ∷
+    (0x36, some (memory, length known.input ∷ stack)) ∷
     (0x50, drops memory stack) ∷
     (0x51, loads memory stack) ∷
     (0x52, stores memory stack) ∷
@@ -101,14 +118,14 @@ act f left byte memory stack = running.pick byte (
 -- ---- Ops
 
 -- What an op makes of the memory and the stack. `left` is the gas after it, and `words` are the plan's constants.
-abbrev pub ran : Frame → (left : ℕ) → (kind n imm : ℕ) → (words memory stack : List ℕ) → Both
-ran f left kind n imm words memory stack =
+abbrev pub ran : Known → (left : ℕ) → (kind n imm : ℕ) → (words memory stack : List ℕ) → Both
+ran known left kind n imm words memory stack =
     cond (eqb kind 0x60) (some (memory, get_or words imm 0 ∷ stack))
     (cond (eqb kind 0x80) (then (dup n stack) λ it. some (memory, it))
     (cond (eqb kind 0x90) (then (swap n stack) λ it. some (memory, it))
     (elim (fused kind) [
-      | none ↦ act f left kind memory stack
-      | some byte ↦ act f left byte memory (get_or words imm 0 ∷ stack)
+      | none ↦ act known left kind memory stack
+      | some byte ↦ act known left byte memory (get_or words imm 0 ∷ stack)
     ])))
 
 abbrev pub pops_of : Option Shape → ℕ

@@ -232,7 +232,7 @@ stack-impl-Stack-swap-returns-then-n-len known =
     no_swap stack n (too_deep self.items stack self.len n self.is known.if-n-len.is)
 
 -- The two words that were set, as the stack sees them
-both_set : (items stack : List ℕ) (len i j n m a b : ℕ) → stack ≡ reverse (take len items) → len ≤ length items
+pub both_set : (items stack : List ℕ) (len i j n m a b : ℕ) → stack ≡ reverse (take len items) → len ≤ length items
     → i + n + 1 ≡ len → j + m + 1 ≡ len
     → reverse (take len (set (set items i b) j a)) ≡ set (set stack n b) m a
 both_set items stack len i j n m a b is fits first second =

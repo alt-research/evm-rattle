@@ -11,6 +11,8 @@ pub mod Copying
 pub from Copying use *
 pub mod Env
 pub from Env use *
+pub mod Fast
+pub from Fast use *
 pub mod Machine
 pub from Machine use *
 pub mod Running

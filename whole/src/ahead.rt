@@ -72,15 +72,15 @@ pub(crate) struct Ahead {
 }
 
 impl Ahead {
-    /// For a block of this many transactions, which starts from this world
+    /// For a block of this many transactions, which starts from this world. The helpers may use this much gas.
     #[total]
-    pub(crate) fn new(world: &mut World, env: &Env, count: usize) -> Ahead
+    pub(crate) fn new(world: &mut World, env: &Env, count: usize, gas: u64) -> Ahead
         ensures { result.runs ≡ block_part env.now }
         ensures same { world.new ≡ world.old }
     {
         Ahead {
             base: world.share(),
-            runs: Arc::new(Runs::new(env, count)),
+            runs: Arc::new(Runs::new(env, count, gas)),
             known: Known::new(),
             is_over: Mutex::new(false),
         }

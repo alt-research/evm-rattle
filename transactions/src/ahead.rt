@@ -58,11 +58,13 @@ struct Place {
 pub struct Runs {
     env: Arc<Env>,
     places: Vec<Place>,
+    /// How much gas helpers may still use
+    gas: Mutex<u64>,
 }
 
 impl Model for Runs {
     ghost Value = { frames.Env };
-    ghost Runs = { λ env places. env };
+    ghost Runs = { λ env places gas. env };
 }
 
 /// All transactions of a block, with what helpers have left of them
@@ -85,10 +87,11 @@ fn copy_of<T: Clone + ExactClone>(it: &T) -> T
     it.clone()
 }
 
-/// Runs a transaction in a world of its own, and leaves that world ready for the sender's next one.
+/// Runs a transaction in a world of its own, and leaves that world ready for the sender's next one. `used` becomes the
+/// gas that this took, also if nothing comes of it, but without what new state cost, which takes no longer than old.
 #[partial]
 fn run_ahead(
-    block: &Arc<Env>, shared: &Arc<Transaction>, world: &mut World, env: &mut Env, known: &Known,
+    block: &Arc<Env>, shared: &Arc<Transaction>, world: &mut World, env: &mut Env, known: &Known, used: &mut u64,
 ) -> Option<Ran>
     requires world { world.old ≡ apart world.old }
     requires block { specs.block_part env.old ≡ specs.block_part block.now }
@@ -105,25 +108,29 @@ fn run_ahead(
     show(env, &tx, price);
     let (sender, gas) = (tx.sender, tx.gas);
     let (ending, left) = run(world, env, tx, grant(gas, base), known, &mut ());
+    let taken = gas.saturating_sub(left.left()).saturating_sub(left.state());
+    *used = taken.saturating_sub(left.spilled());
     let refund = world.tallies().refund();
     let trace = world.trace();
-    let used = spent(gas.saturating_sub(left.left()).saturating_sub(left.state()), refund, floor);
-    settle(world, env, sender, gas.saturating_sub(used), used);
+    let paid = spent(taken, refund, floor);
+    settle(world, env, sender, gas.saturating_sub(paid), paid);
     world.next_apart();
     Some(Ran { env: block.clone(), tx: shared.clone(), trace: trace?, ending, left })
 }
 
 impl Runs {
-    /// For a block with these surroundings and this many transactions
+    /// For a block with these surroundings and this many transactions. In the block, each transaction pays for what it
+    /// does, but in the state before the block it may do something else that takes much longer, and nobody pays for
+    /// that. So once all helpers together have used this much gas, they begin with no more transactions.
     #[total]
-    pub fn new(env: &Env, count: usize) -> Runs
+    pub fn new(env: &Env, count: usize, gas: u64) -> Runs
         ensures { result ≡ specs.block_part env.now }
     {
         let mut places = Vec::new();
         for _ in 0..count {
             places.push(Place { state: Mutex::new(State::Free), news: Condvar::new() });
         }
-        Runs { env: Arc::new(env.alike()), places }
+        Runs { env: Arc::new(env.alike()), places, gas: Mutex::new(gas) }
     }
 
     /// The block's surroundings, for one helper
@@ -168,6 +175,17 @@ impl Runs {
         }
     }
 
+    #[partial]
+    fn has_gas(&self) -> bool {
+        *self.gas.lock() > 0
+    }
+
+    #[partial]
+    fn spend(&self, used: u64) {
+        let mut gas = self.gas.lock();
+        *gas = gas.saturating_sub(used);
+    }
+
     /// Whether a helper is at it right now
     #[partial]
     fn is_busy(&self, place: usize) -> bool {
@@ -189,7 +207,8 @@ impl Runs {
         if let State::Done(ran) = std::mem::replace(&mut *state, State::Over) { Some(ran) } else { None }
     }
 
-    /// Runs the transaction of this place in a world of the helper's own, and leaves how it went.
+    /// Runs the transaction of this place in a world of the helper's own, and leaves how it went. If the helpers have
+    /// used all their gas, this does nothing.
     #[partial]
     pub fn run(&self, place: usize, tx: &Arc<Transaction>, world: &mut World, env: &mut Env, known: &Known)
         requires world { world.old ≡ apart world.old }
@@ -197,8 +216,13 @@ impl Runs {
         ensures world { world.new ≡ apart world.new }
         ensures block { specs.block_part env.new ≡ specs.block_part env.old }
     {
+        if !self.has_gas() {
+            return;
+        }
         self.start(place);
-        let ran = run_ahead(&self.env, tx, world, env, known);
+        let mut used = 0;
+        let ran = run_ahead(&self.env, tx, world, env, known, &mut used);
+        self.spend(used);
         self.leave(place, ran);
     }
 }

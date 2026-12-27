@@ -1,0 +1,81 @@
+//! Transactions that run ahead
+
+use std::sync::Arc;
+
+use evm::{Env, Fork};
+use precompiles::Known;
+use tables::Table;
+use word::U256;
+use world::World;
+
+use super::*;
+
+fn surroundings() -> Env {
+    let zero = U256::from_u64(0);
+    Env {
+        fork: Fork::Osaka,
+        origin: zero,
+        gas_price: zero,
+        blobs: Vec::new(),
+        coinbase: zero,
+        timestamp: zero,
+        number: zero,
+        prev_randao: zero,
+        gas_limit: U256::from_u64(30_000_000),
+        chain_id: U256::from_u64(1),
+        base_fee: zero,
+        blob_base_fee: zero,
+        blob_limit: 9,
+        slot_number: zero,
+        hashes: Table::new(),
+    }
+}
+
+/// Sends nothing, for free, to an account that has nothing.
+fn message(sender: u64) -> Arc<Transaction> {
+    Arc::new(Transaction {
+        sender: U256::from_u64(sender),
+        nonce: 0,
+        gas: 30_000,
+        to: Some(U256::from_u64(0x1111)),
+        value: U256::from_u64(0),
+        input: Vec::new(),
+        max_fee: U256::from_u64(0),
+        max_tip: U256::from_u64(0),
+        chain_id: None,
+        access_list: Vec::new(),
+        blobs: None,
+        authorizations: None,
+    })
+}
+
+/// How many of ten transactions, each of which uses 21,000 gas, run ahead with this much gas for all
+#[partial]
+fn count_ahead(gas: u64) -> usize {
+    let runs = Runs::new(&surroundings(), 10, gas);
+    let (base, known) = (World::new().share(), Known::new());
+    let mut count: usize = 0;
+    for place in 0..10 {
+        let sender = (place as u64).saturating_add(0x2222);
+        runs.run(place, &message(sender), &mut World::over(&base), &mut runs.env(), &known);
+        // One that ran and can be taken over isn't free, and neither is one that somebody is at.
+        if !runs.is_free(place) {
+            count = count.saturating_add(1);
+        }
+    }
+    count
+}
+
+/// What helpers do is bounded by the gas that they get, however many transactions there are. If it weren't, a block
+/// could keep them busy, and the block's own thread waiting for them, for hours.
+#[test]
+#[partial]
+fn of_gas_for_helpers()
+    panics_only_if { ⊤ }
+{
+    assert!(count_ahead(0) == 0);
+    assert!(count_ahead(1) == 1);
+    assert!(count_ahead(21_000) == 1);
+    assert!(count_ahead(21_001) == 2);
+    assert!(count_ahead(210_000) == 10);
+}

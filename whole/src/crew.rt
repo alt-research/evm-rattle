@@ -300,13 +300,14 @@ impl Crew {
         opening
     }
 
-    /// Lets the crew begin with a block of this many transactions, which starts from this world. It gets them by `open`.
+    /// Lets the crew begin with a block of this many transactions, which starts from this world. It gets them by `open`,
+    /// and may use this much gas to run them ahead.
     #[total]
-    pub(crate) fn begin(&self, world: &mut World, env: &Env, count: usize) -> Begun
+    pub(crate) fn begin(&self, world: &mut World, env: &Env, count: usize, gas: u64) -> Begun
         ensures { result.ahead.runs ≡ block_part env.now }
         ensures same { world.new ≡ world.old }
     {
-        Begun { room: self.room.clone(), size: self.size, ahead: Arc::new(Ahead::new(world, env, count)) }
+        Begun { room: self.room.clone(), size: self.size, ahead: Arc::new(Ahead::new(world, env, count, gas)) }
     }
 }
 

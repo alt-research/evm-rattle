@@ -21,13 +21,19 @@ credit you in the advisory unless you would rather not be named.
   logs, refund, or the accounts that it touches
 - A contract or input that makes a program here panic, or run on after its gas is
   used up
-- A contract that takes far more time than its gas should buy
+- A contract, a transaction or a block that takes far more time than its gas should buy
+- A block that `whole::apply` accepts and Ethereum refuses, or the other way round, or bytes that make
+  it panic or hang
 - Undefined behaviour in a build that Rattle has proved
 - A proof that passes although the claim beside it is false
 
 ## What doesn't
 
-- What the README lists as missing, such as signatures of transactions and headers of blocks
+- What isn't here at all: the network, the choice between chains, the transaction pool, blobs and
+  their proofs, a database for the state, and forks before Osaka
+- Results after a caller has broken what
+  [SOUNDNESS.md](SOUNDNESS.md#what-the-caller-has-to-see-to) asks of it, such as a world that isn't the
+  one of the block before
 - Running out of memory on a machine that is too small for the gas allowed
 - Bugs in Rattle itself, which go to
   [its own repository](https://github.com/anthropics/rattle)

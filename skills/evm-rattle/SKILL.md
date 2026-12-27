@@ -349,11 +349,16 @@ match apply(&mut world, &rules, &parent, hashes, &bytes) {
 }
 ```
 
-- **`world`** is what the block before has left, with the system contracts, as for `execute_block`.
+- **`world`** is what the block before has left, with the system contracts, as for `execute_block`. `apply` doesn't
+  compare it with `parent.state_root`. If you have loaded it from somewhere, compare `state::state_root` with that once.
+- **`parent`** has to be a header that you trust, from `apply` or from `headers::decode`. `SOUNDNESS.md` lists all that
+  is left to the caller.
 - **What it accepts is proved valid**: `specs.Accepted` in `whole/specs/Lib.antt` holds of every header that it gives.
   It is proved to accept every valid block too, with two exceptions: blocks that ask one of the five contracts
   without a proof, and blob gas at 2^192 wei or more.
-- **Which fork a block has** is yours to say: on mainnet the block's time decides it.
+- **Which fork a block has** is yours to say: on mainnet the block's time decides it. The same goes for the schedule.
+- **It may not return.** The crate `curves` isn't proved to end or not to panic, and no time is promised for a block. Where
+  the bytes come from strangers, run it in a process of its own, with a limit on time and memory.
 - **More threads**: `apply_ahead(&crew, ..)` takes a `whole::Crew` in front of the other arguments. Make one with
   `Crew::new(threads)` and keep it for all blocks, since its threads stay alive. They find who signed the transactions
   and run them ahead. The block takes over what a transaction did there if all that it looked at is still the same, and

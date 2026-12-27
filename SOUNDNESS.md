@@ -281,9 +281,12 @@ tables of that moment.
 
 **No crash and no endless work.** Functions are total: they neither panic nor run forever.
 That includes `run`, the loop of the machine. Each turn leaves less gas than before in the
-running frame and the waiting ones together (`evm/specs/Lemmas/Fuel.antt`). The exceptions are
-the crate `curves`, which may panic or run forever as far as its proofs go, and what calls it:
-`complete`, `execute` and `execute_block`.
+running frame and the waiting ones together (`evm/specs/Lemmas/Fuel.antt`). There are two
+exceptions, whose contracts hold only if they return. One is the crate `curves`, which may panic
+or run forever as far as its proofs go, and what calls it: `complete`, `execute`,
+`execute_block`, `apply` and all their variants. The other is what waits for other threads:
+`apply` and `apply_ahead` again, a `Crew`, and `state_root_by` and `next_root` in `state`. No
+proof here says anything about running out of memory or of stack, which ends the program.
 
 **Watching changes nothing.** `complete_watched` and `execute_watched` tell a program of each
 opcode before it runs, for a trace or a debugger. What they come to is proved for every such
@@ -308,16 +311,47 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 
 | Question | What we have instead |
 |---|---|
-| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 360,000 random transactions, 120,000 random blocks and 100,000 random messages gave the same result in both. So did Ethereum's official tests for Osaka, BPO1, BPO2 and Amsterdam: 31,521 transactions and 49,206 blocks, without [5,565 blocks](README.md#testing) that depend on what isn't here yet |
+| Does our specification say what Ethereum does? | It names the function of [execution-specs](https://github.com/ethereum/execution-specs) beside each part, and 360,000 random transactions, 120,000 random blocks and 100,000 random messages gave the same result in both. So did Ethereum's official tests for Osaka, BPO1, BPO2 and Amsterdam: 31,521 transactions, 49,206 blocks run from their parts, without [5,565](README.md#testing) that are wrong in something `execute_block` doesn't see, and all 54,705 blocks of these forks from their bytes |
 | Is the last checkpoint always the failing frame's own? | Each frame takes one and drops one, so it should be. No theorem about a whole run says so |
-| Do `complete`, `execute` and `execute_block` always end? | The specification does for messages and transactions, and so does all code but the crate `curves`, which isn't proved |
+| Do `complete`, `execute`, `execute_block` and `apply` always end? | The specification does for messages and transactions, and so does all code that neither calls the crate `curves` nor waits for a thread. `curves` ends in all tests. A thread that waits is woken in all tests, with 1 to 48 threads, but Rattle proves that only for locks of another kind than the ones used here |
 | Do pairings and the contracts on BLS12-381 without a proof compute the right thing? | These five contracts gave the same as execution-specs in thousands of cases, with the official inputs among them. The sums, differences, products, inverses and square roots under them are proved, in `fp254` and `fp381`, and so is that both moduli are prime. So are the products, squares and inverses in the extensions by a root of minus one, and the products and squares of degree 12, which go by the extension of degree 6, also the products by the lines of Miller's loop. The inverses of degree 6 and 12 are proved to invert whenever the norm down to degree 2 isn't 0. That this holds for every element but 0, which needs xi to be no cube, isn't proved yet. The maps of Frobenius of degree 12 are proved to give the conjugate of each coefficient of w^k times xi^(k (p - 1) / 6), and each of those five constants is proved by computing it. That this is the power p isn't proved: it needs Fermat's little theorem in the extensions. The easy part of the final exponentiation is proved, for elements with such a norm, to land where the adjugate over the extension of degree 4 is the conjugate. That is how `field` defines the cyclotomic subgroup, and there the squares of Granger and Scott are proved to be the squares. Products and conjugates are proved to stay there, but no proof applies that to the powers in `curves` yet, which uses these squares on the strength of its tests. That the easy part is the power (p^6 - 1) (p^2 + 1) isn't proved either, for the same reason as for the power p. Sums and doubles of points are proved to follow the rules of SEC 1 for x and y, in both groups of BLS12-381 and in G2 of BN254, for any coordinates below the modulus, also at infinity and for a point and itself or its negative. In the same three groups multiples of a point are proved too, by doubling and adding along the binary digits, and so are the checks that a point is on its curve and in its subgroup. Both pairings read their points from the input with them, and so do the sums of products. For G1 of BN254 only the curve is checked. execution-specs also multiplies such a point by the order. That changes nothing if the curve has exactly that many points, which is well known, and not proved here. The rest of `curves` has no functional contracts: the compressed points of the point evaluation, the square roots in the extensions, its own loop for multiples, the maps to the curve and the pairings. It may panic as far as its proofs go |
 | Do several transactions in a row work? | `next_transaction` is proved. The official blocks and the random ones have several. Without the call of `next_transaction`, a fifth of the transactions in random blocks fail |
 | Does the block fit its header, with its roots, hashes and limits? | `whole::apply` checks all of that, and it is proved that a block which it accepts fits its header as `whole/specs` says: `chain` checks a header against its parent, `trie`, `receipts` and `state` give the roots and the filter that a header names, and `requests` the hash of the requests. It is also proved that it refuses no valid block, but for the two exceptions named above. That `whole/specs` says what execution-specs does is tested: all 54,705 official blocks from their bytes, of which 7,672 are invalid, and 109,410 with one bit changed, are judged as execution-specs judges them. |
-| Does whoever runs a block read its transactions with `signed`? | That is theirs to do. The official tests give the fields to `execute`, and `tests/decoding` compares the same transactions from their bytes |
+| Does whoever runs a block read its transactions with `signed`? | `whole::apply` does. For whoever calls `execute` or `execute_block` it is theirs to do, and [the next section](#what-the-caller-has-to-see-to) lists what else is |
 | Do the test programs print the right thing? | Their own code has no contracts |
-| Can it run out of memory? | Gas limits what a contract can use, but nothing proves that your machine has it |
-| Is it fast? | It isn't measured |
+| Can it run out of memory or of stack? | Gas limits what a contract can use, but nothing proves that your machine has it. Calls and creations of contracts don't use the program's stack. The functions that call themselves go as deep as a key of a trie has nibbles, which is 64, or halve a list. A program that runs out of either dies |
+| Is it fast? | That is measured, not proved. The 400 blocks of the private network in the [README's table](README.md#testing), with 72 transactions on average, take about 45 ms each on one thread and 9 ms with 15 threads more, on an Intel Xeon at 2.2 GHz. That says nothing about a block that somebody has made to be slow |
+
+## What the caller has to see to
+
+A contract says what comes out for what goes in. That what goes in is right is for the caller to
+see to, and no proof and no check here notices if it isn't.
+
+For `whole::apply` and `apply_ahead`:
+
+- **The world is the one that the block before has left,** with every account, all storage and
+  the protocol's contracts. `apply` doesn't compare the root of `world` with the state root in
+  the header `parent`. With another world, a valid block is refused, since its state root doesn't
+  come out. When you load a state, compare `state::state_root` with the header's root once.
+- **The header `parent` is one that you trust.** `apply` checks that the block follows it, and not
+  where it comes from. Its fields have to fit their bytes, as they do if `headers::decode` or
+  `apply` gave it.
+- **`hashes` has the hashes of the 256 blocks before,** by their numbers, or as many as there are.
+  `BLOCKHASH` gives what is in there. A missing one counts as 0.
+- **The rules fit the block's time:** the fork, how many blobs there may be, whether the parent is
+  a header of Amsterdam, and the chain's id. Nothing here knows a chain's schedule.
+- **After `None` the world is of no use.** Keep another one if you want to go on from the block
+  before. A program that has to survive a bad block needs that, and a limit of its own on time.
+- **Which chain is the right one** is for consensus to say. A block that is valid here has only
+  passed the rules of the execution layer. The blobs themselves and their proofs aren't looked at,
+  only their hashes.
+
+`execute_block` and `execute` also take the transactions' senders, the authorities and the block's
+surroundings as they are given. `whole/src/checking.rt` shows how to get them from the bytes.
+
+Some functions have a `requires`, such as fewer than 255 answers for `requests_hash`, or sizes of
+at most 32 bytes in `rlp`. A program that Rattle proves can't break one, because the build then
+fails. A program that is built with `proved = False` can, and then no contract here holds.
 
 ## Where the specification differs from execution-specs
 
@@ -411,11 +445,23 @@ change.
   isn't proved, and is known to compile some programs wrongly.
 - **The definitions**: the meaning of that form, the logic, and the contracts of the
   standard library.
-- **The machine model**: an x86-64-v3 processor and Linux, as Rattle models them.
+- **The machine model**: an x86-64-v3 processor and Linux, as Rattle models them. Nothing
+  checks the processor when a program starts. An older one either stops at an instruction that it
+  doesn't have, or goes on with wrong numbers, because it takes `lzcnt` and `tzcnt` for other
+  instructions. `/lib64/ld-linux-x86-64.so.2 --help` says at its end whether a machine has
+  x86-64-v3. No code here asks which processor it runs on, so there is no second path that
+  only some machines take. Rattle's model covers Intel's processors from Haswell and AMD's from
+  Zen, but none with a feature that is newer than the model.
+- **The threads' waits**: a lock or a wait of Rattle's standard library always wakes up. That is
+  assumed for the kind of locks that `whole`, `precompiles` and `transactions` use.
 - **Constants**: the compiler works out those that call a function, such as a curve's prime or
   a contract's address. Proofs see only the value that comes out.
-- **The build**: Rattle's own executable, Bazel and its caches. We build in folders that
-  keep caches from earlier builds.
+- **The build**: Rattle's own executable, which you make yourself, Bazel and its caches. We build
+  in folders that keep caches from earlier builds. `MODULE.bazel.lock` has the hashes of what
+  Bazel fetches. But Rattle is found by its path, and Bazel doesn't look at its commit. That is
+  what `tools/check_rattle.sh` is for.
+- **Files that stay as they are during a build**: a change in the middle of one can give a verdict
+  about the text before it.
 
 We prove with Rattle's commit `3237c1496` only.
 

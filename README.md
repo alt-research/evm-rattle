@@ -74,7 +74,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
   addition and multiplication on BN254, sums and sums of products on BLS12-381, SHA-256,
   RIPEMD-160, modular exponentiation, BLAKE2 and the identity. The others are tested,
   with proved prices.
-- 📖 **A specification you can read.** 6,000 lines. Comments name the functions in
+- 📖 **A specification you can read.** 7,000 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
 - ⚖️ **Compared with Ethereum's own.** 360,000 random transactions, 120,000 random blocks
   and 100,000 random messages give the same result here and in execution-specs.
@@ -102,9 +102,9 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
 | ✅ By our specification, a block has one outcome and one world only, unless it asks one of the five contracts without a proof. So `execute_block` refuses no other valid block | **Proved** |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
-| ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The five contracts without a proof aren't covered | **Proved** |
+| ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The five contracts without a proof aren't covered, nor is waiting for another thread, nor running out of memory or stack | **Proved** |
 | ✅ By our specification, every message and every transaction comes to an outcome | **Proved** |
-| ✅ The programs have no undefined behaviour, down to the executable | **Proved** |
+| ✅ The programs have no undefined behaviour, down to the executable, on a processor and a Linux that behave as Rattle models them | **Proved** |
 | 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official tests and against execution-specs, and read beside it |
 | ✅ A receipt's bytes and the filter of a block's logs are what our specification says | **Proved** |
 | ✅ The bytes of a header give the one header that has these bytes, and other bytes are refused. A header's bytes and its hash, which names the block, are what our specification says | **Proved** |
@@ -149,6 +149,7 @@ says. That takes hours, but only once. Then build and prove everything here:
 
 ```sh
 cd evm-rattle
+tools/check_rattle.sh      # is it the Rattle that the proofs were made with?
 bazel build //...
 ```
 
@@ -376,7 +377,7 @@ creation puts a new frame on top, and the one below waits:
 ```mermaid
 flowchart TB
   op["byte at pc<br/>of the top frame"] --> table{"opcode table"}
-  table -- "139 opcodes" --> step["pay gas, pop, work, push"]
+  table -- "143 opcodes" --> step["pay gas, pop, work, push"]
   step -- "goes on" --> op
   table -- "CALL, CREATE<br/>and variants" --> enter["take a checkpoint,<br/>put a new frame on top"]
   enter --> op
@@ -523,6 +524,29 @@ proofs rest on a compiler and a proof assistant that are both new. The hash
 tables use a hash with a fixed seed, so someone who picks the keys can make them
 slow. Please report vulnerabilities in private, as [SECURITY.md](SECURITY.md)
 says.
+
+### What production use would need
+
+A proof says that the code does what our specification says. It doesn't make this ready for a
+node that holds money. As far as we know, this is missing:
+
+- **An audit by people who didn't write it,** first of `specs/` beside execution-specs, since a
+  mistake there passes every proof.
+- **Proofs of the five contracts** in `curves`. Until then a wrong pairing, a panic or an endless
+  loop in there is ruled out by tests only.
+- **A bound on time.** Nothing proves how long a block takes. Somebody who writes contracts for it
+  can look for the slowest one, and for keys that collide in the hash tables.
+- **A tool chain that has been used for longer.** Rattle and AnTT are research previews. Rattle's
+  front end isn't proved and has known bugs, and its compiler is an executable that you make
+  yourself.
+- **The rest of a node:** a state on disk instead of in memory, a way back to an earlier block, the
+  network, and the interface to a consensus client.
+- **A limit from outside.** A program that runs out of memory or stack dies, and a wait for a
+  thread isn't proved to end. So it needs a process of its own, with a limit on time and memory,
+  that something starts again.
+- **Time beside a real node.** Run it for months next to another client on mainnet's blocks, and
+  stop at the first difference. So far it has seen a few thousand blocks of public test networks.
+- **The final rules of Amsterdam,** which may still change.
 
 ## Have a question?
 

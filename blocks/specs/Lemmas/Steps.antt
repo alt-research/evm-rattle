@@ -1,0 +1,23 @@
+-- What the first step of a block leaves depends only on the block's part of the environment.
+
+from Prim.Native.Nat use ◌^◌
+from Rattle.blocks.specs use Begins, Block
+from Rattle.blocks.specs.Lemmas.Moving use moved_applies, moved_runs
+from Rattle.blocks.specs.Steps use Started, Starts
+from Rattle.evm.specs.Frames use Env
+from Rattle.transactions.specs use Transaction, block_part
+from Rattle.world.specs use World
+from native.Bool use leb
+from std.Bool use false
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use subst, sym, ◌≡◌
+
+pub moved_starts : {env env' : Env} {now : World} {rest : List Transaction} (block : Block) (w : World)
+                   (started : Option Started)
+    → block_part env ≡ block_part env' → Starts env block w started rest now → Starts env' block w started rest now
+moved_starts _ _ none same it = moved_applies same it
+moved_starts block w (some it) same (small, start, begins, all) =
+    (subst (λ (part : Env). leb (2 ^ 64) part.gas_limit ≡ false) same small, start,
+    subst (λ part. Begins part block w start) same begins, λ results last follows.
+      moved_runs same (all results last (follows.0, moved_runs (sym same) follows.1, follows.2)))

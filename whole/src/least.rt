@@ -1,0 +1,81 @@
+//! What a block's transactions cost at least, before anyone looks for who signed them
+//!
+//! Finding a signer takes longer than all else that is done here with a transaction's bytes, and a set-code
+//! transaction has the signature of each of its authorizations. A block's bytes have room for some 300,000 of them,
+//! while 200 million gas pay for 10,000 in Osaka and 26,000 in Amsterdam. So this counts first. execution-specs and
+//! ethrex come to the same in another way: they find who signed an authorization only when its transaction runs, after
+//! they have seen what it may cost.
+
+use crate::checking::kind;
+use crate::crew::SET_CODE;
+use bodies::Entry;
+use evm::Fork;
+use signed::decode;
+
+ghost { from Rattle.blocks.specs.Lemmas.Costs use Each_affords };
+ghost { from Rattle.transactions.specs use authorized };
+ghost { use Rattle.transactions.specs.Prices as prices };
+
+/// The most gas that a transaction may use for work. EIP-7825
+const MOST_GAS: u64 = 16_777_216;
+
+/// How many authorizations a transaction has, or 0 if these bytes aren't one
+#[total]
+fn authorizations(entry: &Entry) -> usize
+    ensures { (tx : _) → specs.IsOpened entry.now tx → result ≤ length (authorized tx) }
+{
+    if kind(entry) != SET_CODE {
+        return 0;
+    }
+    match decode(&entry.bytes) {
+        Some((tx, _)) => tx.approvals.len(),
+        None => 0,
+    }
+}
+
+/// What a transaction with so many authorizations costs at least before it runs, as far as 64 bits can count
+#[total]
+fn least_cost(fork: Fork, count: usize) -> u64
+    ensures { result ≡ min (prices.base fork + prices.authorization fork * count) (2 ^ 64 - 1) }
+{
+    let (base, each) = match fork {
+        Fork::Osaka => (21_000u64, 25_000u64),
+        Fork::Amsterdam => (12_000, 7_816),
+    };
+    (count as u64).saturating_mul(each).saturating_add(base)
+}
+
+/// What such a transaction uses of its block's gas at least. In Osaka, up to a fifth of the cost comes back, but not of
+/// the first 21,000. This isn't proved, and it only matters to how long a block takes.
+#[total]
+fn least_used(fork: Fork, cost: u64) -> u64 {
+    match fork {
+        Fork::Osaka => (cost - cost / 5).max(21_000),
+        Fork::Amsterdam => cost,
+    }
+}
+
+/// How many of the first transactions can already not all fit in the block, or the number of all if they may. Nothing
+/// if one of them costs more than any transaction may use, so that the block is invalid.
+#[total]
+pub(crate) fn first_step(fork: Fork, gas_limit: u64, entries: &[Entry]) -> Option<usize>
+    ensures {
+        result ≡ None → (txs : _) → specs.AllOpened entries.now txs → Each_affords fork txs → ⊥
+    }
+{
+    let mut left = gas_limit;
+    let mut count = 0usize;
+    for entry in entries {
+        let cost = least_cost(fork, authorizations(entry));
+        if cost > MOST_GAS {
+            return None;
+        }
+        count = count.saturating_add(1);
+        let used = least_used(fork, cost);
+        if used > left {
+            return Some(count);
+        }
+        left -= used;
+    }
+    Some(count)
+}

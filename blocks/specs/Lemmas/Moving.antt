@@ -2,8 +2,9 @@
 
 from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
 from Rattle.blocks.specs use
-    Asks, Asks_each, Calls, Executed, Runs, all_asked, answers, close, fails, finished, followed, goes_on,
-    is_missing, no_answer, one_answer, refuses, use_more
+    Applies, Asks, Asks_each, Block, Calls, Executed, Outcome, Runs, all_asked, answers, applies, close, fails,
+    finished, followed, goes_on, has_no_answer, is_missing, is_refused, is_too_large, no_answer, one_answer, refuses,
+    use_more
 from Rattle.evm.specs.Calls use Ending
 from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
 from Rattle.evm.specs.Frames use Env
@@ -74,6 +75,27 @@ pub moved_each : {env env' : Env} {queues : List ℕ} {w after : World} {asked :
 moved_each _ all_asked = all_asked
 moved_each same (no_answer it) = no_answer (moved_ask same it)
 moved_each same (one_answer it rest) = one_answer (moved_ask same it) (moved_each same rest)
+
+applied_part : {env : Env} {block : Block} {w after : World} {it : Option Outcome}
+             → Applies env block w it after → Applies (block_part env) block w it after
+applied_part (is_too_large is) = is_too_large is
+applied_part (is_refused is begins runs) = is_refused is begins (moved_runs refl runs)
+applied_part (has_no_answer is begins runs each) = has_no_answer is begins (moved_runs refl runs) (moved_each refl each)
+applied_part (applies is begins runs each closes lists) =
+    applies is begins (moved_runs refl runs) (moved_each refl each) closes lists
+
+part_applied : {env : Env} {block : Block} {w after : World} {it : Option Outcome}
+             → Applies (block_part env) block w it after → Applies env block w it after
+part_applied (is_too_large is) = is_too_large is
+part_applied (is_refused is begins runs) = is_refused is begins (moved_runs refl runs)
+part_applied (has_no_answer is begins runs each) = has_no_answer is begins (moved_runs refl runs) (moved_each refl each)
+part_applied (applies is begins runs each closes lists) =
+    applies is begins (moved_runs refl runs) (moved_each refl each) closes lists
+
+pub moved_applies : {env env' : Env} {block : Block} {w after : World} {it : Option Outcome}
+                  → block_part env ≡ block_part env' → Applies env block w it after → Applies env' block w it after
+moved_applies {block = block} {w} {after} {it} same all =
+    part_applied (subst (λ part. Applies part block w it after) same (applied_part all))
 
 -- ---- The gas
 
@@ -157,6 +179,19 @@ within {env} {used} {tx} {w} (ran ending after valid comes) =
     let new : state_spent env.fork tx left ≤ tx.gas =
       state_most tx.gas (base_cost env.fork tx) left.state left.spilled (omega only (enough)) (spilled-most {env = env} comes) in
     (omega only (work, fits.0), omega only (new, fits.1), fits.2, few_blobs env tx found.2)
+
+-- A transaction that has run could pay for what it costs before it runs.
+pub affords : {env : Env} {used : Used} {tx : Transaction} {w after : World} {receipt : Receipt}
+            → Executes env used tx w (some receipt) after → base_cost env.fork tx ≤ 2 ^ 24
+affords {env} {used} {tx} (ran _ _ valid _) =
+    let found : (leb tx.gas (most_gas env.fork) ≡ true)
+        × (leb (max (base_cost env.fork tx) (floor_cost env.fork tx)) (min tx.gas (2 ^ 24)) ≡ true)
+        × (has_valid_blobs env tx ≡ true)
+        × (fits_block env used tx ≡ true) =
+      parts _ _ _ _ _ _ _ _ _ valid in
+    let enough : max (base_cost env.fork tx) (floor_cost env.fork tx) ≤ min tx.gas (2 ^ 24) =
+      grind_qf only (found.1) in
+    omega only (enough)
 
 -- ---- Results in front
 

@@ -43,7 +43,7 @@ pub(crate) struct Opening {
 }
 
 /// EIP-7702. Such a transaction has the signatures of its authorizations too.
-const SET_CODE: u8 = 4;
+pub(crate) const SET_CODE: u8 = 4;
 
 /// How early to begin with a transaction: the more gas it may use, the longer it may take.
 #[total]

@@ -1,0 +1,111 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Least ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, ◌*◌, ◌+◌, ◌^◌, ◌≤◌
+from Rattle.blocks.specs.Lemmas.Costs use Each_affords
+from Rattle.bodies.specs use Entry, sent
+from Rattle.evm.specs.Forks use Fork, amsterdam, osaka
+use Rattle.signed.specs as signed
+from Rattle.signed.specs.Lemmas.Clean use clean
+from Rattle.transactions.specs use Authorization, Transaction, authorized, base_cost
+use Rattle.transactions.specs.Prices as prices
+use Rattle.whole.crate.needs as needs
+from Rattle.whole.specs use AllOpened, IsOpened, first
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- How many authorizations
+
+abbrev listed : Option (List Authorization) → List Authorization
+listed it = elim it [ none ↦ [] | some list ↦ list ]
+
+-- The sender doesn't matter to the authorizations.
+whoever : (sender : Option ℕ) (made : ℕ → Transaction) (tx : Transaction) (list : Option (List Authorization))
+    → ((it : ℕ) → (made it).authorizations ≡ list) → signed.then sender (λ it. some (made it)) ≡ some tx
+    → tx.authorizations ≡ list
+whoever none _ _ _ _ is = absurd (grind only (is))
+whoever (some it) made tx list all is =
+    ap (λ (tx : Transaction). tx.authorizations) (sym (some-injective (made it) tx is)) ∙ all it
+
+mapped : (list : List signed.Approval) → length (map signed.authorization list) ≡ length list
+mapped [] = refl
+mapped (_ ∷ rest) = ap suc (mapped rest)
+
+counted : (is : Bool) (list : List signed.Approval)
+    → length (listed (cond is (some (map signed.authorization list)) none)) ≡ length (cond is list [])
+counted true list = mapped list
+counted false [] = refl
+counted false (_ ∷ _) = refl
+
+has : (it : signed.Signed) (tx : Transaction) → signed.opened it ≡ some tx
+    → length (authorized tx) ≡ length (clean it).approvals
+has it tx is =
+    let all = cond (eqb it.kind 4) (some (map signed.authorization it.approvals)) none in
+    ap (λ it. length (listed it)) (whoever (signed.sender it) _ tx all (λ _. refl) is)
+    ∙ counted (eqb it.kind 4) it.approvals
+
+typed : (entry : Entry) (kind : ℕ) → kind ≡ cond entry.is_typed (first entry.bytes) 0 → kind ≡ 4
+    → sent entry ≡ entry.bytes
+typed entry kind is four = grind only (is, four)
+
+pub least-authorizations-returns {𝓁} : needs.least-authorizations-returns-goal {𝓁}
+least-authorizations-returns known tx opened =
+    let entry = known.args.entry.now in
+    let it = opened.0 in
+    let bytes : known.deref.result.now ≡ signed.encode it =
+      grind only
+        (known.deref.ensures.value, ap (λ (it : Entry). it.bytes) known.fields_of-entry.is,
+        typed entry known.kind.result known.kind.ensures.value known.if-kind-ne4.is, opened.1) in
+    elim known.match-decode.branch [
+    | inr way ↦ omega only (way.value-2-is)
+    | inl way ↦
+        let same : way.in-Some.field-0.0 ≡ clean it =
+          known.decode.ensures.only way.in-Some.field-0 way.in-Some.is it opened.2 bytes in
+        omega only
+          (way.value-2-is, way.len.ensures.value,
+          ap (λ (it : signed.Signed). length it.approvals) way.fields_of-tx.is,
+          ap (λ (it : signed.Signed). length it.approvals) same, has it tx opened.3)
+    ]
+
+-- ---- What they cost
+
+costs : (fork : Fork) (tx : Transaction) (count : ℕ) → count ≤ length (authorized tx) → base_cost fork tx ≤ 2 ^ 24
+    → prices.base fork + prices.authorization fork * count ≤ 2 ^ 24
+costs osaka tx count few enough = omega only (few, enough)
+costs amsterdam tx count few enough = omega only (few, enough)
+
+-- The first of the entries that are left can be paid for, and so can the others.
+next : (fork : Fork) (entry : Entry) (entries : List Entry) (txs : List Transaction)
+    → AllOpened (entry ∷ entries) txs → Each_affords fork txs
+    → (tx : Transaction) × (rest : List Transaction) × IsOpened entry tx × (base_cost fork tx ≤ 2 ^ 24)
+      × AllOpened entries rest × Each_affords fork rest
+next _ _ _ [] opened _ = absurd opened
+next _ _ _ (tx ∷ rest) opened affords = (tx, rest, opened.0, affords.0, opened.1, affords.1)
+
+pub least-first_step-loop-entry-preserved {𝓁} : needs.least-first_step-loop-entry-preserved-goal {𝓁}
+least-first_step-loop-entry-preserved known txs opened affords =
+    let left = known.loop-entry.invariant txs opened affords in
+    let entry = known.in-Some.field-0.now in
+    let is : known.loop-entry.entry-iterator ≡ entry ∷ known.borrow-next.new =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let one =
+      next known.args.fork entry known.borrow-next.new left.0 (subst (λ it. AllOpened it left.0) is left.1) left.2 in
+    (one.1, one.4, one.5)
+
+pub least-first_step-returns-then-cost-gt16777216 {𝓁} : needs.least-first_step-returns-then-cost-gt16777216-goal {𝓁}
+least-first_step-returns-then-cost-gt16777216 known _ txs opened affords =
+    let fork = known.args.fork in
+    let left = known.loop-entry.invariant txs opened affords in
+    let entry = known.in-Some.field-0.now in
+    let is : known.loop-entry.entry-iterator ≡ entry ∷ known.borrow-next.new =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let one = next fork entry known.borrow-next.new left.0 (subst (λ it. AllOpened it left.0) is left.1) left.2 in
+    let few : known.authorizations.result ≤ length (authorized one.0) =
+      known.authorizations.ensures.value one.0 one.2 in
+    omega only
+      (known.if-cost-gt16777216.is, known.least_cost-cost.ensures.value,
+      costs fork one.0 known.authorizations.result few one.3)

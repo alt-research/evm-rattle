@@ -1,6 +1,6 @@
 //! Applies a block to a world
 
-use crate::{Block, Executed, Outcome, Withdrawal};
+use crate::{Block, Executed, Outcome, Started, Withdrawal};
 use evm::{Ending, Env, Fork, Gas, Machine, delegate_cost, see_code};
 use precompiles::{Known, complete_knowing};
 use transactions::{Results, Transaction, Used, execute_taking, touch_builtins};
@@ -8,6 +8,7 @@ use word::U256;
 use world::{AccountAccess, World};
 
 ghost { from Rattle.blocks.specs.Openings use Leaves_open_block };
+ghost { from Rattle.blocks.specs.Steps use Follows, IsLeft, Starts, unstarted };
 ghost { from Rattle.transactions.specs use block_part };
 ghost { from Rattle.transactions.specs.Ahead use IsFor };
 ghost { from Rattle.world.specs use items, next_transaction };
@@ -92,21 +93,33 @@ fn ask(world: &mut World, env: &mut Env, to: U256, known: &Known) -> Option<Vec<
     if ending.is_ok { Some(ending.output) } else { None }
 }
 
-/// Runs the transactions, up to the first invalid one.
+/// Before any transaction
+#[total]
+fn unstarted() -> Started
+    ensures { result ≡ unstarted }
+{
+    Started { used: Used { gas: 0, state_gas: 0, blob_gas: 0 }, results: Vec::new() }
+}
+
+/// Runs the transactions that come after those which have run already, up to the first invalid one.
 #[partial]
 fn run_each(
-    world: &mut World, env: &mut Env, transactions: Vec<Transaction>, known: &Known, ahead: Option<&Results>,
-) -> Option<Vec<Executed>>
+    world: &mut World, env: &mut Env, started: Started, transactions: Vec<Transaction>, known: &Known,
+    ahead: Option<&Results>,
+) -> Option<Started>
     requires fresh { world.old ≡ next_transaction world.old }
-    requires ahead { IsFor ahead env.old transactions }
+    requires ahead { IsLeft ahead env.old (length started.results) transactions }
     requires gas { env.old.gas_limit < 2 ^ 64 }
-    requires blobs { env.old.blob_limit < 2 ^ 32 }
-    ensures { specs.Runs env.old 1 specs.nothing transactions world.old result world.new }
+    ensures {
+        (rest : _) (results : _) (last : _) →
+        Follows env.old result rest world.new results last →
+        Follows env.old (Some started) (transactions ++ rest) world.old results last
+    }
     ensures block { block_part env.new ≡ block_part env.old }
+    ensures fresh { (it : _) → result ≡ Some it → world.new ≡ next_transaction world.new }
 {
     let fork = env.fork;
-    let mut used = Used { gas: 0, state_gas: 0, blob_gas: 0 };
-    let mut results = Vec::new();
+    let Started { mut used, mut results } = started;
     for tx in transactions {
         let blobs = tx.blobs.as_ref().map_or(0, |it| it.hashes.len());
         let receipt = execute_taking(world, env, &used, tx, known, ahead, results.len())?;
@@ -119,7 +132,7 @@ fn run_each(
         results.push(Executed { receipt, logs: world.take_logs() });
         close(world, fork, index);
     }
-    Some(results)
+    Some(Started { used, results })
 }
 
 #[total]
@@ -180,6 +193,32 @@ fn items(list: &[AccountAccess]) -> u64
     count
 }
 
+/// All that comes after the transactions which have started
+#[partial]
+fn finish(
+    world: &mut World, env: &mut Env, started: Started, transactions: Vec<Transaction>, withdrawals: Vec<Withdrawal>,
+    known: &Known, ahead: Option<&Results>,
+) -> Option<Outcome>
+    requires fresh { world.old ≡ next_transaction world.old }
+    requires ahead { IsLeft ahead env.old (length started.results) transactions }
+    requires gas { env.old.gas_limit < 2 ^ 64 }
+    ensures {
+        (block : specs.Block) (w : _) → block.withdrawals ≡ withdrawals →
+        Starts env.old block w (Some started) transactions world.old → specs.Applies env.old block w result world.new
+    }
+{
+    let (fork, gas_limit) = (env.fork, env.gas_limit.saturating_u64());
+    let Started { results, .. } = run_each(world, env, started, transactions, known, ahead)?;
+    pay_each(world, &withdrawals);
+    let requests = ask_each(world, env, queues(fork), known)?;
+    close(world, fork, results.len() as u64 + 1);
+    let accesses = listed(world, fork);
+    if items(&accesses) > gas_limit / 2000 {
+        return None;
+    }
+    Some(Outcome { results, requests, accesses })
+}
+
 #[partial]
 fn applied(
     world: &mut World, env: &mut Env, block: Block, known: &Known, ahead: Option<&Results>,
@@ -187,21 +226,50 @@ fn applied(
     requires { IsFor ahead env.old block.transactions }
     ensures { specs.Applies env.old block world.old result world.new }
 {
-    let Some(gas_limit) = env.gas_limit.to_u64() else {
-        return None;
-    };
-    let fork = env.fork;
-    begin(world, env, &block, known);
-    let last = block.transactions.len() as u64 + 1;
-    let results = run_each(world, env, block.transactions, known, ahead)?;
-    pay_each(world, &block.withdrawals);
-    let requests = ask_each(world, env, queues(fork), known)?;
-    close(world, fork, last);
-    let accesses = listed(world, fork);
-    if items(&accesses) > gas_limit / 2000 {
+    if env.gas_limit.to_u64().is_none() {
         return None;
     }
-    Some(Outcome { results, requests, accesses })
+    begin(world, env, &block, known);
+    finish(world, env, unstarted(), block.transactions, block.withdrawals, known, ahead)
+}
+
+/// The first step of a block: its beginning, and the first of its transactions, which are those that `block` has here.
+/// Nothing if this makes the block invalid, whatever the others are. So nobody has to know them yet. This doesn't look
+/// at the withdrawals.
+#[partial]
+pub fn start_block(world: &mut World, env: &mut Env, block: Block) -> Option<Started>
+    ensures {
+        (whole : specs.Block) (rest : _) → whole.parent_hash ≡ block.parent_hash →
+        whole.beacon_root ≡ block.beacon_root → whole.transactions ≡ block.transactions ++ rest →
+        Starts env.old whole world.old result rest world.new
+    }
+    ensures block { block_part env.new ≡ block_part env.old }
+    ensures ready {
+        (it : _) → result ≡ Some it → (world.new ≡ next_transaction world.new) × (env.old.gas_limit < 2 ^ 64)
+    }
+{
+    if env.gas_limit.to_u64().is_none() {
+        return None;
+    }
+    let known = Known::none();
+    begin(world, env, &block, &known);
+    run_each(world, env, unstarted(), block.transactions, &known, None)
+}
+
+/// The second step: the other transactions, and all that comes after them. Together, the two steps come to the same as
+/// `execute_block`.
+#[partial]
+pub fn finish_block(
+    world: &mut World, env: &mut Env, started: Started, transactions: Vec<Transaction>, withdrawals: Vec<Withdrawal>,
+) -> Option<Outcome>
+    requires fresh { world.old ≡ next_transaction world.old }
+    requires gas { env.old.gas_limit < 2 ^ 64 }
+    ensures {
+        (block : specs.Block) (w : _) → block.withdrawals ≡ withdrawals →
+        Starts env.old block w (Some started) transactions world.old → specs.Applies env.old block w result world.new
+    }
+{
+    finish(world, env, started, transactions, withdrawals, &Known::none(), None)
 }
 
 /// Applies a block to the world that the block before has left. An invalid block gives nothing, and then the world is

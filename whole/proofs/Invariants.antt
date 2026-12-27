@@ -2,14 +2,15 @@ from RattleGenerated.Prelude use ThisTarget, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌*◌, ◌+◌, ◌^◌, ◌≤◌
+from Rattle.blocks.specs.Lemmas.Costs use Each_affords
 from Rattle.transactions.specs use Transaction, block_part
 from Rattle.whole.crate.given use
     ahead-copies-given, ahead-impl-Ahead-work-given, ahead-owned-given, checking-add_logs-given,
     checking-all_returned-given, checking-all_sent-given, checking-blob_gas-given, checking-kinds-given,
     checking-logs_of-given, checking-opened-given, checking-paid_out-given, checking-receipts_of-given,
     checking-state_of-given, checking-work_of-given, crew-impl-Opening-help-given, crew-impl-Room-take-given,
-    crew-impl-Room-wait-given, crew-impl-Task-wait-given, lists-access_list_bytes-given, lists-put_account-given,
-    lists-put_changes-given
+    crew-impl-Room-wait-given, crew-impl-Task-wait-given, least-first_step-given, lists-access_list_bytes-given,
+    lists-put_account-given, lists-put_changes-given
 from Rattle.whole.specs use
     account, all_blob_gas, All_fit, all_paid, all_returned, all_sent, AllOpened, block_gas, change, code_change, each,
     kinds, logs, number, receipts, state_gas, write
@@ -134,3 +135,11 @@ crew-impl-Room-take = record { loop-board = λ now. now.board.debt.is_owed ≡ f
 
 abbrev pub crew-impl-Room-wait {𝓁} : crew-impl-Room-wait-given {𝓁, _}
 crew-impl-Room-wait = record { loop-board = λ now. now.board.debt.is_owed ≡ false; }
+
+-- The transactions that are left are as good as all of them.
+abbrev pub least-first_step {𝓁} : least-first_step-given {𝓁, _}
+least-first_step = record {
+  loop-entry = λ now.
+    (txs : List Transaction) → AllOpened now.args.entries.now txs → Each_affords now.args.fork txs
+    → (rest : List Transaction) × AllOpened now.entry-iterator rest × Each_affords now.args.fork rest;
+}

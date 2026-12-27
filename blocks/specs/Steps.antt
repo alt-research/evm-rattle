@@ -1,0 +1,53 @@
+-- A block that runs in two steps: some of its transactions first, and the others once they are there. This says nothing
+-- new of what a block comes to. It says what the first step has to leave for the second to come to what `Applies` says.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌
+from Rattle.blocks.specs use Applies, Begins, Block, Executed, Runs, nothing
+from Rattle.blocks.specs.Lemmas.Moving use preceded
+from Rattle.evm.specs.Frames use Env
+from Rattle.transactions.specs use Transaction, Used, block_part
+from Rattle.transactions.specs.Ahead use Plan
+from Rattle.world.specs use World
+from RattleGenerated.Prelude use ⊤
+from RattleOwnership.References use RefValue
+from native.Bool use leb
+from native.List use drop, length
+from std.Bool use false
+from std.List use List, []
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What the transactions up to some place came to
+pub record Started : Type 0 where
+  pub used : Used
+  pub results : List Executed
+
+-- Before the first one
+abbrev pub unstarted : Started
+unstarted = record { used = nothing; results = [] }
+
+-- `Follows env started txs w results after`: after those that have started, these transactions come to this, with all
+-- results so far in front. If one of the first was invalid, nothing follows.
+abbrev pub Follows :
+    Env → Option Started → List Transaction → World → Option (List Executed) → World → Type 0
+Follows _ none _ w results after = (results ≡ none) × (after ≡ w)
+Follows env (some it) txs w results after =
+    (more : Option (List Executed)) × Runs env (length it.results + 1) it.used txs w more after
+    × (results ≡ preceded it.results more)
+
+-- The plan is for this block, and has these transactions from this place on.
+abbrev pub IsLeft : Option (RefValue Plan) → Env → (place : ℕ) → List Transaction → Type 0
+IsLeft none _ _ _ = ⊤
+IsLeft (some plan) env place txs =
+    (block_part plan.now.env ≡ block_part env) × (drop place plan.now.transactions ≡ txs)
+
+-- `Starts env block w started rest now`: the first step of the block led from the world `w` to the world `now`, and
+-- `rest` is left. If nothing started, the block is invalid. Otherwise, whatever follows is what the block's
+-- transactions come to.
+abbrev pub Starts : Env → Block → World → Option Started → (rest : List Transaction) → World → Type 0
+Starts env block w none _ now = Applies env block w none now
+Starts env block w (some it) rest now =
+    (leb (2 ^ 64) env.gas_limit ≡ false)
+    × (begin : World) × Begins env block w begin
+    × ((results : Option (List Executed)) (last : World)
+      → Follows env (some it) rest now results last → Runs env 1 nothing block.transactions begin results last)

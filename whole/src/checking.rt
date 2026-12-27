@@ -4,9 +4,10 @@ use std::marker::Model;
 use std::sync::Arc;
 use std::thread;
 use crate::access_list_bytes;
-use crate::ahead::execute_ahead;
+use crate::ahead::{execute_ahead, owned};
 use crate::crew::{Begun, Crew, Opening};
-use blocks::{Executed, Outcome, Withdrawal};
+use crate::least::first_step;
+use blocks::{Block, Executed, Outcome, Withdrawal, finish_block, start_block};
 use bodies::{Body, Entry, decode, listed, sent, withdrawal_bytes};
 use chain::{Schedule, blob_price, valid};
 use evm::{Env, Fork};
@@ -23,7 +24,7 @@ use world::{AccountAccess, Log, World};
 
 ghost { from Rattle.core.specs.Numbers.Bits use big_endian };
 ghost { from Rattle.transactions.specs use block_part };
-ghost { from Rattle.whole.specs.Ahead use Is_around };
+ghost { from Rattle.whole.specs.Ahead use Comes_to, Is_around, Leaves_open_body };
 
 /// The rules that a block follows
 #[derive(Drop)]
@@ -68,7 +69,7 @@ fn is_word(word: U256, bytes: &[u8; 32]) -> bool
 
 /// The type of a transaction, which its receipt has too
 #[total]
-fn kind(entry: &Entry) -> u8
+pub(crate) fn kind(entry: &Entry) -> u8
     ensures { result ≡ specs.kind entry.now }
 {
     if !entry.is_typed {
@@ -492,6 +493,74 @@ fn begin(crew: &Crew, world: &mut World, env: &Env, body: &Body, header: &Header
     Some(crew.begin(world, env, count, gas))
 }
 
+/// Finds who signed all transactions, and runs them, with what a crew can do meanwhile.
+#[partial]
+fn run_at_once(
+    crew: &Crew, world: &mut World, env: Env, header: &Header, body: &Body,
+) -> Option<(Outcome, u64)>
+    ensures { (it : _) → result ≡ Some it → Comes_to env header.now body.now world.old it world.new }
+    ensures only {
+        specs.All_fit body.now.withdrawals → (it : _) (after : _) →
+        Comes_to env header.now body.now world.old it after → it.1 < 2 ^ 64 →
+        (result ≡ Some it) × (world.new ≡ after) ⊎ Leaves_open_body env header.now body.now world.old
+    }
+{
+    let begun = begin(crew, world, &env, body, header);
+    let (transactions, withdrawals, blobs) = prepared(crew, begun.as_ref(), body)?;
+    let outcome = execute_ahead(begun, world, env, header, transactions, withdrawals)?;
+    Some((outcome, blobs))
+}
+
+/// The same for a block whose `first` transactions should already need more gas than there is. They run before anyone
+/// looks for who signed the others, and this ends with the first that doesn't fit.
+#[partial]
+fn run_in_steps(
+    crew: &Crew, world: &mut World, env: Env, header: &Header, body: &Body, first: usize,
+) -> Option<(Outcome, u64)>
+    requires { first ≤ length body.now.transactions }
+    ensures { (it : _) → result ≡ Some it → Comes_to env header.now body.now world.old it world.new }
+    ensures only {
+        specs.All_fit body.now.withdrawals → (it : _) (after : _) →
+        Comes_to env header.now body.now world.old it after → it.1 < 2 ^ 64 →
+        (result ≡ Some it) × (world.new ≡ after) ⊎ Leaves_open_body env header.now body.now world.old
+    }
+{
+    let mut env = env;
+    let withdrawals = paid_out(&body.withdrawals)?;
+    let (front, back) = body.transactions.split_at(first);
+    let front = opened_with(crew, None, front)?;
+    let before = blob_gas(&front)?;
+    let started = start_block(world, &mut env, Block {
+        parent_hash: header.parent_hash,
+        beacon_root: header.beacon_root,
+        transactions: owned(front),
+        withdrawals: Vec::new(),
+    })?;
+    let back = opened_with(crew, None, back)?;
+    let after = blob_gas(&back)?;
+    let blobs = before.checked_add(after)?;
+    let outcome = finish_block(world, &mut env, started, owned(back), withdrawals)?;
+    Some((outcome, blobs))
+}
+
+/// Runs a block, and gives its outcome and the blob gas of its transactions. Finding who signed them takes no longer
+/// than for a block that its gas can pay for, even if this one is invalid.
+#[partial]
+fn run(crew: &Crew, world: &mut World, env: Env, header: &Header, body: &Body) -> Option<(Outcome, u64)>
+    ensures { (it : _) → result ≡ Some it → Comes_to env header.now body.now world.old it world.new }
+    ensures only {
+        specs.All_fit body.now.withdrawals → (it : _) (after : _) →
+        Comes_to env header.now body.now world.old it after → it.1 < 2 ^ 64 →
+        (result ≡ Some it) × (world.new ≡ after) ⊎ Leaves_open_body env header.now body.now world.old
+    }
+{
+    let first = first_step(env.fork, env.gas_limit.saturating_u64(), &body.transactions)?;
+    if first < body.transactions.len() {
+        return run_in_steps(crew, world, env, header, body, first);
+    }
+    run_at_once(crew, world, env, header, body)
+}
+
 /// The same with the help of a crew. Its threads find who signed the transactions, and unless the block is small, they
 /// run them ahead. That is faster where so many processors are free, and slower where they aren't. It changes nothing
 /// else: the block takes over what a transaction did there only if all that it looked at is the same here.
@@ -513,9 +582,7 @@ pub fn apply_ahead(
 {
     let (body, header) = read(rules.fork, bytes)?;
     let env = surroundings(rules, parent, hashes, &header)?;
-    let begun = begin(crew, world, &env, &body, &header);
-    let (transactions, withdrawals, blobs) = prepared(crew, begun.as_ref(), &body)?;
-    let outcome = execute_ahead(begun, world, env, &header, transactions, withdrawals)?;
+    let (outcome, blobs) = run(crew, world, env, &header, &body)?;
     if !matches(rules.fork, &header, &body, blobs, &outcome, world) {
         return None;
     }

@@ -9,17 +9,17 @@ fn env() -> Env {
     let zero = U256::from_u64(0);
     Env {
         fork: Fork::Osaka,
-        origin: zero,
-        gas_price: zero,
+        origin: U256::from_u64(1001),
+        gas_price: U256::from_u64(2001),
         blobs: Vec::new(),
-        coinbase: zero,
-        timestamp: zero,
-        number: zero,
-        prev_randao: zero,
-        gas_limit: zero,
-        chain_id: zero,
-        base_fee: zero,
-        blob_base_fee: zero,
+        coinbase: U256::from_u64(3001),
+        timestamp: U256::from_u64(4001),
+        number: U256::from_u64(5001),
+        prev_randao: U256::from_u64(6001),
+        gas_limit: U256::from_u64(7001),
+        chain_id: U256::from_u64(8001),
+        base_fee: U256::from_u64(9001),
+        blob_base_fee: U256::from_u64(10001),
         blob_limit: 0,
         slot_number: zero,
         hashes: Table::new(),
@@ -100,9 +100,16 @@ fn of_many_inputs()
 fn agree(code: &[u8], gas: u64) -> (Ending, u64)
     panics_only_if { ⊤ }
 {
+    agree_with(code, &[], gas)
+}
+
+/// The same for code that calls another contract
+fn agree_with(code: &[u8], second: &[u8], gas: u64) -> (Ending, u64)
+    panics_only_if { ⊤ }
+{
     let mut steps = Steps { seen: 0 };
-    let one = run(code, &[], gas).unwrap();
-    let other = watched(code, &[], gas, &mut steps).unwrap();
+    let one = run(code, second, gas).unwrap();
+    let other = watched(code, second, gas, &mut steps).unwrap();
     assert!(one.is_ok == other.is_ok && one.gas.left() == other.gas.left() && one.output == other.output);
     (one, steps.seen)
 }
@@ -128,6 +135,30 @@ fn of_blocks()
     assert!(ending.is_ok && ending.output.len() == 96 && steps == 256 * 31 + 4);
     // 4 * (0 + 1 + .. + 255)
     assert!(U256::read(&ending.output, 0) == U256::from_u64(130_560));
+}
+
+/// Each round puts all together that a frame knows without a look at the world.
+#[test]
+fn of_blocks_that_know()
+    panics_only_if { ⊤ }
+{
+    let mut code = vec![
+        0x5f, 0x5f, 0x5f, 0x5f, 0x61, 0x01, 0x02, 0x5a, 0xfa, // STATICCALL, which gives 7 bytes back
+        0x5b, // The start of a round, at 9
+    ];
+    let known = [
+        0x30u8, 0x32, 0x33, 0x34, 0x36, 0x38, 0x3a, 0x3d, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x48, 0x4a, 0x59, 0x5a,
+    ];
+    for op in known {
+        code.extend_from_slice(&[op, 0x01, 0x60, 0x03, 0x02]); // sum = (sum + word) * 3
+    }
+    code.extend_from_slice(&[
+        0x80, 0x5f, 0x52, // MSTORE(0, sum)
+        0x61, 0x27, 0x10, 0x5a, 0x11, 0x60, 0x09, 0x57, // Once more while there is more than 10,000 gas
+        0x60, 0x20, 0x5f, 0xf3, // RETURN(0, 32)
+    ]);
+    let (ending, steps) = agree_with(&code, &[0x60, 0x07, 0x5f, 0xf3], 1_000_000);
+    assert!(ending.is_ok && ending.output.len() == 32 && steps > 100_000);
 }
 
 /// The gas runs out at each place in a round, and just doesn't.

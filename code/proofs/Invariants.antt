@@ -5,13 +5,18 @@ from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
 from Rattle.code.crate.given use find_jumps-given, plan-impl-Code-block-given, plan-impl-Code-compiled-given
 from Rattle.code.specs use jumpdests
 from Rattle.code.specs.Drafts use Drafted, Started
-from native.List use length
+from native.List use drop, length, replicate, take
+from std.Bool use false
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub find_jumps {𝓁} : find_jumps-given {𝓁, _}
 find_jumps = record {
-  loop-byte = λ now. now.jumps ++ jumpdests now.skip now.byte-iterator ≡ jumpdests 0 now.code.now;
+  loop-place = λ now.
+    (take now.place now.jumps ++ jumpdests 0 (drop now.place now.code.now) ≡ jumpdests 0 now.code.now)
+    × (drop now.place now.jumps ≡ replicate (length now.code.now - now.place) false)
+    × (length now.jumps ≡ length now.code.now);
+  loop-place-measure = λ now. length now.code - now.place;
 }
 
 -- A jump goes back, so the rest of the code counts anew for each one that is left.

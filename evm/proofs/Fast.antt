@@ -224,8 +224,10 @@ fast-impl-Frame-run_from_here-overflow_sub-gas known =
     let next : known.loop-op.op-iterator ≡ op ∷ known.borrow-next.new =
       grind only (known.next.ensures.value, known.in-Some-next.is) in
     let seen : known_by known.fields_of-self.address known.fields_of-self.caller known.fields_of-self.value
-        known.bytes-input.result.now ≡ known_of known.args.self.old =
-      grind only (known.fields_of-self.is, known.bytes-input.ensures.value) in
+        known.bytes-input.result.now known.index-returned.result.now known.len-code_len.result known.args.env.now
+        ≡ known_of known.args.env.now known.args.self.old =
+      grind only (with_elements, known.fields_of-self.is, known.bytes-input.ensures.value, known.deref-5.ensures.value,
+        known.index-returned.ensures.value, known.len-code_len.ensures.value, known.deref-code-2.ensures.value) in
     let stuck = midway_stuck known.args.env.now known.args.self.old known.index-consts.result.now known.element-blocks.value
       (length words) known.blocks.gas op known.borrow-next.new known.loop-op.self-meter.memory
       (above known.loop-op.len words)
@@ -252,8 +254,10 @@ fast-impl-Frame-run_from_here-loop-op-preserved known =
     let ops = known.borrow-next.new in
     let next : known.loop-op.op-iterator ≡ op ∷ ops = grind only (known.next.ensures.value, known.in-Some-next.is) in
     let seen : known_by known.fields_of-self.address known.fields_of-self.caller known.fields_of-self.value
-        known.bytes-input.result.now ≡ known_of f =
-      grind only (known.fields_of-self.is, known.bytes-input.ensures.value) in
+        known.bytes-input.result.now known.index-returned.result.now known.len-code_len.result known.args.env.now
+        ≡ known_of known.args.env.now f =
+      grind only (with_elements, known.fields_of-self.is, known.bytes-input.ensures.value, known.deref-5.ensures.value,
+        known.index-returned.ensures.value, known.len-code_len.ensures.value, known.deref-code-2.ensures.value) in
     let next_words = known.borrow-act-2.new in
     let next_stack = above known.act-now.result.0 next_words in
     ( gas_left, known.act-now.ensures.gas ∙ gas_same, known.act-now.ensures.same.1
@@ -362,8 +366,10 @@ fast-impl-Frame-run_from_here-returns known =
         let next : way.loop-op.op-iterator ≡ op ∷ way.borrow-next.new =
           grind only (way.next.ensures.value, way.in-Some-next.is) in
         let seen : known_by known.fields_of-self.address known.fields_of-self.caller known.fields_of-self.value
-            known.bytes-input.result.now ≡ known_of f =
-          grind only (known.fields_of-self.is, known.bytes-input.ensures.value) in
+            known.bytes-input.result.now known.index-returned.result.now known.len-code_len.result known.args.env.now
+        ≡ known_of known.args.env.now f =
+          grind only (with_elements, known.fields_of-self.is, known.bytes-input.ensures.value, known.deref-5.ensures.value,
+            known.index-returned.ensures.value, known.len-code_len.ensures.value, known.deref-code-2.ensures.value) in
         let did = way.act-now.ensures.stuck way.if-not-done.is in
         let stuck = midway_stuck env f consts block (length words) known.blocks.gas op way.borrow-next.new memory stack
           (before_next env f consts block (length words) known.blocks.gas op way.loop-op.op-iterator way.borrow-next.new

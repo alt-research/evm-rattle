@@ -35,18 +35,27 @@ at f pc left memory stack = record f {
   pc = pc; meter = record { gas = record (f.meter.gas) { left = left }; memory = memory }; stack = stack
 }
 
--- What the ops of a block look at in a frame. It never changes.
+-- What the ops of a block look at in a frame and around it. It never changes.
 pub record Known : Type 0 where
   pub address : ℕ
   pub caller : ℕ
   pub value : ℕ
   pub input : List ℕ
+  pub returned : List ℕ
+  -- How long the code is
+  pub size : ℕ
+  pub env : Env
 
-abbrev pub known_of : Frame → Known
-known_of f = record { address = f.address; caller = f.caller; value = f.value; input = f.input }
+abbrev pub known_of : Env → Frame → Known
+known_of env f = record {
+  address = f.address; caller = f.caller; value = f.value; input = f.input; returned = f.returned; size = length f.code;
+  env = env
+}
 
-abbrev pub known_by : (address caller value : ℕ) → (input : List ℕ) → Known
-known_by address caller value input = record { address = address; caller = caller; value = value; input = input }
+abbrev pub known_by : (address caller value : ℕ) → (input returned : List ℕ) → (size : ℕ) → Env → Known
+known_by address caller value input returned size env = record {
+  address = address; caller = caller; value = value; input = input; returned = returned; size = size; env = env
+}
 
 -- The stack in a buffer whose first `len` words count, from the bottom up
 abbrev pub above : (len : ℕ) → (words : List ℕ) → List ℕ
@@ -105,13 +114,26 @@ act known left byte memory stack = running.pick byte (
     (0x1c, on_two word.shr memory stack) ∷
     (0x1d, on_two word.sar memory stack) ∷
     (0x30, some (memory, known.address ∷ stack)) ∷
+    (0x32, some (memory, known.env.origin ∷ stack)) ∷
     (0x33, some (memory, known.caller ∷ stack)) ∷
     (0x34, some (memory, known.value ∷ stack)) ∷
     (0x35, on_one (λ start. of_big_endian (padded known.input start 32)) memory stack) ∷
     (0x36, some (memory, length known.input ∷ stack)) ∷
+    (0x38, some (memory, known.size ∷ stack)) ∷
+    (0x3a, some (memory, known.env.gas_price ∷ stack)) ∷
+    (0x3d, some (memory, length known.returned ∷ stack)) ∷
+    (0x41, some (memory, known.env.coinbase ∷ stack)) ∷
+    (0x42, some (memory, known.env.timestamp ∷ stack)) ∷
+    (0x43, some (memory, known.env.number ∷ stack)) ∷
+    (0x44, some (memory, known.env.prev_randao ∷ stack)) ∷
+    (0x45, some (memory, known.env.gas_limit ∷ stack)) ∷
+    (0x46, some (memory, known.env.chain_id ∷ stack)) ∷
+    (0x48, some (memory, known.env.base_fee ∷ stack)) ∷
+    (0x4a, some (memory, known.env.blob_base_fee ∷ stack)) ∷
     (0x50, drops memory stack) ∷
     (0x51, loads memory stack) ∷
     (0x52, stores memory stack) ∷
+    (0x59, some (memory, length memory ∷ stack)) ∷
     (0x5a, some (memory, left ∷ stack)) ∷
     [])
 

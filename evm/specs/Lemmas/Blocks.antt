@@ -44,7 +44,7 @@ Effect env f byte it =
     (pc left : ℕ) (memory stack next_memory next_stack : List ℕ)
     → pc < length f.code → byte_at f.code pc ≡ byte → length memory % 32 ≡ 0
     → it.cost ≤ left → it.pops ≤ length stack → length stack - it.pops + it.pushes ≤ 1024
-    → act (known_of f) (left - it.cost) byte memory stack ≡ some (next_memory, next_stack)
+    → act (known_of env f) (left - it.cost) byte memory stack ≡ some (next_memory, next_stack)
     → Next env (at f pc left memory stack) (at f (pc + 1) (left - it.cost) next_memory next_stack)
       × (length next_stack ≡ length stack - it.pops + it.pushes) × (length next_memory % 32 ≡ 0)
 
@@ -56,10 +56,10 @@ binary-is cost op f pc left memory a b rest pays room = grind only (pays, room)
 -- The two ways to say what an instruction made of the memory and the stack
 settled : (env : Env) (f : Frame) (byte : ℕ) (it : Shape) (pc left : ℕ)
     (memory stack known_memory known_stack next_memory next_stack : List ℕ)
-    → act (known_of f) (left - it.cost) byte memory stack ≡ some (known_memory, known_stack)
+    → act (known_of env f) (left - it.cost) byte memory stack ≡ some (known_memory, known_stack)
     → Next env (at f pc left memory stack) (at f (pc + 1) (left - it.cost) known_memory known_stack)
       × (length known_stack ≡ length stack - it.pops + it.pushes) × (length known_memory % 32 ≡ 0)
-    → act (known_of f) (left - it.cost) byte memory stack ≡ some (next_memory, next_stack)
+    → act (known_of env f) (left - it.cost) byte memory stack ≡ some (next_memory, next_stack)
     → Next env (at f pc left memory stack) (at f (pc + 1) (left - it.cost) next_memory next_stack)
       × (length next_stack ≡ length stack - it.pops + it.pushes) × (length next_memory % 32 ≡ 0)
 settled env f _ it pc left memory stack _ _ _ _ acts known did =
@@ -80,7 +80,7 @@ runs_on env f g byte op runs sees inside is does =
 two : (env : Env) (f : Frame) (byte cost : ℕ) (op : ℕ → ℕ → ℕ)
     → ((g : Frame) (w : World) → run_op env byte g w ≡ or_halts (both (binary cost op g) w) goes_on)
     → ((g : Frame) (w : World) → seen_by byte g w ≡ w)
-    → ((left : ℕ) (memory stack : List ℕ) → act (known_of f) left byte memory stack ≡ on_two op memory stack)
+    → ((left : ℕ) (memory stack : List ℕ) → act (known_of env f) left byte memory stack ≡ on_two op memory stack)
     → Effect env f byte (record { cost = cost; pops = 2; pushes = 1 })
 two env f byte cost op runs sees acts pc left memory [] next_memory next_stack inside is whole pays has room did =
     absurd (omega only has)
@@ -103,7 +103,7 @@ unary-is cost op f pc left memory a rest pays room = grind only (pays, room)
 one : (env : Env) (f : Frame) (byte cost : ℕ) (op : ℕ → ℕ)
     → ((g : Frame) (w : World) → run_op env byte g w ≡ or_halts (both (unary cost op g) w) goes_on)
     → ((g : Frame) (w : World) → seen_by byte g w ≡ w)
-    → ((left : ℕ) (memory stack : List ℕ) → act (known_of f) left byte memory stack ≡ on_one op memory stack)
+    → ((left : ℕ) (memory stack : List ℕ) → act (known_of env f) left byte memory stack ≡ on_one op memory stack)
     → Effect env f byte (record { cost = cost; pops = 1; pushes = 1 })
 one env f byte cost op runs sees acts pc left memory [] next_memory next_stack inside is whole pays has room did =
     absurd (omega only has)
@@ -121,15 +121,15 @@ known-is : (cost word : ℕ) (f : Frame) (pc left : ℕ) (memory stack : List �
 known-is cost word f pc left memory stack pays room = grind only (pays, room)
 
 -- An instruction that gives a word which the frame has, or that follows from the gas that is left
-gives : (env : Env) (f : Frame) (byte : ℕ) (word : (left : ℕ) → ℕ)
+gives : (env : Env) (f : Frame) (byte : ℕ) (word : (left : ℕ) (memory : List ℕ) → ℕ)
     → ((pc left : ℕ) (memory stack : List ℕ) (w : World) → 2 ≤ left
       → run_op env byte (at f pc left memory stack) w
-        ≡ or_halts (both (known 2 (word (left - 2)) (at f pc left memory stack)) w) goes_on)
+        ≡ or_halts (both (known 2 (word (left - 2) memory) (at f pc left memory stack)) w) goes_on)
     → ((g : Frame) (w : World) → seen_by byte g w ≡ w)
-    → ((left : ℕ) (memory stack : List ℕ) → act (known_of f) left byte memory stack ≡ some (memory, word left ∷ stack))
+    → ((left : ℕ) (memory stack : List ℕ) → act (known_of env f) left byte memory stack ≡ some (memory, word left memory ∷ stack))
     → Effect env f byte (record { cost = 2; pops = 0; pushes = 1 })
 gives env f byte word runs sees acts pc left memory stack next_memory next_stack inside is whole pays has room did =
-    let given = word (left - 2) in
+    let given = word (left - 2) memory in
     let short : length stack < 1024 = omega only room in
     let before = at f pc left memory stack in
     let after = at f (pc + 1) (left - 2) memory (given ∷ stack) in
@@ -174,7 +174,7 @@ loaded env f pc left memory (start ∷ rest) next_memory next_stack inside is wh
     let fits : start + 32 ≤ length memory = grind only (did) in
     let word = of_big_endian (found memory start 32) in
     let short : length rest < 1024 = omega only room in
-    let acts : act (known_of f) (left - 3) 0x51 memory (start ∷ rest) ≡ some (memory, word ∷ rest) = grind only (fits) in
+    let acts : act (known_of env f) (left - 3) 0x51 memory (start ∷ rest) ≡ some (memory, word ∷ rest) = grind only (fits) in
     let reaches = within f (pc + 1) (left - 3) memory rest start fits whole in
     let does : load (at f (pc + 1) left memory (start ∷ rest)) ≡ some (at f (pc + 1) (left - 3) memory (word ∷ rest)) =
       grind only (pays, short, reaches) in
@@ -200,7 +200,7 @@ stored env f pc left memory (start ∷ word ∷ rest) next_memory next_stack ins
     let stack = start ∷ word ∷ rest in
     let bytes = big_endian 32 word in
     let now = written memory start bytes in
-    let acts : act (known_of f) (left - 3) 0x52 memory stack ≡ some (now, rest) = grind only (fits) in
+    let acts : act (known_of env f) (left - 3) 0x52 memory stack ≡ some (now, rest) = grind only (fits) in
     let reaches = within f (pc + 1) (left - 3) memory rest start fits whole in
     let does : store (at f (pc + 1) left memory stack) ≡ some (at f (pc + 1) (left - 3) now rest) =
       grind only (pays, reaches) in
@@ -246,7 +246,7 @@ in_table holds kind it (row ∷ rows) each is =
 
 -- GAS gives what is left after its own cost.
 left_over : (env : Env) (f : Frame) → Effect env f 0x5a (record { cost = 2; pops = 0; pushes = 1 })
-left_over env f = gives env f 0x5a (λ left. left)
+left_over env f = gives env f 0x5a (λ left _. left)
     (λ pc left memory stack w pays. ap (λ it. or_halts (both it w) goes_on) (gas_is pc left memory stack pays))
     (λ _ _. refl) (λ _ _ _. refl)
   where
@@ -275,16 +275,29 @@ effect_of env f byte it is = in_table (Effect env f) byte it shapes (
     (two env f 0x1b 3 word.shl (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
     (two env f 0x1c 3 word.shr (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
     (two env f 0x1d 3 word.sar (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
-    (gives env f 0x30 (λ _. f.address) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
-    (gives env f 0x33 (λ _. f.caller) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
-    (gives env f 0x34 (λ _. f.value) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x30 (λ _ _. f.address) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x32 (λ _ _. env.origin) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x33 (λ _ _. f.caller) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x34 (λ _ _. f.value) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
     (called env f,
-    (gives env f 0x36 (λ _. length f.input) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x36 (λ _ _. length f.input) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x38 (λ _ _. length f.code) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x3a (λ _ _. env.gas_price) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x3d (λ _ _. length f.returned) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x41 (λ _ _. env.coinbase) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x42 (λ _ _. env.timestamp) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x43 (λ _ _. env.number) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x44 (λ _ _. env.prev_randao) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x45 (λ _ _. env.gas_limit) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x46 (λ _ _. env.chain_id) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x48 (λ _ _. env.base_fee) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x4a (λ _ _. env.blob_base_fee) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
     (dropped env f,
     (loaded env f,
     (stored env f,
+    (gives env f 0x59 (λ _ memory. length memory) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
     (left_over env f,
-    tt))))))))))))))))))))))))))))) is
+    tt)))))))))))))))))))))))))))))))))))))))))) is
 
 -- ---- PUSH, DUP and SWAP
 

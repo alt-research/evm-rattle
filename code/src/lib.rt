@@ -55,17 +55,17 @@ impl Model for Code {
 fn find_jumps(code: &[u8]) -> Vec<bool>
     ensures { result ≡ specs.jumpdests 0 code.now }
 {
-    let mut jumps = Vec::with_capacity(code.len());
-    let mut skip = 0;
-    for &byte in code {
-        if skip > 0 {
-            jumps.push(false);
-            skip -= 1;
+    let mut jumps = vec![false; code.len()];
+    let mut place = 0;
+    while place < code.len() {
+        let byte = code[place];
+        if byte < 0x5b {
+            place += 1;
+        } else if byte == 0x5b {
+            jumps[place] = true;
+            place += 1;
         } else {
-            jumps.push(byte == 0x5b);
-            if 0x60 <= byte && byte <= 0x7f {
-                skip = byte - 0x5f;
-            }
+            place += if 0x60 <= byte && byte <= 0x7f { byte as usize - 0x5e } else { 1 };
         }
     }
     jumps

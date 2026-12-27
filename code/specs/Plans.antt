@@ -56,9 +56,12 @@ shapes =
     (0x10, two_to_one 3) ∷ (0x11, two_to_one 3) ∷ (0x12, two_to_one 3) ∷ (0x13, two_to_one 3) ∷ (0x14, two_to_one 3) ∷
     (0x15, one_to_one) ∷ (0x16, two_to_one 3) ∷ (0x17, two_to_one 3) ∷ (0x18, two_to_one 3) ∷ (0x19, one_to_one) ∷
     (0x1a, two_to_one 3) ∷ (0x1b, two_to_one 3) ∷ (0x1c, two_to_one 3) ∷ (0x1d, two_to_one 3) ∷
-    (0x30, gives_one) ∷ (0x33, gives_one) ∷ (0x34, gives_one) ∷ (0x35, one_to_one) ∷ (0x36, gives_one) ∷
+    (0x30, gives_one) ∷ (0x32, gives_one) ∷ (0x33, gives_one) ∷ (0x34, gives_one) ∷ (0x35, one_to_one) ∷
+    (0x36, gives_one) ∷ (0x38, gives_one) ∷ (0x3a, gives_one) ∷ (0x3d, gives_one) ∷ (0x41, gives_one) ∷
+    (0x42, gives_one) ∷ (0x43, gives_one) ∷ (0x44, gives_one) ∷ (0x45, gives_one) ∷ (0x46, gives_one) ∷
+    (0x48, gives_one) ∷ (0x4a, gives_one) ∷
     (0x50, record { cost = 2; pops = 1; pushes = 0 }) ∷ (0x51, one_to_one) ∷
-    (0x52, record { cost = 3; pops = 2; pushes = 0 }) ∷ (0x5a, gives_one) ∷ []
+    (0x52, record { cost = 3; pops = 2; pushes = 0 }) ∷ (0x59, gives_one) ∷ (0x5a, gives_one) ∷ []
 
 abbrev pub shape : (byte : ℕ) → Option Shape
 shape byte = pick byte shapes

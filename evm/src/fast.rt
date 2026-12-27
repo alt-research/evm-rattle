@@ -72,7 +72,7 @@ fn place(start: U256, size: usize) -> Option<usize>
 #[inline(always)]
 fn act(
     op: &Op, words: &mut [U256], len: usize, total: u64, meter: &mut Meter, consts: &[U256], address: &U256,
-    caller: &U256, value: &U256, input: &[u8],
+    caller: &U256, value: &U256, input: &[u8], returned: &[u8], code_len: usize, env: &Env,
 ) -> (usize, bool)
     requires {
         (blocks.needs op.now.kind op.now.n ≤ len) × (len + blocks.grows op.now.kind ≤ length words.old)
@@ -81,14 +81,14 @@ fn act(
     requires counted { (op.now.kind ≡ 0x80) ⊎ (op.now.kind ≡ 0x90) → 0 < op.now.n }
     ensures done {
         result.1 ≡ true
-        → blocks.ran (blocks.known_by address.now caller.now value.now input.now) (total - op.now.before - 2)
-            op.now.kind op.now.n op.now.imm consts.now meter.old.memory (above len words.old)
+        → blocks.ran (blocks.known_by address.now caller.now value.now input.now returned.now code_len env.now)
+            (total - op.now.before - 2) op.now.kind op.now.n op.now.imm consts.now meter.old.memory (above len words.old)
           ≡ Some (meter.new.memory, above result.0 words.new)
     }
     ensures stuck {
         result.1 ≡ false
-        → (blocks.ran (blocks.known_by address.now caller.now value.now input.now) (total - op.now.before - 2)
-            op.now.kind op.now.n op.now.imm consts.now meter.old.memory (above len words.old) ≡ None)
+        → (blocks.ran (blocks.known_by address.now caller.now value.now input.now returned.now code_len env.now)
+            (total - op.now.before - 2) op.now.kind op.now.n op.now.imm consts.now meter.old.memory (above len words.old) ≡ None)
           × (above result.0 words.new ≡ blocks.left_by op.now.kind op.now.imm consts.now (above len words.old))
           × (meter.new.memory ≡ meter.old.memory)
     }
@@ -212,6 +212,10 @@ fn act(
             put(words, len, *address);
             return (len + 1, true);
         }
+        0x32 => {
+            put(words, len, env.origin);
+            return (len + 1, true);
+        }
         0x33 => {
             put(words, len, *caller);
             return (len + 1, true);
@@ -227,6 +231,50 @@ fn act(
         }
         0x36 => {
             put(words, len, U256::from_u64(input.len() as u64));
+            return (len + 1, true);
+        }
+        0x38 => {
+            put(words, len, U256::from_u64(code_len as u64));
+            return (len + 1, true);
+        }
+        0x3a => {
+            put(words, len, env.gas_price);
+            return (len + 1, true);
+        }
+        0x3d => {
+            put(words, len, U256::from_u64(returned.len() as u64));
+            return (len + 1, true);
+        }
+        0x41 => {
+            put(words, len, env.coinbase);
+            return (len + 1, true);
+        }
+        0x42 => {
+            put(words, len, env.timestamp);
+            return (len + 1, true);
+        }
+        0x43 => {
+            put(words, len, env.number);
+            return (len + 1, true);
+        }
+        0x44 => {
+            put(words, len, env.prev_randao);
+            return (len + 1, true);
+        }
+        0x45 => {
+            put(words, len, env.gas_limit);
+            return (len + 1, true);
+        }
+        0x46 => {
+            put(words, len, env.chain_id);
+            return (len + 1, true);
+        }
+        0x48 => {
+            put(words, len, env.base_fee);
+            return (len + 1, true);
+        }
+        0x4a => {
+            put(words, len, env.blob_base_fee);
             return (len + 1, true);
         }
         0x50 => {
@@ -249,6 +297,10 @@ fn act(
             };
             meter.write_word(start, word);
             return (len - 2, true);
+        }
+        0x59 => {
+            put(words, len, U256::from_u64(meter.memory().size() as u64));
+            return (len + 1, true);
         }
         0x5a => {
             let left = total.saturating_sub(op.before as u64).saturating_sub(2);
@@ -435,6 +487,8 @@ impl Frame {
         let consts = &plan.words[..];
         let starts = &plan.starts[..];
         let input = self.input.bytes();
+        let returned = &self.returned[..];
+        let code_len = self.code.len();
         let words = &mut self.stack.items[..];
         let mut len = self.stack.len;
         let mut gas = self.meter.gas().left;
@@ -454,6 +508,7 @@ impl Frame {
             for op in &ops[block.from as usize..block.to as usize] {
                 let (now, done) = act(
                     op, words, len, gas, &mut self.meter, consts, &self.address, &self.caller, &self.value, input,
+                    returned, code_len, env,
                 );
                 len = now;
                 if !done {

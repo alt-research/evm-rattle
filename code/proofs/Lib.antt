@@ -11,24 +11,14 @@ from Rattle.core.specs.Numbers.Bits use of_big_endian
 from Rattle.word.specs.Reading use padded
 from Rattle.word.specs.Lemmas.Bytes use AreBytes, bits_of_bytes, bytes-drop, bytes-front, number_front
 from native.Bool use eqb, leb, ltb
-from native.List use elements, get_elem?, get_elem?-eq-get_or, get_or, length, lengths, replicate, take, drop, length-append, take_of_length-le, take_left, get_or-append, get_or-append_right, get_or-replicate, length-drop, length-replicate, length-take, drop-append, drop-append_of_le, get_or-eq_default, take-append, take-append-drop, take-replicate, take-take
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_or, length, lengths, replicate, take, drop, length-append, take_of_length-le, take_left, get_or-append, get_or-append_right, get_or-replicate, length-drop, length-replicate, length-take, drop-append, drop-append_of_le, get_or-eq_default, drop-drop, drop-eq-get_or-cons, drop-replicate, drop-set-add,
+    drop_of_length-le, length-set, set, take-add, take-set_of_le, take-append, take-append-drop, take-replicate, take-take
 from native.Nat use min-eq_left
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some, some-injective
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
-
-pub jumpdests-data : (skip byte : ℕ) (rest : List ℕ)
-    → 0 < skip → jumpdests skip (byte ∷ rest) ≡ false ∷ jumpdests (skip - 1) rest
-jumpdests-data zero _ _ more = absurd (omega only more)
-jumpdests-data (suc skip) _ rest _ =
-    let less : skip ≡ suc skip - 1 = omega only in ap (λ it. false ∷ jumpdests it rest) less
-
-pub jumpdests-code : (skip byte : ℕ) (rest : List ℕ)
-    → skip ≤ 0 → jumpdests skip (byte ∷ rest) ≡ eqb byte 0x5b ∷ jumpdests (data_size byte) rest
-jumpdests-code zero _ _ _ = refl
-jumpdests-code (suc skip) _ _ none_left = absurd (omega only none_left)
 
 pub jumpdests-length : (skip : ℕ) (code : List ℕ) → length (jumpdests skip code) ≡ length code
 jumpdests-length _ [] = refl
@@ -39,8 +29,125 @@ pub jumpdests-nil : (skip : ℕ) → jumpdests skip [] ≡ []
 jumpdests-nil zero = refl
 jumpdests-nil (suc _) = refl
 
-pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc, jumpdests-data, jumpdests-code,
+pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc,
   jumpdests-length, jumpdests-nil)
+
+-- ---- The search for places to jump to
+
+-- Each byte of data that is there counts for one place without a JUMPDEST.
+pub jumpdests-skip : (skip : ℕ) (rest : List ℕ)
+    → take skip (replicate (length rest) false) ++ jumpdests 0 (drop skip rest) ≡ jumpdests skip rest
+unfolding replicate
+jumpdests-skip zero rest = refl
+jumpdests-skip (suc skip) [] = refl
+jumpdests-skip (suc skip) (byte ∷ rest) = ap (λ it. false ∷ it) (jumpdests-skip skip rest)
+
+-- The flags from a place on, once its own is right and before anything was found behind it
+abbrev pub Flagged : (code : List ℕ) (jumps next : List Bool) (place byte : ℕ) → Type 0
+Flagged code jumps next place byte =
+    (take place next ≡ take place jumps)
+    × (drop place next ≡ eqb byte 0x5b ∷ replicate (length code - (place + 1)) false)
+    × (length next ≡ length code)
+
+none_yet : (code : List ℕ) (jumps : List Bool) (place : ℕ) → place < length code
+    → drop place jumps ≡ replicate (length code - place) false
+    → drop place jumps ≡ false ∷ replicate (length code - (place + 1)) false
+unfolding replicate
+none_yet code jumps place inside left =
+    let one : length code - place ≡ suc (length code - (place + 1)) = omega only inside in
+    left ∙ ap (λ n. replicate n false) one
+
+unmarked : (code : List ℕ) (jumps next : List Bool) (place byte : ℕ) → place < length code
+    → drop place jumps ≡ replicate (length code - place) false → length jumps ≡ length code
+    → next ≡ jumps → ¬ (byte ≡ 0x5b) → Flagged code jumps next place byte
+unmarked code jumps next place byte inside left long is other =
+    let no : false ≡ eqb byte 0x5b = grind only (other) in
+    ( ap (take place) is
+    , ap (drop place) is ∙ none_yet code jumps place inside left
+      ∙ ap (λ it. it ∷ replicate (length code - (place + 1)) false) no
+    , ap length is ∙ long )
+
+marked : (code : List ℕ) (jumps next : List Bool) (place byte : ℕ) → place < length code
+    → drop place jumps ≡ replicate (length code - place) false → length jumps ≡ length code
+    → next ≡ set jumps place true → byte ≡ 0x5b → Flagged code jumps next place byte
+marked code jumps next place byte inside left long is jumpdest =
+    let yes : true ≡ eqb byte 0x5b = grind only (jumpdest) in
+    let here : place + 0 ≡ place = omega only in
+    ( ap (take place) is ∙ take-set_of_le place jumps place true (omega only)
+    , ap (drop place) is ∙ ap (λ i. drop place (set jumps i true)) (sym here) ∙ drop-set-add place jumps 0 true
+      ∙ ap (λ it. set it 0 true) (none_yet code jumps place inside left)
+      ∙ ap (λ it. it ∷ replicate (length code - (place + 1)) false) yes
+    , ap length is ∙ length-set jumps place true ∙ long )
+
+walked : (code : List ℕ) (jumps next : List Bool) (place byte there : ℕ)
+    → place < length code → get_elem? code place ≡ some byte → there ≡ place + suc (data_size byte)
+    → Flagged code jumps next place byte
+    → take place jumps ++ jumpdests 0 (drop place code) ≡ jumpdests 0 code
+    → (take there next ++ jumpdests 0 (drop there code) ≡ jumpdests 0 code)
+      × (drop there next ≡ replicate (length code - there) false)
+      × (length next ≡ length code)
+walked code jumps next place byte there inside is goes (before, behind, long) done =
+    let size = data_size byte in
+    let rest = drop (suc place) code in
+    let count = length code - (place + 1) in
+    let found : get_or code place 0 ≡ byte =
+      some-injective _ _ (sym (get_elem?-eq-get_or code 0 inside) ∙ is) in
+    let here : drop place code ≡ byte ∷ rest =
+      drop-eq-get_or-cons code place 0 inside ∙ ap (λ it. it ∷ rest) found in
+    let many : count ≡ length rest = omega only (length-drop (suc place) code) in
+    let flags : take there next ≡ take place jumps ++ (eqb byte 0x5b ∷ take size (replicate count false)) =
+      ap (λ n. take n next) goes ∙ take-add place (suc size) next
+      ∙ ap₂ (λ a b. a ++ take (suc size) b) before behind in
+    let bytes : drop there code ≡ drop size rest =
+      ap (λ n. drop n code) goes ∙ sym (drop-drop (suc size) place code) ∙ ap (drop (suc size)) here in
+    let skipped : take size (replicate count false) ++ jumpdests 0 (drop size rest) ≡ jumpdests size rest =
+      ap (λ n. take size (replicate n false) ++ jumpdests 0 (drop size rest)) many ∙ jumpdests-skip size rest in
+    ( ap₂ (λ a b. a ++ jumpdests 0 b) flags bytes
+      ∙ append_assoc (take place jumps) (eqb byte 0x5b ∷ take size (replicate count false)) (jumpdests 0 (drop size rest))
+      ∙ ap (λ it. take place jumps ++ (eqb byte 0x5b ∷ it)) skipped
+      ∙ ap (λ it. take place jumps ++ jumpdests 0 it) (sym here)
+      ∙ done
+    , ap (λ n. drop n next) goes ∙ sym (drop-drop (suc size) place next) ∙ ap (drop (suc size)) behind
+      ∙ drop-replicate size count false ∙ ap (λ n. replicate n false) (omega only goes)
+    , long )
+
+pub find_jumps-loop-place-preserved {𝓁} : needs.find_jumps-loop-place-preserved-goal {𝓁}
+find_jumps-loop-place-preserved known =
+    let code = known.args.code.now in
+    let jumps = known.loop-place.jumps in
+    let place = known.loop-place.place in
+    let byte = known.element-code.value in
+    let next = known.if-byte-lt91.jumps in
+    let there = known.if-byte-lt91.place in
+    let (done, left, long) = known.loop-place.invariant in
+    let inside : place < length code = omega only (known.loop-place-test.is, known.len.ensures.value) in
+    let goes : there ≡ place + suc (data_size byte) = grind only (known.if-byte-lt91.branch, known.ranges-byte.byte) in
+    let flagged : Flagged code jumps next place byte =
+      elim known.if-byte-lt91.branch [
+      | inl way ↦
+          unmarked code jumps next place byte inside left long way.jumps-is (omega only (way.if-byte-lt91.is))
+      | inr way ↦ elim way.if-byte-eq91.branch [
+        | inl one ↦
+            let is : next ≡ set jumps place true =
+              grind only (with_elements, way.jumps-is, one.jumps-is, one.end-value, one.deref_mut.ensures.before,
+                one.deref_mut.ensures.after) in
+            marked code jumps next place byte inside left long is one.if-byte-eq91.is
+        | inr one ↦
+            unmarked code jumps next place byte inside left long (way.jumps-is ∙ one.jumps-is) one.if-byte-eq91.is
+        ]
+      ] in
+    walked code jumps next place byte there inside known.element-code.is goes flagged done
+
+pub find_jumps-returns {𝓁} : needs.find_jumps-returns-goal {𝓁}
+find_jumps-returns known =
+    let code = known.args.code.now in
+    let jumps = known.loop-place.jumps in
+    let place = known.loop-place.place in
+    let (done, left, long) = known.loop-place.invariant in
+    let past : length code ≤ place = omega only (known.loop-place-test.is, known.len.ensures.value) in
+    let all : take place jumps ≡ jumps = take_of_length-le jumps (omega only (past, long)) in
+    let nothing : drop place code ≡ [] = drop_of_length-le code past in
+    sym (append-nil jumps) ∙ ap₂ (λ a b. a ++ jumpdests 0 b) (sym all) (sym nothing) ∙ done
 
 -- ---- The zeros after the code
 

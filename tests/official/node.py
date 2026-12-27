@@ -45,9 +45,14 @@ def ask(url, calls):
         request = urllib.request.Request(url, json.dumps(sent).encode(), {"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=600) as reply:
             found = json.load(reply)
-        for answer in sorted(found, key=lambda it: it["id"]):
+        if not isinstance(found, list):
+            raise RuntimeError(f"the node can't answer {len(some)} calls at once: {found}")
+        # A node may leave one out, or give two for the same call. Then the rest must not move up.
+        by_id = {it.get("id"): it for it in found}
+        for i, call in enumerate(some):
+            answer = by_id.get(i, {})
             if "result" not in answer:
-                raise RuntimeError(f"the node can't answer {some[answer['id']]}: {answer.get('error')}")
+                raise RuntimeError(f"the node can't answer {call}: {answer.get('error')}")
             answers.append(answer["result"])
     return answers
 
@@ -124,11 +129,16 @@ def state(url, places, at):
     return lines.show_accounts(found)
 
 
+def hexes(text):
+    """The digits of some bytes from a node, which has to have sent bytes: anything else could end the line"""
+    return lines.hexes(bytes.fromhex(text.removeprefix("0x")))
+
+
 def show_logs(logs):
     shown = []
     for it in logs:
         topics = ",".join(f"{number(topic):x}" for topic in it["topics"])
-        shown.append(f"{number(it['address']):x}:{topics}:{it['data'][2:] or '-'}")
+        shown.append(f"{number(it['address']):x}:{topics}:{hexes(it['data'])}")
     return ";".join(shown) or "-"
 
 
@@ -161,8 +171,8 @@ def take(url, most_blobs, n):
         "|".join(show_logs(it["logs"]) for it in receipts) or "-",
         ":".join([
             "".join(str(number(tx["type"])) for tx in block["transactions"]),
-            block["receiptsRoot"][2:],
-            block["logsBloom"][2:],
+            hexes(block["receiptsRoot"]),
+            hexes(block["logsBloom"]),
             "?",
         ]),
         "?",

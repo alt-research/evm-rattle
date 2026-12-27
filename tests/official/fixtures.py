@@ -136,7 +136,7 @@ def convert(name, test, entry):
         wrong.append("logs")
     seen = {place: after.get(place, (0, 0, b"", {})) for place in {*after, *wanted}}
     line = [block, hashes if replay.asks_for_hash else "-", *tx.show(), result, lines.show_logs(logs), before]
-    return " ".join([*line, lines.show_accounts(seen), name.replace(" ", "_")]), wrong
+    return " ".join([*line, lines.show_accounts(seen), lines.show_name(name)]), wrong
 
 
 # ---- Blockchain tests
@@ -260,7 +260,7 @@ def convert_block(name, item, chain, forks):
         if (used, output.blob_gas_used) != (header.gas_used, header.blob_gas_used):
             wrong.append("gas")
     fields = ["=", shown, given if replay.asks_for_hash else "-", roots, transactions, withdrawals, *result, before]
-    return " ".join([*fields, after, name.replace(" ", "_")]), wrong, reason
+    return " ".join([*fields, after, lines.show_name(name)]), wrong, reason
 
 
 def convert_chain(name, test):
@@ -339,14 +339,14 @@ def bytes_block(name, item, chain, forks, fork_before):
         other[rng.randrange(len(other))] ^= 1 << rng.randrange(8)
         trial = fork.BlockChain(blocks=list(chain.blocks), state=trie(held), chain_id=chain.chain_id)
         wanted, _ = judge(spec, trial, bytes(other))
-        texts.append(" ".join([*start, other.hex(), wanted, before, f"{name.replace(' ', '_')}~{i}"]))
+        texts.append(" ".join([*start, other.hex(), wanted, before, f"{lines.show_name(name)}~{i}"]))
     wanted, reason = judge(spec, chain, encoded)
     wrong = []
     if (reason is not None) != ("expectException" in item):
         wrong.append(f"the specification refuses it: {reason}" if reason else "the specification doesn't refuse it")
     if name_of_fork not in SCHEDULES:
         return None, wrong, f"block of the fork {name_of_fork}", name_of_fork
-    texts.append(" ".join([*start, encoded.hex(), wanted, before, name.replace(" ", "_")]))
+    texts.append(" ".join([*start, encoded.hex(), wanted, before, lines.show_name(name)]))
     return "\n".join(texts), wrong, reason, name_of_fork if reason is None else fork_before
 
 

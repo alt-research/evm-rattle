@@ -129,6 +129,11 @@ def whole(data):
     return int.from_bytes(data, "big")
 
 
+def show_name(name):
+    """A name as one field, whatever a fixture has put into it: spaces, line ends and control characters become `_`"""
+    return "".join(it if it.isprintable() and it != " " else "_" for it in name) or "_"
+
+
 def split(text, by):
     return [] if text == "-" else [part for part in text.split(by) if part]
 

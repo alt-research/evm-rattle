@@ -9,6 +9,7 @@ You need x86-64 Linux and Rattle beside this repository, at the commit that the
 [README](README.md#quick-start) names. Then:
 
 ```sh
+tools/check_rattle.sh              # are Rattle and Bazel the ones that the proofs were made with?
 bazel build //...                  # the code, its proofs, the tests and the example
 bazel run //evm:evm.dev            # a quick look at one crate's open goals
 ```
@@ -17,7 +18,11 @@ Only the first one counts. `.dev` takes seconds and says which goals are open, b
 gives no verdict.
 
 From a Mac, work on a Linux machine: `tools/sync.sh HOST` copies the checkout
-there, to `evm-rattle` in your home folder.
+there, to `evm-rattle` in your home folder. It deletes what is only there.
+
+`MODULE.bazel.lock` has the hashes of all that Bazel fetches. If a build changes it although you
+changed neither `MODULE.bazel` nor the version of Bazel or Rattle, something else than before was
+fetched. Don't commit that before you know why.
 
 ## Testing
 
@@ -36,8 +41,9 @@ The comparison with Ethereum's own specification needs Python 3.11 or later:
 ```sh
 git clone https://github.com/ethereum/execution-specs ../execution-specs
 git -C ../execution-specs checkout 10b6ce9c664e44099bca63387faf88504fa68e1f
-pip install 'ethereum-types>=0.4.1,<0.5' 'ethereum-rlp>=0.1.6,<0.2' 'pycryptodome>=3.22,<4' \
-    'py-ecc>=8.0.0b2,<9' 'cryptography>=45.0.1,<46' 'spec256k1>=0.2.3,<0.3' 'platformdirs>=4.2,<5' typing_extensions
+pip install --require-hashes --only-binary :all: -r tests/requirements.txt
+
+PYTHONPATH=../execution-specs/src python3 tests/official/test_scripts.py    # the scripts themselves
 
 PYTHONPATH=../execution-specs/src python3 tests/frames/make.py frames.txt 10000 7    # OUT COUNT SEED
 bazel-bin/tests/frames/frames frames.txt

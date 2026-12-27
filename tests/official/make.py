@@ -16,7 +16,8 @@ names are taken, if it is given. The second invents COUNT blocks and runs their 
 invents COUNT whole blocks, with withdrawals and with the system contracts. The fourth takes each block of the
 blockchain tests as it is sent, valid or not, and says whether the specification takes these bytes for a valid block,
 and which hash its header has. The fifth takes each of these blocks also COUNT times with one bit changed. The lines
-go into the folder OUT, spread over as many files as there are cores.
+go into the folder OUT, spread over as many files as there are cores: 00.txt, 01.txt and so on. Files with such names
+that are there already are deleted.
 
 All run https://github.com/ethereum/execution-specs, whose `src` folder has to be on PYTHONPATH, with its dependencies
 installed. It sees nothing but what a line says. For the official tests its answer is compared with the fixture: so the
@@ -67,8 +68,10 @@ def write(out, texts):
     """Spreads texts of whole lines over as many files as there are cores."""
     files = os.cpu_count() or 1
     out.mkdir(parents=True, exist_ok=True)
+    # Only what this has written before: OUT may be a folder with other texts in it.
     for old in out.glob("*.txt"):
-        old.unlink()
+        if old.stem.isdecimal():
+            old.unlink()
     for i in range(files):
         (out / f"{i:02}.txt").write_text("".join(texts[i::files]))
     return files

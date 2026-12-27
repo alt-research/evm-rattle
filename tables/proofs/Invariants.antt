@@ -10,6 +10,9 @@ from Rattle.tables.crate.given use
     layers-folded-given, layers-impl-Layers-V-keys-given, layers-unchanged-given, order-in_order-given
 from Rattle.tables.specs use has, has_place, is_held, layered, nothing, row, update
 from Rattle.tables.specs.Journals use AllFrom, Below, back, places_of, saved, with_starts
+from Rattle.tables.crate.proofs.Tags use AllTagged
+from Rattle.tables.specs.Keyed use is_same, keyed
+from Rattle.word.specs use tag
 from Rattle.tables.specs.Looks use AreLooks, adopted, looked_at
 from Rattle.tables.specs.Order use Climbing, EndsWith, Rising
 from Rattle.std.contracts use
@@ -26,8 +29,12 @@ from std.Path use ◌≡◌
 abbrev pub impl-Table-V-keys {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
     (g : _) → impl-Table-V-keys-given {𝓁, _} g
 impl-Table-V-keys g = record {
-  loop-key = λ now. (key : ℕ)
-    → has key now.keys || is_held (value_of (eqb key) now.key-iterator) ≡ is_held (now.args.self.now key);
+  loop-key = λ now.
+    let secret = now.fields_of-self.secret in
+    AllTagged secret now.key-iterator
+    × ((key : ℕ)
+        → has key now.keys || is_held (value_of (is_same (keyed secret key)) now.key-iterator)
+            ≡ is_held (now.args.self.now key));
 }
 
 -- What was seen so far is in the new list, whose words are all below what is left.
@@ -43,11 +50,18 @@ order-in_order = record {
 abbrev pub grid-impl-Grid-V-places {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
     (g : _) → grid-impl-Grid-V-places-given {𝓁, _} g
 grid-impl-Grid-V-places g = record {
-  loop-row = λ now. (at key : ℕ) → is_held (now.args.self.now at key) ≡ true
-    → has_place at key now.places || is_held (row (value_of (eqb at) now.row-iterator) key) ≡ true;
-  loop-key = λ now. (at key : ℕ) → is_held (now.args.self.now at key) ≡ true
-    → has_place at key now.places || eqb at now.row.now && has key now.key-iterator
-        || is_held (row (value_of (eqb at) now.row-iterator) key) ≡ true;
+  loop-row = λ now.
+    let secret = now.fields_of-self-rows.secret in
+    AllTagged secret now.row-iterator
+    × ((at key : ℕ) → is_held (now.args.self.now at key) ≡ true
+        → has_place at key now.places || is_held (row (value_of (is_same (keyed secret at)) now.row-iterator) key)
+            ≡ true);
+  loop-key = λ now.
+    let secret = now.fields_of-self-rows.secret in
+    (now.row.now.1 ≡ tag secret now.row.now.0)
+    × ((at key : ℕ) → is_held (now.args.self.now at key) ≡ true
+        → has_place at key now.places || eqb at now.row.now.0 && has key now.key-iterator
+            || is_held (row (value_of (is_same (keyed secret at)) now.row-iterator) key) ≡ true);
 }
 
 -- Once the keys that are left are gone too, nothing is in the row.

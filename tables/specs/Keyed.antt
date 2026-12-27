@@ -1,0 +1,26 @@
+-- Keys with their tags. Only speed depends on a tag.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Hash use State, unsigned
+from Rattle.tables.specs.Grids use is_held
+from Rattle.word.specs use tag
+from Rattle.word.types use keys-Secret as Secret
+from native.Bool use eqb
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+use Rattle.std.specs as std_specs
+
+abbrev pub is_same : (it other : ℕ × ℕ) → Bool
+is_same it other = eqb it.1 other.1 && eqb it.0 other.0
+
+abbrev pub hash_of : ℕ × ℕ → State → State
+hash_of it state = unsigned 8 it.1 state
+
+abbrev pub keyed : Secret → (key : ℕ) → ℕ × ℕ
+keyed secret key = (key, tag secret key)
+
+-- Whatever a map holds has the tag that belongs to its key.
+abbrev pub Tagged : {V : Type 0} → Secret → List ((ℕ × ℕ) × V) → Type 0
+Tagged secret map =
+    (it : ℕ × ℕ) → is_held (std_specs.hashed.lookup map (is_same it)) ≡ true → it.1 ≡ tag secret it.0

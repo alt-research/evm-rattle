@@ -1,6 +1,7 @@
 //! Places that changed since the base, over restarts, checkpoints and ways back
 
 use super::*;
+use core::hash::{BuildHasher, FoldState};
 
 fn word(n: u64) -> U256 {
     U256::from_u64(n)
@@ -87,4 +88,64 @@ fn of_shared_again()
     assert!(copy.get(word(1), word(1)).is_none() && copy.get(word(3), word(1)) == Some(&4));
     assert!(copy.keys(word(1)).len() == 1 && journal.keys(word(1)).len() == 1);
     assert!(copy.touched().len() == 0 && names(&journal.touched(), 1, 1));
+}
+
+/// The number of a key among those that all have one hash with the seed that `HashMap` always has. After its lowest
+/// digit, the hasher's state is the next one, so that this leaves it at 0.
+fn colliding(n: u64) -> U256 {
+    let (low, high) = (n ^ 0x243f_6a88_85a3_08d3).carrying_mul(0x9e37_79b9_7f4a_7c15 ^ 16, 0);
+    U256::new(n, low ^ high, 0, 0)
+}
+
+/// These keys do have one hash. If this fails, the tests below try nothing.
+#[test]
+fn keys_that_collide()
+    panics_only_if { ⊤ }
+{
+    let hash = FoldState.hash_one(colliding(0));
+    for n in 1..1000u64 {
+        assert!(FoldState.hash_one(colliding(n)) == hash);
+    }
+}
+
+/// Each access to this table took as long as there are keys in it. That makes hours for all of them.
+#[test]
+fn many_keys_that_collide()
+    panics_only_if { ⊤ }
+{
+    let mut table = Table::new();
+    for n in 0..1_000_000u64 {
+        table.insert(colliding(n), n);
+    }
+    for n in 0..1_000_000u64 {
+        assert!(table.get(colliding(n)) == Some(&n));
+    }
+}
+
+/// So did each to these rows, and to these places in one row.
+#[test]
+fn many_places_that_collide()
+    panics_only_if { ⊤ }
+{
+    let mut grid = Grid::new();
+    for n in 0..300_000u64 {
+        grid.insert(colliding(n), colliding(1), n);
+        grid.insert(colliding(1), colliding(n), n);
+    }
+    for n in 2..300_000u64 {
+        assert!(grid.get(colliding(n), colliding(1)) == Some(&n));
+        assert!(grid.get(colliding(1), colliding(n)) == Some(&n));
+    }
+}
+
+/// A secret counts only before the first table is made.
+#[test]
+fn the_secret_stays()
+    panics_only_if { ⊤ }
+{
+    let mut table = Table::new();
+    table.insert(colliding(1), 1);
+    assert!(!set_secret(Secret { a: 1, b: 2, c: 3, d: 4, e: 5 }));
+    assert!(table.get(colliding(1)) == Some(&1));
+    assert!(secret().a == secret().a && secret().e == secret().e);
 }

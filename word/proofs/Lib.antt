@@ -14,7 +14,7 @@ from native.Bits use
 from native.Nat use div-add-mod', div-lt_iff_lt-mul, mod-eq_of_lt, pow-add, pow-suc, pow-zero
 from std.Logic use inl, inr
 from Rattle.core.specs.Traits.Hash use unsigned
-from Rattle.word.specs.Keys use hash_of
+from Rattle.word.specs.Keys use hash_of, tag
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
 pub mod Bytes
@@ -326,3 +326,27 @@ keys-impl-Hash-for-U256-hash-returns generics known =
         (known.write_u64-2.ensures.value ∙ ap₂ (unsigned 8) d1
           (known.write_u64.ensures.value ∙ ap (λ d. unsigned 8 d start) d0)))
     ∙ ap (λ m. hash_of m start) (sym it.is)
+
+-- The two halves of a product
+halves : (p low high : ℕ) → low < 2 ^ 64 → low + high * 2 ^ 64 ≡ p + 0 → (low ≡ p % 2 ^ 64) × (high ≡ p / 2 ^ 64)
+halves p low high small is = (omega only (small, is), omega only (small, is))
+
+pub keys-impl-U256-tag-returns {𝓁} : needs.keys-impl-U256-tag-returns-goal {𝓁}
+unfolding tag
+keys-impl-U256-tag-returns known =
+    let it = known.fields_of-self in
+    let in_range = known.ranges-fields_of-self in
+    let n = number it.w0 it.w1 it.w2 it.w3 in
+    let d0 : it.w0 ≡ n % 2 ^ 64 = omega only (in_range.self-w0) in
+    let d1 : it.w1 ≡ n / 2 ^ 64 % 2 ^ 64 = omega only (in_range.self-w0, in_range.self-w1) in
+    let d2 : it.w2 ≡ n / 2 ^ 128 % 2 ^ 64 = omega only (in_range.self-w0, in_range.self-w1, in_range.self-w2) in
+    let d3 : it.w3 ≡ n / 2 ^ 192 = omega only (in_range.self-w0, in_range.self-w1, in_range.self-w2) in
+    let first = known.carrying_mul-low in
+    let second = known.carrying_mul-more in
+    let low = halves (known.wrapping_add.result * known.wrapping_add-2.result) first.result.0 first.result.1
+          first.range-field-0 first.ensures.value in
+    let more = halves (known.wrapping_add-3.result * known.wrapping_add-4.result) second.result.0 second.result.1
+          second.range-field-0 second.ensures.value in
+    grind only (it.is, d0, d1, d2, d3, low, more, known.wrapping_add.ensures.value, known.wrapping_add-2.ensures.value,
+      known.wrapping_add-3.ensures.value, known.wrapping_add-4.ensures.value, known.wrapping_add-5.ensures.value,
+      known.wrapping_add-6.ensures.value, known.wrapping_mul.ensures.value, known.wrapping_add-7.ensures.value)

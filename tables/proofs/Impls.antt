@@ -1,0 +1,29 @@
+-- Keys with tags in a hash map: `==` is equality, and equal ones have equal hashes.
+
+from Prim.Native.Nat use ℕ
+use Rattle.core.specs.Traits.Cmp as cmp
+from Rattle.core.specs.Traits.Hash use State, unsigned
+from Rattle.tables.specs.Keyed use hash_of, is_same
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use true
+from std.Path use ap, refl, ◌≡◌
+
+pub keyed-impl-PartialEq-for-Keyed-laws : cmp.IsPartialEquivalence is_same
+keyed-impl-PartialEq-for-Keyed-laws = record {
+  symm = λ x y. grind;
+  trans = λ x y z first second. grind only (first, second);
+}
+
+pub keyed-impl-Eq-for-Keyed-laws : cmp.IsEquivalence is_same
+keyed-impl-Eq-for-Keyed-laws = record {
+  refl = λ x. grind;
+  symm = λ x y. grind;
+  congr = λ x y z first. grind only (first);
+}
+
+pub same_tag : (x y : ℕ × ℕ) → is_same x y ≡ true → x.1 ≡ y.1
+same_tag x y same = grind only (same)
+
+pub keyed-impl-Hash-for-Keyed-respects_eq :
+    (x y : ℕ × ℕ) → is_same x y ≡ true → (state : State) → hash_of x state ≡ hash_of y state
+keyed-impl-Hash-for-Keyed-respects_eq x y same state = ap (λ it. unsigned 8 it state) (same_tag x y same)

@@ -1,0 +1,85 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Changes ⦃this_target : ThisTarget⦄ where
+
+-- A change to what a map holds for a key with its tag is one to what the table holds for the key alone.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Traits.Hash use default_hasher
+from Rattle.std.contracts use
+    collections-hash_map-map-HashMap-kept_invariants-Hidden as HashMap-kept-Hidden,
+    collections-hash_map-map-HashMap-read-Hidden as HashMap-read-Hidden
+from Rattle.std.specs.Collections.Hashed use Assigns, Lends, Map, lookup
+from Rattle.std.specs.Lemmas.Lookups use with_maps
+from Rattle.tables.crate.needs use
+    impl-Table-V-get_mut-returns-goal, impl-Table-V-get_or_insert-returns-clause-new-goal,
+    impl-Table-V-insert-returns-clause-new-goal, impl-Table-V-remove-returns-clause-new-goal
+from Rattle.tables.crate.proofs.Tags use same_keyed
+from Rattle.tables.specs use Lent, held, update
+from Rattle.tables.specs.Keyed use hash_of, is_same, keyed
+from Rattle.word.types use keys-Secret as Secret
+from RattleOwnership.References use MutValue
+from std.Bool use cond
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, subst₂, sym, ◌∙◌, ◌≡◌
+
+pub assigned : {V : Type 0} (hash : ℕ × ℕ → ℕ → Type 0) (secret : Secret) (key : ℕ) (value : Option V)
+    (old new : Map (ℕ × ℕ) V) (it : ℕ × ℕ)
+    → it ≡ keyed secret key → Assigns is_same hash (is_same it) value old new
+    → held secret new ≡ update (held secret old) key value
+assigned hash secret key value old new it is assigns =
+    fun_ext λ other.
+      assigns.lookups (keyed secret other)
+      ∙ ap (λ first. cond (is_same first (keyed secret other)) value (held secret old other)) is
+      ∙ ap (λ same. cond same value (held secret old other)) (same_keyed secret key other)
+
+pub lent : {V : Type 0} (hash : ℕ × ℕ → ℕ → Type 0) (secret : Secret) (key : ℕ) (old new : Map (ℕ × ℕ) V)
+    (it : ℕ × ℕ) (result : Option (MutValue V))
+    → it ≡ keyed secret key → Lends is_same hash (is_same it) old new result
+    → Lent key (held secret old) (held secret new) result
+lent _ secret _ old _ _ none is lends =
+    (ap (λ it. lookup old (is_same it)) (sym is) ∙ lends.0, ap (held secret) lends.1)
+lent hash secret key old new it (some value) is lends =
+    (ap (λ it. lookup old (is_same it)) (sym is) ∙ sym lends.0,
+      assigned hash secret key (some value.new) old new it is lends.1)
+
+pub impl-Table-V-get_mut-returns {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    impl-Table-V-get_mut-returns-goal {𝓁}
+impl-Table-V-get_mut-returns generics known =
+    let own = known.fields_of-self in
+    let it = lent _ own.secret known.args.key own.map known.borrow-get_mut.new known.new.result known.get_mut.result
+          known.new.ensures.value (known.get_mut.ensures.value default_hasher) in
+    subst₂ (λ old new. Lent known.args.key old new known.get_mut.result) (sym own.is) (sym known.end-self) it
+
+pub impl-Table-V-insert-returns-clause-new {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    impl-Table-V-insert-returns-clause-new-goal {𝓁}
+impl-Table-V-insert-returns-clause-new generics known =
+    let own = known.fields_of-self in
+    known.end-self
+    ∙ assigned _ own.secret known.args.key (some known.args.value) own.map known.borrow-insert.new known.new.result
+        known.new.ensures.value (known.insert.ensures.value default_hasher).1
+    ∙ ap (λ old. update old known.args.key (some known.args.value)) (sym own.is)
+
+pub impl-Table-V-remove-returns-clause-new {𝓁} : ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    impl-Table-V-remove-returns-clause-new-goal {𝓁}
+impl-Table-V-remove-returns-clause-new generics known =
+    let own = known.fields_of-self in
+    known.end-self
+    ∙ assigned _ own.secret known.args.key none own.map known.borrow-remove.new known.new.result
+        known.new.ensures.value (known.remove.ensures.value default_hasher).1
+    ∙ ap (λ old. update old known.args.key none) (sym own.is)
+
+pub impl-Table-V-get_or_insert-returns-clause-new {𝓁} :
+    ⦃read : HashMap-read-Hidden {𝓁}⦄ ⦃keeps : HashMap-kept-Hidden {𝓁}⦄ →
+    impl-Table-V-get_or_insert-returns-clause-new-goal {𝓁}
+impl-Table-V-get_or_insert-returns-clause-new generics known =
+    let own = known.fields_of-self in
+    let entry = known.entry.result in
+    let value = known.or_insert.result.new in
+    let gives = known.or_insert.ensures.value default_hasher known.new.result known.entry.ensures.is_for in
+    let same = known.entry.ensures.same default_hasher in
+    known.end-self
+    ∙ ap (held own.secret) known.entry.ensures.writes_back
+    ∙ assigned _ own.secret known.args.key (some value) entry.map.old entry.map.new known.new.result
+        known.new.ensures.value gives.assigns
+    ∙ ap (λ old. update old known.args.key (some value))
+        ((fun_ext λ other. same.lookups (keyed own.secret other)) ∙ sym own.is)

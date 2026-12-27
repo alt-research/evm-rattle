@@ -1,34 +1,33 @@
 //! Tables with two keys: an account's row, and a place in it
 
 use crate::Table;
-use std::collections::HashMap;
 use std::marker::Model;
 use word::U256;
 
 /// Holds at most one value for each pair of words.
 #[derive(Drop)]
 pub struct Grid<V> {
-    rows: HashMap<U256, Table<V>>,
-    ghost finite: { specs.Finite (specs.grid (specs.held rows)) },
+    rows: Table<Table<V>>,
+    ghost finite: { specs.Finite (specs.grid rows) },
 }
 
 impl<V> Model for Grid<V> {
     ghost Value = { ℕ → ℕ → Option V };
-    ghost Grid = { λ rows. specs.grid (specs.held rows) };
+    ghost Grid = { λ rows. specs.grid rows };
 }
 
 impl<V> Grid<V> {
     pub fn new() -> Grid<V>
         ensures { result ≡ specs.empty_grid }
     {
-        Grid { rows: HashMap::new() }
+        Grid { rows: Table::new() }
     }
 
     #[inline]
     pub fn get(&self, row: U256, key: U256) -> Option<&V>
         ensures { specs.seen result ≡ self.now row key }
     {
-        self.rows.get(&row)?.get(key)
+        self.rows.get(row)?.get(key)
     }
 
     /// Returns what was there.
@@ -39,7 +38,8 @@ impl<V> Grid<V> {
         ensures old { result ≡ self.old row key }
         ensures new { self.new ≡ specs.put self.old row key (Some value) }
     {
-        self.rows.entry(row).or_insert(Table::new()).insert(key, value)
+        let secret = self.rows.secret;
+        self.rows.get_or_insert(row, Table::with_secret(secret)).insert(key, value)
     }
 
     /// Returns what was there.
@@ -48,7 +48,7 @@ impl<V> Grid<V> {
         ensures old { result ≡ self.old row key }
         ensures new { self.new ≡ specs.put self.old row key None }
     {
-        self.rows.get_mut(&row)?.remove(key)
+        self.rows.get_mut(row)?.remove(key)
     }
 
     /// Only finitely many places hold something. This does nothing when it runs.
@@ -63,7 +63,7 @@ impl<V> Grid<V> {
     pub fn keys(&self, row: U256) -> Vec<U256>
         ensures { (key : ℕ) → specs.has key result ≡ specs.is_held (self.now row key) }
     {
-        match self.rows.get(&row) {
+        match self.rows.get(row) {
             Some(table) => table.keys(),
             None => Vec::new(),
         }
@@ -74,9 +74,9 @@ impl<V> Grid<V> {
         ensures { (row key : ℕ) → specs.is_held (self.now row key) ≡ true → specs.has_place row key result ≡ true }
     {
         let mut places = Vec::new();
-        for (row, table) in self.rows.iter() {
+        for (row, table) in self.rows.map.iter() {
             for key in table.keys() {
-                places.push((*row, key));
+                places.push((row.key(), key));
             }
         }
         places

@@ -1,0 +1,106 @@
+//! Keys with tags that nobody can foresee
+//!
+//! `HashMap` hashes with a seed that everyone knows, so a contract could pick places that all have one hash. Each access
+//! would then look at all of them, for the gas of a single one. So a map here hashes only a key's tag, and that depends
+//! on a secret which this program picks when it starts.
+//!
+//! What a table holds never depends on the secret. The clauses say so, since they hold for any.
+
+use core::hash::{DefaultHasher, Hash, Hasher};
+use core::sync::SetOnce;
+use std::marker::Model;
+use word::{Secret, U256};
+
+/// The secret of all tables, once one was made
+static SECRET: SetOnce<Secret> = SetOnce::new();
+
+/// A key, and its tag
+#[derive(Clone, Copy)]
+pub struct Keyed {
+    key: U256,
+    tag: u64,
+}
+
+impl Model for Keyed {
+    ghost Value = { ℕ × ℕ };
+    ghost Keyed = { λ key tag. (key, tag) };
+}
+
+impl Keyed {
+    #[inline]
+    pub fn new(key: U256, secret: &Secret) -> Keyed
+        ensures { result ≡ specs.keyed secret.now key }
+    {
+        Keyed { key, tag: key.tag(secret) }
+    }
+
+    #[inline]
+    pub fn key(&self) -> U256
+        ensures { result ≡ self.now.0 }
+    {
+        self.key
+    }
+}
+
+impl PartialEq for Keyed {
+    ghost eq = { specs.is_same };
+
+    #[inline]
+    fn eq(&self, other: &Keyed) -> bool {
+        self.tag == other.tag && self.key == other.key
+    }
+}
+
+impl Eq for Keyed {}
+
+impl Hash for Keyed {
+    ghost hash = { specs.hash_of };
+
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.tag);
+    }
+}
+
+/// Makes a secret from where the system has put this program, its stack and its heap. Linux picks these places anew for
+/// each process, unless someone has turned that off.
+fn from_places() -> Secret {
+    let here = 0u64;
+    let there = Box::new(0u64);
+    let program = (&SECRET as *const SetOnce<Secret>).addr() as u64;
+    let stack = (&here as *const u64).addr() as u64;
+    let heap = (&*there as *const u64).addr() as u64;
+    let number = |which: u64| {
+        let mut hasher = DefaultHasher::new_with_keys(program, stack);
+        hasher.write_u64(heap);
+        hasher.write_u64(which);
+        hasher.finish()
+    };
+    Secret { a: number(0), b: number(1), c: number(2), d: number(3), e: number(4) }
+}
+
+/// The secret for a new table. All get the same one, but for those that are made while another thread picks it.
+#[inline]
+pub fn secret() -> Secret {
+    match SECRET.get() {
+        Some(secret) => *secret,
+        None => pick(),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn pick() -> Secret {
+    let secret = from_places();
+    let _ = SECRET.set(secret);
+    match SECRET.get() {
+        Some(first) => *first,
+        None => secret,
+    }
+}
+
+/// Sets the secret of all tables that are made from now on. Where the system doesn't put programs in random places, call
+/// this with random numbers before anything else here. It returns false if there was a secret already.
+pub fn set_secret(secret: Secret) -> bool {
+    SECRET.set(secret).is_ok()
+}

@@ -13,11 +13,19 @@ pub fn listed(items: &[u8]) -> Vec<u8>
     out
 }
 
-/// The bytes that say what a transaction is: the ones that are signed over, hashed, and put in the trie
+/// The bytes that say what a transaction is: the ones that are signed over, hashed, and put in the trie. There are
+/// none for a string that doesn't start with a type, such as a legacy transaction that isn't a list of its own. So
+/// nothing takes it for a transaction.
 pub fn sent(entry: &Entry) -> Vec<u8>
     ensures { result ≡ specs.sent entry.now }
 {
-    if entry.is_typed { entry.bytes.to_vec() } else { listed(&entry.bytes) }
+    if !entry.is_typed {
+        return listed(&entry.bytes);
+    }
+    if entry.bytes.len() > 0 && entry.bytes[0] >= 0x80 {
+        return Vec::new();
+    }
+    entry.bytes.to_vec()
 }
 
 /// A withdrawal as it stands in a block, and in the trie of withdrawals

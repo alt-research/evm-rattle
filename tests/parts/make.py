@@ -5,7 +5,8 @@
 It runs https://github.com/ethereum/execution-specs, whose `src` folder has to be on PYTHONPATH, with its dependencies
 installed. Each line is BYTES and then `none`, or HEADER TRANSACTIONS WITHDRAWALS: the header's bytes, each
 transaction as `t` and its bytes if it has a type and as `l` and its bytes if it is a legacy one, and each withdrawal
-as its four numbers and its bytes, with colons between them.
+as its four numbers and its bytes, with colons between them. A string that starts with 0x80 or more is there as `x`
+and its bytes: execution-specs reads it in a block, but it starts with no type, and `bodies` gives it out as no bytes.
 
 `bodies` doesn't look into the header or into a legacy transaction, which `headers` and `signed` read. So before
 execution-specs reads a block here, the bytes inside the header and inside each legacy transaction become zeros, which
@@ -108,7 +109,7 @@ def answer(encoded):
     sent = []
     for it in parts[1]:
         if isinstance(it, bytes):
-            sent.append("t" + it.hex())
+            sent.append(("x" if it[:1] >= b"\x80" else "t") + it.hex())
         else:
             start, end = next(legacy)
             sent.append("l" + encoded[start:end].hex())

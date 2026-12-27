@@ -168,6 +168,10 @@ class Program:
             takes, gives = SHAPE[name]
             while self.depth < takes or (takes and self.depth < 900 and random.random() < 0.5):
                 self.push(number())
+            if name in ("SDIV", "SMOD") and random.random() < 0.1:
+                # The one quotient that doesn't fit
+                self.push(2**256 - 1)
+                self.push(2**255)
             self.op(name, takes, gives)
         elif kind < 42:
             self.push(number(), random.choice([None, 32]))

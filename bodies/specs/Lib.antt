@@ -5,11 +5,12 @@
 pub mod Lemmas
 
 from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from native.Bool use ltb
 pub from Rattle.rlp.specs use fixed, number, sequence, string
 pub from Rattle.signed.specs use Each, each
 from RattleGenerated.Prelude use ⊤
 from std.Bool use Bool, cond
-from std.List use List, [], ◌++◌
+from std.List use List, [], ◌++◌, ◌∷◌
 
 -- ---- What is sent
 
@@ -49,10 +50,16 @@ encode block =
       ++ (sequence (each entry block.transactions)
       ++ (sequence [] ++ sequence (each withdrawal block.withdrawals))))
 
+-- A type is 0x7f at most, so that no string of bytes with a type is also a legacy transaction, whose first byte is
+-- 0xc0 or more. A string that starts with no type has no bytes here, and so it is no transaction. EIP-2718
+abbrev pub with_type : List ℕ → List ℕ
+with_type [] = []
+with_type (first ∷ rest) = cond (ltb first 0x80) (first ∷ rest) []
+
 -- The bytes that say what a transaction is: the ones that are signed over, hashed, and put in the trie of
 -- transactions. EELS: encode_transaction
 abbrev pub sent : Entry → List ℕ
-sent it = cond it.is_typed it.bytes (sequence it.bytes)
+sent it = cond it.is_typed (with_type it.bytes) (sequence it.bytes)
 
 -- ---- The sizes of the fields
 

@@ -102,7 +102,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
 | ✅ By our specification, a block has one outcome and one world only, unless it asks one of the five contracts without a proof. So `execute_block` refuses no other valid block | **Proved** |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
-| ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. The five contracts without a proof aren't covered, nor is waiting for another thread, nor running out of memory or stack | **Proved** |
+| ✅ Nothing panics or runs forever: no opcode, and no run, since each turn uses gas up. That covers the five contracts without a proof too, but not waiting for another thread, nor running out of memory or stack | **Proved** |
 | ✅ By our specification, every message and every transaction comes to an outcome | **Proved** |
 | ✅ The programs have no undefined behaviour, down to the executable, on a processor and a Linux that behave as Rattle models them | **Proved** |
 | 🧪 Our specification says what Ethereum does | **Tested** with Ethereum's official tests and against execution-specs, and read beside it |
@@ -261,7 +261,7 @@ flowchart LR
 
 Rattle's tactics close most goals by themselves. The rest took about 35,000 lines of
 lemmas, for 25,000 lines of code with its tests and 7,000 of specification. The crate `curves`,
-2,200 lines, isn't counted, since only its safety is proved.
+1,900 lines, isn't counted, since only its safety is proved, and that it ends.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
 a jump without its condition, a wrong rotation and a wrong padding byte in
@@ -532,8 +532,8 @@ node that holds money. As far as we know, this is missing:
 
 - **An audit by people who didn't write it,** first of `specs/` beside execution-specs, since a
   mistake there passes every proof.
-- **Proofs of the five contracts** in `curves`. Until then a wrong pairing, a panic or an endless
-  loop in there is ruled out by tests only.
+- **Proofs of the five contracts** in `curves`. It is proved that they end and don't panic, but
+  only tests say that a pairing comes out right.
 - **A bound on time.** Nothing proves how long a block takes. Somebody who writes contracts for it
   can look for the slowest one, and for keys that collide in the hash tables.
 - **A tool chain that has been used for longer.** Rattle and AnTT are research previews. Rattle's

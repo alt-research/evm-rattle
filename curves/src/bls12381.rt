@@ -1,0 +1,315 @@
+//! The pairing of BLS12-381 and the maps to it, in the encoding of EIP-2537, and the check of a KZG proof for EIP-4844
+
+use crate::constants::{G2_H_EFF, KZG_S_G2};
+use crate::mapping;
+use fp381::{Fp, Fp2, Fp6, Fp12, G1, G2, Limbs};
+use word::U256;
+
+/// The order of the groups
+const ORDER: U256 = U256::new(0xffffffff00000001, 0x53bda402fffe5bfe, 0x3339d80809a1d805, 0x73eda753299d7d48);
+
+/// Minus the curve's parameter x, which has 64 binary digits
+const X: u64 = 0xd201000000010000;
+
+/// 1 - x, which clears the cofactor of G1
+const ONE_MINUS_X: U256 = U256::new(0xd201000000010001, 0, 0, 0);
+
+// The generators of both groups, by their digits, the lowest first
+const G1_X: [u64; 6] = [
+    0xfb3af00adb22c6bb,
+    0x6c55e83ff97a1aef,
+    0xa14e3a3f171bac58,
+    0xc3688c4f9774b905,
+    0x2695638c4fa9ac0f,
+    0x17f1d3a73197d794,
+];
+const G1_Y: [u64; 6] = [
+    0x0caa232946c5e7e1,
+    0xd03cc744a2888ae4,
+    0x00db18cb2c04b3ed,
+    0xfcf5e095d5d00af6,
+    0xa09e30ed741d8ae4,
+    0x08b3f481e3aaa0f1,
+];
+const G2_X: [[u64; 6]; 2] = [
+    [
+        0xd48056c8c121bdb8,
+        0x0bac0326a805bbef,
+        0xb4510b647ae3d177,
+        0xc6e47ad4fa403b02,
+        0x260805272dc51051,
+        0x024aa2b2f08f0a91,
+    ],
+    [
+        0xe5ac7d055d042b7e,
+        0x334cf11213945d57,
+        0xb5da61bbdc7f5049,
+        0x596bd0d09920b61a,
+        0x7dacd3a088274f65,
+        0x13e02b6052719f60,
+    ],
+];
+const G2_Y: [[u64; 6]; 2] = [
+    [
+        0xe193548608b82801,
+        0x923ac9cc3baca289,
+        0x6d429a695160d12c,
+        0xadfd9baa8cbdd3a7,
+        0x8cc9cdc6da2e351a,
+        0x0ce5d527727d6e11,
+    ],
+    [
+        0xaaa9075ff05f79be,
+        0x3f370d275cec1da1,
+        0x267492ab572e99ab,
+        0xcb3e287e85a763af,
+        0x32acd2b02bc28b99,
+        0x0606c4a02ea734cc,
+    ],
+];
+
+/// A point of the twist as (X, Y, Z), which stands for (X / Z, Y / Z). Z isn't 0.
+#[derive(Clone, Copy)]
+struct Projective {
+    x: Fp2,
+    y: Fp2,
+    z: Fp2,
+}
+
+fn one() -> Fp12 {
+    let zero = Fp6 { c0: Fp2::zero(), c1: Fp2::zero(), c2: Fp2::zero() };
+    Fp12 { c0: Fp6 { c0: Fp2::one(), c1: Fp2::zero(), c2: Fp2::zero() }, c1: zero }
+}
+
+fn is_one(a: Fp12) -> bool {
+    a.c0.c0.is(Fp2::one())
+        && a.c0.c1.is_zero()
+        && a.c0.c2.is_zero()
+        && a.c1.c0.is_zero()
+        && a.c1.c1.is_zero()
+        && a.c1.c2.is_zero()
+}
+
+/// `f` times the tangent at `t`, at the curve's point `p`, and twice `t`
+///
+/// The line is that of slope 3 x^2 / 2 y, times 2 Y Z. A factor of the quadratic extension is lost in the final
+/// exponentiation. The point's coordinates are four times those of the usual formulas, to save the halves.
+fn double_step(f: Fp12, t: Projective, p: (Fp, Fp)) -> (Fp12, Projective) {
+    let yy = t.y.square();
+    let zz = t.z.square();
+    let xx = t.x.square();
+    let yz = t.y.mul(t.z);
+    // Three times the b of the twist, 4 (1 + u), times Z^2
+    let b = zz.by_xi();
+    let two = b.add(b);
+    let four = two.add(two);
+    let ez = four.add(four).add(four);
+    let fz = ez.add(ez).add(ez);
+    let triple = xx.add(xx).add(xx);
+    let constant = yy.sub(ez);
+    let linear = triple.scale(p.0).neg();
+    let height = yz.add(yz).scale(p.1);
+    let xy = t.x.mul(t.y);
+    let sum = yy.add(fz);
+    let ee = ez.square();
+    let two = ee.add(ee);
+    let four = two.add(two);
+    let twelve = four.add(four).add(four);
+    let cube = yy.mul(yz);
+    let two_cubes = cube.add(cube);
+    let four_cubes = two_cubes.add(two_cubes);
+    let twice = Projective {
+        x: xy.add(xy).mul(yy.sub(fz)),
+        y: sum.square().sub(twelve),
+        z: four_cubes.add(four_cubes),
+    };
+    (f.mul_by_line(constant, linear, height), twice)
+}
+
+/// `f` times the line through `t` and `q`, and the sum of both points
+///
+/// The line is that of slope (Y - y Z) / (X - x Z), times X - x Z.
+fn add_step(f: Fp12, t: Projective, q: (Fp2, Fp2), p: (Fp, Fp)) -> (Fp12, Projective) {
+    let theta = t.y.sub(q.1.mul(t.z));
+    let lambda = t.x.sub(q.0.mul(t.z));
+    let constant = theta.mul(q.0).sub(lambda.mul(q.1));
+    let linear = theta.scale(p.0).neg();
+    let height = lambda.scale(p.1);
+    let c = theta.square();
+    let d = lambda.square();
+    let cube = lambda.mul(d);
+    let g = t.x.mul(d);
+    let h = cube.add(t.z.mul(c)).sub(g.add(g));
+    let sum = Projective {
+        x: lambda.mul(h),
+        y: theta.mul(g.sub(h)).sub(cube.mul(t.y)),
+        z: t.z.mul(cube),
+    };
+    (f.mul_by_line(constant, linear, height), sum)
+}
+
+/// Miller's loop for two points of the pairing's order, so that no step meets infinity
+fn miller_loop(q: (Fp2, Fp2), p: (Fp, Fp)) -> Fp12 {
+    let mut f = one();
+    let mut t = Projective { x: q.0, y: q.1, z: Fp2::one() };
+    let mut left = 63u32;
+    while left > 0 {
+        left -= 1;
+        (f, t) = double_step(f.square(), t, p);
+        if X >> left & 1 == 1 {
+            (f, t) = add_step(f, t, q, p);
+        }
+    }
+    f
+}
+
+/// `product` times what Miller's loop gives for a pair, which is one if either point is infinity
+fn times_pair(product: Fp12, p: Option<(Fp, Fp)>, q: Option<(Fp2, Fp2)>) -> Fp12 {
+    if let (Some(p), Some(q)) = (p, q) { product.mul(miller_loop(q, p)) } else { product }
+}
+
+/// Whether a product of pairings is one, from the product of what Miller's loop gave. The loop's count is minus x. That
+/// inverts each factor, which doesn't matter for a comparison with one.
+fn comes_to_one(product: Fp12) -> bool {
+    is_one(hard_power(product.easy_power()))
+}
+
+/// The power x, for `a` in the cyclotomic subgroup, where the square of Granger and Scott is the square, and conjugation
+/// inverts. It is proved so, and that the easy power lands there.
+fn to_x(a: Fp12) -> Fp12 {
+    let mut result = one();
+    let mut left = 64u32;
+    while left > 0 {
+        left -= 1;
+        result = result.cyclotomic_square();
+        if X >> left & 1 == 1 {
+            result = result.mul(a);
+        }
+    }
+    result.conjugate()
+}
+
+/// The power 3 (p^4 - p^2 + 1) / r, which is
+/// (x - 1)^2 (x + p) (x^2 + p^2 - 1) + 3. The factor of three doesn't divide
+/// r, so the result is one exactly if it is without the factor.
+fn hard_power(f: Fp12) -> Fp12 {
+    let a = to_x(f).mul(f.conjugate());
+    let a = to_x(a).mul(a.conjugate());
+    let b = to_x(a).mul(a.frobenius());
+    let squared = b.frobenius().frobenius();
+    let c = to_x(to_x(b)).mul(squared).mul(b.conjugate());
+    c.mul(f.mul(f).mul(f))
+}
+
+/// Whether the product of the pairings of all pairs is one, or nothing if a pair isn't one of points. Each pair has 384
+/// bytes.
+pub fn pairing(input: &[u8]) -> Option<bool> {
+    if input.len() % 384 != 0 {
+        return None;
+    }
+    let mut product = one();
+    let mut rest = input;
+    while rest.len() >= 384 {
+        let p = bls12381::point1(rest, 0)?;
+        let q = bls12381::point2(rest, 128)?;
+        product = times_pair(product, p, q);
+        rest = &rest[384..];
+    }
+    Some(comes_to_one(product))
+}
+
+/// BLS12_MAP_FP_TO_G1
+pub fn map_to_g1(input: &[u8]) -> Option<[u8; 128]> {
+    if input.len() != 64 {
+        return None;
+    }
+    let point = mapping::map_to_g1(bls12381::read(input, 0)?)?;
+    Some(bls12381::encode1(G1::from_affine(point).mul(ONE_MINUS_X)))
+}
+
+/// BLS12_MAP_FP2_TO_G2
+pub fn map_to_g2(input: &[u8]) -> Option<[u8; 256]> {
+    if input.len() != 128 {
+        return None;
+    }
+    let u = Fp2::new(bls12381::read(input, 0)?, bls12381::read(input, 64)?);
+    let point = G2::from_affine(mapping::map_to_g2(u)?);
+    let mut sum = G2::infinity();
+    let mut left = 640;
+    while left > 0 {
+        left -= 1;
+        sum = sum.double();
+        if G2_H_EFF[left / 64] >> (left % 64) & 1 == 1 {
+            sum = sum.add(point);
+        }
+    }
+    Some(bls12381::encode2(sum))
+}
+
+/// Whether one number is above another, of six digits with the lowest first
+fn is_above(a: [u64; 6], b: [u64; 6]) -> bool {
+    let mut i = 6;
+    while i > 0 {
+        i -= 1;
+        if a[i] != b[i] {
+            return a[i] > b[i];
+        }
+    }
+    false
+}
+
+/// The compressed point in the 48 bytes from `at` on, where `Some(None)` is infinity, or nothing if there is no point of
+/// the group there. The highest three bits say that it is compressed, that it is infinity, and that y is the larger one.
+fn read_compressed(input: &[u8], at: usize) -> Option<Option<(Fp, Fp)>>
+    requires { at + 48 ≤ length input.now }
+{
+    let flags = input[at] >> 5;
+    let mut padded = [0; 64];
+    padded[16..].copy_from_slice(&input[at..at + 48]);
+    padded[16] &= 0x1f;
+    if flags & 4 == 0 {
+        return None;
+    }
+    let x = bls12381::read(&padded, 0)?;
+    if flags & 2 != 0 {
+        // Infinity has no sign and no other bits.
+        return if flags & 1 == 0 && x.is_zero() { Some(None) } else { None };
+    }
+    let four = Fp::of(Limbs::new(4, 0, 0, 0, 0, 0));
+    let y = x.square().mul(x).add(four).sqrt()?;
+    let is_large = is_above(y.number().digits(), y.neg().number().digits());
+    let y = if is_large == (flags & 1 == 1) { y } else { y.neg() };
+    let point = Some((x, y));
+    if G1::from_affine(point).mul(ORDER).is_infinity() { Some(point) } else { None }
+}
+
+/// The order of the groups minus the number in the 32 bytes from `at` on, or nothing if that isn't below the order
+fn minus_scalar(input: &[u8], at: usize) -> Option<U256>
+    requires { at + 32 ≤ length input.now }
+{
+    let value = U256::read(input, at);
+    if value.is_below(ORDER) { Some(ORDER.sub(value)) } else { None }
+}
+
+/// Whether the polynomial behind a commitment takes the value y at z. The input of 192 bytes has a hash of the
+/// commitment, then z, y, the commitment and the proof.
+pub fn verify_kzg_proof(input: &[u8]) -> Option<bool>
+    requires { length input.now ≡ 192 }
+{
+    let commitment = read_compressed(input, 96)?;
+    let proof = read_compressed(input, 144)?;
+    let minus_z = minus_scalar(input, 32)?;
+    let minus_y = minus_scalar(input, 64)?;
+
+    let element = |digits: &[u64; 6]| Fp::of(Limbs::of(digits));
+    let pair = |digits: &[[u64; 6]; 2]| Fp2::new(element(&digits[0]), element(&digits[1]));
+    let generator1 = (element(&G1_X), element(&G1_Y));
+    let generator2 = (pair(&G2_X), pair(&G2_Y));
+    let s = (pair(&KZG_S_G2[0]), pair(&KZG_S_G2[1]));
+
+    // e(C - y G1, -G2) e(proof, (s - z) G2) is one.
+    let left = G1::from_affine(commitment).add(G1::from_affine(Some(generator1)).mul(minus_y));
+    let right = G2::from_affine(Some(s)).add(G2::from_affine(Some(generator2)).mul(minus_z));
+    let product = times_pair(one(), left.to_affine(), Some((generator2.0, generator2.1.neg())));
+    Some(comes_to_one(times_pair(product, proof, right.to_affine())))
+}

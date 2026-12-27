@@ -4,8 +4,8 @@
 
 It runs the Osaka fork of https://github.com/ethereum/execution-specs, whose `src` folder has to be on PYTHONPATH, with
 its dependencies installed. SPECS is that repository's folder, where the official inputs are: all of those are used, and
-then COUNT random ones for each contract. Each line is ADDRESS GAS INPUT RESULT, where RESULT is `fails`, or the gas that
-is left and the output.
+then COUNT random ones for each contract, and a tenth as many from `hostile.py`, which are made to be hostile. Each line
+is ADDRESS GAS INPUT RESULT, where RESULT is `fails`, or the gas that is left and the output.
 """
 
 import json
@@ -23,6 +23,8 @@ from ethereum.forks.osaka.vm.exceptions import ExceptionalHalt
 from ethereum.forks.osaka.vm.precompiled_contracts.mapping import PRE_COMPILED_CONTRACTS
 from ethereum_types.bytes import Bytes
 from ethereum_types.numeric import Uint
+
+import hostile
 
 out, specs = sys.argv[1], Path(sys.argv[2])
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 100
@@ -266,6 +268,9 @@ for address, make, times in [
     (0x100, p256, count),
 ]:
     for _ in range(times):
+        add(address, make())
+for address, make in hostile.MAKERS.items():
+    for _ in range(few):
         add(address, make())
 
 kinds = {}

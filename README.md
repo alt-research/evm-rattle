@@ -220,7 +220,8 @@ mainnet had after Osaka, only changed how many blobs fit in a block, and that is
 | Two more contracts that ask something of the beacon chain | [8282](https://eips.ethereum.org/EIPS/eip-8282) |
 | Each block has a list of the accounts and slots that it reads and writes | [7928](https://eips.ethereum.org/EIPS/eip-7928) |
 
-Amsterdam isn't final, so this follows it as of the commit that [SOUNDNESS.md](SOUNDNESS.md) names.
+Amsterdam is live on the test networks Sepolia and Hoodi, and not on mainnet yet. This follows it as
+of the commit that [SOUNDNESS.md](SOUNDNESS.md) names.
 
 ## Formal verification
 
@@ -329,6 +330,7 @@ word for what they do.
 | [`tests/official`](tests/official) `--random` | whole transactions in random blocks, with execution-specs | Osaka: 60,000 blocks with 180,137 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 179,878 transactions, 0 failed |
 | [`tests/official`](tests/official) `--random-blocks` | random whole blocks, with execution-specs | Osaka: 60,000 blocks with 147,604 transactions, 0 failed<br>Amsterdam: 60,000 blocks with 148,103 transactions, 0 failed |
 | [`tests/official/node.py`](tests/official/node.py) | whole blocks of the public testnet Hoodi, with what an Erigon node says of them | 2,997 blocks with 106,102 transactions, 0 failed |
+| [`tests/official/live.py`](tests/official/live.py) | whole Amsterdam blocks of the public testnets Sepolia and Hoodi, as they were sent, with what a public node says of them. All that `apply` checks is checked, but the root of the state is over the accounts that a block looks at | 210 blocks with 24,649 transactions of all five types, 0 failed |
 | [`tests/official/follow.py`](tests/official/follow.py) | a chain from its genesis, by the bytes of its blocks alone: each block is applied to what the one before has left, and checked against its own header, whose state root is over the whole state. The chain is a private network of geth, reth and Nethermind with spammers and fuzzers | 400 blocks with 28,696 transactions of all five types, 6,353 withdrawals and 1,489 requests, 0 failed |
 | [`tests/decoding`](tests/decoding) | signed transactions from their bytes, with execution-specs: all in the official tests, random ones, and random ones with a mistake | 25,969 official transactions, 500,000 random ones and 500,000 with a mistake: 0 differ |
 | [`tests/parts`](tests/parts) | a block's parts from its bytes, with execution-specs: every block of the official tests, valid or not, random ones, and random ones with a mistake | 39,199 official blocks, 100,000 random ones and 100,000 with a mistake: 0 differ |

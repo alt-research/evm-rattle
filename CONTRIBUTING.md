@@ -172,6 +172,19 @@ bazel-bin/tests/official/official blocks/*.txt
 It works for chains with the rules of Osaka, and takes the limit of 21 blobs that mainnet has since BPO2, or another one
 with `--blobs`.
 
+For chains that follow Amsterdam there is `live.py`, which needs no tracing. The access list of a block says what the
+block looks at and what it leaves there, so a public node will do, for blocks whose state it still has. The program gets
+each block as it was sent, and checks all of it: the signatures, the header, the gas, the receipts, the requests, the
+access list and the state that the block looks at. Only the root of the state in the header is another one, over these
+accounts alone.
+
+```sh
+python3 tests/official/live.py live http://127.0.0.1:8545 12420280-12420289    # OUT URL FIRST-LAST..
+bazel-bin/tests/official/official live/*.txt
+```
+
+If the node says that it has too much to do, `live.py` waits as long as the node wants.
+
 ### A chain from its genesis
 
 `follow.py` needs no state from a node: only the chain's genesis file and the bytes of its blocks, as

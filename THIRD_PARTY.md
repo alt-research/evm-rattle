@@ -10,6 +10,7 @@ what they follow:
 | The same | [Ethereum Improvement Proposals](https://github.com/ethereum/EIPs) | CC0 1.0 |
 | `keccak` | NIST, [FIPS 202](https://csrc.nist.gov/pubs/fips/202/final), with Keccak's own padding | public domain |
 | The ways to hash four messages at once in `keccak/src/each.rt`, and to hash the children of a trie's branch together in `trie/src/rows.rt`, as ideas | [ethrex](https://github.com/lambdaclass/ethrex), `crates/common/crypto/keccak/simd_batch.rs` and `crates/common/trie/node.rs` | MIT or Apache-2.0 |
+| Compiling contracts to blocks that check gas and stack once, join constants with what takes them and know their jumps, as ideas, in `code/src/plan.rt` and `evm/src/fast.rt` | [ethrex](https://github.com/lambdaclass/ethrex), `crates/vm/levm/src/basic_block.rs` | MIT or Apache-2.0 |
 | `sha256` | NIST, [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | public domain |
 | `ripemd160` | Hans Dobbertin, Antoon Bosselaers and Bart Preneel, *RIPEMD-160: A Strengthened Version of RIPEMD* | a published algorithm |
 | `blake2` | [RFC 7693](https://www.rfc-editor.org/rfc/rfc7693) | a published algorithm |

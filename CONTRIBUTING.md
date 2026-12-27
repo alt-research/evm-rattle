@@ -55,6 +55,10 @@ bazel-bin/tests/contracts/contracts contracts.txt
 They should end with `0 of them differ from the specification`, and with `0 differ` for each contract. Pick a seed of
 your own. A run prints the first contracts that differ, with both results.
 
+A contract is compiled to blocks of opcodes only once it has run for a while, and most contracts in these tests end
+before that. If you change `code/src/plan.rt` or `evm/src/fast.rt`, run them again in a copy where `Code::warmed`
+compiles at once: make its condition `heat > 0x7fff_ffff`.
+
 Ethereum's official tests take 945 MB to fetch, and the folders used here 2 GB unpacked:
 
 ```sh

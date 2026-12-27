@@ -357,8 +357,8 @@ match apply(&mut world, &rules, &parent, hashes, &bytes) {
   It is proved to accept every valid block too, with two exceptions: blocks that ask one of the five contracts
   without a proof, and blob gas at 2^192 wei or more.
 - **Which fork a block has** is yours to say: on mainnet the block's time decides it. The same goes for the schedule.
-- **It may not return.** The crate `curves` isn't proved to end or not to panic, and no time is promised for a block. Where
-  the bytes come from strangers, run it in a process of its own, with a limit on time and memory.
+- **It may not return.** Waiting for another thread isn't proved to end, and no time is promised for a block. Where the
+  bytes come from strangers, run it in a process of its own, with a limit on time and memory.
 - **More threads**: `apply_ahead(&crew, ..)` takes a `whole::Crew` in front of the other arguments. Make one with
   `Crew::new(threads)` and keep it for all blocks, since its threads stay alive. They find who signed the transactions
   and run them ahead. The block takes over what a transaction did there if all that it looked at is still the same, and

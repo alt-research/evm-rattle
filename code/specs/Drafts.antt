@@ -1,0 +1,177 @@
+-- A block that is still being written: what is known of it after each step, and why each step keeps that
+
+from Prim.Native.Nat use max, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.code.specs.Plans use Does, Ends, IsBlock, Place, Quiet, Quiets, Runs, Shape, first, here, moved, nowhere, ops_of, then_quiet
+from Rattle.code.types use plan-Block as Block, plan-Op as Op
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from native.List use
+    drop, drop-append_of_le, drop_left, get_elem?, length, length-append, length-drop, length-replicate, length-set,
+    replicate, set, take, take-append_of_le, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, some, some-injective
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Longer : {A : Type 0} → (before now : List A) → Type 0
+Longer {A} before now = (more : List A) × (now ≡ before ++ more)
+
+-- The ops that were added lead from the block's start to `at`.
+abbrev pub Drafted : (code words_before words : List ℕ) (ops_before ops : List Op) (start : ℕ) (at : Place) → Type 0
+Drafted code words_before words ops_before ops start at =
+    Longer words_before words
+    × (mine : List Op) × (ops ≡ ops_before ++ mine) × Runs code words mine (first start) at
+
+pub runs-quiet : (code words : List ℕ) (ops : List Op) {p q r : Place}
+    → Runs code words ops p q → Quiet code q r → Runs code words ops p r
+runs-quiet _ _ [] runs quiet = then_quiet runs quiet
+runs-quiet code words (_ ∷ ops) runs quiet = (runs.0, runs.1, runs.2, runs.3, runs-quiet code words ops runs.4 quiet)
+
+pub runs-does : (code words : List ℕ) (ops : List Op) (op : Op) {p q r : Place}
+    → Runs code words ops p q → Does code words op q r → Runs code words (ops ++ [ op ]) p r
+runs-does _ _ [] _ {q = q} {r = r} runs does = (q, r, runs, does, here)
+runs-does code words (_ ∷ ops) op runs does =
+    (runs.0, runs.1, runs.2, runs.3, runs-does code words ops op runs.4 does)
+
+-- A word stays where it is when others come behind it.
+pub still : (words more : List ℕ) (i word : ℕ) → get_elem? words i ≡ some word → get_elem? (words ++ more) i ≡ some word
+still words more i word is = at_front words more i (at_bound words i is) ∙ is
+
+pub does-more : (code words more : List ℕ) (op : Op) {p q : Place}
+    → Does code words op p q → Does code (words ++ more) op p q
+does-more _ _ _ _ (inl plain) = inl plain
+does-more _ words more op (inr (inl (kind, word, is, push))) = inr (inl (kind, word, still words more op.imm word is, push))
+does-more _ _ _ _ (inr (inr (inl dup))) = inr (inr (inl dup))
+does-more _ _ _ _ (inr (inr (inr (inl swap)))) = inr (inr (inr (inl swap)))
+does-more _ words more op (inr (inr (inr (inr (byte, kind, word, is, mid, push, stands, plain))))) =
+    inr (inr (inr (inr (byte, kind, word, still words more op.imm word is, mid, push, stands, plain))))
+
+pub runs-more : (code words more : List ℕ) (ops : List Op) {p q : Place}
+    → Runs code words ops p q → Runs code (words ++ more) ops p q
+runs-more _ _ _ [] runs = runs
+runs-more code words more (op ∷ ops) runs =
+    (runs.0, runs.1, runs.2, does-more code words more op runs.3, runs-more code words more ops runs.4)
+
+-- ---- Steps of a draft
+
+pub blank : (code words : List ℕ) (ops : List Op) (start : ℕ) → Drafted code words words ops ops start (first start)
+blank _ words ops _ = (([], sym (append-nil words)), [], sym (append-nil ops), here)
+
+pub with_quiet : (code words_before words : List ℕ) (ops_before ops : List Op) (start : ℕ) {p q : Place}
+    → Drafted code words_before words ops_before ops start p → Quiet code p q
+    → Drafted code words_before words ops_before ops start q
+with_quiet code _ words _ _ _ draft quiet =
+    (draft.0, draft.1, draft.2, runs-quiet code words draft.1 draft.3 quiet)
+
+abbrev pub longer : {A : Type 0} (before now next : List A) (last : A) → Longer before now → next ≡ now ++ [ last ] → Longer before next
+longer before now next last (more, is) pushed =
+    (more ++ [ last ], pushed ∙ ap (λ it. it ++ [ last ]) is ∙ append_assoc before more [ last ])
+
+pub with_word : (code words_before words next : List ℕ) (ops_before ops : List Op) (start word : ℕ) {p : Place}
+    → Drafted code words_before words ops_before ops start p → next ≡ words ++ [ word ]
+    → Drafted code words_before next ops_before ops start p
+with_word code words_before words next _ _ _ word draft pushed =
+    (longer words_before words next word draft.0 pushed, draft.1, draft.2,
+      subst (λ it. Runs code it draft.1 _ _) (sym pushed) (runs-more code words [ word ] draft.1 draft.3))
+
+pub with_op : (code words_before words : List ℕ) (ops_before ops next : List Op) (start : ℕ) (op : Op) {p q : Place}
+    → Drafted code words_before words ops_before ops start p → next ≡ ops ++ [ op ] → Does code words op p q
+    → Drafted code words_before words ops_before next start q
+with_op code _ words ops_before ops next _ op draft pushed does =
+    let more = longer ops_before ops next op (draft.1, draft.2) pushed in
+    (draft.0, more.0, more.1, runs-does code words draft.1 op draft.3 does)
+
+-- ---- The finished block
+
+mine_only : (before mine ops : List Op) (from to : ℕ) → ops ≡ before ++ mine → from ≡ length before → to ≡ length ops
+    → take (to - from) (drop from ops) ≡ mine
+mine_only before mine ops from to is starts ends =
+    ap (take (to - from)) (ap₂ drop starts is ∙ drop_left before mine)
+    ∙ take_of_length-le mine (omega only (ap length is, length-append before mine, starts, ends))
+
+abbrev pub made : (from to target next imm end : ℕ) → (last : Place) → Block
+made from to target next imm end last = record {
+  gas = last.used; needs = last.low; grows = last.high; from = from; to = to; target = target; next = next;
+  imm = imm; end = end
+}
+
+pub closed : (code words_before words : List ℕ) (ops_before ops : List Op) (start : ℕ) (p q : Place)
+    (from to target next imm end : ℕ)
+    → Drafted code words_before words ops_before ops start p
+    → from ≡ length ops_before → to ≡ length ops → target < length code + 33 → next < length code + 33
+    → Ends code words (made from to target next imm end q) p q → 0 < q.used
+    → IsBlock code words ops start (made from to target next imm end q)
+closed code _ words ops_before ops start p q from to _ _ _ _ draft starts stops target next ends costs =
+    let mine = draft.1 in
+    (omega only (starts, stops, ap length draft.2, length-append ops_before mine), omega only stops, target, next, p, q,
+      subst (λ it. Runs code words it (first start) p) (sym (mine_only ops_before mine ops from to draft.2 starts stops))
+        draft.3,
+      ends, refl, refl, refl, costs)
+
+-- How far one instruction moves a place at most
+pub near : (shape : Shape) (next : ℕ) (p q : Place) → q ≡ moved shape next p
+    → (q.pc ≡ next) × (q.low ≤ p.low + shape.pops) × (q.high ≤ max p.high (p.over + shape.pushes))
+near shape next p q is =
+    (ap (λ it. it.pc) is, omega only (ap (λ it. it.low) is), omega only (ap (λ it. it.high) is))
+
+-- ---- A plan that is still being written
+
+-- `IsPlan`, for its parts
+abbrev pub Started : (code words : List ℕ) → List Op → List Block → (starts : List ℕ) → Type 0
+Started code words ops blocks starts =
+    (length starts ≡ length code + 33)
+    × ((pc at : ℕ) → get_elem? starts pc ≡ some at → ¬ (at ≡ nowhere)
+      → (block : Block) × (get_elem? blocks at ≡ some block) × IsBlock code words ops pc block)
+
+pub none_started : (code words : List ℕ) (ops : List Op)
+    → Started code words ops [] (replicate (length code + 33) nowhere)
+none_started code words ops =
+    let count = length code + 33 in
+    (length-replicate count nowhere, λ pc at is somewhere.
+      absurd (somewhere (some-injective _ _
+        (sym is ∙ at_replicate count pc nowhere
+          (omega only (at_bound (replicate count nowhere) pc is, length-replicate count nowhere))))))
+
+ends-more : (code words more : List ℕ) (block : Block) {p r : Place}
+    → Ends code words block p r → Ends code (words ++ more) block p r
+ends-more _ _ _ _ (inl goes_on) = inl goes_on
+ends-more _ _ _ _ (inr (q, inl top, branches)) = inr (q, inl top, branches)
+ends-more _ _ _ _ (inr (q, inr (inl plain), branches)) = inr (q, inr (inl plain), branches)
+ends-more _ words more block (inr (q, inr (inr (byte, compares, word, is, mid, push, plain)), branches)) =
+    inr (q, inr (inr (byte, compares, word, still words more block.imm word is, mid, push, plain)), branches)
+
+-- What was written stays when more is written behind it.
+pub block-more : (code words more_words : List ℕ) (ops more_ops : List Op) (pc : ℕ) (block : Block)
+    → IsBlock code words ops pc block → IsBlock code (words ++ more_words) (ops ++ more_ops) pc block
+block-more code words more_words ops more_ops pc block it =
+    let same : ops_of block (ops ++ more_ops) ≡ ops_of block ops =
+      ap (take (block.to - block.from)) (drop-append_of_le block.from ops more_ops (omega only (it.0, it.1)))
+      ∙ take-append_of_le (block.to - block.from) (drop block.from ops) more_ops
+          (omega only (it.0, it.1, length-drop block.from ops)) in
+    let runs = runs-more code words more_words (ops_of block ops) it.6 in
+    (it.0, omega only (it.1, length-append ops more_ops), it.2, it.3, it.4, it.5,
+      subst (λ ops. Runs code (words ++ more_words) ops (first pc) it.4) (sym same) runs,
+      ends-more code words more_words block it.7, it.8, it.9, it.10, it.11)
+
+pub started-more : (code words next_words : List ℕ) (ops next_ops : List Op) (blocks : List Block) (starts : List ℕ)
+    → Longer words next_words → Longer ops next_ops
+    → Started code words ops blocks starts → Started code next_words next_ops blocks starts
+started-more code words _ ops _ blocks starts (more_words, words_are) (more_ops, ops_are) (size, all) =
+    subst₂ (λ words ops. Started code words ops blocks starts) (sym words_are) (sym ops_are)
+      (size, λ pc at is somewhere.
+        let found = all pc at is somewhere in
+        (found.0, found.1, block-more code words more_words ops more_ops pc found.0 found.2))
+
+pub one_started : (code words : List ℕ) (ops : List Op) (blocks : List Block) (starts : List ℕ) (pc : ℕ) (block : Block)
+    → Started code words ops blocks starts → IsBlock code words ops pc block
+    → Started code words ops (blocks ++ [ block ]) (set starts pc (length blocks))
+one_started code words ops blocks starts pc block (size, all) it =
+    (length-set starts pc (length blocks) ∙ size, λ place at is somewhere.
+      elim (at_set starts pc place (length blocks) is) [
+        | inl (same, last) ↦
+            (block, ap (get_elem? (blocks ++ [ block ])) last ∙ at_back blocks [ block ] (length blocks) 0 (omega only),
+              subst (λ pc. IsBlock code words ops pc block) (sym same) it)
+        | inr (_, before) ↦
+            let found = all place at before somewhere in
+            (found.0, at_front blocks [ block ] at (at_bound blocks at found.1) ∙ found.1, found.2)
+      ])

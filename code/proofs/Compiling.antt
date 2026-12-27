@@ -1,0 +1,401 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Compiling ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.code.crate.needs as needs
+from Rattle.code.specs.Drafts use
+    Drafted, Started, blank, closed, near, one_started, started-more, with_op, with_quiet, with_word
+from Rattle.code.specs use byte_at, is_jumpdest, jumpdests
+from Rattle.code.specs.Plans use Does, Drops, IsBlock, Jumps, Marks, Place, Plain, Pushes, Shape, moved
+from Rattle.code.types use plan-Block as Block, plan-Op as Op
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back
+from native.Bool use ltb
+from native.List use get_elem?, get_or, get_or-eq_default, length, length-append, set
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some, some-injective
+from std.Path use ap, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- The word that was added last
+last_word : (words : List ℕ) (word i : ℕ) (next : List ℕ) → next ≡ words ++ [ word ] → i ≡ length words
+    → get_elem? next i ≡ some word
+last_word words word i next is at =
+    ap (λ it. get_elem? it i) is ∙ at_back words [ word ] i 0 (omega only at)
+
+-- No JUMPDEST lies past the end.
+jumpdests_as_long : (skip : ℕ) (code : List ℕ) → length (jumpdests skip code) ≡ length code
+jumpdests_as_long _ [] = refl
+jumpdests_as_long zero (_ ∷ rest) = ap suc (jumpdests_as_long _ rest)
+jumpdests_as_long (suc skip) (_ ∷ rest) = ap suc (jumpdests_as_long skip rest)
+
+inside_code : (code : List ℕ) (place : ℕ) → is_jumpdest code place ≡ true → place < length code
+inside_code code place lands =
+    let cases : (place < length code) ⊎ (length code ≤ place) = omega in
+    elim cases [
+      | inl inside ↦ inside
+      | inr past ↦
+          let short : length (jumpdests 0 code) ≤ place = omega only (past, jumpdests_as_long 0 code) in
+          absurd (grind only (lands, get_or-eq_default (jumpdests 0 code) false short))
+    ]
+
+-- ---- Steps without an op
+
+pub plan-impl-Code-block-loop-here-init {𝓁} : needs.plan-impl-Code-block-loop-here-init-goal {𝓁}
+plan-impl-Code-block-loop-here-init known =
+    let is = known.first-here.ensures.value in
+    (subst (Drafted _ _ _ _ _ _) (sym is) (blank _ _ _ _),
+      omega only (ap (λ it. it.pc) is, known.requires), omega only (ap (λ it. it.low) is),
+      omega only (ap (λ it. it.high) is), omega, omega)
+
+pub plan-impl-Code-block-loop-here-preserved {𝓁} : needs.plan-impl-Code-block-loop-here-preserved-goal {𝓁}
+plan-impl-Code-block-loop-here-preserved known =
+    let code = known.args.self.now in
+    let here = known.loop-here.here in
+    let before = known.loop-here.invariant in
+    let at : here.pc ≡ known.fields_of-here.pc = ap (λ it. it.pc) known.fields_of-here.is in
+    let small = known.is_far.ensures.value known.if-not-is_far.is in
+    let is = known.moved-here.ensures.value in
+    let step = near _ _ here known.moved-here.result is in
+    let marks : Marks code here known.moved-here.result =
+      (omega only (at, known.if-pc-len.is, known.len-2.ensures.value),
+        ap (byte_at code) at ∙ sym known.byte_at-byte.ensures.value ∙ known.if-byte-eq91.is,
+        is ∙ ap (λ it. moved _ (it + 1) here) (sym at)) in
+    (with_quiet _ _ _ _ _ _ before.0 (inl marks),
+      omega only (step, known.if-pc-len.is, known.len-2.ensures.value), omega only (step, small),
+      omega only (step, small, before.3), before.4, before.5)
+
+-- A PUSH that a POP takes away again
+pub plan-impl-Code-block-loop-here-preserved-2 {𝓁} : needs.plan-impl-Code-block-loop-here-preserved-2-goal {𝓁}
+plan-impl-Code-block-loop-here-preserved-2 known =
+    let code = known.args.self.now in
+    let here = known.loop-here.here in
+    let before = known.loop-here.invariant in
+    let found = known.in-Some-pushed.field-0 in
+    let mid = found.1 in
+    let at : mid.pc ≡ known.fields_of-mid.pc = ap (λ it. it.pc) known.fields_of-mid.is in
+    let small = known.is_far.ensures.value known.if-not-is_far.is in
+    let close = known.pushed.ensures.near found known.in-Some-pushed.is in
+    let is = known.moved-here-then-byte-eq80.ensures.value in
+    let step = near _ _ mid known.moved-here-then-byte-eq80.result is in
+    let drops : Drops code here known.moved-here-then-byte-eq80.result =
+      (found.0, mid, known.pushed.ensures.value found known.in-Some-pushed.is,
+        omega only (at, known.if-pc-len-in-Some.is, known.len-in-Some-2.ensures.value),
+        ap (byte_at code) at ∙ sym known.byte_at-byte-then-pc-len.ensures.value ∙ known.if-byte-eq80.is,
+        is ∙ ap (λ it. moved _ (it + 1) mid) (sym at)) in
+    (with_quiet _ _ _ _ _ _ before.0 (inr (inr drops)),
+      omega only (step, known.if-pc-len-in-Some.is, known.len-in-Some-2.ensures.value), omega only (step, small, close),
+      omega only (step, small, before.3, close), before.4, before.5)
+
+-- A jump to a place that the code names
+jumps_to : (place found : ℕ) → cond (ltb place (2 ^ 64)) (some place) none ≡ some found → place ≡ found
+jumps_to place found is = grind only (is)
+
+jumped : (code : List ℕ) (here mid next : Place) (word to : ℕ)
+    → Pushes code word here mid → mid.pc < length code → byte_at code mid.pc ≡ 0x56 → is_jumpdest code word ≡ true
+    → word ≡ to → next ≡ moved (record { cost = 8; pops = 1; pushes = 0 }) to mid
+    → Jumps code here next
+jumped _ _ mid _ word _ push inside jump lands same is =
+    (word, mid, push, inside, jump, lands, is ∙ ap (λ it. moved _ it mid) (sym same))
+
+pub plan-impl-Code-block-loop-here-preserved-3 {𝓁} : needs.plan-impl-Code-block-loop-here-preserved-3-goal {𝓁}
+plan-impl-Code-block-loop-here-preserved-3 known =
+    let code = known.args.self.now in
+    let here = known.loop-here.here in
+    let before = known.loop-here.invariant in
+    let found = known.in-Some-pushed.field-0 in
+    let mid = found.1 in
+    let at : mid.pc ≡ known.fields_of-mid.pc = ap (λ it. it.pc) known.fields_of-mid.is in
+    let small = known.is_far.ensures.value known.if-not-is_far.is in
+    let close = known.pushed.ensures.near found known.in-Some-pushed.is in
+    let to = jumps_to found.0 known.in-Some-to_u64.field-0 (sym known.to_u64.ensures.value ∙ known.in-Some-to_u64.is) in
+    let is = known.moved-here-in-Some.ensures.value in
+    let step = near _ _ mid known.moved-here-in-Some.result is in
+    let lands : is_jumpdest code found.0 ≡ true = sym known.is_jumpdest.ensures.value ∙ known.if-is_jumpdest.is in
+    let jumps = jumped code here mid known.moved-here-in-Some.result found.0 known.in-Some-to_u64.field-0
+      (known.pushed.ensures.value found known.in-Some-pushed.is)
+      (omega only (at, known.if-pc-len-in-Some.is, known.len-in-Some-2.ensures.value))
+      (ap (byte_at code) at ∙ sym known.byte_at-byte-then-pc-len.ensures.value ∙ known.if-byte-eq86.is) lands to is in
+    (with_quiet _ _ _ _ _ _ before.0 (inr (inl jumps)),
+      omega only (step, to, inside_code code found.0 lands), omega only (step, small, close),
+      omega only (step, small, before.3, close), before.4, before.5)
+
+-- ---- Steps with an op
+
+-- A PUSH and what takes its word
+pub plan-impl-Code-block-loop-here-preserved-4 {𝓁} : needs.plan-impl-Code-block-loop-here-preserved-4-goal {𝓁}
+plan-impl-Code-block-loop-here-preserved-4 known =
+    let before = known.loop-here.invariant in
+    let words = known.loop-here.words in
+    let found = known.in-Some-pushed.field-0 in
+    let mid = found.1 in
+    let small = known.is_far.ensures.value known.if-not-is_far.is in
+    let close = known.pushed.ensures.near found known.in-Some-pushed.is in
+    let behind = known.in-Some-plain-2.field-0 in
+    let step = known.plain-in-Some.ensures.near behind known.in-Some-plain-2.is in
+    let pushed_word = known.push-in-Some.ensures.value in
+    let pushed_op = known.push-in-Some-2.ensures.value in
+    (with_op _ _ _ _ _ _ _ _ (with_word _ _ _ _ _ _ _ found.0 before.0 pushed_word) pushed_op
+      (inr (inr (inr (inr (_, known.fused.ensures.value known.in-Some-fused.field-0 known.in-Some-fused.is, found.0,
+        last_word words found.0 _ _ pushed_word known.len-imm.ensures.value,
+        mid, known.pushed.ensures.value found known.in-Some-pushed.is,
+        (sym (ap (λ it. it.pc) known.fields_of-mid.is), sym (ap (λ it. it.used) known.fields_of-mid.is)),
+        known.plain-in-Some.ensures.value behind known.in-Some-plain-2.is))))),
+      omega only step, omega only (step, small, close), omega only (step, small, close, before.3),
+      omega only (ap length pushed_op, length-append known.loop-here.ops _, known.if-len-lt268435456.is,
+        known.len-then-not-is_far.ensures.value),
+      omega only (ap length pushed_word, length-append words [ found.0 ], known.if-len-lt268435456-then-len-lt268435456.is,
+        known.len-then-len-lt268435456.ensures.value))
+
+pub plan-impl-Code-block-loop-here-preserved-5 {𝓁} : needs.plan-impl-Code-block-loop-here-preserved-5-goal {𝓁}
+plan-impl-Code-block-loop-here-preserved-5 known =
+    let before = known.loop-here.invariant in
+    let words = known.loop-here.words in
+    let found = known.in-Some-pushed.field-0 in
+    let small = known.is_far.ensures.value known.if-not-is_far.is in
+    let close = known.pushed.ensures.near found known.in-Some-pushed.is in
+    let pushed_word = known.push-in-Some-4.ensures.value in
+    let pushed_op = known.push-in-Some-3.ensures.value in
+    (with_op _ _ _ _ _ _ _ _ (with_word _ _ _ _ _ _ _ found.0 before.0 pushed_word) pushed_op
+      (inr (inl (refl, found.0, last_word words found.0 _ _ pushed_word known.len-in-Some-4.ensures.value,
+        known.pushed.ensures.value found known.in-Some-pushed.is))),
+      omega only close, omega only (small, close), omega only (small, close, before.3),
+      omega only (ap length pushed_op, length-append known.loop-here.ops _, known.if-len-lt268435456.is,
+        known.len-then-not-is_far.ensures.value),
+      omega only (ap length pushed_word, length-append words [ found.0 ], known.if-len-lt268435456-then-len-lt268435456.is,
+        known.len-then-len-lt268435456.ensures.value))
+
+-- DUP, SWAP and the plain opcodes
+does_dup : (code words : List ℕ) (op : Op) (here next : Place) (byte : ℕ)
+    → op.kind ≡ 128 → op.n ≡ byte - 127 → 128 ≤ byte → byte ≤ 143
+    → byte ≡ byte_at code here.pc → here.pc < length code
+    → next ≡ moved (record { cost = 3; pops = byte - 127; pushes = (byte - 127) + 1 }) (here.pc + 1) here
+    → Does code words op here next
+does_dup _ _ _ here _ _ kind n low high is inside next =
+    inr (inr (inl (kind, omega only (n, low), omega only (n, high), inside, omega only (is, n, low),
+      next ∙ ap (λ it. moved (record { cost = 3; pops = it; pushes = it + 1 }) (here.pc + 1) here) (sym n))))
+
+does_swap : (code words : List ℕ) (op : Op) (here next : Place) (byte : ℕ)
+    → op.kind ≡ 144 → op.n ≡ byte - 143 → 144 ≤ byte → byte ≤ 159
+    → byte ≡ byte_at code here.pc → here.pc < length code
+    → next ≡ moved (record { cost = 3; pops = (byte - 143) + 1; pushes = (byte - 143) + 1 }) (here.pc + 1) here
+    → Does code words op here next
+does_swap _ _ _ here _ _ kind n low high is inside next =
+    inr (inr (inr (inl (kind, omega only (n, low), omega only (n, high), inside, omega only (is, n, low),
+      next ∙ ap (λ it. moved (record { cost = 3; pops = it + 1; pushes = it + 1 }) (here.pc + 1) here) (sym n)))))
+
+-- What such a step leaves: the place moves on by one instruction and by at most 17 words.
+abbrev Steps : (code words : List ℕ) (op : Op) (here next : Place) → Type 0
+Steps code words op here next =
+    Does code words op here next × (next.pc ≤ length code) × (next.low ≤ here.low + 17)
+    × (next.high ≤ max here.high (here.over + 17))
+
+pub plan-impl-Code-block-loop-here-preserved-6 {𝓁} : needs.plan-impl-Code-block-loop-here-preserved-6-goal {𝓁}
+plan-impl-Code-block-loop-here-preserved-6 known =
+    let code = known.args.self.now in
+    let words = known.loop-here.words in
+    let here = known.loop-here.here in
+    let before = known.loop-here.invariant in
+    let small = known.is_far.ensures.value known.if-not-is_far.is in
+    let at : here.pc ≡ known.fields_of-here.pc = ap (λ it. it.pc) known.fields_of-here.is in
+    let used : here.used ≡ known.fields_of-here.used = ap (λ it. it.used) known.fields_of-here.is in
+    let byte = known.byte_at-byte.result in
+    let read : byte ≡ byte_at code here.pc = known.byte_at-byte.ensures.value ∙ ap (byte_at code) (sym at) in
+    let inside : here.pc < length code = omega only (at, known.if-pc-len.is, known.len-2.ensures.value) in
+    let after = known.after-if-byte in
+    let op : Op = record {
+      kind = after.op-kind; n = after.op-n; imm = 0; before = known.fields_of-here.used; pc = known.fields_of-here.pc
+    } in
+    let pushed_op = known.push-then-len-lt268435456.ensures.value in
+    let step : Steps code words op here after.here = elim after.branch [
+      | inl way ↦
+          let moves = way.moved-here-then-byte-le143.ensures.value in
+          let shape : Shape = record { cost = 3; pops = byte - 127; pushes = (byte - 127) + 1 } in
+          let next : after.here ≡ moved shape (here.pc + 1) here =
+            way.here-is ∙ moves ∙ ap (λ it. moved shape (it + 1) here) (sym at) in
+          let close = near shape _ here after.here next in
+          (does_dup code words op here after.here byte way.op-kind-is way.op-n-is way.if-byte.is way.if-byte-le143.is
+            read inside next,
+            omega only (close, inside), omega only (close, way.if-byte-le143.is),
+            omega only (close, way.if-byte-le143.is))
+      | inr way ↦ elim way.after-if-byte-else-byte.branch [
+          | inl swap ↦
+              let moves = swap.moved-here-then-byte-le159.ensures.value in
+              let shape : Shape = record { cost = 3; pops = (byte - 143) + 1; pushes = (byte - 143) + 1 } in
+              let next : after.here ≡ moved shape (here.pc + 1) here =
+                way.here-is ∙ swap.here-is ∙ moves ∙ ap (λ it. moved shape (it + 1) here) (sym at) in
+              let close = near shape _ here after.here next in
+              (does_swap code words op here after.here byte (way.op-kind-is ∙ swap.op-kind-is)
+                (way.op-n-is ∙ swap.op-n-is) swap.if-byte-else-byte.is swap.if-byte-le159.is read inside next,
+                omega only (close, inside), omega only (close, swap.if-byte-le159.is),
+                omega only (close, swap.if-byte-le159.is))
+          | inr plain ↦
+              let behind = plain.in-Some-plain-3.field-0 in
+              let is : after.here ≡ behind = way.here-is ∙ plain.here-is in
+              let kind : op.kind ≡ byte = way.op-kind-is ∙ plain.op-kind-is in
+              let close = plain.plain-behind.ensures.near behind plain.in-Some-plain-3.is in
+              subst (Steps code words op here) (sym is)
+                (inl ((sym at, sym used),
+                  subst (λ it. Plain code it here behind) (sym kind)
+                    (plain.plain-behind.ensures.value behind plain.in-Some-plain-3.is)),
+                  close.0, omega only close, omega only close)
+        ]
+    ] in
+    (with_op _ _ _ _ _ _ _ op before.0 pushed_op step.0,
+      omega only step.1, omega only (step.2, small), omega only (step.3, small, before.3),
+      omega only (ap length pushed_op, length-append known.loop-here.ops [ op ], known.if-len-lt268435456.is,
+        known.len-then-not-is_far.ensures.value),
+      before.5)
+
+-- ---- The ends of a block
+
+-- A JUMPI that depends on the word on top
+pub plan-impl-Code-block-returns-in-Some-clause-unnamed-3 {𝓁}
+  : needs.plan-impl-Code-block-returns-in-Some-clause-unnamed-3-goal {𝓁}
+plan-impl-Code-block-returns-in-Some-clause-unnamed-3 known block same =
+    let before = known.loop-here.invariant in
+    let to = known.in-Some.field-0 in
+    let close = known.branch.ensures.near to known.in-Some.is in
+    subst₂ (λ words ops. IsBlock known.args.self.now words ops known.args.start block)
+      (sym known.end-words) (sym known.end-ops)
+      (subst (IsBlock known.args.self.now known.loop-here.words known.loop-here.ops known.args.start) (sym known.new.ensures.value ∙ some-injective _ _ same)
+        (closed _ _ _ _ _ _ known.loop-here.here to.here _ _ _ _ _ _ before.0 known.len-from.ensures.value
+          known.len-in-Some.ensures.value (omega only close) (omega only close)
+          (inr (known.loop-here.here, inl (refl, refl), known.branch.ensures.value to known.in-Some.is))
+          (omega only close)))
+
+-- One that depends on a comparison with a constant
+pub plan-impl-Code-block-returns-in-Some-2-clause-unnamed-3 {𝓁}
+  : needs.plan-impl-Code-block-returns-in-Some-2-clause-unnamed-3-goal {𝓁}
+plan-impl-Code-block-returns-in-Some-2-clause-unnamed-3 known block same =
+    let before = known.loop-here.invariant in
+    let words = known.loop-here.words in
+    let found = known.in-Some-pushed.field-0 in
+    let behind = known.in-Some-plain.field-0 in
+    let to = known.in-Some-branch.field-0 in
+    let close = known.branch-in-Some.ensures.near to known.in-Some-branch.is in
+    let pushed_word = known.push.ensures.value in
+    let test = known.tests.ensures.value known.in-Some-tests.field-0 known.in-Some-tests.is in
+    subst (λ ops. IsBlock known.args.self.now known.args.words.new ops known.args.start block)
+      (sym known.end-ops)
+      (subst (IsBlock known.args.self.now known.args.words.new known.loop-here.ops known.args.start) (sym known.new-in-Some.ensures.value ∙ some-injective _ _ same)
+        (closed _ _ _ _ _ _ known.loop-here.here to.here _ _ _ _ _ _
+          (with_word _ _ _ _ _ _ _ found.0 before.0 pushed_word) known.len-from.ensures.value
+          known.len-in-Some-3.ensures.value (omega only close) (omega only close)
+          (inr (behind,
+            inr (inr (_, test.1, found.0, last_word words found.0 _ _ pushed_word known.len-imm.ensures.value, found.1,
+              known.pushed.ensures.value found known.in-Some-pushed.is,
+              known.plain.ensures.value behind known.in-Some-plain.is)),
+            known.branch-in-Some.ensures.value to known.in-Some-branch.is))
+          (omega only close)))
+
+-- One that depends on a comparison of two words
+pub plan-impl-Code-block-returns-in-Some-3-clause-unnamed-3 {𝓁}
+  : needs.plan-impl-Code-block-returns-in-Some-3-clause-unnamed-3-goal {𝓁}
+plan-impl-Code-block-returns-in-Some-3-clause-unnamed-3 known block same =
+    let before = known.loop-here.invariant in
+    let behind = known.in-Some-plain-3.field-0 in
+    let to = known.in-Some-branch-2.field-0 in
+    let close = known.branch-in-Some-2.ensures.near to known.in-Some-branch-2.is in
+    let test = known.tests-else-byte.ensures.value known.in-Some-tests-2.field-0 known.in-Some-tests-2.is in
+    subst₂ (λ words ops. IsBlock known.args.self.now words ops known.args.start block)
+      (sym known.end-words) (sym known.end-ops)
+      (subst (IsBlock known.args.self.now known.loop-here.words known.loop-here.ops known.args.start) (sym known.new-in-Some-2.ensures.value ∙ some-injective _ _ same)
+        (closed _ _ _ _ _ _ known.loop-here.here to.here _ _ _ _ _ _ before.0 known.len-from.ensures.value
+          known.len-in-Some-5.ensures.value (omega only close) (omega only close)
+          (inr (behind, inr (inl (_, test.0, known.plain-behind.ensures.value behind known.in-Some-plain-3.is)),
+            known.branch-in-Some-2.ensures.value to known.in-Some-branch-2.is))
+          (omega only close)))
+
+-- One that goes on at a known place. The way out of the loop may have taken a last jump there.
+pub plan-impl-Code-block-returns-clause-unnamed-3 {𝓁} : needs.plan-impl-Code-block-returns-clause-unnamed-3-goal {𝓁}
+plan-impl-Code-block-returns-clause-unnamed-3 known block same =
+    let code = known.args.self.now in
+    let here = known.loop-here.here in
+    let last = known.after-loop-here.here in
+    let before = known.loop-here.invariant in
+    let Left : Place → Type 0 = λ it.
+      Drafted code known.args.words.old known.loop-here.words known.args.ops.old known.loop-here.ops known.args.start it
+      × (it.pc ≤ length code + 32) in
+    let stays : Left here = (before.0, before.1) in
+    let left : Left last = elim known.after-loop-here.branch [
+      | inl way ↦ subst Left (sym way.here-is) stays
+      | inr (inl way) ↦
+          let found = way.in-Some-pushed.field-0 in
+          let mid = found.1 in
+          let at : mid.pc ≡ way.fields_of-mid.pc = ap (λ it. it.pc) way.fields_of-mid.is in
+          let to = jumps_to found.0 way.in-Some-to_u64.field-0
+            (sym way.to_u64.ensures.value ∙ way.in-Some-to_u64.is) in
+          let is = way.moved-here-in-Some.ensures.value in
+          let step = near _ _ mid way.moved-here-in-Some.result is in
+          let lands : is_jumpdest code found.0 ≡ true = sym way.is_jumpdest.ensures.value ∙ way.if-is_jumpdest.is in
+          let jumps = jumped code here mid way.moved-here-in-Some.result found.0 way.in-Some-to_u64.field-0
+            (way.pushed.ensures.value found way.in-Some-pushed.is)
+            (omega only (at, way.if-pc-len-in-Some.is, way.len-in-Some-2.ensures.value))
+            (ap (byte_at code) at ∙ sym way.byte_at-byte-then-pc-len.ensures.value ∙ way.if-byte-eq86.is) lands to is in
+          subst Left (sym way.here-is)
+            (with_quiet _ _ _ _ _ _ before.0 (inr (inl jumps)),
+              omega only (step, to, inside_code code found.0 lands))
+      | inr (inr (inl way)) ↦ subst Left (sym way.here-is) stays
+      | inr (inr (inr way)) ↦ subst Left (sym way.here-is) stays
+    ] in
+    let at : last.pc ≡ known.fields_of-here-2.pc = ap (λ it. it.pc) known.fields_of-here-2.is in
+    let used : last.used ≡ known.fields_of-here-2.used = ap (λ it. it.used) known.fields_of-here-2.is in
+    subst₂ (λ words ops. IsBlock known.args.self.now words ops known.args.start block)
+      (sym known.end-words) (sym known.end-ops)
+      (subst (IsBlock known.args.self.now known.loop-here.words known.loop-here.ops known.args.start)
+        (sym known.new-2.ensures.value ∙ some-injective _ _ same)
+        (closed _ _ _ _ _ _ last last _ _ _ _ _ _ left.0 known.len-from.ensures.value
+          known.len-3.ensures.value (omega only (left.1, at)) (omega only) (inl (refl, refl, sym at))
+          (omega only (used, known.if-used-eq0.is))))
+
+-- ---- The whole plan
+
+pub plan-impl-Code-compiled-loop-pc-preserved {𝓁} : needs.plan-impl-Code-compiled-loop-pc-preserved-goal {𝓁}
+plan-impl-Code-compiled-loop-pc-preserved known =
+    let code = known.args.self.now in
+    let before = known.loop-pc.invariant in
+    let after = known.after-if-leads in
+    let inside = known.loop-pc-test.is in
+    let Holds : (words : List ℕ) → List Op → List Block → (starts : List ℕ) → Type 0 = λ words ops blocks starts.
+      Started code words ops blocks starts × (length blocks ≤ 2 ^ 28) in
+    let same : Holds known.loop-pc.words known.loop-pc.ops known.loop-pc.blocks known.loop-pc.starts =
+      (before.0, before.1) in
+    let holds : Holds after.words after.ops after.blocks after.starts = elim after.branch [
+      | inl way ↦
+          let words = way.borrow-block-then-byte-eq91.new in
+          let ops = way.borrow-block.new in
+          let kept = started-more code known.loop-pc.words words known.loop-pc.ops ops known.loop-pc.blocks known.loop-pc.starts
+            way.block.ensures.words way.block.ensures.ops before.0 in
+          let found = way.after-match-block in
+          let both : Holds words ops found.blocks found.starts = elim found.branch [
+            | inl compiled ↦
+                let one = compiled.if-len-lt268435456 in
+                let both : Holds words ops one.blocks one.starts = elim one.branch [
+                  | inl room ↦
+                      let count = room.len-then-len-lt268435456.ensures.value in
+                      let blocks = room.push.ensures.value in
+                      let written : room.borrow-deref_mut.new ≡ set known.loop-pc.starts known.loop-pc.pc (length known.loop-pc.blocks) =
+                        grind only (room.deref_mut.ensures.before, room.deref_mut.ensures.after, room.end-value, count) in
+                      subst₂ (Holds words ops) (sym (room.blocks-is ∙ blocks)) (sym (room.starts-is ∙ written))
+                        (one_started code words ops known.loop-pc.blocks known.loop-pc.starts known.loop-pc.pc
+                            compiled.in-Some.field-0 kept
+                            (way.block.ensures.unnamed-3 compiled.in-Some.field-0 compiled.in-Some.is),
+                          omega only (length-append known.loop-pc.blocks [ compiled.in-Some.field-0 ],
+                            room.if-len-lt268435456.is, compiled.len.ensures.value))
+                  | inr full ↦ subst₂ (Holds words ops) (sym full.blocks-is) (sym full.starts-is) (kept, before.1)
+                ] in
+                subst₂ (Holds words ops) (sym compiled.blocks-is) (sym compiled.starts-is) both
+            | inr missed ↦ subst₂ (Holds words ops) (sym missed.blocks-is) (sym missed.starts-is) (kept, before.1)
+          ] in
+          subst₂ (λ words ops. Holds words ops after.blocks after.starts) (sym way.words-is) (sym way.ops-is)
+            (subst₂ (Holds words ops) (sym way.blocks-is) (sym way.starts-is) both)
+      | inr way ↦
+          subst₂ (λ words ops. Holds words ops after.blocks after.starts) (sym way.words-is) (sym way.ops-is)
+            (subst₂ (Holds known.loop-pc.words known.loop-pc.ops) (sym way.blocks-is) (sym way.starts-is) same)
+    ] in
+    let step : known.after-if-byte.value ≤ 33 = elim known.after-if-byte.branch [
+      | inl way ↦ omega only (way.value-is, way.if-byte-le127.is)
+      | inr way ↦ omega only way.value-is
+    ] in
+    (holds.0, holds.1, omega only (known.pc.is, step, inside, known.len-len.ensures.value))

@@ -1,6 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Compiling
+
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 use Rattle.code.crate.needs as needs
 from Rattle.code.specs use byte_at, data_size, is_jumpdest, jumpdests, push_data
@@ -63,7 +65,8 @@ impl-Code-new-invariant_of-result known =
       ap (take len) grown ∙ front bytes (replicate 32 0) len same in
     record { padded = (omega only (ap length grown ∙ length-append bytes _, same),
       grown ∙ ap (λ it. it ++ replicate 32 0) (sym first),
-      known.find_jumps-jumps.ensures.value ∙ ap (jumpdests 0) (known.deref.ensures.value ∙ sym first)) }
+      known.find_jumps-jumps.ensures.value ∙ ap (jumpdests 0) (known.deref.ensures.value ∙ sym first),
+      known.new-plan.ensures.value ∙ sym first) }
 
 pub impl-Code-new-returns {𝓁} : needs.impl-Code-new-returns-goal {𝓁}
 impl-Code-new-returns known =

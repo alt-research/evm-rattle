@@ -3,29 +3,52 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod plan;
+
+pub use plan::{Block, NOWHERE, Op, Plan};
+
 use core::slice::copy_chunk_at;
+use core::sync::{KeyedOnce, Suits};
 use std::marker::Model;
+use std::sync::atomic::{AtomicU32, Ordering};
 use word::U256;
 
 ghost { from native.List use replicate };
+ghost { use Rattle.code.specs.Plans as plans };
 
 /// How many zeros follow the code, so that 32 bytes can be read from anywhere in it
 const ZEROS: usize = 32;
+
+/// Compiling pays off after about this many opcodes for each byte of the code.
+const WORTH: usize = 4;
 
 #[derive(Drop)]
 pub struct Code {
     bytes: Vec<u8>,
     len: usize,
     jumps: Vec<bool>,
+    /// How many opcodes ran while there was no plan
+    heat: AtomicU32,
+    plan: KeyedOnce<Vec<u8>, Made>,
     ghost padded: {
         (len ≤ length bytes) × (bytes ≡ take len bytes ++ replicate 32 0)
-        × (jumps ≡ specs.jumpdests 0 (take len bytes))
+        × (jumps ≡ specs.jumpdests 0 (take len bytes)) × (plan ≡ take len bytes)
     },
+}
+
+/// What came of compiling the code, which has no plan if it is too long or if there was no room.
+#[derive(Drop)]
+struct Made {
+    plan: Option<Plan>,
+}
+
+impl Suits<Vec<u8>> for Made {
+    ghost suits = { λ key it. (plan : _) → it.plan ≡ Some plan → plans.IsPlan key plan };
 }
 
 impl Model for Code {
     ghost Value = { List ℕ };
-    ghost Code = { λ bytes len jumps. take len bytes };
+    ghost Code = { λ bytes len jumps heat plan. take len bytes };
 }
 
 /// Which places hold a JUMPDEST that isn't data
@@ -54,9 +77,48 @@ impl Code {
     {
         let len = bytes.len();
         let jumps = find_jumps(&bytes);
+        let plan = KeyedOnce::new(&bytes);
         let mut bytes = bytes;
         bytes.resize_with_copies(len + ZEROS, 0);
-        Code { bytes, len, jumps }
+        Code { bytes, len, jumps, heat: AtomicU32::new(0), plan }
+    }
+
+    /// The compiled code, once so many opcodes have run that compiling it is worth the time
+    ///
+    /// Each call that finds no plan counts for one opcode, so ask before each one that runs without a plan.
+    #[inline(always)]
+    pub fn plan(&self) -> Option<&Plan>
+        ensures { (it : _) → result ≡ Some it → plans.IsPlan self.now it.now }
+    {
+        match self.plan.get() {
+            Some(made) => made.plan.as_ref(),
+            None => self.warmed(),
+        }
+    }
+
+    #[inline]
+    fn warmed(&self) -> Option<&Plan>
+        ensures { (it : _) → result ≡ Some it → plans.IsPlan self.now it.now }
+    {
+        let heat = self.heat.load(Ordering::Relaxed);
+        if heat as usize / WORTH < self.len + 4 {
+            // Threads may lose a few of these, which does no harm.
+            self.heat.store(heat.wrapping_add(1), Ordering::Relaxed);
+            return None;
+        }
+        self.kept()
+    }
+
+    #[inline(never)]
+    fn kept(&self) -> Option<&Plan>
+        ensures { (it : _) → result ≡ Some it → plans.IsPlan self.now it.now }
+    {
+        // If another thread was faster, this keeps that one's.
+        let _ = self.plan.set(Made { plan: self.compiled() });
+        match self.plan.get() {
+            Some(made) => made.plan.as_ref(),
+            None => None,
+        }
     }
 
     #[inline]

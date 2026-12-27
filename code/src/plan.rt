@@ -1,0 +1,458 @@
+//! What code comes to once it is compiled: blocks of ops, which check their gas and their stack only once
+//!
+//! A contract that runs for long is worth reading once with care. A plan leaves out what has no effect of its own, such as
+//! a JUMPDEST or a PUSH whose word the next instruction drops, joins a PUSH with what takes its word, and follows jumps
+//! to places that the code names. ethrex does the same (`crates/vm/levm/src/basic_block.rs`).
+
+use crate::Code;
+use std::marker::Model;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use word::U256;
+
+ghost { use Rattle.code.specs.Plans as plans };
+
+/// No block starts there.
+pub const NOWHERE: u32 = 0xffff_ffff;
+
+/// Longer code isn't compiled. No contract is nearly as long.
+const LONGEST: usize = 1 << 24;
+
+/// How many ops or words a plan has at most, and what the longest block costs
+const MOST: usize = 1 << 28;
+
+/// How many jumps a block follows
+const HOPS: usize = 8;
+
+/// A block that is so long ends at the next JUMPDEST, where another one starts.
+const FAR: usize = 48;
+
+/// How many bytes all plans together take up at most. Code that finds no room runs without a plan.
+const BUDGET: usize = 256 << 20;
+
+/// How many bytes the plans take up now
+static USED: AtomicUsize = AtomicUsize::new(0);
+
+/// A plan's part of the budget, which goes back with it
+struct Share {
+    size: usize,
+}
+
+impl Share {
+    fn take(size: usize) -> Option<Share> {
+        if size > BUDGET {
+            return None;
+        }
+        let before = USED.fetch_add(size, Ordering::Relaxed);
+        let share = Share { size };
+        if before > BUDGET - size { None } else { Some(share) }
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        USED.fetch_sub(self.size, Ordering::Relaxed);
+    }
+}
+
+/// What one instruction does, or a PUSH and the instruction that takes its word
+#[derive(Clone, Copy)]
+pub struct Op {
+    /// The instruction's byte, 0x60 for any PUSH, 0x80 for any DUP, 0x90 for any SWAP, and from 0xc1 on one that takes
+    /// its first word from the plan
+    pub kind: u8,
+    /// Which DUP or SWAP it is
+    pub n: u8,
+    /// Where its word is among the plan's
+    pub imm: u32,
+    /// What the block has used before it
+    pub before: u32,
+    pub pc: u32,
+}
+
+/// Ops that run one after the other
+#[derive(Clone, Copy)]
+pub struct Block {
+    /// What all of it costs
+    pub gas: u32,
+    /// How many words have to be on the stack
+    pub needs: u16,
+    /// How many more there will be at most
+    pub grows: u16,
+    /// Its ops among the plan's
+    pub from: u32,
+    pub to: u32,
+    /// Where the code goes on, if what `end` tests holds
+    pub target: u32,
+    /// Where it goes on if not
+    pub next: u32,
+    pub imm: u32,
+    /// 0 tests nothing, 1 the top word, 2 to 4 compare it with the one below, and 5 to 7 compare a word of the plan
+    pub end: u8,
+}
+
+#[derive(Drop)]
+pub struct Plan {
+    pub blocks: Vec<Block>,
+    pub ops: Vec<Op>,
+    pub words: Vec<U256>,
+    /// Which block starts at a place in the code
+    pub starts: Vec<u32>,
+    share: Share,
+}
+
+/// What an instruction costs, takes and gives
+#[derive(Clone, Copy)]
+struct Shape {
+    cost: u32,
+    pops: u32,
+    pushes: u32,
+}
+
+impl Model for Shape {
+    ghost Value = { plans.Shape };
+    ghost Shape = { λ cost pops pushes. record { cost = cost; pops = pops; pushes = pushes } };
+}
+
+/// Where a block stands
+#[derive(Clone, Copy)]
+struct Place {
+    pc: usize,
+    used: u32,
+    low: u32,
+    over: u32,
+    high: u32,
+}
+
+impl Model for Place {
+    ghost Value = { plans.Place };
+    ghost Place = {
+        λ pc used low over high. record { pc = pc; used = used; low = low; over = over; high = high }
+    };
+}
+
+impl Place {
+    fn first(pc: usize) -> Place
+        ensures { result ≡ plans.first pc }
+    {
+        Place { pc, used: 0, low: 0, over: 0, high: 0 }
+    }
+
+    /// Whether a block should end here because it has become too long
+    fn is_far(&self) -> bool
+        ensures { result ≡ false → (self.now.used < 2 ^ 28) × (self.now.low ≤ 1024) × (self.now.over ≤ 1024) }
+    {
+        self.used >= 1 << 28 || self.low > 1024 || self.over > 1024
+    }
+
+    #[inline]
+    fn moved(self, shape: Shape, next: usize) -> Place
+        requires { (self.used < 2 ^ 29) × (self.low < 2 ^ 29) × (self.over < 2 ^ 29) }
+        requires shape { (shape.cost ≤ 16) × (shape.pops ≤ 32) × (shape.pushes ≤ 32) }
+        ensures { result ≡ plans.moved shape next self }
+    {
+        let more = if shape.pops > self.over { shape.pops - self.over } else { 0 };
+        let low = self.low + more;
+        let over = self.over + more - shape.pops + shape.pushes;
+        let up = if over > low { over - low } else { 0 };
+        Place { pc: next, used: self.used + shape.cost, low, over, high: if up > self.high { up } else { self.high } }
+    }
+}
+
+/// The instructions that are ops of their own
+fn shape(byte: u8) -> Option<Shape>
+    ensures { result ≡ plans.shape byte }
+{
+    let (cost, pops, pushes) = match byte {
+        0x01 | 0x03 | 0x10 | 0x11 | 0x12 | 0x13 | 0x14 | 0x16 | 0x17 | 0x18 | 0x1a | 0x1b | 0x1c | 0x1d => (3, 2, 1),
+        0x02 | 0x04 | 0x06 => (5, 2, 1),
+        0x15 | 0x19 | 0x35 | 0x51 => (3, 1, 1),
+        0x30 | 0x33 | 0x34 | 0x36 | 0x5a => (2, 0, 1),
+        0x50 => (2, 1, 0),
+        0x52 => (3, 2, 0),
+        _ => return None,
+    };
+    Some(Shape { cost, pops, pushes })
+}
+
+/// The kind of op that stands for a PUSH and this instruction
+fn fused(byte: u8) -> Option<u8>
+    ensures { (kind : _) → result ≡ Some kind → plans.fused kind ≡ Some byte }
+{
+    let kind = match byte {
+        0x01 => 0xc1,
+        0x02 => 0xc2,
+        0x03 => 0xc3,
+        0x10 => 0xc4,
+        0x11 => 0xc5,
+        0x14 => 0xc6,
+        0x16 => 0xc7,
+        0x17 => 0xc8,
+        0x1b => 0xc9,
+        0x1c => 0xca,
+        0x51 => 0xcb,
+        0x52 => 0xcc,
+        0x35 => 0xcd,
+        _ => return None,
+    };
+    Some(kind)
+}
+
+/// Whether an instruction can stand within a block, so that no other block has to start behind it
+fn is_held(byte: u8) -> bool {
+    byte == 0x5b || 0x5f <= byte && byte <= 0x9f || shape(byte).is_some()
+}
+
+impl Block {
+    /// Puts together what is known of a block at its end.
+    fn new(ops: (usize, usize), target: usize, next: usize, last: Place, end: u8, imm: usize) -> Block
+        requires { (ops.0 < 2 ^ 32) × (ops.1 < 2 ^ 32) × (target < 2 ^ 32) × (next < 2 ^ 32) × (imm < 2 ^ 32) }
+        requires last { (last.low < 2 ^ 16) × (last.high < 2 ^ 16) }
+        ensures {
+            result ≡ record {
+                gas = last.used; needs = last.low; grows = last.high; from = ops.0; to = ops.1;
+                target = target; next = next; imm = imm; end = end
+            }
+        }
+    {
+        Block {
+            gas: last.used,
+            needs: last.low as u16,
+            grows: last.high as u16,
+            from: ops.0 as u32,
+            to: ops.1 as u32,
+            target: target as u32,
+            next: next as u32,
+            imm: imm as u32,
+            end,
+        }
+    }
+}
+
+/// What the end of a block tests if this comparison comes before its jump
+fn tests(byte: u8) -> Option<u8>
+    ensures {
+        (it : _) → result ≡ Some it
+        → (plans.compares it ≡ Some byte) × (plans.compares_constant (it + 3) ≡ Some byte) × (it ≤ 4)
+    }
+{
+    match byte {
+        0x10 => Some(2),
+        0x11 => Some(3),
+        0x14 => Some(4),
+        _ => None,
+    }
+}
+
+/// The two ways to go on behind a JUMPI
+#[derive(Clone, Copy)]
+struct Branch {
+    target: usize,
+    next: usize,
+    /// Behind it
+    here: Place,
+}
+
+impl Code {
+    /// Reads the PUSH at a place: its word, and where it leads.
+    fn pushed(&self, here: Place) -> Option<(U256, Place)>
+        requires { (here.used < 2 ^ 29) × (here.low < 2 ^ 29) × (here.over < 2 ^ 29) }
+        ensures { (it : _) → result ≡ Some it → plans.Pushes self.now it.0 here it.1 }
+        ensures near {
+            (it : _) → result ≡ Some it
+            → (it.1.pc ≤ length self.now + 32) × (it.1.used ≤ here.used + 3) × (it.1.low ≡ here.low)
+            × (it.1.over ≡ here.over + 1) × (it.1.high ≤ max here.high (here.over + 1))
+        }
+    {
+        if here.pc >= self.len() {
+            return None;
+        }
+        let byte = self.byte_at(here.pc);
+        if byte < 0x5f || byte > 0x7f {
+            return None;
+        }
+        let size = (byte - 0x5f) as usize;
+        if size == 0 {
+            return Some((U256::from_u64(0), here.moved(Shape { cost: 2, pops: 0, pushes: 1 }, here.pc + 1)));
+        }
+        let word = self.push_data(here.pc + 1, size);
+        Some((word, here.moved(Shape { cost: 3, pops: 0, pushes: 1 }, here.pc + 1 + size)))
+    }
+
+    /// Where an instruction with this byte leads, if it is there and can be an op of its own
+    fn plain(&self, byte: u8, here: Place) -> Option<Place>
+        requires { (here.used < 2 ^ 29) × (here.low < 2 ^ 29) × (here.over < 2 ^ 29) }
+        ensures { (it : _) → result ≡ Some it → plans.Plain self.now byte here it }
+        ensures near {
+            (it : _) → result ≡ Some it
+            → (it.pc ≤ length self.now) × (it.used ≤ here.used + 5) × (it.low ≤ here.low + 2) × (it.over ≤ here.over + 1)
+            × (it.high ≤ max here.high (here.over + 1))
+        }
+    {
+        if here.pc >= self.len() || self.byte_at(here.pc) != byte {
+            return None;
+        }
+        Some(here.moved(shape(byte)?, here.pc + 1))
+    }
+
+    /// Reads a PUSH and the JUMPI that takes it, and an ISZERO that may come first.
+    fn branch(&self, here: Place) -> Option<Branch>
+        requires { (here.used < 2 ^ 28 + 64) × (here.low ≤ 1100) × (here.over ≤ 1100) }
+        ensures { (it : _) → result ≡ Some it → plans.Branches self.now it.target it.next here it.here }
+        ensures near {
+            (it : _) → result ≡ Some it
+            → (it.target ≤ length self.now) × (it.next ≤ length self.now) × (it.here.low ≤ here.low + 4)
+            × (it.here.high ≤ max here.high (here.over + 4)) × (here.used < it.here.used)
+        }
+    {
+        let (is_other, first) = match self.plain(0x15, here) {
+            Some(behind) => (true, behind),
+            None => (false, here),
+        };
+        let (word, last) = self.pushed(first)?;
+        if last.pc >= self.len() || self.byte_at(last.pc) != 0x57 || !self.is_jumpdest(word) {
+            return None;
+        }
+        let to = word.to_u64()? as usize;
+        let next = last.pc + 1;
+        let here = last.moved(Shape { cost: 10, pops: 2, pushes: 0 }, next);
+        Some(if is_other { Branch { target: next, next: to, here } } else { Branch { target: to, next, here } })
+    }
+
+    /// Compiles the block that starts at a place, if any does. Its ops and words go behind those of the plan.
+    fn block(&self, start: usize, ops: &mut Vec<Op>, words: &mut Vec<U256>, work: &mut usize) -> Option<Block>
+        requires { (start < length self.now) × (length self.now ≤ 2 ^ 24) }
+        ensures ops { (more : _) × (ops.new ≡ ops.old ++ more) }
+        ensures words { (more : _) × (words.new ≡ words.old ++ more) }
+        ensures { (it : _) → result ≡ Some it → plans.IsBlock self.now words.new ops.new start it }
+    {
+        let from = ops.len();
+        if from >= MOST || words.len() >= MOST {
+            return None;
+        }
+        let far = if *work > FAR { FAR } else { 0 };
+        let mut hops = if far > 0 { HOPS } else { 0 };
+        let mut here = Place::first(start);
+        let mut count = 0;
+        while here.pc < self.len() && !here.is_far() && ops.len() < MOST && words.len() < MOST {
+            let byte = self.byte_at(here.pc);
+            if byte == 0x5b {
+                if count > 0 && count >= far {
+                    break;
+                }
+                count += 1;
+                here = here.moved(Shape { cost: 1, pops: 0, pushes: 0 }, here.pc + 1);
+                continue;
+            }
+            if count < far {
+                count += 1;
+            }
+            *work = work.saturating_sub(1);
+            if let Some(branch) = self.branch(here) {
+                return Some(Block::new((from, ops.len()), branch.target, branch.next, branch.here, 1, 0));
+            }
+            if let Some((word, mid)) = self.pushed(here) {
+                if mid.pc < self.len() {
+                    let byte = self.byte_at(mid.pc);
+                    if byte == 0x50 {
+                        here = mid.moved(Shape { cost: 2, pops: 1, pushes: 0 }, mid.pc + 1);
+                        continue;
+                    }
+                    if byte == 0x56 && self.is_jumpdest(word) {
+                        if let Some(to) = word.to_u64() {
+                            here = mid.moved(Shape { cost: 8, pops: 1, pushes: 0 }, to as usize);
+                            if hops == 0 {
+                                break;
+                            }
+                            hops -= 1;
+                            continue;
+                        }
+                    }
+                    let imm = words.len();
+                    if let Some(end) = tests(byte) {
+                        if let Some(behind) = self.plain(byte, mid) {
+                            if let Some(branch) = self.branch(behind) {
+                                words.push(word);
+                                return Some(Block::new((from, ops.len()), branch.target, branch.next, branch.here, end + 3, imm));
+                            }
+                        }
+                    }
+                    if let Some(kind) = fused(byte) {
+                        if let Some(behind) = self.plain(byte, mid) {
+                            words.push(word);
+                            ops.push(Op { kind, n: 0, imm: imm as u32, before: mid.used, pc: mid.pc as u32 });
+                            here = behind;
+                            continue;
+                        }
+                    }
+                }
+                ops.push(Op { kind: 0x60, n: 0, imm: words.len() as u32, before: here.used, pc: here.pc as u32 });
+                words.push(word);
+                here = mid;
+                continue;
+            }
+            let mut op = Op { kind: byte, n: 0, imm: 0, before: here.used, pc: here.pc as u32 };
+            if 0x80 <= byte && byte <= 0x8f {
+                op.kind = 0x80;
+                op.n = byte - 0x7f;
+                here = here.moved(Shape { cost: 3, pops: op.n as u32, pushes: op.n as u32 + 1 }, here.pc + 1);
+            } else if 0x90 <= byte && byte <= 0x9f {
+                op.kind = 0x90;
+                op.n = byte - 0x8f;
+                here = here.moved(Shape { cost: 3, pops: op.n as u32 + 1, pushes: op.n as u32 + 1 }, here.pc + 1);
+            } else {
+                let Some(behind) = self.plain(byte, here) else { break };
+                if let Some(end) = tests(byte) {
+                    if let Some(branch) = self.branch(behind) {
+                        return Some(Block::new((from, ops.len()), branch.target, branch.next, branch.here, end, 0));
+                    }
+                }
+                here = behind;
+            }
+            ops.push(op);
+        }
+        if here.used == 0 {
+            return None;
+        }
+        Some(Block::new((from, ops.len()), here.pc, 0, here, 0, 0))
+    }
+
+    /// Compiles all of the code, unless it is too long or the plans take up too much already.
+    #[inline(never)]
+    pub(crate) fn compiled(&self) -> Option<Plan>
+        ensures { (plan : _) → result ≡ Some plan → plans.IsPlan self.now plan }
+    {
+        let len = self.len();
+        if len > LONGEST {
+            return None;
+        }
+        let mut blocks: Vec<Block> = Vec::new();
+        let mut ops: Vec<Op> = Vec::new();
+        let mut words: Vec<U256> = Vec::new();
+        let mut starts: Vec<u32> = vec![NOWHERE; len + 33];
+        // Following jumps may read a place again. Once that has cost this much, blocks end at each JUMPDEST.
+        let mut work = 4 * len + 64;
+        let mut pc = 0;
+        let mut leads = true;
+        while pc < len {
+            let byte = self.byte_at(pc);
+            if leads || byte == 0x5b {
+                if let Some(block) = self.block(pc, &mut ops, &mut words, &mut work) {
+                    if blocks.len() < MOST {
+                        starts[pc] = blocks.len() as u32;
+                        blocks.push(block);
+                    }
+                }
+            }
+            leads = !is_held(byte);
+            pc += if 0x60 <= byte && byte <= 0x7f { byte as usize - 0x5e } else { 1 };
+        }
+        if ops.len() > MOST || words.len() > MOST || blocks.len() > MOST {
+            return None;
+        }
+        ops.shrink_to_fit();
+        words.shrink_to_fit();
+        blocks.shrink_to_fit();
+        let share = Share::take(16 * ops.len() + 32 * (words.len() + blocks.len()) + 4 * starts.len())?;
+        Some(Plan { blocks, ops, words, starts, share })
+    }
+}

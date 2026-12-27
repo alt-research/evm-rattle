@@ -350,6 +350,12 @@ For `whole::apply` and `apply_ahead`:
   passed the rules of the execution layer. The blobs themselves and their proofs aren't looked at,
   only their hashes.
 
+Tables hash their keys with a secret, so that nobody can choose many keys with one hash. The program
+picks it when it starts, from where Linux has put its code, its stack and its heap. What a table holds
+is proved to be the same with any secret, so only time is at stake. That nobody can guess the secret
+isn't proved. If your system doesn't put programs in random places, call `tables::set_secret` with
+random numbers before anything else.
+
 `execute_block` and `execute` also take the transactions' senders, the authorities and the block's
 surroundings as they are given. `whole/src/checking.rt` shows how to get them from the bytes.
 

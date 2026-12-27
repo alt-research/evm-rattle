@@ -169,6 +169,17 @@ python3 tests/official/make.py --random-blocks whole 20000 7
 bazel-bin/tests/official/official whole/*.txt
 ```
 
+Some 200 contracts try to take as long as they can for their gas, and a storage has hashes that all begin alike:
+
+```sh
+python3 tests/worst/make.py worst.txt    # OUT
+bazel-bin/tests/worst/worst worst.txt
+bazel-bin/tests/tries/tries 100000       # COUNT
+```
+
+The slowest of these contracts take about 16 ns for each unit of gas. If one takes far longer after your change, look for
+work that no gas pays for.
+
 All of this is for Osaka. For Amsterdam, give `tests/frames/make.py` and `tests/official/make.py` the option
 `--amsterdam` first, as in `make.py --amsterdam --random random 20000 7`. The programs read from the file which fork it
 is for. The official tests are in `fixtures/state_tests/for_amsterdam`, `$b/for_amsterdam` and

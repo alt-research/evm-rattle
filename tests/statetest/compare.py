@@ -181,10 +181,10 @@ def main():
                 cases, steps = cases + 1, steps + count
                 if not passes:
                     fail += 1
-                    print(f"{name}: another state root than the test wants", flush=True)
+                    print(f"{lines.show_name(name)}: another state root than the test wants", flush=True)
                 if differs:
                     differ += 1
-                    print(f"{name}: {differs}", flush=True)
+                    print(f"{lines.show_name(name)}: {differs}", flush=True)
     print(f"{cases} tests with {steps} steps: {differ} differ, and {fail} have another state root than the test wants")
     if differ or not cases:
         sys.exit(1)

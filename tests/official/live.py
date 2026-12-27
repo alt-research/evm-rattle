@@ -62,7 +62,8 @@ def batches(calls):
 
 
 def patiently(url, calls):
-    """The answers to many calls. If the node says that it has too much to do, this waits as long as the node wants."""
+    """The answers to many calls. If the node says that it has too much to do, this waits as long as the node wants, but
+    no longer than five minutes at a time."""
     answers = []
     for batch in batches(calls):
         for tries in range(20):
@@ -73,7 +74,7 @@ def patiently(url, calls):
                 if error.code not in (429, 503) or tries == 19:
                     raise
                 wait = error.headers.get("Retry-After") or ""
-                time.sleep(int(wait) if wait.isdigit() else 10)
+                time.sleep(min(int(wait), 300) if wait.isdecimal() else 10)
     return answers
 
 

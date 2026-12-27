@@ -157,7 +157,7 @@ fn copies(txs: &[Arc<Transaction>]) -> Vec<Transaction>
 
 /// The transactions themselves. This copies those that somebody else still holds.
 #[total]
-fn owned(txs: Vec<Arc<Transaction>>) -> Vec<Transaction>
+pub(crate) fn owned(txs: Vec<Arc<Transaction>>) -> Vec<Transaction>
     ensures { result ≡ txs }
 {
     let mut all = Vec::with_capacity(txs.len());

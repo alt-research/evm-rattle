@@ -7,5 +7,7 @@ from std.List use append-nil, append_assoc
 
 pub mod Ahead
 pub mod Checking
+pub mod Least
+pub mod Running
 
 pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc)

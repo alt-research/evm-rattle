@@ -1,0 +1,371 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Running ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌≤◌
+from Rattle.blocks.specs use Applies, Outcome
+use Rattle.blocks.specs as blocks
+from Rattle.blocks.specs.Lemmas.Costs use Each_affords, block-affords
+from Rattle.blocks.specs.Lemmas.Moving use moved_applies
+from Rattle.blocks.specs.Lemmas.Once use applies-once
+from Rattle.blocks.specs.Lemmas.Steps use moved_starts
+from Rattle.blocks.specs.Steps use Started, Starts
+from Rattle.bodies.specs use Body, Entry
+from Rattle.evm.specs.Frames use Env
+from Rattle.headers.specs use Header
+from Rattle.transactions.specs use Transaction, block_part
+use Rattle.whole.crate.needs as needs
+from Rattle.whole.crate.proofs.Checking use halves, opened-append
+from Rattle.whole.specs use AllOpened, all_blob_gas, all_paid, block
+from Rattle.whole.specs.Ahead use Comes_to, Leaves_open_body
+from Rattle.world.specs use World
+from native.List use drop, take, take-append-drop
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
+
+-- ---- Which way a block runs
+
+pub checking-run-returns-in_err-first-clause-only {𝓁} : needs.checking-run-returns-in_err-first-clause-only-goal {𝓁}
+checking-run-returns-in_err-first-clause-only known _ it after comes _ =
+    let env = known.args.env in
+    let entries : known.deref.result.now ≡ known.args.body.now.transactions =
+      grind only (known.deref.ensures.value, ap (λ (it : Body). it.transactions) known.fields_of-body.is) in
+    let fork : env.fork ≡ known.fields_of-env.fork = ap (λ (env : Env). env.fork) known.fields_of-env.is in
+    let affords : Each_affords env.fork comes.0 = block-affords it.0 comes.3 refl in
+    absurd
+      (known.first_step-first.ensures.value known.in_err-first.is comes.0
+        (subst (λ entries. AllOpened entries comes.0) (sym entries) comes.1)
+        (subst (λ fork. Each_affords fork comes.0) fork affords))
+
+-- ---- In two steps
+
+none≢ : {A : Type 0} {it : A} → none ≡ some it → ⊥
+none≢ {it = it} is = grind only (is)
+
+blobs-append : (us vs : List Transaction) → all_blob_gas (us ++ vs) ≡ all_blob_gas us + all_blob_gas vs
+blobs-append [] _ = omega
+blobs-append (tx ∷ us) vs = omega only (blobs-append us vs)
+
+-- The transactions of a valid block, and those of its first step and of the others
+abbrev Parted : Body → List Entry → List Entry → List Transaction → Type 0
+Parted body front back txs =
+    (us : List Transaction) × (vs : List Transaction) × (txs ≡ us ++ vs) × AllOpened front us × AllOpened back vs
+
+parted : (body fields : Body) (first : ℕ) (slice front back : List Entry) (txs : List Transaction)
+    → body ≡ fields → slice ≡ fields.transactions → front ≡ take first slice → back ≡ drop first slice
+    → AllOpened body.transactions txs → Parted body front back txs
+parted body fields first slice front back txs body_is slice_is front_is back_is opened =
+    halves first body.transactions front back txs
+      (front_is ∙ ap (take first) (slice_is ∙ ap (λ (it : Body). it.transactions) (sym body_is)))
+      (back_is ∙ ap (drop first) (slice_is ∙ ap (λ (it : Body). it.transactions) (sym body_is))) opened
+
+-- The blob gas of both parts is that of all.
+total : (txs us vs : List Transaction) (blobs : ℕ) → txs ≡ us ++ vs → blobs ≡ all_blob_gas txs
+    → all_blob_gas us + all_blob_gas vs ≡ blobs
+total _ us vs _ is blobs_is = sym (blobs_is ∙ ap all_blob_gas is ∙ blobs-append us vs)
+
+-- What has come of a valid block is what it comes to.
+once : (env : Env) (header : Header) (body : Body) (before after now : World) (it : Outcome) (ran : Option Outcome)
+       (txs : List Transaction)
+    → AllOpened body.transactions txs
+    → Applies env (block header txs body.withdrawals) before (some it) after
+    → Applies env (block header txs body.withdrawals) before ran now
+    → ((ran ≡ some it) × (now ≡ after)) ⊎ Leaves_open_body env header body before
+once env header body before after now it ran txs opened valid comes =
+    elim (applies-once comes valid) [
+    | inl same ↦ inl same
+    | inr leaves ↦ inr (txs, opened, leaves)
+    ]
+
+-- The first of the transactions, whatever else the block has
+started : (env : Env) (header : Header) (body : Body) (before middle : World) (ran : Option Started)
+          (txs front back : List Transaction) (hash root : ℕ)
+    → hash ≡ header.parent_hash → root ≡ header.beacon_root → txs ≡ front ++ back
+    → ((whole : blocks.Block) (rest : List Transaction) → whole.parent_hash ≡ hash → whole.beacon_root ≡ root
+      → whole.transactions ≡ front ++ rest → Starts env whole before ran rest middle)
+    → Starts env (block header txs body.withdrawals) before ran back middle
+started env header body before middle ran txs front back hash root hash_is root_is txs_is value =
+    value (block header txs body.withdrawals) back (sym hash_is) (sym root_is) txs_is
+
+-- Both steps come to what the whole block comes to.
+ended : (env now : Env) (header : Header) (body : Body) (before middle after : World) (begun : Started)
+        (txs back : List Transaction) (paid : List blocks.Withdrawal) (ran : Option Outcome)
+    → block_part now ≡ block_part env → paid ≡ all_paid body.withdrawals
+    → Starts env (block header txs body.withdrawals) before (some begun) back middle
+    → ((block : blocks.Block) (w : World) → block.withdrawals ≡ paid → Starts now block w (some begun) back middle
+      → Applies now block w ran after)
+    → Applies env (block header txs body.withdrawals) before ran after
+ended env now header body before middle after begun txs back paid ran same paid_is starts value =
+    let whole = block header txs body.withdrawals in
+    moved_applies same (value whole before (sym paid_is) (moved_starts whole before (some begun) (sym same) starts))
+
+pub checking-run_in_steps-returns-in_err-front-clause-only {𝓁}
+    : needs.checking-run_in_steps-returns-in_err-front-clause-only-goal {𝓁}
+checking-run_in_steps-returns-in_err-front-clause-only known _ _ _ comes _ =
+    let parts =
+      parted known.args.body.now _ known.args.first known.deref-2.result.now known.split_at-front.result.0.now
+        known.split_at-front.result.1.now comes.0 known.fields_of-body.is known.deref-2.ensures.value
+        known.split_at-front.ensures.front known.split_at-front.ensures.rest comes.1 in
+    absurd (none≢ (sym known.in_err-front.is ∙ known.opened_with-front.ensures.only parts.0 parts.3))
+
+pub checking-run_in_steps-returns-in_err-before-clause-only {𝓁}
+    : needs.checking-run_in_steps-returns-in_err-before-clause-only-goal {𝓁}
+checking-run_in_steps-returns-in_err-before-clause-only known _ it _ comes few =
+    let parts =
+      parted known.args.body.now _ known.args.first known.deref-2.result.now known.split_at-front.result.0.now
+        known.split_at-front.result.1.now comes.0 known.fields_of-body.is known.deref-2.ensures.value
+        known.split_at-front.ensures.front known.split_at-front.ensures.rest comes.1 in
+    let front : known.in_ok-front.field-0 ≡ parts.0 =
+      some-injective known.in_ok-front.field-0 parts.0
+        (sym known.in_ok-front.is ∙ known.opened_with-front.ensures.only parts.0 parts.3) in
+    let all = total comes.0 parts.0 parts.1 it.1 parts.2 comes.2 in
+    let much : 2 ^ 64 ≤ all_blob_gas parts.0 =
+      subst (λ txs. 2 ^ 64 ≤ all_blob_gas txs) (known.deref-3.ensures.value ∙ front)
+        (known.blob_gas-before.ensures.missing known.in_err-before.is) in
+    absurd (omega only (much, all, few))
+
+pub checking-run_in_steps-returns-in_err-started-clause-only {𝓁}
+    : needs.checking-run_in_steps-returns-in_err-started-clause-only-goal {𝓁}
+checking-run_in_steps-returns-in_err-started-clause-only known _ it after comes _ =
+    let parts =
+      parted known.args.body.now _ known.args.first known.deref-2.result.now known.split_at-front.result.0.now
+        known.split_at-front.result.1.now comes.0 known.fields_of-body.is known.deref-2.ensures.value
+        known.split_at-front.ensures.front known.split_at-front.ensures.rest comes.1 in
+    let front : known.in_ok-front.field-0 ≡ parts.0 =
+      some-injective known.in_ok-front.field-0 parts.0
+        (sym known.in_ok-front.is ∙ known.opened_with-front.ensures.only parts.0 parts.3) in
+    let starts =
+      started known.args.env known.args.header.now known.args.body.now known.args.world.old
+        known.borrow-start_block-2.new known.start_block-started.result comes.0 known.owned.result parts.1
+        known.fields_of-header.parent_hash known.fields_of-header.beacon_root
+        (sym (ap (λ (it : Header). it.parent_hash) known.fields_of-header.is))
+        (sym (ap (λ (it : Header). it.beacon_root) known.fields_of-header.is))
+        (parts.2 ∙ ap (λ it. it ++ parts.1) (sym (known.owned.ensures.value ∙ front)))
+        known.start_block-started.ensures.value in
+    let refused : Applies known.args.env (block known.args.header.now comes.0 known.args.body.now.withdrawals)
+        known.args.world.old none known.borrow-start_block-2.new =
+      subst
+        (λ ran.
+          Starts known.args.env (block known.args.header.now comes.0 known.args.body.now.withdrawals)
+            known.args.world.old ran parts.1 known.borrow-start_block-2.new)
+        known.in_err-started.is starts in
+    elim
+      (once known.args.env known.args.header.now known.args.body.now known.args.world.old after
+        known.borrow-start_block-2.new it.0 none comes.0 comes.1 comes.3 refused) [
+    | inl same ↦ absurd (none≢ same.0)
+    | inr leaves ↦ inr leaves
+    ]
+
+pub checking-run_in_steps-returns-in_err-back-clause-only {𝓁}
+    : needs.checking-run_in_steps-returns-in_err-back-clause-only-goal {𝓁}
+checking-run_in_steps-returns-in_err-back-clause-only known _ _ _ comes _ =
+    let parts =
+      parted known.args.body.now _ known.args.first known.deref-2.result.now known.split_at-front.result.0.now
+        known.split_at-front.result.1.now comes.0 known.fields_of-body.is known.deref-2.ensures.value
+        known.split_at-front.ensures.front known.split_at-front.ensures.rest comes.1 in
+    absurd (none≢ (sym known.in_err-back.is ∙ known.opened_with-back.ensures.only parts.1 parts.4))
+
+pub checking-run_in_steps-returns-in_err-after-clause-only {𝓁}
+    : needs.checking-run_in_steps-returns-in_err-after-clause-only-goal {𝓁}
+checking-run_in_steps-returns-in_err-after-clause-only known _ it _ comes few =
+    let parts =
+      parted known.args.body.now _ known.args.first known.deref-2.result.now known.split_at-front.result.0.now
+        known.split_at-front.result.1.now comes.0 known.fields_of-body.is known.deref-2.ensures.value
+        known.split_at-front.ensures.front known.split_at-front.ensures.rest comes.1 in
+    let back : known.in_ok-back.field-0 ≡ parts.1 =
+      some-injective known.in_ok-back.field-0 parts.1
+        (sym known.in_ok-back.is ∙ known.opened_with-back.ensures.only parts.1 parts.4) in
+    let all = total comes.0 parts.0 parts.1 it.1 parts.2 comes.2 in
+    let much : 2 ^ 64 ≤ all_blob_gas parts.1 =
+      subst (λ txs. 2 ^ 64 ≤ all_blob_gas txs) (known.deref-4.ensures.value ∙ back)
+        (known.blob_gas-after.ensures.missing known.in_err-after.is) in
+    absurd (omega only (much, all, few))
+
+pub checking-run_in_steps-returns-in_err-blobs-clause-only {𝓁}
+    : needs.checking-run_in_steps-returns-in_err-blobs-clause-only-goal {𝓁}
+checking-run_in_steps-returns-in_err-blobs-clause-only known _ it _ comes few =
+    let parts =
+      parted known.args.body.now _ known.args.first known.deref-2.result.now known.split_at-front.result.0.now
+        known.split_at-front.result.1.now comes.0 known.fields_of-body.is known.deref-2.ensures.value
+        known.split_at-front.ensures.front known.split_at-front.ensures.rest comes.1 in
+    let front : known.in_ok-front.field-0 ≡ parts.0 =
+      some-injective known.in_ok-front.field-0 parts.0
+        (sym known.in_ok-front.is ∙ known.opened_with-front.ensures.only parts.0 parts.3) in
+    let back : known.in_ok-back.field-0 ≡ parts.1 =
+      some-injective known.in_ok-back.field-0 parts.1
+        (sym known.in_ok-back.is ∙ known.opened_with-back.ensures.only parts.1 parts.4) in
+    let all = total comes.0 parts.0 parts.1 it.1 parts.2 comes.2 in
+    let first : known.in_ok-before.field-0 ≡ all_blob_gas parts.0 =
+      known.blob_gas-before.ensures.value known.in_ok-before.field-0 known.in_ok-before.is
+      ∙ ap all_blob_gas (known.deref-3.ensures.value ∙ front) in
+    let second : known.in_ok-after.field-0 ≡ all_blob_gas parts.1 =
+      known.blob_gas-after.ensures.value known.in_ok-after.field-0 known.in_ok-after.is
+      ∙ ap all_blob_gas (known.deref-4.ensures.value ∙ back) in
+    absurd (grind only (known.checked_add-blobs.ensures.value, known.in_err-blobs.is, first, second, all, few))
+
+pub checking-run_in_steps-returns-in_err-outcome-clause-only {𝓁}
+    : needs.checking-run_in_steps-returns-in_err-outcome-clause-only-goal {𝓁}
+checking-run_in_steps-returns-in_err-outcome-clause-only known _ it after comes _ =
+    let parts =
+      parted known.args.body.now _ known.args.first known.deref-2.result.now known.split_at-front.result.0.now
+        known.split_at-front.result.1.now comes.0 known.fields_of-body.is known.deref-2.ensures.value
+        known.split_at-front.ensures.front known.split_at-front.ensures.rest comes.1 in
+    let front : known.in_ok-front.field-0 ≡ parts.0 =
+      some-injective known.in_ok-front.field-0 parts.0
+        (sym known.in_ok-front.is ∙ known.opened_with-front.ensures.only parts.0 parts.3) in
+    let back : known.in_ok-back.field-0 ≡ parts.1 =
+      some-injective known.in_ok-back.field-0 parts.1
+        (sym known.in_ok-back.is ∙ known.opened_with-back.ensures.only parts.1 parts.4) in
+    let starts =
+      started known.args.env known.args.header.now known.args.body.now known.args.world.old
+        known.borrow-start_block-2.new known.start_block-started.result comes.0 known.owned.result parts.1
+        known.fields_of-header.parent_hash known.fields_of-header.beacon_root
+        (sym (ap (λ (it : Header). it.parent_hash) known.fields_of-header.is))
+        (sym (ap (λ (it : Header). it.beacon_root) known.fields_of-header.is))
+        (parts.2 ∙ ap (λ it. it ++ parts.1) (sym (known.owned.ensures.value ∙ front)))
+        known.start_block-started.ensures.value in
+    let list : known.deref.result.now ≡ known.args.body.now.withdrawals =
+      known.deref.ensures.value ∙ ap (λ (it : Body). it.withdrawals) (sym known.fields_of-body.is) in
+    let paid : known.in_ok-withdrawals.field-0 ≡ all_paid known.args.body.now.withdrawals =
+      known.paid_out-withdrawals.ensures.value known.in_ok-withdrawals.field-0 known.in_ok-withdrawals.is
+      ∙ ap all_paid list in
+    let ran =
+      ended known.args.env known.borrow-start_block.new known.args.header.now known.args.body.now known.args.world.old
+        known.borrow-start_block-2.new known.args.world.new known.in_ok-started.field-0 comes.0 known.owned-2.result
+        known.in_ok-withdrawals.field-0 known.finish_block-outcome.result known.start_block-started.ensures.block
+        paid
+        (transport
+          (λ i.
+            Starts known.args.env (block known.args.header.now comes.0 known.args.body.now.withdrawals)
+              known.args.world.old (known.in_ok-started.is i) (sym (known.owned-2.ensures.value ∙ back) i)
+              known.borrow-start_block-2.new)
+          starts)
+        known.finish_block-outcome.ensures.value in
+    elim
+      (once known.args.env known.args.header.now known.args.body.now known.args.world.old after known.args.world.new
+        it.0 known.finish_block-outcome.result comes.0 comes.1 comes.3 ran) [
+    | inl same ↦ absurd (none≢ (sym known.in_err-outcome.is ∙ same.0))
+    | inr leaves ↦ inr leaves
+    ]
+
+pub checking-run_in_steps-returns-clause-only {𝓁}
+    : needs.checking-run_in_steps-returns-clause-only-goal {𝓁}
+checking-run_in_steps-returns-clause-only known _ it after comes few =
+    let parts =
+      parted known.args.body.now _ known.args.first known.deref-2.result.now known.split_at-front.result.0.now
+        known.split_at-front.result.1.now comes.0 known.fields_of-body.is known.deref-2.ensures.value
+        known.split_at-front.ensures.front known.split_at-front.ensures.rest comes.1 in
+    let front : known.in_ok-front.field-0 ≡ parts.0 =
+      some-injective known.in_ok-front.field-0 parts.0
+        (sym known.in_ok-front.is ∙ known.opened_with-front.ensures.only parts.0 parts.3) in
+    let back : known.in_ok-back.field-0 ≡ parts.1 =
+      some-injective known.in_ok-back.field-0 parts.1
+        (sym known.in_ok-back.is ∙ known.opened_with-back.ensures.only parts.1 parts.4) in
+    let all = total comes.0 parts.0 parts.1 it.1 parts.2 comes.2 in
+    let first : known.in_ok-before.field-0 ≡ all_blob_gas parts.0 =
+      known.blob_gas-before.ensures.value known.in_ok-before.field-0 known.in_ok-before.is
+      ∙ ap all_blob_gas (known.deref-3.ensures.value ∙ front) in
+    let second : known.in_ok-after.field-0 ≡ all_blob_gas parts.1 =
+      known.blob_gas-after.ensures.value known.in_ok-after.field-0 known.in_ok-after.is
+      ∙ ap all_blob_gas (known.deref-4.ensures.value ∙ back) in
+    let starts =
+      started known.args.env known.args.header.now known.args.body.now known.args.world.old
+        known.borrow-start_block-2.new known.start_block-started.result comes.0 known.owned.result parts.1
+        known.fields_of-header.parent_hash known.fields_of-header.beacon_root
+        (sym (ap (λ (it : Header). it.parent_hash) known.fields_of-header.is))
+        (sym (ap (λ (it : Header). it.beacon_root) known.fields_of-header.is))
+        (parts.2 ∙ ap (λ it. it ++ parts.1) (sym (known.owned.ensures.value ∙ front)))
+        known.start_block-started.ensures.value in
+    let list : known.deref.result.now ≡ known.args.body.now.withdrawals =
+      known.deref.ensures.value ∙ ap (λ (it : Body). it.withdrawals) (sym known.fields_of-body.is) in
+    let paid : known.in_ok-withdrawals.field-0 ≡ all_paid known.args.body.now.withdrawals =
+      known.paid_out-withdrawals.ensures.value known.in_ok-withdrawals.field-0 known.in_ok-withdrawals.is
+      ∙ ap all_paid list in
+    let ran =
+      ended known.args.env known.borrow-start_block.new known.args.header.now known.args.body.now known.args.world.old
+        known.borrow-start_block-2.new known.args.world.new known.in_ok-started.field-0 comes.0 known.owned-2.result
+        known.in_ok-withdrawals.field-0 known.finish_block-outcome.result known.start_block-started.ensures.block
+        paid
+        (transport
+          (λ i.
+            Starts known.args.env (block known.args.header.now comes.0 known.args.body.now.withdrawals)
+              known.args.world.old (known.in_ok-started.is i) (sym (known.owned-2.ensures.value ∙ back) i)
+              known.borrow-start_block-2.new)
+          starts)
+        known.finish_block-outcome.ensures.value in
+    let sum : known.in_ok-blobs.field-0 ≡ it.1 =
+      grind only (known.checked_add-blobs.ensures.value, known.in_ok-blobs.is, first, second, all) in
+    elim
+      (once known.args.env known.args.header.now known.args.body.now known.args.world.old after known.args.world.new
+        it.0 known.finish_block-outcome.result comes.0 comes.1 comes.3 ran) [
+    | inl same ↦
+        let outcome : known.in_ok-outcome.field-0 ≡ it.0 =
+          some-injective known.in_ok-outcome.field-0 it.0 (sym known.in_ok-outcome.is ∙ same.0) in
+        inl ((λ i. some (outcome i, sum i)), same.1)
+    | inr leaves ↦ inr leaves
+    ]
+
+pub checking-run_in_steps-returns {𝓁}
+    : needs.checking-run_in_steps-returns-goal {𝓁}
+checking-run_in_steps-returns known it is =
+    let front = known.in_ok-front.field-0 in
+    let back = known.in_ok-back.field-0 in
+    let slice : known.deref-2.result.now ≡ known.args.body.now.transactions =
+      known.deref-2.ensures.value ∙ ap (λ (it : Body). it.transactions) (sym known.fields_of-body.is) in
+    let left : AllOpened (take known.args.first known.args.body.now.transactions) front =
+      subst (λ it. AllOpened it front) (known.split_at-front.ensures.front ∙ ap (take known.args.first) slice)
+        (known.opened_with-front.ensures.value front known.in_ok-front.is) in
+    let right : AllOpened (drop known.args.first known.args.body.now.transactions) back =
+      subst (λ it. AllOpened it back) (known.split_at-front.ensures.rest ∙ ap (drop known.args.first) slice)
+        (known.opened_with-back.ensures.value back known.in_ok-back.is) in
+    let opened : AllOpened known.args.body.now.transactions (front ++ back) =
+      subst (λ it. AllOpened it (front ++ back)) (take-append-drop known.args.first known.args.body.now.transactions)
+        (opened-append (take known.args.first known.args.body.now.transactions)
+          (drop known.args.first known.args.body.now.transactions) front back left right) in
+    let first : known.in_ok-before.field-0 ≡ all_blob_gas front =
+      known.blob_gas-before.ensures.value known.in_ok-before.field-0 known.in_ok-before.is
+      ∙ ap all_blob_gas known.deref-3.ensures.value in
+    let second : known.in_ok-after.field-0 ≡ all_blob_gas back =
+      known.blob_gas-after.ensures.value known.in_ok-after.field-0 known.in_ok-after.is
+      ∙ ap all_blob_gas known.deref-4.ensures.value in
+    let sum : known.in_ok-blobs.field-0 ≡ all_blob_gas (front ++ back) =
+      grind only
+        (known.checked_add-blobs.ensures.value, known.in_ok-blobs.is, first, second, blobs-append front back) in
+    let starts =
+      started known.args.env known.args.header.now known.args.body.now known.args.world.old
+        known.borrow-start_block-2.new known.start_block-started.result (front ++ back) known.owned.result back
+        known.fields_of-header.parent_hash known.fields_of-header.beacon_root
+        (sym (ap (λ (it : Header). it.parent_hash) known.fields_of-header.is))
+        (sym (ap (λ (it : Header). it.beacon_root) known.fields_of-header.is))
+        (ap (λ it. it ++ back) (sym known.owned.ensures.value)) known.start_block-started.ensures.value in
+    let list : known.deref.result.now ≡ known.args.body.now.withdrawals =
+      known.deref.ensures.value ∙ ap (λ (it : Body). it.withdrawals) (sym known.fields_of-body.is) in
+    let paid : known.in_ok-withdrawals.field-0 ≡ all_paid known.args.body.now.withdrawals =
+      known.paid_out-withdrawals.ensures.value known.in_ok-withdrawals.field-0 known.in_ok-withdrawals.is
+      ∙ ap all_paid list in
+    let ran =
+      ended known.args.env known.borrow-start_block.new known.args.header.now known.args.body.now known.args.world.old
+        known.borrow-start_block-2.new known.args.world.new known.in_ok-started.field-0 (front ++ back)
+        known.owned-2.result known.in_ok-withdrawals.field-0 known.finish_block-outcome.result known.start_block-started.ensures.block
+        paid
+        (transport
+          (λ i.
+            Starts known.args.env (block known.args.header.now (front ++ back) known.args.body.now.withdrawals)
+              known.args.world.old (known.in_ok-started.is i) (sym known.owned-2.ensures.value i)
+              known.borrow-start_block-2.new)
+          starts)
+        known.finish_block-outcome.ensures.value in
+    let all :
+      Comes_to known.args.env known.args.header.now known.args.body.now known.args.world.old
+        (known.in_ok-outcome.field-0, known.in_ok-blobs.field-0) known.args.world.new =
+      (front ++ back, opened, sum,
+      subst
+        (λ ran.
+          Applies known.args.env (block known.args.header.now (front ++ back) known.args.body.now.withdrawals)
+            known.args.world.old ran known.args.world.new)
+        known.in_ok-outcome.is ran) in
+    subst
+      (λ it. Comes_to known.args.env known.args.header.now known.args.body.now known.args.world.old it
+        known.args.world.new)
+      (some-injective (known.in_ok-outcome.field-0, known.in_ok-blobs.field-0) it is) all

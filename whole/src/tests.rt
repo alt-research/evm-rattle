@@ -1,12 +1,16 @@
-//! The bytes of an access list, as execution-specs gives them
+//! The bytes of an access list, as execution-specs gives them, and how many transactions run at first
 
 use std::sync::Arc;
 
+use bodies::Entry;
 use code::Code;
+use evm::Fork;
+use rlp::{put_fixed, put_list, put_number};
 use word::U256;
 use world::AccountAccess;
 
 use super::*;
+use crate::least::first_step;
 
 fn same(a: &[u8], b: &[u8]) -> bool {
     a == b
@@ -46,4 +50,72 @@ fn encodes()
         codes: Vec::new(),
     };
     assert!(same(&access_list_bytes(&[first, second]), &TWO));
+}
+
+/// A set-code transaction with so many authorizations. Nobody signed it, and `first_step` doesn't mind.
+fn delegating(count: usize) -> Entry
+    panics_only_if { ⊤ }
+{
+    let zero = U256::from_u64(0);
+    let one = U256::from_u64(1);
+    let mut approval = Vec::new();
+    put_number(&mut approval, zero);
+    put_fixed(&mut approval, 20, zero);
+    put_number(&mut approval, zero);
+    put_number(&mut approval, zero);
+    put_number(&mut approval, one);
+    put_number(&mut approval, one);
+    let mut approvals = Vec::new();
+    for _ in 0..count {
+        put_list(&mut approvals, &approval);
+    }
+    let mut fields = Vec::new();
+    put_number(&mut fields, one);
+    for _ in 0..3 {
+        put_number(&mut fields, zero);
+    }
+    put_number(&mut fields, U256::from_u64(16_777_216));
+    put_fixed(&mut fields, 20, zero);
+    put_number(&mut fields, zero);
+    put_number(&mut fields, zero);
+    put_list(&mut fields, &[]);
+    put_list(&mut fields, &approvals);
+    put_number(&mut fields, zero);
+    put_number(&mut fields, one);
+    put_number(&mut fields, one);
+    let mut bytes = vec![4];
+    put_list(&mut bytes, &fields);
+    Entry { is_typed: true, bytes }
+}
+
+fn plain() -> Entry {
+    Entry { is_typed: false, bytes: vec![4] }
+}
+
+// Nobody has to be found for a transaction with more authorizations than its gas can pay for.
+#[test]
+fn refuses_too_many_authorizations()
+    panics_only_if { ⊤ }
+{
+    let limit = 200_000_000;
+    assert!(first_step(Fork::Osaka, limit, &[plain(), delegating(670)]) == Some(2));
+    assert!(first_step(Fork::Osaka, limit, &[plain(), delegating(671)]) == None);
+    assert!(first_step(Fork::Amsterdam, limit, &[plain(), delegating(2144)]) == Some(2));
+    assert!(first_step(Fork::Amsterdam, limit, &[plain(), delegating(2145)]) == None);
+}
+
+// A block's first step ends with the first transaction that can't fit any more.
+#[test]
+fn stops_at_the_gas_limit()
+    panics_only_if { ⊤ }
+{
+    assert!(first_step(Fork::Osaka, 0, &[]) == Some(0));
+    assert!(first_step(Fork::Osaka, 63_000, &[plain(), plain(), plain()]) == Some(3));
+    assert!(first_step(Fork::Osaka, 62_999, &[plain(), plain(), plain(), plain()]) == Some(3));
+    assert!(first_step(Fork::Osaka, 20_999, &[plain(), plain()]) == Some(1));
+    // An authorization takes 25,000, and a fifth of all may come back.
+    assert!(first_step(Fork::Osaka, 56_800, &[delegating(2), plain()]) == Some(2));
+    assert!(first_step(Fork::Osaka, 56_799, &[delegating(2), plain()]) == Some(1));
+    assert!(first_step(Fork::Amsterdam, 27_632, &[delegating(2), plain()]) == Some(2));
+    assert!(first_step(Fork::Amsterdam, 27_631, &[delegating(2), plain()]) == Some(1));
 }

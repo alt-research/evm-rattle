@@ -473,6 +473,11 @@ pub fn apply(world: &mut World, rules: &Rules, parent: &Header, hashes: Table<U2
 /// How much gas a block has to use for other threads to run ahead. Below that, it costs more time than it saves.
 const WORTH_THREADS: u64 = 4_000_000;
 
+/// How often the helpers may use the gas that the header names. They run each transaction once or twice, and those of
+/// blocks on public networks took up to 2.6 times that gas. Without a limit, a block could have thousands of
+/// transactions that do next to nothing there, but use all the gas that they may in the state before it.
+const RUNS_AHEAD: u64 = 3;
+
 /// Lets the crew begin with a block, if there is a crew and the block is worth it.
 #[total]
 fn begin(crew: &Crew, world: &mut World, env: &Env, body: &Body, header: &Header) -> Option<Begun>
@@ -483,7 +488,8 @@ fn begin(crew: &Crew, world: &mut World, env: &Env, body: &Body, header: &Header
     if crew.is_empty() || count < 4 || header.gas_used.is_below(U256::from_u64(WORTH_THREADS)) {
         return None;
     }
-    Some(crew.begin(world, env, count))
+    let gas = header.gas_used.saturating_u64().saturating_mul(RUNS_AHEAD);
+    Some(crew.begin(world, env, count, gas))
 }
 
 /// The same with the help of a crew. Its threads find who signed the transactions, and unless the block is small, they

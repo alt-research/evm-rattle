@@ -250,7 +250,9 @@ impl Room {
     }
 }
 
-/// Some threads that help to apply blocks, one block after the other. They end after it is dropped.
+/// Some threads that help to apply blocks, one block after the other. They end by themselves soon after it is dropped,
+/// and nobody waits for that. It is meant for one caller at a time. If two threads apply blocks with it at once, the
+/// results are the same, but each may take away the other's help, and waits until its helpers are done.
 pub struct Crew {
     room: Arc<Room>,
     size: usize,
@@ -300,13 +302,14 @@ impl Crew {
         opening
     }
 
-    /// Lets the crew begin with a block of this many transactions, which starts from this world. It gets them by `open`.
+    /// Lets the crew begin with a block of this many transactions, which starts from this world. It gets them by `open`,
+    /// and may use this much gas to run them ahead.
     #[total]
-    pub(crate) fn begin(&self, world: &mut World, env: &Env, count: usize) -> Begun
+    pub(crate) fn begin(&self, world: &mut World, env: &Env, count: usize, gas: u64) -> Begun
         ensures { result.ahead.runs ≡ block_part env.now }
         ensures same { world.new ≡ world.old }
     {
-        Begun { room: self.room.clone(), size: self.size, ahead: Arc::new(Ahead::new(world, env, count)) }
+        Begun { room: self.room.clone(), size: self.size, ahead: Arc::new(Ahead::new(world, env, count, gas)) }
     }
 }
 

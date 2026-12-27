@@ -11,6 +11,10 @@ use word::U256;
 /// Threads that need different parts don't wait for each other.
 const PARTS: usize = 64;
 
+/// How many answers a part holds at most. A block has room for more than a million cheap calls, each with another input,
+/// and whoever writes the inputs can also choose which part their keys belong to.
+pub(crate) const LIMIT: usize = 256;
+
 #[derive(Drop)]
 struct Answered {
     address: u64,
@@ -27,13 +31,21 @@ enum Entry {
 }
 
 #[derive(Drop)]
+struct Entries {
+    table: Table<Entry>,
+    /// How many keys the table has
+    count: usize,
+}
+
+#[derive(Drop)]
 struct Part {
-    entries: Mutex<Table<Entry>>,
+    entries: Mutex<Entries>,
     /// Tells of each answer that someone may wait for
     news: Condvar,
 }
 
-/// The answers to calls of precompiled contracts so far. It holds one for each key, and forgets the one before.
+/// The answers to calls of precompiled contracts so far. It holds one for each key, and forgets the one before. A part
+/// that is full takes no new keys.
 #[derive(Drop)]
 pub struct Known {
     parts: Vec<Part>,
@@ -79,7 +91,7 @@ impl Known {
     pub fn new() -> Known {
         let mut parts = Vec::with_capacity(PARTS);
         for _ in 0..PARTS {
-            parts.push(Part { entries: Mutex::new(Table::new()), news: Condvar::new() });
+            parts.push(Part { entries: Mutex::new(Entries { table: Table::new(), count: 0 }), news: Condvar::new() });
         }
         Known { parts }
     }
@@ -104,7 +116,7 @@ impl Known {
         let part = self.part(key)?;
         let mut entries = part.entries.lock();
         loop {
-            match entries.get(key) {
+            match entries.table.get(key) {
                 Some(Entry::Done(found)) => {
                     if found.address != address || !same(&found.input, input) {
                         return None;
@@ -117,8 +129,9 @@ impl Known {
                     }
                 }
                 None => {
-                    if waits {
-                        entries.insert(key, Entry::Started);
+                    if waits && entries.count < LIMIT {
+                        entries.table.insert(key, Entry::Started);
+                        entries.count += 1;
                     }
                     return None;
                 }
@@ -127,14 +140,22 @@ impl Known {
         }
     }
 
-    /// Leaves an answer for the others. `waits` is the same as for `recall`.
+    /// Leaves an answer for the others. `waits` is the same as for `recall`. A key that is there always gets its answer,
+    /// since someone may wait for it.
     #[partial]
     pub(crate) fn keep(&self, key: U256, address: u64, input: &[u8], output: &Option<Vec<u8>>, waits: bool)
         requires { specs.is_defined address ≡ true → output.now ≡ specs.output address input.now }
     {
         if let Some(part) = self.part(key) {
             let answered = Answered { address, input: input.to_vec(), output: copied(output) };
-            part.entries.lock().insert(key, Entry::Done(answered));
+            let mut entries = part.entries.lock();
+            if entries.table.get(key).is_some() {
+                entries.table.insert(key, Entry::Done(answered));
+            } else if entries.count < LIMIT {
+                entries.table.insert(key, Entry::Done(answered));
+                entries.count += 1;
+            }
+            drop(entries);
             if waits {
                 part.news.notify_all();
             }

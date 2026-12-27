@@ -8,6 +8,8 @@ mod fees;
 mod opening;
 mod prices;
 mod running;
+#[cfg(test)]
+mod tests;
 mod types;
 mod warming;
 

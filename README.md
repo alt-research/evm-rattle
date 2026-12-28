@@ -101,6 +101,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, since it may wait for another thread |
 | ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
 | ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more. A trie that takes changes one at a time, and hashes only what has changed, gives the same root | **Proved** |
+| ✅ What is found for a key in a trie on a disk is what the trie with this root holds, whatever the disk gives, since every node is checked against its hash. No other crate uses this yet | **Proved**, as long as the disk holds no other bytes with the hash of one of the trie's nodes |
 | ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
 | ✅ By our specification, a block has one outcome and one world only, unless it asks one of the five contracts without a proof. So `execute_block` refuses no other valid block | **Proved** |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
@@ -263,8 +264,8 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 38,000 lines of
-lemmas, for 29,000 lines of code with its tests and 8,000 of specification. The crate `curves`,
+Rattle's tactics close most goals by themselves. The rest took about 41,000 lines of
+lemmas, for 30,000 lines of code with its tests and 8,000 of specification. The crate `curves`,
 1,900 lines, isn't counted, since only its safety is proved, and that it ends.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
@@ -301,6 +302,10 @@ child with the hash of another, and 14 in running each transaction as soon as it
 a result from another block or of another transaction, or withdrawals that nobody pays, and 37 in the blocks of
 opcodes and the search for places to jump to, such as a block that runs without gas for all of it, a jump that goes
 the other way, a word from the wrong place of the stack, or the blocks of another contract. Rattle refused each one.
+
+Of 26 more in reading a trie from a disk, such as a node whose hash isn't compared in full, or damage that
+counts as a missing key, Rattle refused 23. The tests found the other three. These only change where the next
+node is looked for, or which bytes a record leaves out, and no contract promises anything about that.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
@@ -350,7 +355,7 @@ word for what they do.
 | [`tests/contracts`](tests/contracts) | each precompiled contract, with execution-specs: 965 official inputs and 15,901 random ones, each with several amounts of gas | 30,762 cases, 0 differ |
 | [`tests/clients`](tests/clients) | the inputs that 15 other projects keep for their own tests, among them geth, Nethermind, Besu, Erigon, revm, evmone and Wycheproof, with execution-specs | Osaka: 74,255 cases, 6 failed<br>Amsterdam: 66,252 cases, 7 failed<br>Precompiled contracts: 52,716 cases, 0 failed<br>All 13 start from a state with an empty account, which [EIP-7523 rules out](SOUNDNESS.md#where-the-specification-differs-from-execution-specs) |
 | [`tests/words`](tests/words) | 24 operations on 256-bit words, with Python's integers | 96,000 cases, 0 wrong |
-| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`receipts`](receipts), [`headers`](headers), [`tables`](tables), [`hashed`](hashed), [`state`](state), [`chain`](chain), [`bodies`](bodies), [`requests`](requests), [`precompiles`](precompiles), [`whole`](whole) and the curves | known answers | all pass |
+| [`keccak`](keccak), [`sha256`](sha256), [`ripemd160`](ripemd160), [`blake2`](blake2), [`modexp`](modexp), [`rlp`](rlp), [`signed`](signed), [`trie`](trie), [`disk`](disk), [`receipts`](receipts), [`headers`](headers), [`tables`](tables), [`hashed`](hashed), [`state`](state), [`chain`](chain), [`bodies`](bodies), [`requests`](requests), [`precompiles`](precompiles), [`whole`](whole) and the curves | known answers | all pass |
 
 The official blocks are those for these four forks, and for the changes between them. Where
 a block is run from its parts, 5,565 more are left out, with 25 state tests for each of Osaka
@@ -433,6 +438,7 @@ flowchart LR
 | [`rlp/`](rlp) | RLP, Ethereum's encoding: reading and writing strings, numbers and lists |
 | [`signed/`](signed) | Signed transactions: from their bytes to the sender and all that the EVM needs |
 | [`trie/`](trie) | The root of a Merkle Patricia trie, as for a block's transactions and withdrawals, at once or after changes one at a time |
+| [`disk/`](disk) | How a node of a trie is written to a disk, and how a key's value is read back, with every node checked against its hash. It is the first part of keeping the state on disk, and no other crate uses it yet |
 | [`receipts/`](receipts) | A receipt's bytes, and the filter of a block's logs |
 | [`headers/`](headers) | Block headers: from their bytes, to their bytes, and their hash |
 | [`hashed/`](hashed) | A trie under the hashes of its keys, which refuses a second key with the same hash |
@@ -462,6 +468,8 @@ flowchart BT
   transactions --> blocks --> official["tests/official"]
   rlp --> receipts --> official
   trie --> hashed --> world
+  trie --> disk
+  rlp --> disk
   tables --> hashed
   trie --> state --> official
   world --> state

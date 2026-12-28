@@ -105,6 +105,16 @@ says, each in some order, and `root` gives what the specification says for its e
 can rule out that two keys have the same Keccak-256 hash. So `Hashed` remembers which key each hash
 belongs to, and refuses a second one. `HasRoot` in `hashed/specs` says what its root is.
 
+**Tries on a disk.** `disk` reads the value of a key from a trie whose nodes stand on a disk, here a
+list of bytes. Proved: for all entries whose keys have 64 nibbles and differ, if the root is theirs, then
+`find` gives what they have for the key, or it says that the disk is damaged. That holds for any disk,
+under one condition, `Unforged` in `disk/specs`: where the disk holds a node with the same hash as one
+on the key's way, it is the same node. Nobody knows how to make a second input with the hash of a given
+one, but no proof can rule it out. `step` does this for one record at a time and reads nothing itself, so
+that a caller can fetch many records at once. It is proved to accept the record of the right node. That
+the places in a record lead to the right records is only tested: a wrong place ends in an error, not in a
+wrong answer. Nothing here writes a whole trie or a file yet, and no other crate uses it.
+
 **Receipts.** `receipts/specs` says what the bytes of a receipt are, as `make_receipt` does in
 execution-specs: the type in front unless it is 0, then whether the transaction succeeded, the
 gas that the block has used up to here, the filter of the logs, and the logs. It also says what

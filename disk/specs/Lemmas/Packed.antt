@@ -1,13 +1,13 @@
 -- A path two nibbles to a byte, read back
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
 from Rattle.trie.specs use AllNibbles, compact, nibbles, pairs
 from native.Bool use eqb, leb
-from native.List use drop, get_or, length, lengths
+from native.List use drop, get_or, length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ap₂, refl, ◌∙◌, ◌≡◌
 
 -- The nibble that the first byte may have
 abbrev pub begun : (first : ℕ) → List ℕ

@@ -2,19 +2,19 @@ from RattleGenerated.Prelude use ThisTarget
 mod Walks ⦃this_target : ThisTarget⦄ where
 
 use Rattle.disk.crate.needs
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
-from Rattle.disk.specs use Answers, Holds, Keyed, Leads, Unforged, near, node_at
+from Rattle.disk.specs use Answers, Holds, Keyed, Leads, Unforged, node_at
 from Rattle.disk.specs.Lemmas.Near use near_zero
-from Rattle.disk.types use Fault, Has, Off, On
+from Rattle.disk.types use Has, Off, On
 from Rattle.keccak.specs use keccak256
 from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
 from Rattle.rlp.specs use string
 from Rattle.trie.specs use Entry, child, find, node, root
 from Rattle.trie.specs.Lemmas.Kept use root_keys
 from native.Bool use ltb
-from native.List use drop, length, length-append, lengths
+from native.List use drop, length, lengths
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
@@ -23,7 +23,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- A child is the node itself or its hash.
 
-long_string : (hash : List ℕ) → length hash ≡ 32 → length (string hash) ≡ 33
+pub long_string : (hash : List ℕ) → length hash ≡ 32 → length (string hash) ≡ 33
 long_string hash size = grind (lengths, size)
 
 pub child_cases : (one : List ℕ) → ((length (child one) ≡ 33) × (child one ≡ string (keccak256 one)))
@@ -44,7 +44,7 @@ child_cases one = here (ltb (length one) 32) refl
 -- ---- step
 
 -- The node in a record is the right one, as soon as the record is or the hash is.
-right_node : (input held places node hash found : List ℕ) → Holds input held places → Unforged input node
+pub right_node : (input held places node hash found : List ℕ) → Holds input held places → Unforged input node
   → hash ≡ keccak256 node → found ≡ keccak256 held → found ≡ hash → held ≡ node
 right_node input held places node hash found holds unforged of_node of_held same =
   unforged held places holds (sym of_held ∙ same ∙ of_node)

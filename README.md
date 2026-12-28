@@ -101,7 +101,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, since it may wait for another thread |
 | ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
 | ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more. A trie that takes changes one at a time, and hashes only what has changed, gives the same root | **Proved** |
-| ✅ What is found for a key in a trie on a disk is what the trie with this root holds, whatever the disk gives, since every node is checked against its hash. No other crate uses this yet | **Proved**, as long as the disk holds no other bytes with the hash of one of the trie's nodes |
+| ✅ What is found for a key in a trie on a disk is what the trie with this root holds, whatever the disk gives, since every node is checked against its hash. Changes to a trie of which only a part is loaded give the same answers and the same root as if all of it were. No other crate uses this yet | **Proved**, as long as the disk holds no other bytes with the hash of one of the trie's nodes |
 | ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
 | ✅ By our specification, a block has one outcome and one world only, unless it asks one of the five contracts without a proof. So `execute_block` refuses no other valid block | **Proved** |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
@@ -264,8 +264,8 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 41,000 lines of
-lemmas, for 30,000 lines of code with its tests and 8,000 of specification. The crate `curves`,
+Rattle's tactics close most goals by themselves. The rest took about 44,000 lines of
+lemmas, for 31,000 lines of code with its tests and 8,000 of specification. The crate `curves`,
 1,900 lines, isn't counted, since only its safety is proved, and that it ends.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
@@ -306,6 +306,10 @@ the other way, a word from the wrong place of the stack, or the blocks of anothe
 Of 26 more in reading a trie from a disk, such as a node whose hash isn't compared in full, or damage that
 counts as a missing key, Rattle refused 23. The tests found the other three. These only change where the next
 node is looked for, or which bytes a record leaves out, and no contract promises anything about that.
+
+Of 33 more in changing a trie of which only a part is loaded, such as a record that is taken for another one, or a
+hash that is kept after a change, Rattle refused 27. The tests found the other six, which change which record is
+asked for, or whether `fill` says that it took one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
@@ -438,7 +442,7 @@ flowchart LR
 | [`rlp/`](rlp) | RLP, Ethereum's encoding: reading and writing strings, numbers and lists |
 | [`signed/`](signed) | Signed transactions: from their bytes to the sender and all that the EVM needs |
 | [`trie/`](trie) | The root of a Merkle Patricia trie, as for a block's transactions and withdrawals, at once or after changes one at a time |
-| [`disk/`](disk) | How a node of a trie is written to a disk, and how a key's value is read back, with every node checked against its hash. It is the first part of keeping the state on disk, and no other crate uses it yet |
+| [`disk/`](disk) | How a node of a trie is written to a disk, how a key's value is read back, and how a trie is changed of which only a part is loaded, with every node checked against its hash. These are the first parts of keeping the state on disk, and no other crate uses them yet |
 | [`receipts/`](receipts) | A receipt's bytes, and the filter of a block's logs |
 | [`headers/`](headers) | Block headers: from their bytes, to their bytes, and their hash |
 | [`hashed/`](hashed) | A trie under the hashes of its keys, which refuses a second key with the same hash |

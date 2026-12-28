@@ -1,0 +1,249 @@
+-- What the node of some keys looks like, seen from a level above the one where a tree has them
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.disk.specs use Below, Follows, Parts
+from Rattle.disk.specs.Lemmas.Below use on, on_here, starts_take
+from Rattle.disk.specs.Lemmas.Views use fork_shape, part_of
+from Rattle.disk.types use Bytes, Inside, loaded-Form as Form
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use All, Distinct, Entry, IsKey, child, compact, joined, listed, node, prefix, shared, under
+from Rattle.trie.specs.Lemmas.Kept use Goes, nibble_small, under_all
+from Rattle.trie.specs.Lemmas.Order use all_and, all_under, at_least, least_all, least_most, take_far, take_next
+from Rattle.trie.specs.Lemmas.Reaching use extended
+from native.List use drop, drop-drop, get_elem?, get_or, length, length-append, lengths, take, take-append-drop, take-length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The form stands for the node of these keys, seen from the level `start`.
+abbrev pub Encodes : Form → (start : ℕ) → List Entry → Type 0
+Encodes (Bytes bytes) start entries = bytes ≡ node (64 - start) entries start
+Encodes (Inside short) start entries = short ≡ child (node (64 - start) entries start)
+
+abbrev Keys : List Entry → Type 0
+Keys = All (λ (it : Entry). IsKey it.path)
+
+-- All keys start with these nibbles.
+abbrev pub Under : (path : List ℕ) → List Entry → Type 0
+Under path entries = Below path (length path) entries
+
+pub under_keys : (path : List ℕ) (entries : List Entry) → Under path entries → Keys entries
+under_keys path entries below =
+  all_and (λ (it : Entry). IsKey it.path × (take (length path) it.path ≡ take (length path) path))
+    (λ (it : Entry). IsKey it.path × (take (length path) it.path ≡ take (length path) path)) (λ (it : Entry). IsKey it.path)
+    (λ _ here _. here.0) entries below below
+
+-- ---- One level down
+
+pub under_part : (path : List ℕ) (nibble : ℕ) (entries : List Entry) → Under path entries
+  → Under (path ++ [ nibble ]) (under (length path) nibble entries)
+under_part path nibble =
+  all_under (λ (it : Entry). IsKey it.path × (take (length path) it.path ≡ take (length path) path))
+    (λ (it : Entry). IsKey it.path × (take (length (path ++ [ nibble ])) it.path ≡ take (length (path ++ [ nibble ])) (path ++ [ nibble ])))
+    (length path) nibble
+    (λ it long here all.
+      let size : length (path ++ [ nibble ]) ≡ suc (length path) = length-append path [ nibble ] ∙ omega in
+      ( all.0
+      , ap (λ (n : ℕ). take n it.path) size ∙ take_next it.path (length path) long
+        ∙ ap₂ (λ (a : List ℕ) (b : ℕ). a ++ [ b ]) (all.1 ∙ take-length path) here
+        ∙ sym (take-length (path ++ [ nibble ]))))
+
+pub under_way : (path way : List ℕ) (entries : List Entry) → Under path entries
+  → All (Follows way (length path)) entries → Under (path ++ way) entries
+under_way path way entries =
+  all_and (λ (it : Entry). IsKey it.path × (take (length path) it.path ≡ take (length path) path))
+    (Follows way (length path))
+    (λ (it : Entry). IsKey it.path × (take (length (path ++ way)) it.path ≡ take (length (path ++ way)) (path ++ way)))
+    (λ it all follows.
+      ( all.0
+      , ap (λ (n : ℕ). take n it.path) (length-append path way) ∙ take_far it.path (length path) (length way)
+        ∙ ap₂ (λ (a b : List ℕ). a ++ b) (all.1 ∙ take-length path) (starts_take way (drop (length path) it.path) follows)
+        ∙ sym (take-length (path ++ way))))
+    entries
+
+pub drop_front : (a b : List ℕ) (far : ℕ) → far ≤ length a → drop far (a ++ b) ≡ drop far a ++ b
+drop_front _ _ zero _ = grind
+drop_front [] _ (suc _) long = absurd (omega only (long))
+drop_front (_ ∷ a) b (suc far) long = drop_front a b far (omega only (long))
+
+-- The rest of a key under these nibbles, from a level above
+pub rest_from : (path : List ℕ) (start : ℕ) (it : Entry) → start ≤ length path
+  → take (length path) it.path ≡ take (length path) path
+  → drop start it.path ≡ drop start path ++ drop (length path) it.path
+rest_from path start it above same =
+  ap (drop start)
+    (sym (take-append-drop (length path) it.path)
+    ∙ ap (λ (a : List ℕ). a ++ drop (length path) it.path) (same ∙ take-length path))
+  ∙ drop_front path (drop (length path) it.path) start above
+
+pub follow : (path : List ℕ) (start : ℕ) (entries : List Entry) → start ≤ length path → Under path entries
+  → All (Follows (drop start path) start) entries
+follow path start entries above below =
+  all_and (λ (it : Entry). IsKey it.path × (take (length path) it.path ≡ take (length path) path))
+    (λ (it : Entry). IsKey it.path × (take (length path) it.path ≡ take (length path) path))
+    (Follows (drop start path) start)
+    (λ it here _. (drop (length path) it.path , rest_from path start it above here.1)) entries below below
+
+-- ---- Which parts have keys
+
+nothing_more : (a b : List Entry) → a ++ b ≡ [] → (a ≡ []) × (b ≡ [])
+nothing_more [] _ is = (refl , is)
+nothing_more (_ ∷ _) _ is = absurd (grind (is))
+
+-- If all other parts are empty, all keys are in this one.
+pub only_part : (level at : ℕ) (entries : List Entry) → level < 64 → Keys entries
+  → ((nibble : ℕ) → nibble ≢ at → nibble < 16 → under level nibble entries ≡ []) → under level at entries ≡ entries
+only_part level at entries low keys none = under_all level at low entries (all entries keys none)
+  where
+    all : (entries : List Entry) → Keys entries
+      → ((nibble : ℕ) → nibble ≢ at → nibble < 16 → under level nibble entries ≡ []) → All (Goes level at) entries
+    all [] _ _ = tt
+    all (entry ∷ rest) keys none =
+      let nibble = get_or entry.path level 0 in
+      let small : nibble < 16 = nibble_small entry.path level keys.0.1 in
+      let cases : (nibble ≡ at) ⊎ (nibble ≢ at) = omega in
+      ( ( keys.0
+        , elim cases [
+            | inl is ↦ is
+            | inr differ ↦
+                let gone : cond (on level nibble entry) [ entry ] [] ≡ [] =
+                  (nothing_more (cond (on level nibble entry) [ entry ] []) (under level nibble rest) (none nibble differ small)).0 in
+                let kept : entry ∷ [] ≡ [] =
+                  ap (λ (keep : Bool). cond keep [ entry ] []) (sym (on_here level entry low keys.0)) ∙ gone in
+                absurd (grind (kept))
+          ])
+      , all rest keys.1
+          (λ other differ small_other.
+            (nothing_more (cond (on level other entry) [ entry ] []) (under level other rest) (none other differ small_other)).1))
+
+same_first : (a b : List ℕ) (level : ℕ) → 1 ≤ shared (drop level a) (drop level b) → get_or b level 0 ≡ get_or a level 0
+same_first [] _ level far = absurd (grind (far))
+same_first (x ∷ a) [] zero far = absurd (grind (far))
+same_first (x ∷ a) (y ∷ b) zero far = grind (far)
+same_first (x ∷ a) [] (suc level) far =
+  same_first a [] level (subst (λ (l : List ℕ). 1 ≤ shared (drop level a) l) (grind) far) ∙ grind
+same_first (_ ∷ a) (_ ∷ b) (suc level) far = same_first a b level far
+
+-- If a part has keys, they go on with its nibble.
+no_other : (level nibble one : ℕ) (entries : List Entry) → All (λ (it : Entry). get_or it.path level 0 ≡ one) entries
+  → under level nibble entries ≢ [] → nibble ≡ one
+no_other _ _ _ [] _ some_there = absurd (some_there refl)
+no_other level nibble one (entry ∷ rest) all some_there =
+  let cases : (nibble ≡ one) ⊎ (nibble ≢ one) = omega in
+  elim cases [
+    | inl is ↦ is
+    | inr differ ↦
+        let off : on level nibble entry ≡ false = grind only (all.0, differ) in
+        no_other level nibble one rest all.1
+          (λ none. some_there (ap₂ (λ (keep : Bool) (more : List Entry). cond keep [ entry ] [] ++ more) off none))
+  ]
+
+pub two_parts_part : (level a b : ℕ) (entries : List Entry) → a ≢ b → under level a entries ≢ []
+  → under level b entries ≢ [] → Parts level entries
+two_parts_part _ _ _ [] _ some_a _ = absurd (some_a refl)
+two_parts_part level a b (first ∷ rest) differ some_a some_b =
+  (more rest some_a some_b , none_far)
+  where
+    entries : List Entry
+    entries = first ∷ rest
+    more : (rest : List Entry) → under level a (first ∷ rest) ≢ [] → under level b (first ∷ rest) ≢ []
+      → 2 ≤ length (first ∷ rest)
+    more [] some_a some_b =
+      let one = get_or first.path level 0 in
+      absurd (differ
+        (no_other level a one [ first ] (refl , tt) some_a ∙ sym (no_other level b one [ first ] (refl , tt) some_b)))
+    more (_ ∷ _) _ _ = omega
+    none_far : prefix entries level ≡ 0
+    none_far =
+      let far = prefix entries level in
+      let cases : (far ≡ 0) ⊎ (1 ≤ far) = omega in
+      elim cases [
+        | inl none ↦ none
+        | inr some_far ↦
+            let one = get_or first.path level 0 in
+            let reach = (least_all first.path level entries (length first.path - level)).1 in
+            let alike : All (λ (it : Entry). get_or it.path level 0 ≡ one) entries =
+              all_and (at_least first.path level far) (at_least first.path level far)
+                (λ (it : Entry). get_or it.path level 0 ≡ one)
+                (λ it long _. same_first first.path it.path level (omega only (long, some_far))) entries reach reach in
+            absurd (differ (no_other level a one entries alike some_a ∙ sym (no_other level b one entries alike some_b)))
+      ]
+
+-- ---- Their nodes
+
+shared_front : (way a b : List ℕ) → shared (way ++ a) (way ++ b) ≡ length way + shared a b
+shared_front [] _ _ = omega
+shared_front (x ∷ way) a b =
+  let later : shared (way ++ a) (way ++ b) ≡ length way + shared a b = shared_front way a b in
+  grind (later, lengths)
+
+-- Keys that go on alike for some nibbles, and part ways after them
+pub prefix_way : (way : List ℕ) (start : ℕ) (entries : List Entry) → 1 ≤ length entries
+  → All (Follows way start) entries → prefix entries (start + length way) ≡ 0 → prefix entries start ≡ length way
+prefix_way _ _ [] some_entry _ _ = absurd (omega only (some_entry))
+prefix_way way start (first ∷ rest) _ follows ends =
+  let entries = first ∷ rest in
+  let path = first.path in
+  let deep = start + length way in
+  let far = prefix entries start in
+  let one = least_all path start entries (length path - start) in
+  let mine : drop start path ≡ way ++ follows.0.0 = follows.0.1 in
+  let long : length path - start ≡ length way + length follows.0.0 =
+    grind only (lengths, ap length mine) in
+  let low : length way ≤ far =
+    least_most path start (length way) entries (length path - start) (omega only (long))
+      (all_and (Follows way start) (Follows way start) (at_least path start (length way))
+        (λ it starts _.
+          let sum = ap₂ shared mine starts.1 ∙ shared_front way follows.0.0 starts.0 in
+          omega only (sum))
+        entries follows follows) in
+  let after : (it : Entry) (starts : Follows way start it) → drop deep it.path ≡ starts.0 =
+    λ it starts. sym (drop-drop (length way) start it.path) ∙ ap (drop (length way)) starts.1 ∙ dropped way starts.0 in
+  let none : far - length way ≤ prefix entries deep =
+    least_most path deep (far - length way) entries (length path - deep) (omega only (long, one.0))
+      (all_and (at_least path start far) (Follows way start) (at_least path deep (far - length way))
+        (λ it reach starts.
+          let sum = ap₂ shared mine starts.1 ∙ shared_front way follows.0.0 starts.0 in
+          let same = ap₂ shared (after first follows.0) (after it starts) in
+          omega only (sum, same, reach))
+        entries one.1 follows) in
+  omega only (low, none, ends)
+  where
+    dropped : (a b : List ℕ) → drop (length a) (a ++ b) ≡ b
+    dropped [] _ = grind
+    dropped (_ ∷ a) b = dropped a b
+
+pub way_shape : (way : List ℕ) (start : ℕ) (entries : List Entry) → Keys entries → Distinct start entries
+  → 1 ≤ length way → start + length way ≤ 64 → All (Follows way start) entries → Parts (start + length way) entries
+  → node (64 - start) entries start
+    ≡ sequence (string (compact way false) ++ child (node (64 - (start + length way)) entries (start + length way)))
+way_shape way start entries keys distinct some_way fits follows parts =
+  extended (record { level = start; entries = entries }) way
+    (child (node (64 - (start + length way)) entries (start + length way))) (omega only (some_way, fits)) keys distinct some_way
+    ( parts.0
+    , ( sym (prefix_way way start entries (omega only (parts.0)) follows parts.1)
+      , (first_way entries follows , refl)))
+  where
+    first_way : (entries : List Entry) → All (Follows way start) entries
+      → (first : Entry) → get_elem? entries 0 ≡ some first → way ≡ take (length way) (drop start first.path)
+    first_way [] _ first is = absurd (grind (is))
+    first_way (entry ∷ _) follows first is =
+      subst (λ (it : Entry). way ≡ take (length way) (drop start it.path)) (some-injective entry first is)
+        (sym (starts_take way (drop start entry.path) follows.0))
+
+pub branch_shape : (level : ℕ) (entries : List Entry) → Keys entries → Distinct level entries → Parts level entries
+  → node (64 - level) entries level ≡ sequence (joined (listed (part_of level entries) 16) ++ [ 0x80 ])
+branch_shape _ [] _ _ parts = absurd (omega only (parts.0))
+branch_shape _ (_ ∷ []) _ _ parts = absurd (omega only (parts.0))
+branch_shape level (a ∷ b ∷ rest) keys distinct parts = fork_shape level a b rest keys distinct parts.1
+
+pub leaf_shape : (path rest value : List ℕ) (start : ℕ) (entries : List Entry) (it : Entry) → start ≤ length path
+  → Under path entries → entries ≡ [ it ] → drop (length path) it.path ≡ rest → it.value ≡ value
+  → node (64 - start) entries start ≡ sequence (string (compact (drop start path ++ rest) true) ++ string value)
+leaf_shape path rest value start entries it above below is rest_is value_is =
+  let here = subst (Under path) is below in
+  ap (λ (es : List Entry). node (64 - start) es start) is
+  ∙ ap₂ (λ (way v : List ℕ). sequence (string (compact way true) ++ string v))
+      (rest_from path start it above here.0.1 ∙ ap (λ (r : List ℕ). drop start path ++ r) rest_is) value_is

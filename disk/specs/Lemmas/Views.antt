@@ -14,7 +14,6 @@ from Rattle.trie.specs.Lemmas.Kept use ended_none, nibble_small
 from Rattle.trie.specs.Lemmas.Nodes use node_more, prefix_fits
 from Rattle.trie.specs.Lemmas.Order use all_and, take_far
 from Rattle.trie.specs.Lemmas.Reaching use alike_all, distinct_far, distinct_under, drop_far, keys_under, more_fuel
-from RattleGenerated.Prelude use ⊤
 from native.Bool use ltb
 from native.List use drop, drop_of_length-le, get_elem?, get_or, length, lengths, take, take-append-drop
 from std.Bool use Bool, cond, false, true
@@ -164,6 +163,70 @@ take_front (x ∷ a) b (suc far) size =
   let later : length a ≡ far → take far (a ++ b) ≡ a = take_front a b far in
   grind (lengths, size, later)
 
+-- An extension's bytes, for two or more entries that go on alike
+pub far_shape : (level : ℕ) (a b : Entry) (rest : List Entry) → Keys (a ∷ b ∷ rest) → Distinct level (a ∷ b ∷ rest)
+  → 1 ≤ prefix (a ∷ b ∷ rest) level
+  → node (64 - level) (a ∷ b ∷ rest) level
+    ≡ sequence
+        (string (compact (take (prefix (a ∷ b ∷ rest) level) (drop level a.path)) false)
+        ++ child
+            (node (64 - (level + prefix (a ∷ b ∷ rest) level)) (a ∷ b ∷ rest) (level + prefix (a ∷ b ∷ rest) level)))
+far_shape level a b rest keys distinct some_far =
+  let part = a ∷ b ∷ rest in
+  let far = prefix part level in
+  let way = take far (drop level a.path) in
+  let next = child (node (64 - (level + far)) part (level + far)) in
+  let low : level < 64 = not_ended level a b rest keys distinct in
+  let fits : far ≤ length a.path - level = prefix_fits part level {first = a} refl in
+  let distinct_there = distinct_far level far way part (alike_all level a (b ∷ rest)) distinct in
+  let fuel : 64 - level ≡ suc (64 - suc level) = omega only (low) in
+  let goes_on : ltb 0 far ≡ true = grind only (some_far) in
+  let short : level + far ≤ 64 = omega only (fits, keys.0.0, low) in
+  let enough : 64 - suc level ≡ (far - 1) + (64 - (level + far)) = omega only (low, short, some_far) in
+  let below : child (node (64 - suc level) part (level + far)) ≡ next =
+    ap (λ n. child (node n part (level + far))) enough
+    ∙ ap child
+        (more_fuel (far - 1) (64 - (level + far)) (level + far) part keys distinct_there (omega only (short))) in
+  let parts = each (λ (nibble : ℕ). child (node (64 - suc level) (under level nibble part) (suc level))) 16 in
+  ap (λ n. node n part level) fuel
+  ∙ node_more (64 - suc level) part level {first = a} (grind (lengths)) refl
+  ∙ ap (λ (it : Bool). cond it
+      (sequence (string (compact way false) ++ child (node (64 - suc level) part (level + far))))
+      (sequence (parts ++ string (ended level part [])))) goes_on
+  ∙ ap (λ (it : List ℕ). sequence (string (compact way false) ++ it)) below
+
+-- What stands in a branch for a nibble
+abbrev pub part_of : (level : ℕ) → List Entry → ℕ → List ℕ
+part_of level entries nibble = child (node (64 - suc level) (under level nibble entries) (suc level))
+
+pub fork_shape : (level : ℕ) (a b : Entry) (rest : List Entry) → Keys (a ∷ b ∷ rest) → Distinct level (a ∷ b ∷ rest)
+  → prefix (a ∷ b ∷ rest) level ≡ 0
+  → node (64 - level) (a ∷ b ∷ rest) level
+    ≡ sequence (joined (listed (part_of level (a ∷ b ∷ rest)) 16) ++ [ 0x80 ])
+fork_shape level a b rest keys distinct no_far =
+  let part = a ∷ b ∷ rest in
+  let low : level < 64 = not_ended level a b rest keys distinct in
+  let fuel : 64 - level ≡ suc (64 - suc level) = omega only (low) in
+  let stops : ltb 0 (prefix part level) ≡ false = grind only (no_far) in
+  let further =
+    sequence
+      (string (compact (take (prefix part level) (drop level a.path)) false)
+      ++ child (node (64 - suc level) part (level + prefix part level))) in
+  ap (λ n. node n part level) fuel
+  ∙ node_more (64 - suc level) part level {first = a} (grind (lengths)) refl
+  ∙ ap (λ (it : Bool). cond it further (sequence (each (part_of level part) 16 ++ string (ended level part [])))) stops
+  ∙ ap₂ (λ (x y : List ℕ). sequence (x ++ string y)) (sym (joined-listed (part_of level part) 16))
+      (ended_none level low part [] keys)
+
+pub fork_items : (level : ℕ) (entries : List Entry) → Keys entries → Distinct level entries
+  → AllItems (listed (part_of level entries) 16)
+fork_items level entries keys distinct =
+  items_listed (part_of level entries)
+    (λ nibble.
+      child_item (node (64 - suc level) (under level nibble entries) (suc level))
+        (node_item (suc level) (under level nibble entries) (keys_under level nibble entries keys)
+          (distinct_under level nibble entries distinct))) 16
+
 extension : (path : List ℕ) (level : ℕ) (entries : List Entry) (a b : Entry) (rest : List Entry)
   → near path level entries ≡ a ∷ b ∷ rest → Keys (a ∷ b ∷ rest) → Distinct level (a ∷ b ∷ rest)
   → All (Along path level) (a ∷ b ∷ rest) → 1 ≤ prefix (a ∷ b ∷ rest) level
@@ -222,22 +285,7 @@ extension path level entries a b rest is keys distinct along some_far =
     distinct_there : Distinct (level + far) part
     distinct_there = distinct_far level far way part alike distinct
     shape : node (64 - level) part level ≡ sequence (string (compact way false) ++ next)
-    shape =
-      let fuel : 64 - level ≡ suc (64 - suc level) = omega only (low) in
-      let goes_on : ltb 0 far ≡ true = grind only (some_far) in
-      let short : level + far ≤ 64 = omega only (fits, keys.0.0, low) in
-      let enough : 64 - suc level ≡ (far - 1) + (64 - (level + far)) = omega only (low, short, some_far) in
-      let below : child (node (64 - suc level) part (level + far)) ≡ next =
-        ap (λ n. child (node n part (level + far))) enough
-        ∙ ap child
-            (more_fuel (far - 1) (64 - (level + far)) (level + far) part keys distinct_there (omega only (short))) in
-      let parts = each (λ (nibble : ℕ). child (node (64 - suc level) (under level nibble part) (suc level))) 16 in
-      ap (λ n. node n part level) fuel
-      ∙ node_more (64 - suc level) part level {first = a} (grind (lengths)) refl
-      ∙ ap (λ (it : Bool). cond it
-          (sequence (string (compact way false) ++ child (node (64 - suc level) part (level + far))))
-          (sequence (parts ++ string (ended level part [])))) goes_on
-      ∙ ap (λ (it : List ℕ). sequence (string (compact way false) ++ it)) below
+    shape = far_shape level a b rest keys distinct some_far
 
 branch : (path : List ℕ) (level : ℕ) (entries : List Entry) (a b : Entry) (rest : List Entry)
   → IsKey path → Keys entries → near path level entries ≡ a ∷ b ∷ rest → Keys (a ∷ b ∷ rest)
@@ -246,11 +294,7 @@ branch : (path : List ℕ) (level : ℕ) (entries : List Entry) (a b : Entry) (r
 branch path level entries a b rest key all_keys is keys distinct no_far =
   ( listed below 16
   , ap (λ (es : List Entry). node (64 - level) es level) is ∙ shape
-  , items_listed below
-      (λ nibble.
-        child_item (node (64 - suc level) (under level nibble part) (suc level))
-          (node_item (suc level) (under level nibble part) (keys_under level nibble part keys)
-            (distinct_under level nibble part distinct))) 16
+  , fork_items level part keys distinct
   , length-listed below 16
   , low
   , at_listed below 16 (get_or path level 0) (nibble_small path level key.1)
@@ -265,17 +309,7 @@ branch path level entries a b rest key all_keys is keys distinct no_far =
     below : ℕ → List ℕ
     below nibble = child (node (64 - suc level) (under level nibble part) (suc level))
     shape : node (64 - level) part level ≡ sequence (joined (listed below 16) ++ [ 0x80 ])
-    shape =
-      let fuel : 64 - level ≡ suc (64 - suc level) = omega only (low) in
-      let stops : ltb 0 (prefix part level) ≡ false = grind only (no_far) in
-      let further =
-        sequence
-          (string (compact (take (prefix part level) (drop level a.path)) false)
-          ++ child (node (64 - suc level) part (level + prefix part level))) in
-      ap (λ n. node n part level) fuel
-      ∙ node_more (64 - suc level) part level {first = a} (grind (lengths)) refl
-      ∙ ap (λ (it : Bool). cond it further (sequence (each below 16 ++ string (ended level part [])))) stops
-      ∙ ap₂ (λ (x y : List ℕ). sequence (x ++ string y)) (sym (joined-listed below 16)) (ended_none level low part [] keys)
+    shape = fork_shape level a b rest keys distinct no_far
 
 -- ---- All of them
 

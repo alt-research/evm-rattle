@@ -1,0 +1,176 @@
+-- How a key's entries go on below a nibble, and what a change to one key does there
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌
+from Rattle.disk.specs use Below, Follows, Starts
+from Rattle.trie.specs use All, Entry, IsKey, find, same, under, with_entry, without
+from Rattle.trie.specs.Lemmas.Finding use find_here, find_later, which
+from Rattle.trie.specs.Lemmas.Kept use all_without, without_none
+from Rattle.trie.specs.Lemmas.Order use all_and, all_under, take_far, take_next
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, lengths, take, take-append-drop
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Keys : List Entry → Type 0
+Keys = All (λ (it : Entry). IsKey it.path)
+
+-- Whether an entry goes on with this nibble
+abbrev pub on : (level nibble : ℕ) → Entry → Bool
+on level nibble it = ltb level (length it.path) && eqb (get_or it.path level 0) nibble
+
+pub on_here : (level : ℕ) (it : Entry) → level < 64 → IsKey it.path → on level (get_or it.path level 0) it ≡ true
+on_here level it low key = grind only (low, key.0)
+
+pub on_other : (level nibble : ℕ) (it : Entry) → nibble ≢ get_or it.path level 0 → on level nibble it ≡ false
+on_other level nibble it differ =
+  let cases : eqb (get_or it.path level 0) nibble ≡ false = grind only (differ) in
+  ap (λ (b : Bool). ltb level (length it.path) && b) cases ∙ grind
+
+-- ---- Entries on the way of a key
+
+pub below_under : (path : List ℕ) (level : ℕ) (entries : List Entry) → level < 64 → IsKey path
+  → Below path level entries → Below path (suc level) (under level (get_or path level 0) entries)
+below_under path level entries low key =
+  all_under (λ (it : Entry). IsKey it.path × (take level it.path ≡ take level path))
+    (λ (it : Entry). IsKey it.path × (take (suc level) it.path ≡ take (suc level) path)) level (get_or path level 0)
+    (λ it long here all.
+      ( all.0
+      , take_next it.path level long ∙ ap₂ (λ (a : List ℕ) (b : ℕ). a ++ [ b ]) all.1 here
+        ∙ sym (take_next path level (omega only (low, key.0)))))
+    entries
+
+take_front : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
+take_front [] _ = grind
+take_front (x ∷ a) b =
+  let later : take (length a) (a ++ b) ≡ a = take_front a b in
+  grind (lengths, later)
+
+pub starts_take : (way path : List ℕ) → Starts way path → take (length way) path ≡ way
+starts_take way path starts = ap (take (length way)) starts.1 ∙ take_front way starts.0
+
+pub below_far : (path way : List ℕ) (level : ℕ) (entries : List Entry) → Starts way (drop level path)
+  → Below path level entries → All (Follows way level) entries → Below path (level + length way) entries
+below_far path way level entries starts =
+  all_and (λ (it : Entry). IsKey it.path × (take level it.path ≡ take level path)) (Follows way level)
+    (λ (it : Entry). IsKey it.path × (take (level + length way) it.path ≡ take (level + length way) path))
+    (λ it below follows.
+      ( below.0
+      , take_far it.path level (length way)
+        ∙ ap₂ (λ (a b : List ℕ). a ++ b) below.1
+            (starts_take way (drop level it.path) follows ∙ sym (starts_take way (drop level path) starts))
+        ∙ sym (take_far path level (length way))))
+    entries
+
+-- ---- Looking a key up
+
+pub find_under : (path : List ℕ) (level : ℕ) (entries : List Entry) → level < 64 → IsKey path → Keys entries
+  → find path (under level (get_or path level 0) entries) ≡ find path entries
+find_under _ _ [] _ _ _ = refl
+find_under path level (entry ∷ rest) low key keys =
+  let later = find_under path level rest low key keys.1 in
+  let nibble = get_or path level 0 in
+  elim (which path entry.path) [
+    inl is ↦
+      let keep : on level nibble entry ≡ true =
+        ap (λ (n : ℕ). on level n entry) (ap (λ (p : List ℕ). get_or p level 0) is) ∙ on_here level entry low keys.0 in
+      ap (λ (it : Bool). find path (cond it [ entry ] [] ++ under level nibble rest)) keep
+      ∙ find_here path entry (under level nibble rest) is ∙ sym (find_here path entry rest is)
+  | inr differ ↦
+      skip (on level nibble entry) (find_later path entry (under level nibble rest) differ)
+      ∙ later ∙ sym (find_later path entry rest differ)
+  ]
+  where
+    skip : (keep : Bool)
+      → find path (entry ∷ under level (get_or path level 0) rest) ≡ find path (under level (get_or path level 0) rest)
+      → find path (cond keep [ entry ] [] ++ under level (get_or path level 0) rest)
+        ≡ find path (under level (get_or path level 0) rest)
+    skip true is = is
+    skip false _ = refl
+
+-- If all go on with these nibbles and the key doesn't, then it isn't there.
+pub elsewhere : (path way : List ℕ) (level : ℕ) (entries : List Entry) → (Starts way (drop level path) → ⊥)
+  → All (Follows way level) entries → All (λ (it : Entry). path ≢ it.path) entries
+elsewhere _ _ _ [] _ _ = tt
+elsewhere path way level (entry ∷ rest) not all =
+  ( (λ is. not (subst (λ (p : List ℕ). Starts way (drop level p)) (sym is) all.0))
+  , elsewhere path way level rest not all.1 )
+
+-- An entry with the rest of the key has the key.
+pub same_key : (path : List ℕ) (level : ℕ) (it : Entry) → take level it.path ≡ take level path
+  → drop level it.path ≡ drop level path → path ≡ it.path
+same_key path level it front back =
+  sym (take-append-drop level path) ∙ ap₂ (λ (a b : List ℕ). a ++ b) (sym front) (sym back)
+  ∙ take-append-drop level it.path
+
+-- ---- Changing a key
+
+under_cond : (level nibble : ℕ) (gone : Bool) (entry : Entry) (rest : List Entry)
+  → under level nibble (cond gone [] [ entry ] ++ rest)
+    ≡ cond gone [] (cond (on level nibble entry) [ entry ] []) ++ under level nibble rest
+under_cond _ _ true _ _ = refl
+under_cond _ _ false _ _ = refl
+
+without_cond : (path : List ℕ) (keep : Bool) (entry : Entry) (rest : List Entry)
+  → without path (cond keep [ entry ] [] ++ rest)
+    ≡ cond keep (cond (same path entry.path) [] [ entry ]) [] ++ without path rest
+without_cond _ true _ _ = refl
+without_cond _ false _ _ = refl
+
+swapped : (gone keep : Bool) (entry : Entry)
+  → cond gone [] (cond keep [ entry ] []) ≡ cond keep (cond gone [] [ entry ]) []
+swapped true true _ = refl
+swapped true false _ = refl
+swapped false true _ = refl
+swapped false false _ = refl
+
+pub under_without : (path : List ℕ) (level nibble : ℕ) (entries : List Entry)
+  → under level nibble (without path entries) ≡ without path (under level nibble entries)
+under_without _ _ _ [] = refl
+under_without path level nibble (entry ∷ rest) =
+  under_cond level nibble (same path entry.path) entry (without path rest)
+  ∙ ap₂ (λ (a b : List Entry). a ++ b) (swapped (same path entry.path) (on level nibble entry) entry)
+      (under_without path level nibble rest)
+  ∙ sym (without_cond path (on level nibble entry) entry (under level nibble rest))
+
+-- The keys below another nibble differ from this one.
+pub others : (path : List ℕ) (level nibble : ℕ) (entries : List Entry) → nibble ≢ get_or path level 0
+  → All (λ (it : Entry). path ≢ it.path) (under level nibble entries)
+others path level nibble entries differ =
+  all_under (λ (it : Entry). ⊤) (λ (it : Entry). path ≢ it.path) level nibble
+    (λ it _ here _ is. differ (sym here ∙ ap (λ (p : List ℕ). get_or p level 0) (sym is))) entries (anything entries)
+  where
+    anything : (some_of : List Entry) → All (λ (it : Entry). ⊤) some_of
+    anything [] = tt
+    anything (_ ∷ rest) = (tt , anything rest)
+
+pub removed_here : (path : List ℕ) (level : ℕ) (entries : List Entry)
+  → under level (get_or path level 0) (without path entries) ≡ without path (under level (get_or path level 0) entries)
+removed_here path level = under_without path level (get_or path level 0)
+
+pub removed_there : (path : List ℕ) (level nibble : ℕ) (entries : List Entry) → nibble ≢ get_or path level 0
+  → under level nibble (without path entries) ≡ under level nibble entries
+removed_there path level nibble entries differ =
+  under_without path level nibble entries
+  ∙ without_none path (under level nibble entries) (others path level nibble entries differ)
+
+pub added_here : (path value : List ℕ) (level : ℕ) (entries : List Entry) → level < 64 → IsKey path
+  → under level (get_or path level 0) (with_entry path value entries)
+    ≡ with_entry path value (under level (get_or path level 0) entries)
+added_here path value level entries low key =
+  let new : Entry = record { path = path; value = value } in
+  ap₂ (λ (keep : Bool) (more : List Entry). cond keep [ new ] [] ++ more) (on_here level new low key)
+    (under_without path level (get_or path level 0) entries)
+
+pub added_there : (path value : List ℕ) (level nibble : ℕ) (entries : List Entry) → nibble ≢ get_or path level 0
+  → under level nibble (with_entry path value entries) ≡ under level nibble entries
+added_there path value level nibble entries differ =
+  let new : Entry = record { path = path; value = value } in
+  ap₂ (λ (keep : Bool) (more : List Entry). cond keep [ new ] [] ++ more) (on_other level nibble new differ)
+    (removed_there path level nibble entries differ)
+
+pub all_with : (P : Entry → Type 0) (path value : List ℕ) (entries : List Entry)
+  → P (record { path = path; value = value }) → All P entries → All P (with_entry path value entries)
+all_with P path value entries here all = (here , all_without P path entries all)

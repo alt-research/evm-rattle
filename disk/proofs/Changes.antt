@@ -1,0 +1,1029 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Changes ⦃this_target : ThisTarget⦄ where
+
+use Rattle.disk.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.disk.crate.invariants use weight
+from Rattle.disk.crate.proofs.Loaded use
+    all_parts, element_or, keys_of, nibble_lower, part_at, part_count, part_less, rest_same, true_not_false
+from Rattle.disk.specs use Below, Follows, Known, ShowParts, Shows, Starts
+from Rattle.disk.specs.Lemmas.Below use
+    added_here, added_there, all_with, on, on_here, below_far, below_under, elsewhere, removed_here, removed_there, same_key
+from Rattle.disk.types use
+    Away, Empty, Fork, Leaf, Long, loaded-Tree as Tree, loaded-Tree-list-back as back
+from Rattle.trie.specs use All, Entry, IsKey, same, shared, under, with_entry, without
+from Rattle.trie.specs.Lemmas.Kept use Goes, all_without, nibble_small, same_self, under_all, under_other, without_none
+from Rattle.trie.specs.Lemmas.Order use all_and, take_shared, take_whole
+from native.List use drop, drop-drop, get_elem?, get_or, length, lengths, set, take, take-append-drop
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub loaded-no_parts-loop-parts-preserved {𝓁} : needs.loaded-no_parts-loop-parts-preserved-goal {𝓁}
+loaded-no_parts-loop-parts-preserved known =
+  let before = known.loop-parts.parts in
+  let grown = known.push.ensures.value in
+  let size : length known.borrow-push.new ≡ suc (length before) = ap length grown ∙ grind (lengths) in
+  ( omega only (size, known.len.ensures.value, known.loop-parts-test.is)
+  , (λ at low.
+      let cases : (at < length before) ⊎ (at ≡ length before) = omega only (low, size) in
+      ap (λ (l : List Tree). get_elem? l at) grown
+      ∙ elim cases [
+        | inl less ↦ at_first before at less ∙ known.loop-parts.invariant.1 at less
+        | inr last ↦ ap (get_elem? (before ++ [ Empty ])) last ∙ at_last before
+        ]) )
+  where
+    at_first : (parts : List Tree) (at : ℕ) → at < length parts → get_elem? (parts ++ [ Empty ]) at ≡ get_elem? parts at
+    at_first [] _ low = absurd (omega only (low))
+    at_first (_ ∷ _) zero _ = refl
+    at_first (_ ∷ rest) (suc at) low = at_first rest at (omega only (low))
+    at_last : (parts : List Tree) → get_elem? (parts ++ [ Empty ]) (length parts) ≡ some Empty
+    at_last [] = refl
+    at_last (_ ∷ rest) = at_last rest
+
+-- ---- Splitting a way
+
+-- Where two lists part ways
+shared_stops : (a b : List ℕ) → shared a b < length a → shared a b < length b
+  → get_or a (shared a b) 0 ≢ get_or b (shared a b) 0
+shared_stops [] _ low _ _ = absurd (omega only (low))
+shared_stops (_ ∷ _) [] _ low _ = absurd (omega only (low))
+shared_stops (x ∷ a) (y ∷ b) one two is =
+  let later : shared a b < length a → shared a b < length b → get_or a (shared a b) 0 ≡ get_or b (shared a b) 0 → ⊥ =
+    shared_stops a b in
+  absurd (grind (lengths, one, two, is, later))
+
+or_front : (a b : List ℕ) (at : ℕ) → at < length a → get_or (a ++ b) at 0 ≡ get_or a at 0
+or_front [] _ _ low = absurd (omega only (low))
+or_front (_ ∷ _) _ zero _ = refl
+or_front (_ ∷ a) b (suc at) low = or_front a b at (omega only (low))
+
+pub zero_plus : (n : ℕ) → 0 + n ≡ n
+zero_plus _ = omega
+
+or_drop : (a : List ℕ) (level at : ℕ) → get_or (drop level a) at 0 ≡ get_or a (level + at) 0
+or_drop a zero at = ap (λ (n : ℕ). get_or a n 0) (sym (zero_plus at))
+or_drop [] (suc level) at = grind
+or_drop (x ∷ a) (suc level) at =
+  let next : suc (level + at) ≡ suc level + at = omega in
+  or_drop a level at ∙ ap (λ (n : ℕ). get_or (x ∷ a) n 0) next
+
+-- What all keys have right after the nibbles that they share with another one
+goes_there : (way : List ℕ) (level far : ℕ) (entries : List Entry) → far < length way
+  → All (λ (it : Entry). IsKey it.path) entries → All (Follows way level) entries
+  → All (Goes (level + far) (get_or way far 0)) entries
+goes_there way level far entries low =
+  all_and (λ (it : Entry). IsKey it.path) (Follows way level) (Goes (level + far) (get_or way far 0))
+    (λ it key follows.
+      ( key
+      , sym (or_drop it.path level far) ∙ ap (λ (p : List ℕ). get_or p far 0) follows.1 ∙ or_front way follows.0 far low ))
+    entries
+
+starts_less : (way path : List ℕ) (far : ℕ) → far ≤ length way → Starts way path → Starts (take far way) path
+starts_less way path far _ starts =
+  ( drop far way ++ starts.0
+  , starts.1 ∙ ap (λ (w : List ℕ). w ++ starts.0) (sym (take-append-drop far way))
+    ∙ append_assoc (take far way) (drop far way) starts.0 )
+
+follows_less : (way : List ℕ) (level far : ℕ) (entries : List Entry) → far ≤ length way → All (Follows way level) entries
+  → All (Follows (take far way) level) entries
+follows_less _ _ _ [] _ _ = tt
+follows_less way level far (entry ∷ rest) low all =
+  (starts_less way (drop level entry.path) far low all.0 , follows_less way level far rest low all.1)
+
+pub set_same : (parts : List Tree) (at : ℕ) (now : Tree) → at < length parts → get_elem? (set parts at now) at ≡ some now
+set_same [] _ _ low = absurd (omega only (low))
+set_same (_ ∷ _) zero _ _ = refl
+set_same (_ ∷ rest) (suc at) now low = set_same rest at now (omega only (low))
+
+pub set_other : (parts : List Tree) (at other : ℕ) (now : Tree) → at ≢ other
+  → get_elem? (set parts at now) other ≡ get_elem? parts other
+set_other [] _ _ _ _ = refl
+set_other (_ ∷ _) zero zero _ differ = absurd (differ refl)
+set_other (_ ∷ _) zero (suc _) _ _ = refl
+set_other (_ ∷ _) (suc _) zero _ _ = refl
+set_other (_ ∷ rest) (suc at) (suc other) now differ = set_other rest at other now (λ is. differ (ap suc is))
+
+set_size : (parts : List Tree) (at : ℕ) (now : Tree) → length (set parts at now) ≡ length parts
+set_size [] _ _ = refl
+set_size (_ ∷ _) zero _ = refl
+set_size (_ ∷ rest) (suc at) now = ap suc (set_size rest at now)
+
+equal_or_not : (a b : ℕ) → (a ≡ b) ⊎ (a ≢ b)
+equal_or_not zero zero = inl refl
+equal_or_not zero (suc _) = inr (λ is. omega only (is))
+equal_or_not (suc _) zero = inr (λ is. omega only (is))
+equal_or_not (suc a) (suc b) =
+  elim (equal_or_not a b) [ inl is ↦ inl (ap suc is) | inr differ ↦ inr (λ is. differ (omega only (is))) ]
+
+-- One key beside others, below a branch
+two_parts : (parts : List Tree) (old leaf : Tree) (new : Entry) (entries : List Entry) (mid there here : ℕ)
+  → length parts ≡ 16 → ((at : ℕ) → at < 16 → get_elem? parts at ≡ some Empty) → mid < 64 → there < 16 → here < 16
+  → there ≢ here → Goes mid here new → All (Goes mid there) entries
+  → Shows old (suc mid) entries → Shows leaf (suc mid) [ new ]
+  → ShowParts (back (set (set parts there old) here leaf)) mid 0 (new ∷ entries)
+two_parts parts old leaf new entries mid there here size empty low there_low here_low differ goes all shows_old shows_leaf =
+  all_parts (set (set parts there old) here leaf) mid 0 (new ∷ entries)
+    (zero_plus _ ∙ set_size (set parts there old) here leaf ∙ set_size parts there old ∙ size)
+    (λ at part found.
+      subst (λ (n : ℕ). Shows part (suc mid) (under mid n (new ∷ entries))) (sym (zero_plus at)) (each at part found))
+  where
+    front : (at : ℕ) → under mid at (new ∷ entries) ≡ under mid at [ new ] ++ under mid at entries
+    front at = ap (λ (l : List Entry). l ++ under mid at entries) (sym (append-nil _))
+    each : (at : ℕ) (part : Tree) → get_elem? (set (set parts there old) here leaf) at ≡ some part
+      → Shows part (suc mid) (under mid at (new ∷ entries))
+    each at part found =
+      elim (equal_or_not here at) [
+        | inl is ↦
+            let same : leaf ≡ part =
+              some-injective leaf part
+                (sym (set_same (set parts there old) here leaf
+                    (omega only (here_low, size, set_size parts there old)))
+                ∙ ap (get_elem? (set (set parts there old) here leaf)) is ∙ found) in
+            let these : [ new ] ≡ under mid at (new ∷ entries) =
+              ap (λ (l : List Entry). new ∷ l) (sym (under_other mid there here differ entries all))
+              ∙ ap (λ (l : List Entry). l ++ under mid here entries) (sym (under_all mid here low [ new ] (goes , tt)))
+              ∙ sym (front here) ∙ ap (λ (n : ℕ). under mid n (new ∷ entries)) is in
+            subst (λ (it : Tree). Shows it (suc mid) (under mid at (new ∷ entries))) same
+              (subst (Shows leaf (suc mid)) these shows_leaf)
+        | inr not_here ↦
+            let not_new : under mid at (new ∷ entries) ≡ under mid at entries =
+              front at ∙ ap (λ (l : List Entry). l ++ under mid at entries) (under_other mid here at not_here [ new ] (goes , tt)) in
+            let below : get_elem? (set parts there old) at ≡ some part =
+              sym (set_other (set parts there old) here at leaf not_here) ∙ found in
+            elim (equal_or_not there at) [
+              | inl is ↦
+                  let same : old ≡ part =
+                    some-injective old part
+                      (sym (set_same parts there old (omega only (there_low, size)))
+                      ∙ ap (get_elem? (set parts there old)) is ∙ below) in
+                  let these : entries ≡ under mid at (new ∷ entries) =
+                    sym (under_all mid there low entries all) ∙ ap (λ (n : ℕ). under mid n entries) is ∙ sym not_new in
+                  subst (λ (it : Tree). Shows it (suc mid) (under mid at (new ∷ entries))) same
+                    (subst (Shows old (suc mid)) these shows_old)
+              | inr not_there ↦
+                  let still : get_elem? parts at ≡ some part = sym (set_other parts there at old not_there) ∙ below in
+                  let small : at < 16 = omega only (at_low parts at still, size) in
+                  let same : Empty ≡ part = some-injective Empty part (sym (empty at small) ∙ still) in
+                  subst (λ (it : Tree). Shows it (suc mid) (under mid at (new ∷ entries))) same
+                    (not_new ∙ under_other mid there at not_there entries all)
+            ]
+      ]
+      where
+        at_low : (l : List Tree) (at : ℕ) {part : Tree} → get_elem? l at ≡ some part → at < length l
+        at_low [] _ is = absurd (grind (is))
+        at_low (_ ∷ _) zero _ = omega
+        at_low (_ ∷ rest) (suc at) {part} is = let later = at_low rest at {part = part} is in omega only (later)
+
+drop_past : (path : List ℕ) (level far : ℕ) → drop far (drop level path) ≡ drop (level + far) path
+drop_past path level far = drop-drop far level path
+
+first_goes : (P : Entry → Type 0) (entries : List Entry) → 1 ≤ length entries → All P entries → (it : Entry) × P it
+first_goes _ [] there _ = absurd (omega only (there))
+first_goes _ (entry ∷ _) _ all = (entry , all.0)
+
+-- A key beside keys that go on with a way which this key leaves
+split_shows : (way : List ℕ) (old : Tree) (parts : List Tree) (path value : List ℕ) (level : ℕ) (entries : List Entry)
+  → IsKey path → level + length way ≤ 64 → shared way (drop level path) < length way
+  → length parts ≡ 16 → ((at : ℕ) → at < 16 → get_elem? parts at ≡ some Empty)
+  → Below path level entries → 1 ≤ length entries → All (Follows way level) entries
+  → Shows old (suc (level + shared way (drop level path))) entries
+  → (get_or way (shared way (drop level path)) 0 < 16) × (get_or path (level + shared way (drop level path)) 0 < 16)
+    × ShowParts
+        (back
+          (set (set parts (get_or way (shared way (drop level path)) 0) old)
+            (get_or path (level + shared way (drop level path)) 0)
+            (Leaf (drop (suc (level + shared way (drop level path))) path) value)))
+        (level + shared way (drop level path)) 0 (with_entry path value entries)
+split_shows way old parts path value level entries key fits less size empty below some_there follows shows_old =
+  let far = shared way (drop level path) in
+  let mid = level + far in
+  let there = get_or way far 0 in
+  let here = get_or path mid 0 in
+  let new : Entry = record { path = path; value = value } in
+  let keys = keys_of path level entries below in
+  let all = goes_there way level far entries less keys follows in
+  let long : length (drop level path) ≡ 64 - level = grind only (lengths, key.0) in
+  let differ : there ≢ here =
+    λ is. shared_stops way (drop level path) less (omega only (long, less, fits)) (is ∙ sym (or_drop path level far)) in
+  let one = first_goes (Goes mid there) entries some_there all in
+  let there_low : there < 16 = subst (λ (n : ℕ). n < 16) one.1.1 (nibble_small one.0.path mid one.1.0.1) in
+  let here_low : here < 16 = nibble_small path mid key.1 in
+  let low : mid < 64 = omega only (less, fits) in
+  let apart : All (λ (it : Entry). path ≢ it.path) entries =
+    all_and (Goes mid there) (Goes mid there) (λ (it : Entry). path ≢ it.path)
+      (λ it goes _ is. differ (sym goes.1 ∙ ap (λ (p : List ℕ). get_or p mid 0) (sym is))) entries all all in
+  ( there_low , here_low
+  , subst (ShowParts (back (set (set parts there old) here (Leaf (drop (suc mid) path) value))) mid 0)
+      (ap (λ (l : List Entry). new ∷ l) (sym (without_none path entries apart)))
+      (two_parts parts old (Leaf (drop (suc mid) path) value) new entries mid there here size empty low there_low here_low
+        differ (key , refl) all shows_old (new , refl , refl , refl)) )
+
+-- The way in front of a branch
+long_shows : (way : List ℕ) (far : ℕ) (it below : Tree) (path value : List ℕ) (level : ℕ) (entries : List Entry)
+  → far ≡ shared way (drop level path) → far < length way → level + length way ≤ 64 → 1 ≤ length entries
+  → All (Follows way level) entries → Shows below (level + far) (with_entry path value entries)
+  → (length (take far way) ≡ 0 → it ≡ below) → (1 ≤ length (take far way) → it ≡ Long (take far way) below)
+  → Shows it level (with_entry path value entries)
+long_shows way far it below path value level entries is less fits some_there follows shows none_front some_front =
+  let size : length (take far way) ≡ far = grind only (lengths, less) in
+  let cases : (far ≡ 0) ⊎ (1 ≤ far) = omega in
+  elim cases [
+    | inl zero_far ↦
+        let here : level + far ≡ level = omega only (zero_far) in
+        subst (λ (t : Tree). Shows t level (with_entry path value entries)) (sym (none_front (size ∙ zero_far)))
+          (subst (λ (n : ℕ). Shows below n (with_entry path value entries)) here shows)
+    | inr more ↦
+        let new_goes : Starts (take far way) (drop level path) =
+          ( drop far (drop level path)
+          , sym (take-append-drop far (drop level path))
+            ∙ ap (λ (l : List ℕ). l ++ drop far (drop level path))
+                (sym (take_shared way (drop level path) far (omega only (is)))) ) in
+        let all : All (Follows (take far way) level) (with_entry path value entries) =
+          all_with (Follows (take far way) level) path value entries new_goes
+            (follows_less way level far entries (omega only (less)) follows) in
+        subst (λ (t : Tree). Shows t level (with_entry path value entries)) (sym (some_front (omega only (size, more))))
+          ( omega only (size, more) , omega only (size, less, fits) , omega , all
+          , subst (λ (n : ℕ). Shows below (level + n) (with_entry path value entries)) (sym size) shows )
+  ]
+
+pub loaded-split-returns {𝓁} : needs.loaded-split-returns-goal {𝓁}
+loaded-split-returns known entries below some_there follows shows_old =
+  let way = known.args.way.now in
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let far = known.args.far in
+  let value = known.args.value in
+  let old = known.args.old in
+  let is : far ≡ shared way (drop level path) = known.requires.unnamed-2 in
+  let key = known.requires.unnamed-1.0 in
+  let fits : level + length way ≤ 64 = known.requires.unnamed-1.1 in
+  let less : far < length way = known.requires.unnamed-1.2 in
+  let next : level + far + 1 ≡ suc (level + far) = omega in
+  let shows : Shows old (suc (level + shared way (drop level path))) entries =
+    subst (λ (n : ℕ). Shows old (suc (level + n)) entries) is (subst (λ (n : ℕ). Shows old n entries) next shows_old) in
+  let split = split_shows way old known.no_parts.result path value level entries key fits
+    (subst (λ (n : ℕ). n < length way) is less) known.no_parts.ensures.value.0 known.no_parts.ensures.value.1
+    below some_there follows shows in
+  let there : known.element-way.value ≡ get_or way (shared way (drop level path)) 0 =
+    sym (element_or way far known.element-way.is) ∙ ap (λ (n : ℕ). get_or way n 0) is in
+  let here : known.element-path.value ≡ get_or path (level + shared way (drop level path)) 0 =
+    sym (element_or path (level + far) known.element-path.is) ∙ ap (λ (n : ℕ). get_or path (level + n) 0) is in
+  let rest : known.to_vec.result ≡ drop (suc (level + shared way (drop level path))) path =
+    equal_clones known.index.result.now known.to_vec.result known.to_vec.ensures.value
+    ∙ known.index.ensures.value ∙ ap (λ (n : ℕ). drop n path) next ∙ ap (λ (n : ℕ). drop (suc (level + n)) path) is in
+  let front : known.to_vec-2.result ≡ take far way =
+    equal_clones known.index-2.result.now known.to_vec-2.result known.to_vec-2.ensures.value
+    ∙ known.index-2.ensures.value in
+  let first : known.with_part-parts.result ≡ set known.no_parts.result known.element-way.value old =
+    known.with_part-parts.ensures.value (omega only (known.no_parts.ensures.value.0, there, split.0)) in
+  let second : known.with_part-parts-2.result
+      ≡ set known.with_part-parts.result known.element-path.value (Leaf known.to_vec.result value) =
+    known.with_part-parts-2.ensures.value
+      (omega only (ap length first, set_size known.no_parts.result known.element-way.value old,
+        known.no_parts.ensures.value.0, here, split.1)) in
+  let parts : known.with_part-parts-2.result
+      ≡ set (set known.no_parts.result (get_or way (shared way (drop level path)) 0) old)
+          (get_or path (level + shared way (drop level path)) 0)
+          (Leaf (drop (suc (level + shared way (drop level path))) path) value) =
+    second
+    ∙ ap (λ (l : List Tree). set l known.element-path.value (Leaf known.to_vec.result value)) first
+    ∙ ap (λ (n : ℕ). set (set known.no_parts.result n old) known.element-path.value (Leaf known.to_vec.result value)) there
+    ∙ ap₂ (λ (n : ℕ) (w : List ℕ).
+          set (set known.no_parts.result (get_or way (shared way (drop level path)) 0) old) n (Leaf w value)) here rest in
+  let low : level + far < 64 = omega only (less, fits) in
+  let shown : Shows (Fork (back known.with_part-parts-2.result) none) (level + far) (with_entry path value entries) =
+    ( low , omega , tt
+    , subst (λ (n : ℕ). ShowParts (back known.with_part-parts-2.result) (level + n) 0 (with_entry path value entries)) (sym is)
+        (subst (λ (l : List Tree). ShowParts (back l) (level + shared way (drop level path)) 0 (with_entry path value entries))
+          (sym parts) split.2) ) in
+  long_shows way far known.long.result (Fork (back known.with_part-parts-2.result) none) path value level entries is less fits
+    some_there follows shown
+    (λ zero_far. known.long.ensures.none (ap length front ∙ zero_far))
+    (λ more. known.long.ensures.some (subst (λ (n : ℕ). 1 ≤ n) (sym (ap length front)) more)
+      ∙ ap (λ (w : List ℕ). Long w (Fork (back known.with_part-parts-2.result) none)) front)
+
+-- ---- What a change does to each kind of tree
+
+-- A way that a key leaves is longer than what they share.
+gone_one : (path : List ℕ) (it : Entry) → path ≡ it.path → without path [ it ] ≡ []
+gone_one path it is =
+  let same_path : same path it.path ≡ true = ap (same path) (sym is) ∙ same_self path in
+  ap (λ (drops : Bool). cond drops [] [ it ] ++ []) same_path
+
+starts_all : (way rest : List ℕ) → length way ≤ length rest → length way ≤ shared way rest → Starts way rest
+starts_all way rest _ far =
+  ( drop (length way) rest
+  , sym (take-append-drop (length way) rest)
+    ∙ ap (λ (l : List ℕ). l ++ drop (length way) rest)
+        (sym (take_shared way rest (length way) far) ∙ take_whole way (length way) refl) )
+
+pub leaves : (way rest : List ℕ) → length way ≤ length rest → (Starts way rest → ⊥) → shared way rest < length way
+leaves way rest fits not =
+  let cases : (shared way rest < length way) ⊎ (length way ≤ shared way rest) = omega in
+  elim cases [ inl less ↦ less | inr far ↦ absurd (not (starts_all way rest fits far)) ]
+
+rest_size : (path : List ℕ) (level : ℕ) → IsKey path → length (drop level path) ≡ 64 - level
+rest_size path level key = grind only (lengths, key.0)
+
+leaf_size : (way value path : List ℕ) (level : ℕ) (entries : List Entry) → Below path level entries
+  → Shows (Leaf way value) level entries → length way ≡ 64 - level
+leaf_size way value path level entries below shows =
+  let all = subst (Below path level) shows.1 below in
+  ap length (sym shows.2) ∙ rest_size shows.0.path level all.0.0
+
+pub leaf_same : (way old path value : List ℕ) (level : ℕ) (entries : List Entry) → IsKey path → Below path level entries
+  → Shows (Leaf way old) level entries → Starts way (drop level path)
+  → Shows (Leaf way value) level (with_entry path value entries)
+leaf_same way old path value level entries key below shows starts =
+  let it = shows.0 in
+  let new : Entry = record { path = path; value = value } in
+  let all = subst (Below path level) shows.1 below in
+  let rest = rest_same way path level it key all.0.0 shows.2 starts in
+  let is = same_key path level it all.0.1 (shows.2 ∙ sym rest) in
+  ( new
+  , ap (λ (l : List Entry). new ∷ without path l) shows.1 ∙ ap (λ (l : List Entry). new ∷ l) (gone_one path it is)
+  , rest , refl )
+
+pub leaf_rest : (way value : List ℕ) (level far : ℕ) (entries : List Entry) → Shows (Leaf way value) level entries
+  → (1 ≤ length entries) × All (Follows way level) entries
+    × Shows (Leaf (drop (suc far) way) value) (suc (level + far)) entries
+leaf_rest way value level far entries shows =
+  let next : suc (level + far) ≡ level + suc far = omega in
+  ( subst (λ (l : List Entry). 1 ≤ length l) (sym shows.1) omega
+  , subst (All (Follows way level)) (sym shows.1) (([] , shows.2 ∙ sym (append-nil way)) , tt)
+  , ( shows.0 , shows.1
+    , ap (λ (n : ℕ). drop n shows.0.path) next ∙ sym (drop_past shows.0.path level (suc far)) ∙ ap (drop (suc far)) shows.2
+    , shows.3 ) )
+
+starts_later : (way path : List ℕ) (far : ℕ) → far ≤ length way → Starts way path → Starts (drop far way) (drop far path)
+starts_later way path far low starts = (starts.0 , ap (drop far) starts.1 ∙ drop_front way starts.0 far low)
+  where
+    drop_front : (a b : List ℕ) (far : ℕ) → far ≤ length a → drop far (a ++ b) ≡ drop far a ++ b
+    drop_front _ _ zero _ = refl
+    drop_front [] _ (suc _) low = absurd (omega only (low))
+    drop_front (_ ∷ a) b (suc far) low = drop_front a b far (omega only (low))
+
+follows_later : (way : List ℕ) (level far : ℕ) (entries : List Entry) → far ≤ length way → All (Follows way level) entries
+  → All (Follows (drop far way) (level + far)) entries
+follows_later _ _ _ [] _ _ = tt
+follows_later way level far (entry ∷ rest) low all =
+  ( subst (Starts (drop far way)) (drop_past entry.path level far) (starts_later way (drop level entry.path) far low all.0)
+  , follows_later way level far rest low all.1 )
+
+pub long_rest : (way : List ℕ) (below it : Tree) (level far : ℕ) (entries : List Entry) → far < length way
+  → Shows (Long way below) level entries → (length (drop (suc far) way) ≡ 0 → it ≡ below)
+  → (1 ≤ length (drop (suc far) way) → it ≡ Long (drop (suc far) way) below) → Shows it (suc (level + far)) entries
+long_rest way below it level far entries low shows none_left some_left =
+  let size : length (drop (suc far) way) ≡ length way - suc far = grind only (lengths) in
+  let next : level + suc far ≡ suc (level + far) = omega in
+  let deep : level + length way ≡ suc (level + far) + length (drop (suc far) way) = omega only (size, low) in
+  let cases : (length (drop (suc far) way) ≡ 0) ⊎ (1 ≤ length (drop (suc far) way)) = omega in
+  elim cases [
+    | inl zero_left ↦
+        subst (λ (t : Tree). Shows t (suc (level + far)) entries) (sym (none_left zero_left))
+          (subst (λ (n : ℕ). Shows below n entries) (omega only (deep, zero_left)) shows.4)
+    | inr more ↦
+        subst (λ (t : Tree). Shows t (suc (level + far)) entries) (sym (some_left more))
+          ( more , omega only (deep, shows.1) , shows.2
+          , subst (λ (n : ℕ). All (Follows (drop (suc far) way) n) entries) next
+              (follows_later way level (suc far) entries low shows.3)
+          , subst (λ (n : ℕ). Shows below n entries) deep shows.4 )
+  ]
+
+-- Another part for one nibble
+pub parts_set : (parts : List Tree) (nibble level : ℕ) (now : Tree) (before after : List Entry)
+  → ShowParts (back parts) level 0 before → nibble < 16
+  → ((other : ℕ) → other ≢ nibble → under level other after ≡ under level other before)
+  → Shows now (suc level) (under level nibble after) → ShowParts (back (set parts nibble now)) level 0 after
+parts_set parts nibble level now before after shows small others part =
+  let size : length parts ≡ 16 = sym (zero_plus _) ∙ part_count parts level 0 before shows in
+  all_parts (set parts nibble now) level 0 after (zero_plus _ ∙ set_size parts nibble now ∙ size)
+    (λ at it found.
+      subst (λ (n : ℕ). Shows it (suc level) (under level n after)) (sym (zero_plus at)) (each size at it found))
+  where
+    each : length parts ≡ 16 → (at : ℕ) (it : Tree) → get_elem? (set parts nibble now) at ≡ some it
+      → Shows it (suc level) (under level at after)
+    each size at it found =
+      elim (equal_or_not nibble at) [
+        | inl is ↦
+            let same : now ≡ it =
+              some-injective now it
+                (sym (set_same parts nibble now (omega only (small, size))) ∙ ap (get_elem? (set parts nibble now)) is ∙ found) in
+            subst (λ (t : Tree). Shows t (suc level) (under level at after)) same
+              (subst (λ (n : ℕ). Shows now (suc level) (under level n after)) is part)
+        | inr differ ↦
+            let still : get_elem? parts at ≡ some it = sym (set_other parts nibble at now differ) ∙ found in
+            subst (Shows it (suc level)) (sym (others at (λ is. differ (sym is))))
+              (subst (λ (n : ℕ). Shows it (suc level) (under level n before)) (zero_plus at)
+                (part_at parts level 0 at before {part = it} shows still))
+      ]
+
+fork_set : (parts : List Tree) (known now_known : Option (List ℕ)) (nibble level : ℕ) (now : Tree)
+  (before after : List Entry) → Shows (Fork (back parts) known) level before → nibble < 16
+  → ((other : ℕ) → other ≢ nibble → under level other after ≡ under level other before)
+  → 1 ≤ length after → Known now_known level after → Shows now (suc level) (under level nibble after)
+  → Shows (Fork (back (set parts nibble now)) now_known) level after
+fork_set parts _ _ nibble level now before after shows small others there right part =
+  (shows.0 , there , right , parts_set parts nibble level now before after shows.3 small others part)
+
+pub fork_put : (parts : List Tree) (known : Option (List ℕ)) (path value : List ℕ) (level : ℕ) (now : Tree)
+  (entries : List Entry) → IsKey path → Shows (Fork (back parts) known) level entries
+  → Shows now (suc level) (with_entry path value (under level (get_or path level 0) entries))
+  → Shows (Fork (back (set parts (get_or path level 0) now)) none) level (with_entry path value entries)
+fork_put parts known path value level now entries key shows part =
+  fork_set parts known none (get_or path level 0) level now entries (with_entry path value entries) shows
+    (nibble_small path level key.1) (λ other differ. added_there path value level other entries differ) omega tt
+    (subst (Shows now (suc level)) (sym (added_here path value level entries shows.0 key)) part)
+
+pub fork_kept : (parts : List Tree) (known : Option (List ℕ)) (path : List ℕ) (level : ℕ) (now : Tree)
+  (entries : List Entry) → IsKey path → Shows (Fork (back parts) known) level entries
+  → Shows now (suc level) (under level (get_or path level 0) entries)
+  → Shows (Fork (back (set parts (get_or path level 0) now)) known) level entries
+fork_kept parts known path level now entries key shows part =
+  fork_set parts known known (get_or path level 0) level now entries entries shows (nibble_small path level key.1)
+    (λ _ _. refl) shows.1 shows.2 part
+
+-- ---- put
+
+pub shown_as : (tree it : Tree) (level : ℕ) (entries : List Entry) → tree ≡ it → Shows tree level entries
+  → Shows it level entries
+shown_as _ _ level entries is = subst (λ (t : Tree). Shows t level entries) is
+
+pub loaded-put-returns-then-goes-clause-done {𝓁} : needs.loaded-put-returns-then-goes-clause-done-goal {𝓁}
+loaded-put-returns-then-goes-clause-done known entries below shows _ =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let way = known.in-Leaf.field-0 in
+  let same_way : known.deref.result.now ≡ way = cc in
+  let starts : Starts way (drop level path) =
+    subst (λ (w : List ℕ). Starts w (drop level path)) same_way (known.goes.ensures.value.0 known.if-goes.is) in
+  leaf_same way known.in-Leaf.field-1 path known.args.value level entries known.requires.0 below
+    (shown_as _ _ level entries known.in-Leaf.is shows) starts
+
+not_goes : (way seen rest : List ℕ) (goes : Bool) → seen ≡ way → ((goes ≡ true) ↔ Starts seen rest) → goes ≡ false
+  → Starts way rest → ⊥
+not_goes way seen rest goes is same not starts =
+  true_not_false (sym (same.1 (subst (λ (w : List ℕ). Starts w rest) (sym is) starts)) ∙ not)
+
+pub loaded-put-returns-then-level-gt64-clause-done {𝓁} : needs.loaded-put-returns-then-level-gt64-clause-done-goal {𝓁}
+loaded-put-returns-then-level-gt64-clause-done known entries below shows _ =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let way = known.in-Leaf.field-0 in
+  let shown = shown_as _ _ level entries known.in-Leaf.is shows in
+  let size = leaf_size way known.in-Leaf.field-1 path level entries below shown in
+  let not = not_goes way known.deref.result.now (drop level path) known.goes.result cc known.goes.ensures.value
+    known.if-goes.is in
+  let less = leaves way (drop level path) (omega only (size, rest_size path level known.requires.0)) not in
+  let same_way : known.deref-in-Leaf.result.now ≡ way = cc in
+  let far : known.shared-far.result ≡ shared way (drop level path) =
+    known.shared-far.ensures.value ∙ ap₂ shared same_way known.index-in-Leaf.ensures.value in
+  elim known.after-if-far-len-in-Leaf.branch [
+    | inl big ↦ absurd (omega only (big.if-far-len.is, far, less, known.len.ensures.value))
+    | inr long ↦ absurd (omega only (long.if-level-gt64.is, long.len-else-far-len.ensures.value, size, known.requires.1))
+  ]
+
+pub loaded-put-returns-then-goes-2-clause-done {𝓁} : needs.loaded-put-returns-then-goes-2-clause-done-goal {𝓁}
+loaded-put-returns-then-goes-2-clause-done known entries below shows none_missing =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let value = known.args.value in
+  let way = known.in-Long.field-0 in
+  let inner = known.in-Long.field-1 in
+  let shown = shown_as _ _ level entries known.in-Long.is shows in
+  let same_way : known.deref-in-Long.result.now ≡ way = cc in
+  let starts : Starts way (drop level path) =
+    subst (λ (w : List ℕ). Starts w (drop level path)) same_way (known.goes-in-Long.ensures.value.0 known.if-goes-in-Long.is) in
+  let deeper : level + known.len-then-goes.result ≡ level + length way =
+    ap (λ (n : ℕ). level + n) known.len-then-goes.ensures.value in
+  let same_below : inner ≡ known.deref_move-below.result = cc in
+  let now : Shows known.put-below.result.0 (level + known.len-then-goes.result) (with_entry path value entries) =
+    known.put-below.ensures.done entries
+      (subst (λ (n : ℕ). Below path n entries) (sym deeper) (below_far path way level entries starts below shown.3))
+      (shown_as _ _ (level + known.len-then-goes.result) entries same_below
+        (subst (λ (n : ℕ). Shows inner n entries) (sym deeper) shown.4))
+      none_missing in
+  ( shown.0 , shown.1 , omega , all_with (Follows way level) path value entries starts shown.3
+  , shown_as _ _ (level + length way) (with_entry path value entries) (sym known.new.ensures.value)
+      (subst (λ (n : ℕ). Shows known.put-below.result.0 n (with_entry path value entries)) deeper now) )
+
+pub loaded-put-returns-then-goes-2-clause-missing {𝓁} : needs.loaded-put-returns-then-goes-2-clause-missing-goal {𝓁}
+loaded-put-returns-then-goes-2-clause-missing known entries below shows need is_missing =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let way = known.in-Long.field-0 in
+  let inner = known.in-Long.field-1 in
+  let shown = shown_as _ _ level entries known.in-Long.is shows in
+  let same_way : known.deref-in-Long.result.now ≡ way = cc in
+  let starts : Starts way (drop level path) =
+    subst (λ (w : List ℕ). Starts w (drop level path)) same_way (known.goes-in-Long.ensures.value.0 known.if-goes-in-Long.is) in
+  let deeper : level + known.len-then-goes.result ≡ level + length way =
+    ap (λ (n : ℕ). level + n) known.len-then-goes.ensures.value in
+  let same_below : inner ≡ known.deref_move-below.result = cc in
+  let now : Shows known.put-below.result.0 (level + known.len-then-goes.result) entries =
+    known.put-below.ensures.missing entries
+      (subst (λ (n : ℕ). Below path n entries) (sym deeper) (below_far path way level entries starts below shown.3))
+      (shown_as _ _ (level + known.len-then-goes.result) entries same_below
+        (subst (λ (n : ℕ). Shows inner n entries) (sym deeper) shown.4))
+      need is_missing in
+  ( shown.0 , shown.1 , shown.2 , shown.3
+  , shown_as _ _ (level + length way) entries (sym known.new.ensures.value)
+      (subst (λ (n : ℕ). Shows known.put-below.result.0 n entries) deeper now) )
+
+long_leaves : (way seen path : List ℕ) (below : Tree) (goes : Bool) (level : ℕ) (entries : List Entry) → IsKey path
+  → Shows (Long way below) level entries → seen ≡ way → ((goes ≡ true) ↔ Starts seen (drop level path)) → goes ≡ false
+  → shared way (drop level path) < length way
+long_leaves way seen path below goes level entries key shows same goes_is not =
+  leaves way (drop level path) (omega only (rest_size path level key, shows.1))
+    (not_goes way seen (drop level path) goes same goes_is not)
+
+pub loaded-put-returns-then-far-len-clause-done {𝓁} : needs.loaded-put-returns-then-far-len-clause-done-goal {𝓁}
+loaded-put-returns-then-far-len-clause-done known entries below shows _ =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let way = known.in-Long.field-0 in
+  let shown = shown_as _ _ level entries known.in-Long.is shows in
+  let same_way : known.deref-in-Long.result.now ≡ way = cc in
+  let less = long_leaves way known.deref-in-Long.result.now path known.in-Long.field-1 known.goes-in-Long.result level
+    entries known.requires.0 shown same_way known.goes-in-Long.ensures.value known.if-goes-in-Long.is in
+  let same_way_2 : known.deref-in-Long-2.result.now ≡ way = cc in
+  let far : known.shared-far-in-Long.result ≡ shared way (drop level path) =
+    known.shared-far-in-Long.ensures.value ∙ ap₂ shared same_way_2 known.index-in-Long.ensures.value in
+  absurd (omega only (far, less, known.len-in-Long-2.ensures.value, known.if-far-len-in-Long.is))
+
+pub loaded-put-returns-then-nibble-len-clause-done {𝓁} : needs.loaded-put-returns-then-nibble-len-clause-done-goal {𝓁}
+loaded-put-returns-then-nibble-len-clause-done known entries below shows _ =
+  let level = known.args.level in
+  let shown = shown_as _ _ level entries known.in-Fork.is shows in
+  let count = part_count known.in-Fork.field-0 level 0 entries shown.3 in
+  let small = nibble_lower known.args.path.now level known.requires.0.1 known.element-path.is in
+  absurd (omega only (small, count, known.nibble.is, known.len-in-Fork.ensures.value, known.if-nibble-len.is))
+
+pub loaded-put-put-part-smaller {𝓁} : needs.loaded-put-put-part-smaller-goal {𝓁}
+loaded-put-put-part-smaller known _ =
+  let parts : known.in-Fork.field-0 ≡ known.deref_mut.result.old = cc in
+  let part : known.element-value.value ≡ known.replace-part.result = cc in
+  let found : get_elem? known.in-Fork.field-0 known.nibble.result ≡ some known.replace-part.result =
+    ap (λ (l : List Tree). get_elem? l known.nibble.result) parts ∙ known.element-value.is ∙ ap some part in
+  let lower = part_less known.in-Fork.field-0 known.nibble.result found in
+  let size = ap weight known.in-Fork.is in
+  omega only (lower, size)
+
+pub set_twice : (parts : List Tree) (at : ℕ) (one two : Tree) → set (set parts at one) at two ≡ set parts at two
+set_twice [] _ _ _ = refl
+set_twice (_ ∷ _) zero _ _ = refl
+set_twice (first ∷ rest) (suc at) one two = ap (λ (l : List Tree). first ∷ l) (set_twice rest at one two)
+
+-- What a part is for the entries that it stands for, and what the change gives back
+pub fork_below : (parts : List Tree) (known : Option (List ℕ)) (path : List ℕ) (level nibble : ℕ) (entries : List Entry)
+  (part : Tree) → IsKey path → Below path level entries → Shows (Fork (back parts) known) level entries
+  → get_elem? path level ≡ some nibble → get_elem? parts nibble ≡ some part
+  → Below path (level + 1) (under level (get_or path level 0) entries)
+    × Shows part (level + 1) (under level (get_or path level 0) entries)
+fork_below parts known path level nibble entries part key below shows at found =
+  let next : suc level ≡ level + 1 = omega in
+  let is : 0 + nibble ≡ get_or path level 0 = zero_plus nibble ∙ sym (element_or path level at) in
+  ( subst (λ (n : ℕ). Below path n (under level (get_or path level 0) entries)) next
+      (below_under path level entries shows.0 key below)
+  , subst (λ (n : ℕ). Shows part n (under level (get_or path level 0) entries)) next
+      (subst (λ (n : ℕ). Shows part (suc level) (under level n entries)) is
+        (part_at parts level 0 nibble entries {part = part} shows.3 found)) )
+
+pub fork_again : (parts first taken second new : List Tree) (nibble : ℕ) (path : List ℕ) (level at : ℕ) (hole now : Tree)
+  → get_elem? path level ≡ some at → nibble ≡ at → first ≡ parts → taken ≡ set first nibble hole → second ≡ taken
+  → new ≡ set second nibble now → new ≡ set parts (get_or path level 0) now
+fork_again parts first taken second new nibble path level at hole now found is one two three four =
+  four ∙ ap (λ (l : List Tree). set l nibble now) (three ∙ two ∙ ap (λ (l : List Tree). set l nibble hole) one)
+  ∙ set_twice parts nibble hole now ∙ ap (λ (n : ℕ). set parts n now) (is ∙ sym (element_or path level found))
+
+pub loaded-put-returns-clause-done {𝓁} : needs.loaded-put-returns-clause-done-goal {𝓁}
+loaded-put-returns-clause-done known entries below shows none_missing =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let value = known.args.value in
+  let key = known.requires.0 in
+  let new : Entry = record { path = path; value = value } in
+  let goal_for = λ (t : Tree). Shows t level (with_entry path value entries) in
+  elim known.match-tree.branch [
+    | inl way ↦
+        let none_there : entries ≡ [] = shown_as _ _ level entries way.in-Empty.is shows in
+        let rest : drop level path ≡ way.to_vec.result =
+          sym (equal_clones way.index.result.now way.to_vec.result way.to_vec.ensures.value ∙ way.index.ensures.value) in
+        subst goal_for (sym (ap (λ it. it.0) way.value-is))
+          (new , ap (with_entry path value) none_there , rest , refl)
+    | inr (inl way) ↦
+        let nibbles = way.in-Leaf.field-0 in
+        let far = way.shared-far.result in
+        let shown = shown_as _ _ level entries way.in-Leaf.is shows in
+        let three = leaf_rest nibbles way.in-Leaf.field-1 level far entries shown in
+        let same_way : nibbles ≡ way.deref-in-Leaf-3.result.now = cc in
+        let same_way_2 : way.deref-in-Leaf-2.result.now ≡ nibbles = cc in
+        let after : far + 1 ≡ suc far = omega in
+        let deep : suc (level + far) ≡ level + far + 1 = omega in
+        let rest : drop (suc far) nibbles ≡ way.to_vec-in-Leaf.result =
+          sym
+            (equal_clones way.index-in-Leaf-2.result.now way.to_vec-in-Leaf.result way.to_vec-in-Leaf.ensures.value
+            ∙ way.index-in-Leaf-2.ensures.value ∙ ap₂ drop after same_way_2) in
+        subst goal_for (sym (ap (λ it. it.0) way.value-is))
+          (way.split.ensures.value entries below three.0
+            (subst (λ (w : List ℕ). All (Follows w level) entries) same_way three.1)
+            (subst (λ (n : ℕ). Shows (Leaf way.to_vec-in-Leaf.result way.in-Leaf.field-1) n entries) deep
+              (subst (λ (w : List ℕ). Shows (Leaf w way.in-Leaf.field-1) (suc (level + far)) entries) rest three.2)))
+    | inr (inr (inl way)) ↦
+        let nibbles = way.in-Long.field-0 in
+        let inner = way.in-Long.field-1 in
+        let far = way.shared-far-in-Long.result in
+        let shown = shown_as _ _ level entries way.in-Long.is shows in
+        let same_way : nibbles ≡ way.deref-in-Long-4.result.now = cc in
+        let same_way_2 : way.deref-in-Long-3.result.now ≡ nibbles = cc in
+        let same_below : way.deref_move-below-in-Long.result ≡ inner = cc in
+        let after : far + 1 ≡ suc far = omega in
+        let deep : suc (level + far) ≡ level + far + 1 = omega in
+        let rest : way.to_vec-in-Long.result ≡ drop (suc far) nibbles =
+          equal_clones way.index-in-Long-2.result.now way.to_vec-in-Long.result way.to_vec-in-Long.ensures.value
+          ∙ way.index-in-Long-2.ensures.value ∙ ap₂ drop after same_way_2 in
+        let low : far < length nibbles = omega only (way.if-far-len-in-Long.is, way.len-in-Long-2.ensures.value) in
+        let shows_rest =
+          long_rest nibbles inner way.long-rest.result level far entries low shown
+            (λ zero_left. way.long-rest.ensures.none (ap length rest ∙ zero_left) ∙ same_below)
+            (λ more. way.long-rest.ensures.some (subst (λ (n : ℕ). 1 ≤ n) (sym (ap length rest)) more)
+              ∙ ap₂ Long rest same_below) in
+        subst goal_for (sym (ap (λ it. it.0) way.value-is))
+          (way.split-in-Long.ensures.value entries below shown.2
+            (subst (λ (w : List ℕ). All (Follows w level) entries) same_way shown.3)
+            (subst (λ (n : ℕ). Shows way.long-rest.result n entries) deep shows_rest))
+    | inr (inr (inr (inl way))) ↦
+        let parts = way.in-Fork.field-0 in
+        let shown = shown_as _ _ level entries way.in-Fork.is shows in
+        let same_parts : way.deref_mut.result.old ≡ parts = cc in
+        let hole : way.borrow-deref_mut.new ≡ set way.deref_mut.result.old way.nibble.result way.borrow-replace.new = cc in
+        let again : way.deref_mut-in-Fork.result.old ≡ way.borrow-deref_mut.new = cc in
+        let last : way.borrow-deref_mut-in-Fork.new
+            ≡ set way.deref_mut-in-Fork.result.old way.nibble.result way.put-part.result.0 = cc in
+        let new_parts = fork_again parts way.deref_mut.result.old way.borrow-deref_mut.new way.deref_mut-in-Fork.result.old
+          way.borrow-deref_mut-in-Fork.new way.nibble.result path level way.element-path.value way.borrow-replace.new
+          way.put-part.result.0 way.element-path.is way.nibble.is same_parts hole again last in
+        let part : way.element-value.value ≡ way.replace-part.result = cc in
+        let found : get_elem? parts way.nibble.result ≡ some way.replace-part.result =
+          ap (λ (l : List Tree). get_elem? l way.nibble.result) (sym same_parts) ∙ way.element-value.is ∙ ap some part in
+        let two = fork_below parts way.in-Fork.field-1 path level way.nibble.result entries way.replace-part.result key below
+          shown (way.element-path.is ∙ ap some (sym way.nibble.is)) found in
+        let is_none : way.put-part.result.1 ≡ none = sym (ap (λ it. it.1) way.value-is) ∙ none_missing in
+        let next : level + 1 ≡ suc level = omega in
+        let now = subst
+          (λ (n : ℕ). Shows way.put-part.result.0 n (with_entry path value (under level (get_or path level 0) entries))) next
+          (way.put-part.ensures.done (under level (get_or path level 0) entries) two.0 two.1 is_none) in
+        let no_hash : way.if-is_none.known ≡ none =
+          elim way.if-is_none.branch [
+            | inl gone ↦ gone.known-is
+            | inr kept ↦
+                absurd (true_not_false
+                  (sym (way.is_none.ensures.value ∙ ap (λ it. elim it [ some _ ↦ false | none ↦ true ]) is_none)
+                  ∙ kept.if-is_none.is))
+          ] in
+        subst goal_for
+          (sym (ap (λ it. it.0) way.value-is
+              ∙ ap₂ (λ (l : List Tree) (k : Option (List ℕ)). Fork (back l) k) new_parts no_hash))
+          (fork_put parts way.in-Fork.field-1 path value level way.put-part.result.0 entries key shown now)
+    | inr (inr (inr (inr way))) ↦ absurd (none-ne-some _ (sym none_missing ∙ ap (λ it. it.1) way.value-is))
+  ]
+
+pub loaded-put-returns-clause-missing {𝓁} : needs.loaded-put-returns-clause-missing-goal {𝓁}
+loaded-put-returns-clause-missing known entries below shows need is_missing =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let key = known.requires.0 in
+  let goal_for = λ (t : Tree). Shows t level entries in
+  elim known.match-tree.branch [
+    | inl way ↦ absurd (none-ne-some _ (sym (ap (λ it. it.1) way.value-is) ∙ is_missing))
+    | inr (inl way) ↦ absurd (none-ne-some _ (sym (ap (λ it. it.1) way.value-is) ∙ is_missing))
+    | inr (inr (inl way)) ↦ absurd (none-ne-some _ (sym (ap (λ it. it.1) way.value-is) ∙ is_missing))
+    | inr (inr (inr (inl way))) ↦
+        let parts = way.in-Fork.field-0 in
+        let shown = shown_as _ _ level entries way.in-Fork.is shows in
+        let same_parts : way.deref_mut.result.old ≡ parts = cc in
+        let hole : way.borrow-deref_mut.new ≡ set way.deref_mut.result.old way.nibble.result way.borrow-replace.new = cc in
+        let again : way.deref_mut-in-Fork.result.old ≡ way.borrow-deref_mut.new = cc in
+        let last : way.borrow-deref_mut-in-Fork.new
+            ≡ set way.deref_mut-in-Fork.result.old way.nibble.result way.put-part.result.0 = cc in
+        let new_parts = fork_again parts way.deref_mut.result.old way.borrow-deref_mut.new way.deref_mut-in-Fork.result.old
+          way.borrow-deref_mut-in-Fork.new way.nibble.result path level way.element-path.value way.borrow-replace.new
+          way.put-part.result.0 way.element-path.is way.nibble.is same_parts hole again last in
+        let part : way.element-value.value ≡ way.replace-part.result = cc in
+        let found : get_elem? parts way.nibble.result ≡ some way.replace-part.result =
+          ap (λ (l : List Tree). get_elem? l way.nibble.result) (sym same_parts) ∙ way.element-value.is ∙ ap some part in
+        let two = fork_below parts way.in-Fork.field-1 path level way.nibble.result entries way.replace-part.result key below
+          shown (way.element-path.is ∙ ap some (sym way.nibble.is)) found in
+        let is_some : way.put-part.result.1 ≡ some need = sym (ap (λ it. it.1) way.value-is) ∙ is_missing in
+        let next : level + 1 ≡ suc level = omega in
+        let now = subst (λ (n : ℕ). Shows way.put-part.result.0 n (under level (get_or path level 0) entries)) next
+          (way.put-part.ensures.missing (under level (get_or path level 0) entries) two.0 two.1 need is_some) in
+        let same_hash : way.if-is_none.known ≡ way.in-Fork.field-1 =
+          elim way.if-is_none.branch [
+            | inl gone ↦
+                absurd (true_not_false
+                  (sym gone.if-is_none.is ∙ way.is_none.ensures.value
+                  ∙ ap (λ it. elim it [ some _ ↦ false | none ↦ true ]) is_some))
+            | inr kept ↦ kept.known-is
+          ] in
+        subst goal_for
+          (sym (ap (λ it. it.0) way.value-is
+              ∙ ap₂ (λ (l : List Tree) (k : Option (List ℕ)). Fork (back l) k) new_parts same_hash))
+          (fork_kept parts way.in-Fork.field-1 path level way.put-part.result.0 entries key shown now)
+    | inr (inr (inr (inr way))) ↦
+        subst goal_for (sym (ap (λ it. it.0) way.value-is)) (shown_as _ _ level entries way.in-Away.is shows)
+  ]
+
+-- ---- remove
+
+-- Only the tree without keys has none.
+pub filled : (tree : Tree) (level : ℕ) (entries : List Entry) → tree ≢ Empty → Shows tree level entries → 1 ≤ length entries
+filled Empty _ _ not _ = absurd (not refl)
+filled (Leaf _ _) _ _ _ shows = subst (λ (l : List Entry). 1 ≤ length l) (sym shows.1) omega
+filled (Long _ _) _ _ _ shows = shows.2
+filled (Fork _ _) _ _ _ shows = shows.1
+filled (Away _ _ _) _ [] _ shows = absurd (omega only (shows.1))
+filled (Away _ _ _) _ (_ ∷ _) _ _ = omega
+
+nothing_under : (level : ℕ) (entries : List Entry) → level < 64 → All (λ (it : Entry). IsKey it.path) entries
+  → ((nibble : ℕ) → nibble < 16 → under level nibble entries ≡ []) → entries ≡ []
+nothing_under _ [] _ _ _ = refl
+nothing_under level (entry ∷ rest) low keys none_there =
+  let nibble = get_or entry.path level 0 in
+  let here : cond (on level nibble entry) [ entry ] [] ++ under level nibble rest ≡ [] =
+    none_there nibble (nibble_small entry.path level keys.0.1) in
+  let kept : entry ∷ under level nibble rest ≡ [] =
+    ap (λ (keep : Bool). cond keep [ entry ] [] ++ under level nibble rest) (sym (on_here level entry low keys.0)) ∙ here in
+  absurd (grind (kept))
+
+one_filled : (parts : List Tree) (level at : ℕ) (entries : List Entry) {part : Tree} → ShowParts (back parts) level 0 entries
+  → get_elem? parts at ≡ some part → part ≢ Empty → 1 ≤ length entries
+one_filled parts level at [] {part} shows found not = 
+  let none_there = filled part (suc level) (under level (0 + at) []) not (part_at parts level 0 at [] {part = part} shows found) in
+  absurd (omega only (none_there))
+one_filled _ _ _ (_ ∷ _) _ _ _ = omega
+
+pub loaded-remove-returns-then-goes-clause-done {𝓁} : needs.loaded-remove-returns-then-goes-clause-done-goal {𝓁}
+loaded-remove-returns-then-goes-clause-done known entries below shows _ =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let way = known.in-Leaf.field-0 in
+  let shown = shown_as _ _ level entries known.in-Leaf.is shows in
+  let same_way : known.deref.result.now ≡ way = cc in
+  let starts : Starts way (drop level path) =
+    subst (λ (w : List ℕ). Starts w (drop level path)) same_way (known.goes.ensures.value.0 known.if-goes.is) in
+  let all = subst (Below path level) shown.1 below in
+  let rest = rest_same way path level shown.0 known.requires.0 all.0.0 shown.2 starts in
+  ap (without path) shown.1 ∙ gone_one path shown.0 (same_key path level shown.0 all.0.1 (shown.2 ∙ sym rest))
+
+pub long_below : (way seen path : List ℕ) (inner moved : Tree) (goes : Bool) (level size : ℕ) (entries : List Entry)
+  → Below path level entries → Shows (Long way inner) level entries → seen ≡ way
+  → ((goes ≡ true) ↔ Starts seen (drop level path)) → goes ≡ true → size ≡ length way → inner ≡ moved
+  → Below path (level + size) entries × Shows moved (level + size) entries
+long_below way seen path inner moved goes level size entries below shows same goes_is is sized moves =
+  let starts : Starts way (drop level path) = subst (λ (w : List ℕ). Starts w (drop level path)) same (goes_is.0 is) in
+  let deeper : level + length way ≡ level + size = ap (λ (n : ℕ). level + n) (sym sized) in
+  ( subst (λ (n : ℕ). Below path n entries) deeper (below_far path way level entries starts below shows.3)
+  , shown_as _ _ (level + size) entries moves (subst (λ (n : ℕ). Shows inner n entries) deeper shows.4) )
+
+pub loaded-remove-returns-then-empty-clause-done {𝓁} : needs.loaded-remove-returns-then-empty-clause-done-goal {𝓁}
+loaded-remove-returns-then-empty-clause-done known entries below shows none_missing =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let shown = shown_as _ _ level entries known.in-Long.is shows in
+  let two = long_below known.in-Long.field-0 known.deref-in-Long.result.now path known.in-Long.field-1
+    known.deref_move-below.result known.goes-in-Long.result level known.len-then-level-le64.result entries below shown cc
+    known.goes-in-Long.ensures.value known.if-goes-in-Long.is known.len-then-level-le64.ensures.value cc in
+  shown_as _ _ (level + known.len-then-level-le64.result) (without path entries) (known.empty.ensures.all known.if-empty.is)
+    (known.remove-below.ensures.done entries two.0 two.1 none_missing)
+
+pub loaded-remove-returns-then-empty-clause-missing {𝓁} : needs.loaded-remove-returns-then-empty-clause-missing-goal {𝓁}
+loaded-remove-returns-then-empty-clause-missing known entries below shows need is_missing =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let shown = shown_as _ _ level entries known.in-Long.is shows in
+  let two = long_below known.in-Long.field-0 known.deref-in-Long.result.now path known.in-Long.field-1
+    known.deref_move-below.result known.goes-in-Long.result level known.len-then-level-le64.result entries below shown cc
+    known.goes-in-Long.ensures.value known.if-goes-in-Long.is known.len-then-level-le64.ensures.value cc in
+  shown_as _ _ (level + known.len-then-level-le64.result) entries (known.empty.ensures.all known.if-empty.is)
+    (known.remove-below.ensures.missing entries two.0 two.1 need is_missing)
+
+pub loaded-remove-returns-then-level-le64-clause-done {𝓁} : needs.loaded-remove-returns-then-level-le64-clause-done-goal {𝓁}
+loaded-remove-returns-then-level-le64-clause-done known entries below shows none_missing =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let way = known.in-Long.field-0 in
+  let shown = shown_as _ _ level entries known.in-Long.is shows in
+  let two = long_below way known.deref-in-Long.result.now path known.in-Long.field-1
+    known.deref_move-below.result known.goes-in-Long.result level known.len-then-level-le64.result entries below shown cc
+    known.goes-in-Long.ensures.value known.if-goes-in-Long.is known.len-then-level-le64.ensures.value cc in
+  let now = known.remove-below.ensures.done entries two.0 two.1 none_missing in
+  let deeper : level + known.len-then-level-le64.result ≡ level + length way = ap (λ (n : ℕ). level + n) known.len-then-level-le64.ensures.value in
+  ( shown.0 , shown.1
+  , filled _ (level + known.len-then-level-le64.result) (without path entries) (known.empty.ensures.one known.if-empty.is) now
+  , all_without (Follows way level) path entries shown.3
+  , shown_as _ _ (level + length way) (without path entries) (sym known.new.ensures.value)
+      (subst (λ (n : ℕ). Shows known.remove-below.result.0 n (without path entries)) deeper now) )
+
+pub loaded-remove-returns-then-level-le64-clause-missing {𝓁} : needs.loaded-remove-returns-then-level-le64-clause-missing-goal {𝓁}
+loaded-remove-returns-then-level-le64-clause-missing known entries below shows need is_missing =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let way = known.in-Long.field-0 in
+  let shown = shown_as _ _ level entries known.in-Long.is shows in
+  let two = long_below way known.deref-in-Long.result.now path known.in-Long.field-1
+    known.deref_move-below.result known.goes-in-Long.result level known.len-then-level-le64.result entries below shown cc
+    known.goes-in-Long.ensures.value known.if-goes-in-Long.is known.len-then-level-le64.ensures.value cc in
+  let now = known.remove-below.ensures.missing entries two.0 two.1 need is_missing in
+  let deeper : level + known.len-then-level-le64.result ≡ level + length way = ap (λ (n : ℕ). level + n) known.len-then-level-le64.ensures.value in
+  ( shown.0 , shown.1 , shown.2 , shown.3
+  , shown_as _ _ (level + length way) entries (sym known.new.ensures.value)
+      (subst (λ (n : ℕ). Shows known.remove-below.result.0 n entries) deeper now) )
+
+pub loaded-remove-returns-then-nibble-len-clause-done {𝓁} : needs.loaded-remove-returns-then-nibble-len-clause-done-goal {𝓁}
+loaded-remove-returns-then-nibble-len-clause-done known entries below shows _ =
+  let level = known.args.level in
+  let shown = shown_as _ _ level entries known.in-Fork.is shows in
+  let count = part_count known.in-Fork.field-0 level 0 entries shown.3 in
+  let small = nibble_lower known.args.path.now level known.requires.0.1 known.element-path.is in
+  absurd (omega only (small, count, known.nibble.is, known.len-in-Fork.ensures.value, known.if-nibble-len.is))
+
+pub loaded-remove-remove-part-smaller {𝓁} : needs.loaded-remove-remove-part-smaller-goal {𝓁}
+loaded-remove-remove-part-smaller known _ =
+  let parts : known.in-Fork.field-0 ≡ known.deref_mut.result.old = cc in
+  let part : known.element-value.value ≡ known.replace-part.result = cc in
+  let found : get_elem? known.in-Fork.field-0 known.nibble.result ≡ some known.replace-part.result =
+    ap (λ (l : List Tree). get_elem? l known.nibble.result) parts ∙ known.element-value.is ∙ ap some part in
+  let lower = part_less known.in-Fork.field-0 known.nibble.result found in
+  let size = ap weight known.in-Fork.is in
+  omega only (lower, size)
+
+not_some : {A : Type 0} (it : Option A) (is : Bool) → is ≡ elim it [ some _ ↦ true | none ↦ false ] → is ≡ false
+  → it ≡ none
+not_some none _ _ _ = refl
+not_some (some _) _ one two = absurd (true_not_false (sym one ∙ two))
+
+-- The parts after a key is gone, whether or not another is left
+fork_parts : (parts : List Tree) (known : Option (List ℕ)) (path : List ℕ) (level : ℕ) (now : Tree)
+  (entries : List Entry) → IsKey path → Shows (Fork (back parts) known) level entries
+  → Shows now (suc level) (without path (under level (get_or path level 0) entries))
+  → ShowParts (back (set parts (get_or path level 0) now)) level 0 (without path entries)
+fork_parts parts known path level now entries key shows part =
+  parts_set parts (get_or path level 0) level now entries (without path entries) shows.3
+    (nibble_small path level key.1) (λ other differ. removed_there path level other entries differ)
+    (subst (Shows now (suc level)) (sym (removed_here path level entries)) part)
+
+all_bare : (parts : List Tree) (level : ℕ) (entries : List Entry) → level < 64
+  → All (λ (it : Entry). IsKey it.path) entries → length parts ≡ 16
+  → ((at : ℕ) (part : Tree) → get_elem? parts at ≡ some part → part ≡ Empty)
+  → ShowParts (back parts) level 0 entries → entries ≡ []
+all_bare parts level entries low keys size bare shows =
+  nothing_under level entries low keys
+    (λ nibble small.
+      let there = has parts nibble (omega only (small, size)) in
+      let shown = part_at parts level 0 nibble entries {part = there.0} shows there.1 in
+      ap (λ (n : ℕ). under level n entries) (sym (zero_plus nibble))
+      ∙ shown_as _ _ (suc level) (under level (0 + nibble) entries) (bare nibble there.0 there.1) shown)
+  where
+    has : (l : List Tree) (at : ℕ) → at < length l → (it : Tree) × (get_elem? l at ≡ some it)
+    has [] _ low = absurd (omega only (low))
+    has (first ∷ _) zero _ = (first , refl)
+    has (_ ∷ rest) (suc at) low = has rest at (omega only (low))
+
+pub loaded-remove-returns-then-is_some-clause-missing {𝓁} : needs.loaded-remove-returns-then-is_some-clause-missing-goal {𝓁}
+loaded-remove-returns-then-is_some-clause-missing known entries below shows need is_missing =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let key = known.requires.0 in
+  let parts = known.in-Fork.field-0 in
+  let shown = shown_as _ _ level entries known.in-Fork.is shows in
+  let same_parts : known.deref_mut.result.old ≡ parts = cc in
+  let hole : known.borrow-deref_mut.new ≡ set known.deref_mut.result.old known.nibble.result known.borrow-replace.new = cc in
+  let again : known.deref_mut-in-Fork.result.old ≡ known.borrow-deref_mut.new = cc in
+  let last : known.borrow-deref_mut-in-Fork.new
+      ≡ set known.deref_mut-in-Fork.result.old known.nibble.result known.remove-part.result.0 = cc in
+  let new_parts = fork_again parts known.deref_mut.result.old known.borrow-deref_mut.new known.deref_mut-in-Fork.result.old
+    known.borrow-deref_mut-in-Fork.new known.nibble.result path level known.element-path.value known.borrow-replace.new
+    known.remove-part.result.0 known.element-path.is known.nibble.is same_parts hole again last in
+  let part : known.element-value.value ≡ known.replace-part.result = cc in
+  let found : get_elem? parts known.nibble.result ≡ some known.replace-part.result =
+    ap (λ (l : List Tree). get_elem? l known.nibble.result) (sym same_parts) ∙ known.element-value.is ∙ ap some part in
+  let two = fork_below parts known.in-Fork.field-1 path level known.nibble.result entries known.replace-part.result key below
+    shown (known.element-path.is ∙ ap some (sym known.nibble.is)) found in
+  let next : level + 1 ≡ suc level = omega in
+  let now = subst (λ (n : ℕ). Shows known.remove-part.result.0 n (under level (get_or path level 0) entries)) next
+    (known.remove-part.ensures.missing (under level (get_or path level 0) entries) two.0 two.1 need is_missing) in
+  subst (λ (l : List Tree). Shows (Fork (back l) known.in-Fork.field-1) level entries) (sym new_parts)
+    (fork_kept parts known.in-Fork.field-1 path level known.remove-part.result.0 entries key shown now)
+
+pub loaded-remove-returns-then-bare-clause-done {𝓁} : needs.loaded-remove-returns-then-bare-clause-done-goal {𝓁}
+loaded-remove-returns-then-bare-clause-done known entries below shows _ =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let key = known.requires.0 in
+  let parts = known.in-Fork.field-0 in
+  let shown = shown_as _ _ level entries known.in-Fork.is shows in
+  let same_parts : known.deref_mut.result.old ≡ parts = cc in
+  let hole : known.borrow-deref_mut.new ≡ set known.deref_mut.result.old known.nibble.result known.borrow-replace.new = cc in
+  let again : known.deref_mut-in-Fork.result.old ≡ known.borrow-deref_mut.new = cc in
+  let last : known.borrow-deref_mut-in-Fork.new
+      ≡ set known.deref_mut-in-Fork.result.old known.nibble.result known.remove-part.result.0 = cc in
+  let new_parts = fork_again parts known.deref_mut.result.old known.borrow-deref_mut.new known.deref_mut-in-Fork.result.old
+    known.borrow-deref_mut-in-Fork.new known.nibble.result path level known.element-path.value known.borrow-replace.new
+    known.remove-part.result.0 known.element-path.is known.nibble.is same_parts hole again last in
+  let part : known.element-value.value ≡ known.replace-part.result = cc in
+  let found : get_elem? parts known.nibble.result ≡ some known.replace-part.result =
+    ap (λ (l : List Tree). get_elem? l known.nibble.result) (sym same_parts) ∙ known.element-value.is ∙ ap some part in
+  let two = fork_below parts known.in-Fork.field-1 path level known.nibble.result entries known.replace-part.result key below
+    shown (known.element-path.is ∙ ap some (sym known.nibble.is)) found in
+  let next : level + 1 ≡ suc level = omega in
+  let is_none : known.remove-part.result.1 ≡ none = not_some known.remove-part.result.1 known.is_some.result known.is_some.ensures.value known.if-is_some.is in
+  let now = subst (λ (n : ℕ). Shows known.remove-part.result.0 n (without path (under level (get_or path level 0) entries))) next
+    (known.remove-part.ensures.done (under level (get_or path level 0) entries) two.0 two.1 is_none) in
+  let small = nibble_small path level key.1 in
+  let same_seen : known.deref-in-Fork.result.now ≡ known.borrow-deref_mut-in-Fork.new = cc in
+  let size : length (set parts (get_or path level 0) known.remove-part.result.0) ≡ 16 =
+    set_size parts (get_or path level 0) known.remove-part.result.0 ∙ sym (zero_plus _) ∙ part_count parts level 0 entries shown.3 in
+  let shown_parts = fork_parts parts known.in-Fork.field-1 path level known.remove-part.result.0 entries key shown now in
+  let keys = all_without (λ (it : Entry). IsKey it.path) path entries (keys_of path level entries below) in
+  all_bare (set parts (get_or path level 0) known.remove-part.result.0) level (without path entries) shown.0 keys size
+    (λ at part there.
+      known.bare.ensures.all known.if-bare.is at part
+        (ap (λ (l : List Tree). get_elem? l at) (same_seen ∙ new_parts) ∙ there)) shown_parts
+
+pub loaded-remove-returns-clause-done {𝓁} : needs.loaded-remove-returns-clause-done-goal {𝓁}
+loaded-remove-returns-clause-done known entries below shows none_missing =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let key = known.requires.0 in
+  let goal_for = λ (t : Tree). Shows t level (without path entries) in
+  elim known.match-tree.branch [
+    | inl way ↦
+        subst goal_for (sym (ap (λ it. it.0) way.value-is))
+          (ap (without path) (shown_as _ _ level entries way.in-Empty.is shows))
+    | inr (inl way) ↦
+        let shown = shown_as _ _ level entries way.in-Leaf.is shows in
+        let not = not_goes way.in-Leaf.field-0 way.deref.result.now (drop level path) way.goes.result cc
+          way.goes.ensures.value way.if-goes.is in
+        let other = one_other path way.in-Leaf.field-0 level shown.0 shown.2 not in
+        let kept : without path entries ≡ entries =
+          ap (without path) shown.1 ∙ without_none path [ shown.0 ] (other , tt) ∙ sym shown.1 in
+        subst goal_for (sym (ap (λ it. it.0) way.value-is))
+          (subst (Shows (Leaf way.in-Leaf.field-0 way.in-Leaf.field-1) level) (sym kept) shown)
+    | inr (inr (inl way)) ↦
+        let shown = shown_as _ _ level entries way.in-Long.is shows in
+        let not : Starts way.in-Long.field-0 (drop level path) → ⊥ =
+          elim way.not-then-goes.branch [
+            | inl other ↦
+                not_goes way.in-Long.field-0 way.deref-in-Long.result.now (drop level path) way.goes-in-Long.result cc
+                  way.goes-in-Long.ensures.value other.if-goes-in-Long.is
+            | inr long ↦ λ _. omega only (long.if-level-le64.is, long.len.ensures.value, shown.1)
+          ] in
+        let kept : without path entries ≡ entries =
+          without_none path entries (elsewhere path way.in-Long.field-0 level entries not shown.3) in
+        subst goal_for (sym (ap (λ it. it.0) way.value-is))
+          (subst (Shows (Long way.in-Long.field-0 way.in-Long.field-1) level) (sym kept) shown)
+    | inr (inr (inr (inl way))) ↦
+        let parts = way.in-Fork.field-0 in
+        let shown = shown_as _ _ level entries way.in-Fork.is shows in
+        let same_parts : way.deref_mut.result.old ≡ parts = cc in
+        let hole : way.borrow-deref_mut.new ≡ set way.deref_mut.result.old way.nibble.result way.borrow-replace.new = cc in
+        let again : way.deref_mut-in-Fork.result.old ≡ way.borrow-deref_mut.new = cc in
+        let last : way.borrow-deref_mut-in-Fork.new
+            ≡ set way.deref_mut-in-Fork.result.old way.nibble.result way.remove-part.result.0 = cc in
+        let new_parts = fork_again parts way.deref_mut.result.old way.borrow-deref_mut.new way.deref_mut-in-Fork.result.old
+          way.borrow-deref_mut-in-Fork.new way.nibble.result path level way.element-path.value way.borrow-replace.new
+          way.remove-part.result.0 way.element-path.is way.nibble.is same_parts hole again last in
+        let part : way.element-value.value ≡ way.replace-part.result = cc in
+        let found : get_elem? parts way.nibble.result ≡ some way.replace-part.result =
+          ap (λ (l : List Tree). get_elem? l way.nibble.result) (sym same_parts) ∙ way.element-value.is ∙ ap some part in
+        let two = fork_below parts way.in-Fork.field-1 path level way.nibble.result entries way.replace-part.result key below
+          shown (way.element-path.is ∙ ap some (sym way.nibble.is)) found in
+        let next : level + 1 ≡ suc level = omega in
+        let is_none : way.remove-part.result.1 ≡ none = not_some way.remove-part.result.1 way.is_some.result way.is_some.ensures.value way.if-is_some.is in
+        let now = subst (λ (n : ℕ). Shows way.remove-part.result.0 n (without path (under level (get_or path level 0) entries))) next
+          (way.remove-part.ensures.done (under level (get_or path level 0) entries) two.0 two.1 is_none) in
+        let small = nibble_small path level key.1 in
+        let same_seen : way.deref-in-Fork.result.now ≡ way.borrow-deref_mut-in-Fork.new = cc in
+        let size : length (set parts (get_or path level 0) way.remove-part.result.0) ≡ 16 =
+          set_size parts (get_or path level 0) way.remove-part.result.0 ∙ sym (zero_plus _) ∙ part_count parts level 0 entries shown.3 in
+        let shown_parts = fork_parts parts way.in-Fork.field-1 path level way.remove-part.result.0 entries key shown now in
+        let one = way.bare.ensures.one way.if-bare.is in
+        let there : get_elem? (set parts (get_or path level 0) way.remove-part.result.0) one.0 ≡ some one.1 =
+          ap (λ (l : List Tree). get_elem? l one.0) (sym (same_seen ∙ new_parts)) ∙ one.2 in
+        subst goal_for
+          (sym (ap (λ it. it.0) way.value-is ∙ ap (λ (l : List Tree). Fork (back l) none) new_parts))
+          ( shown.0
+          , one_filled (set parts (get_or path level 0) way.remove-part.result.0) level one.0 (without path entries)
+              {part = one.1} shown_parts there one.3
+          , tt , shown_parts )
+    | inr (inr (inr (inr way))) ↦ absurd (none-ne-some _ (sym none_missing ∙ ap (λ it. it.1) way.value-is))
+  ]
+  where
+    one_other : (path way : List ℕ) (level : ℕ) (it : Entry) → drop level it.path ≡ way
+      → (Starts way (drop level path) → ⊥) → path ≢ it.path
+    one_other path way level it rest not is = not ([] , ap (drop level) is ∙ rest ∙ sym (append-nil way))

@@ -28,7 +28,7 @@ pub enum Step {
 pub struct Damaged;
 
 /// The place at this index, of 6 bytes each. Place 0 is never a node's.
-fn place_at(places: &[u8], index: usize) -> u64 {
+pub(crate) fn place_at(places: &[u8], index: usize) -> u64 {
     if index >= 17 || places.len() < 6 * index + 6 {
         return 0;
     }

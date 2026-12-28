@@ -1,0 +1,400 @@
+-- Why blocks of ops do what the instructions do that they stand for
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌%◌
+from Rattle.code.specs use byte_at, is_jumpdest, push_data
+from Rattle.code.specs.Plans use Shape, pick, shape, shapes
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.evm.specs.Blocks use Both, Next, Steps, act, at, known_of, on_one, on_two, stays, then_next
+from Rattle.evm.specs.Frames use Env, Frame, reach
+from Rattle.evm.specs.Looks use seen_by, seen_by_next
+from Rattle.evm.specs.Opcodes use
+    binary, drop_top, dup, gas_left, input_word, jump, jump_if, jumpdest, known, load, push_bytes, push_zero, store, swap,
+    unary
+use Rattle.evm.specs.Stack as words
+from Rattle.evm.specs.Options use both
+from Rattle.evm.specs.Running use Outcome, ends, goes_on, or_halts, run_op, step
+from Rattle.memory.specs use end, grown, growth_cost, size_after, written
+use Rattle.word.specs as word
+from Rattle.word.specs.Reading use found, padded
+from Rattle.world.specs use World
+from native.Bool use eqb, leb
+from native.List use length, lengths, replicate
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- One step
+
+-- A frame at the instruction with this byte
+next_by : (env : Env) (f g : Frame) (byte : ℕ) → f.pc < length f.code → byte_at f.code f.pc ≡ byte
+    → ((w : World) → run_op env byte (record f { pc = f.pc + 1 }) w ≡ goes_on g w)
+    → ((w : World) → seen_by byte (record f { pc = f.pc + 1 }) w ≡ w)
+    → Next env f g
+next_by env f g byte inside is runs sees w =
+    let past : leb (length f.code) f.pc ≡ false = grind only (inside) in
+    let after = record f { pc = f.pc + 1 } in
+    (ap₂ (λ past byte. cond past (ends true [] f w) (run_op env byte after w)) past is ∙ runs w,
+      ap₂ (λ past byte. cond past w (seen_by byte after w)) past is ∙ sees w)
+
+-- What an instruction does to a frame at any place that has gas and room for it
+abbrev pub Effect : Env → Frame → (byte : ℕ) → Shape → Type 0
+Effect env f byte it =
+    (pc left : ℕ) (memory stack next_memory next_stack : List ℕ)
+    → pc < length f.code → byte_at f.code pc ≡ byte → length memory % 32 ≡ 0
+    → it.cost ≤ left → it.pops ≤ length stack → length stack - it.pops + it.pushes ≤ 1024
+    → act (known_of env f) (left - it.cost) byte memory stack ≡ some (next_memory, next_stack)
+    → Next env (at f pc left memory stack) (at f (pc + 1) (left - it.cost) next_memory next_stack)
+      × (length next_stack ≡ length stack - it.pops + it.pushes) × (length next_memory % 32 ≡ 0)
+
+binary-is : (cost : ℕ) (op : ℕ → ℕ → ℕ) (f : Frame) (pc left : ℕ) (memory : List ℕ) (a b : ℕ) (rest : List ℕ)
+    → cost ≤ left → length rest < 1024
+    → binary cost op (at f pc left memory (a ∷ b ∷ rest)) ≡ some (at f pc (left - cost) memory (op a b ∷ rest))
+binary-is cost op f pc left memory a b rest pays room = grind only (pays, room)
+
+-- The two ways to say what an instruction made of the memory and the stack
+settled : (env : Env) (f : Frame) (byte : ℕ) (it : Shape) (pc left : ℕ)
+    (memory stack known_memory known_stack next_memory next_stack : List ℕ)
+    → act (known_of env f) (left - it.cost) byte memory stack ≡ some (known_memory, known_stack)
+    → Next env (at f pc left memory stack) (at f (pc + 1) (left - it.cost) known_memory known_stack)
+      × (length known_stack ≡ length stack - it.pops + it.pushes) × (length known_memory % 32 ≡ 0)
+    → act (known_of env f) (left - it.cost) byte memory stack ≡ some (next_memory, next_stack)
+    → Next env (at f pc left memory stack) (at f (pc + 1) (left - it.cost) next_memory next_stack)
+      × (length next_stack ≡ length stack - it.pops + it.pushes) × (length next_memory % 32 ≡ 0)
+settled env f _ it pc left memory stack _ _ _ _ acts known did =
+    subst (λ now. Next env (at f pc left memory stack) (at f (pc + 1) (left - it.cost) now.0 now.1)
+        × (length now.1 ≡ length stack - it.pops + it.pushes) × (length now.0 % 32 ≡ 0))
+      (some-injective _ _ (sym acts ∙ did)) known
+
+-- An instruction that goes on in the same world. `it` is what it makes of the frame.
+runs_on : (env : Env) (f g : Frame) (byte : ℕ) (op : Frame → Option Frame)
+    → ((g : Frame) (w : World) → run_op env byte g w ≡ or_halts (both (op g) w) goes_on)
+    → ((g : Frame) (w : World) → seen_by byte g w ≡ w)
+    → f.pc < length f.code → byte_at f.code f.pc ≡ byte → op (record f { pc = f.pc + 1 }) ≡ some g
+    → Next env f g
+runs_on env f g byte op runs sees inside is does =
+    let after = record f { pc = f.pc + 1 } in
+    next_by env f g byte inside is (λ w. runs after w ∙ ap (λ it. or_halts (both it w) goes_on) does) (λ w. sees after w)
+
+two : (env : Env) (f : Frame) (byte cost : ℕ) (op : ℕ → ℕ → ℕ)
+    → ((g : Frame) (w : World) → run_op env byte g w ≡ or_halts (both (binary cost op g) w) goes_on)
+    → ((g : Frame) (w : World) → seen_by byte g w ≡ w)
+    → ((left : ℕ) (memory stack : List ℕ) → act (known_of env f) left byte memory stack ≡ on_two op memory stack)
+    → Effect env f byte (record { cost = cost; pops = 2; pushes = 1 })
+two env f byte cost op runs sees acts pc left memory [] next_memory next_stack inside is whole pays has room did =
+    absurd (omega only has)
+two env f byte cost op runs sees acts pc left memory (_ ∷ []) next_memory next_stack inside is whole pays has room did =
+    absurd (omega only has)
+two env f byte cost op runs sees acts pc left memory (a ∷ b ∷ rest) next_memory next_stack inside is whole pays has room did =
+    let stack = a ∷ b ∷ rest in
+    let short : length rest < 1024 = omega only room in
+    settled env f byte (record { cost = cost; pops = 2; pushes = 1 }) pc left memory stack memory (op a b ∷ rest)
+      next_memory next_stack (acts (left - cost) memory stack)
+      (runs_on env (at f pc left memory stack) (at f (pc + 1) (left - cost) memory (op a b ∷ rest)) byte (binary cost op)
+          runs sees inside is (binary-is cost op f (pc + 1) left memory a b rest pays short),
+        omega only, whole) did
+
+unary-is : (cost : ℕ) (op : ℕ → ℕ) (f : Frame) (pc left : ℕ) (memory : List ℕ) (a : ℕ) (rest : List ℕ)
+    → cost ≤ left → length rest < 1024
+    → unary cost op (at f pc left memory (a ∷ rest)) ≡ some (at f pc (left - cost) memory (op a ∷ rest))
+unary-is cost op f pc left memory a rest pays room = grind only (pays, room)
+
+one : (env : Env) (f : Frame) (byte cost : ℕ) (op : ℕ → ℕ)
+    → ((g : Frame) (w : World) → run_op env byte g w ≡ or_halts (both (unary cost op g) w) goes_on)
+    → ((g : Frame) (w : World) → seen_by byte g w ≡ w)
+    → ((left : ℕ) (memory stack : List ℕ) → act (known_of env f) left byte memory stack ≡ on_one op memory stack)
+    → Effect env f byte (record { cost = cost; pops = 1; pushes = 1 })
+one env f byte cost op runs sees acts pc left memory [] next_memory next_stack inside is whole pays has room did =
+    absurd (omega only has)
+one env f byte cost op runs sees acts pc left memory (a ∷ rest) next_memory next_stack inside is whole pays has room did =
+    let stack = a ∷ rest in
+    let short : length rest < 1024 = omega only room in
+    settled env f byte (record { cost = cost; pops = 1; pushes = 1 }) pc left memory stack memory (op a ∷ rest)
+      next_memory next_stack (acts (left - cost) memory stack)
+      (runs_on env (at f pc left memory stack) (at f (pc + 1) (left - cost) memory (op a ∷ rest)) byte (unary cost op)
+          runs sees inside is (unary-is cost op f (pc + 1) left memory a rest pays short),
+        omega only, whole) did
+
+known-is : (cost word : ℕ) (f : Frame) (pc left : ℕ) (memory stack : List ℕ) → cost ≤ left → length stack < 1024
+    → known cost word (at f pc left memory stack) ≡ some (at f pc (left - cost) memory (word ∷ stack))
+known-is cost word f pc left memory stack pays room = grind only (pays, room)
+
+-- An instruction that gives a word which the frame has, or that follows from the gas that is left
+gives : (env : Env) (f : Frame) (byte : ℕ) (word : (left : ℕ) (memory : List ℕ) → ℕ)
+    → ((pc left : ℕ) (memory stack : List ℕ) (w : World) → 2 ≤ left
+      → run_op env byte (at f pc left memory stack) w
+        ≡ or_halts (both (known 2 (word (left - 2) memory) (at f pc left memory stack)) w) goes_on)
+    → ((g : Frame) (w : World) → seen_by byte g w ≡ w)
+    → ((left : ℕ) (memory stack : List ℕ) → act (known_of env f) left byte memory stack ≡ some (memory, word left memory ∷ stack))
+    → Effect env f byte (record { cost = 2; pops = 0; pushes = 1 })
+gives env f byte word runs sees acts pc left memory stack next_memory next_stack inside is whole pays has room did =
+    let given = word (left - 2) memory in
+    let short : length stack < 1024 = omega only room in
+    let before = at f pc left memory stack in
+    let after = at f (pc + 1) (left - 2) memory (given ∷ stack) in
+    settled env f byte (record { cost = 2; pops = 0; pushes = 1 }) pc left memory stack memory (given ∷ stack)
+      next_memory next_stack (acts (left - 2) memory stack)
+      (next_by env before after byte inside is
+          (λ w. runs (pc + 1) left memory stack w pays
+            ∙ ap (λ it. or_halts (both it w) goes_on) (known-is 2 given f (pc + 1) left memory stack pays short))
+          (λ w. sees (record before { pc = pc + 1 }) w),
+        omega only, whole) did
+
+dropped : (env : Env) (f : Frame) → Effect env f 0x50 (record { cost = 2; pops = 1; pushes = 0 })
+dropped env f pc left memory [] next_memory next_stack inside is whole pays has room did = absurd (omega only has)
+dropped env f pc left memory (a ∷ rest) next_memory next_stack inside is whole pays has room did =
+    let does : drop_top (at f (pc + 1) left memory (a ∷ rest)) ≡ some (at f (pc + 1) (left - 2) memory rest) =
+      grind only (pays) in
+    settled env f 0x50 (record { cost = 2; pops = 1; pushes = 0 }) pc left memory (a ∷ rest) memory rest
+      next_memory next_stack refl
+      (runs_on env (at f pc left memory (a ∷ rest)) (at f (pc + 1) (left - 2) memory rest) 0x50 drop_top
+          (λ _ _. refl) (λ _ _. refl) inside is does,
+        omega only, whole) did
+
+-- ---- Memory that is large enough
+
+-- An access to memory that is there costs nothing more and changes nothing.
+within : (f : Frame) (pc left : ℕ) (memory stack : List ℕ) (start : ℕ)
+    → start + 32 ≤ length memory → length memory % 32 ≡ 0
+    → reach start 32 (at f pc left memory stack) ≡ some (at f pc left memory stack)
+unfolding replicate
+within f pc left memory stack start fits whole =
+    let size = length memory in
+    let same : size_after size (end start 32) ≡ size = omega only (fits, whole) in
+    let free : growth_cost size (end start 32) ≡ 0 = grind only (same) in
+    let none_new : grown memory (end start 32) ≡ memory =
+      ap (λ n. memory ++ replicate (n - size) 0) same
+      ∙ ap (λ n. memory ++ replicate n 0) {x = size - size} {y = 0} (omega only) ∙ append-nil memory in
+    grind only (free, none_new)
+
+loaded : (env : Env) (f : Frame) → Effect env f 0x51 (record { cost = 3; pops = 1; pushes = 1 })
+loaded env f pc left memory [] next_memory next_stack inside is whole pays has room did = absurd (omega only has)
+loaded env f pc left memory (start ∷ rest) next_memory next_stack inside is whole pays has room did =
+    let fits : start + 32 ≤ length memory = grind only (did) in
+    let word = of_big_endian (found memory start 32) in
+    let short : length rest < 1024 = omega only room in
+    let acts : act (known_of env f) (left - 3) 0x51 memory (start ∷ rest) ≡ some (memory, word ∷ rest) = grind only (fits) in
+    let reaches = within f (pc + 1) (left - 3) memory rest start fits whole in
+    let does : load (at f (pc + 1) left memory (start ∷ rest)) ≡ some (at f (pc + 1) (left - 3) memory (word ∷ rest)) =
+      grind only (pays, short, reaches) in
+    settled env f 0x51 (record { cost = 3; pops = 1; pushes = 1 }) pc left memory (start ∷ rest) memory (word ∷ rest)
+      next_memory next_stack acts
+      (runs_on env (at f pc left memory (start ∷ rest)) (at f (pc + 1) (left - 3) memory (word ∷ rest)) 0x51 load
+          (λ _ _. refl) (λ _ _. refl) inside is does,
+        omega only, whole) did
+
+length-big_endian : (count n : ℕ) → length (big_endian count n) ≡ count
+length-big_endian zero _ = refl
+length-big_endian (suc count) n = ap suc (length-big_endian count n)
+
+length-written : (memory new : List ℕ) (start : ℕ) → start + length new ≤ length memory
+    → length (written memory start new) ≡ length memory
+length-written memory new start fits = grind only (lengths, fits)
+
+stored : (env : Env) (f : Frame) → Effect env f 0x52 (record { cost = 3; pops = 2; pushes = 0 })
+stored env f pc left memory [] next_memory next_stack inside is whole pays has room did = absurd (omega only has)
+stored env f pc left memory (_ ∷ []) next_memory next_stack inside is whole pays has room did = absurd (omega only has)
+stored env f pc left memory (start ∷ word ∷ rest) next_memory next_stack inside is whole pays has room did =
+    let fits : start + 32 ≤ length memory = grind only (did) in
+    let stack = start ∷ word ∷ rest in
+    let bytes = big_endian 32 word in
+    let now = written memory start bytes in
+    let acts : act (known_of env f) (left - 3) 0x52 memory stack ≡ some (now, rest) = grind only (fits) in
+    let reaches = within f (pc + 1) (left - 3) memory rest start fits whole in
+    let does : store (at f (pc + 1) left memory stack) ≡ some (at f (pc + 1) (left - 3) now rest) =
+      grind only (pays, reaches) in
+    let size : length now ≡ length memory =
+      length-written memory bytes start (omega only (fits, length-big_endian 32 word)) in
+    settled env f 0x52 (record { cost = 3; pops = 2; pushes = 0 }) pc left memory stack now rest next_memory next_stack acts
+      (runs_on env (at f pc left memory stack) (at f (pc + 1) (left - 3) now rest) 0x52 store
+          (λ _ _. refl) (λ _ _. refl) inside is does,
+        omega only, ap (λ n. n % 32) size ∙ whole) did
+
+-- ---- All the instructions that are ops of their own
+
+called : (env : Env) (f : Frame) → Effect env f 0x35 (record { cost = 3; pops = 1; pushes = 1 })
+called env f pc left memory [] next_memory next_stack inside is whole pays has room did = absurd (omega only has)
+called env f pc left memory (start ∷ rest) next_memory next_stack inside is whole pays has room did =
+    let word = of_big_endian (padded f.input start 32) in
+    let short : length rest < 1024 = omega only room in
+    let does : input_word (at f (pc + 1) left memory (start ∷ rest))
+        ≡ some (at f (pc + 1) (left - 3) memory (word ∷ rest)) =
+      grind only (pays, short) in
+    settled env f 0x35 (record { cost = 3; pops = 1; pushes = 1 }) pc left memory (start ∷ rest) memory (word ∷ rest)
+      next_memory next_stack refl
+      (runs_on env (at f pc left memory (start ∷ rest)) (at f (pc + 1) (left - 3) memory (word ∷ rest)) 0x35 input_word
+          (λ _ _. refl) (λ _ _. refl) inside is does,
+        omega only, whole) did
+
+-- What holds for every row of a table
+abbrev pub Each : {A : Type 0} → (ℕ → A → Type 0) → List (ℕ × A) → Type 0
+Each _ [] = Unit {0}
+Each holds (row ∷ rows) = holds row.0 row.1 × Each holds rows
+
+pub in_table : {A : Type 0} (holds : ℕ → A → Type 0) (kind : ℕ) (it : A) (rows : List (ℕ × A))
+    → Each holds rows → pick kind rows ≡ some it → holds kind it
+in_table _ _ _ [] _ is = absurd (none-ne-some _ is)
+in_table holds kind it (row ∷ rows) each is =
+    let cases : (kind ≡ row.0) ⊎ ¬ (kind ≡ row.0) = omega in
+    elim cases [
+      | inl same ↦
+          let found : row.1 ≡ it = some-injective _ _ (grind only (same, is)) in
+          subst₂ holds (sym same) found each.0
+      | inr other ↦ in_table holds kind it rows each.1 (grind only (other, is))
+    ]
+
+-- GAS gives what is left after its own cost.
+left_over : (env : Env) (f : Frame) → Effect env f 0x5a (record { cost = 2; pops = 0; pushes = 1 })
+left_over env f = gives env f 0x5a (λ left _. left)
+    (λ pc left memory stack w pays. ap (λ it. or_halts (both it w) goes_on) (gas_is pc left memory stack pays))
+    (λ _ _. refl) (λ _ _ _. refl)
+  where
+    gas_is : (pc left : ℕ) (memory stack : List ℕ) → 2 ≤ left
+        → gas_left (at f pc left memory stack) ≡ known 2 (left - 2) (at f pc left memory stack)
+    gas_is pc left memory stack pays = grind only (pays)
+
+pub effect_of : (env : Env) (f : Frame) (byte : ℕ) (it : Shape) → shape byte ≡ some it → Effect env f byte it
+effect_of env f byte it is = in_table (Effect env f) byte it shapes (
+    (two env f 0x01 3 word.add (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x02 5 word.mul (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x03 3 word.sub (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x04 5 word.div (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x06 5 word.rem (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x10 3 word.lt (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x11 3 word.gt (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x12 3 word.slt (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x13 3 word.sgt (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x14 3 word.eq (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (one env f 0x15 3 word.is_zero (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x16 3 bit_and (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x17 3 bit_or (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x18 3 bit_xor (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (one env f 0x19 3 word.not (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x1a 3 word.byte (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x1b 3 word.shl (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x1c 3 word.shr (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (two env f 0x1d 3 word.sar (λ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x30 (λ _ _. f.address) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x32 (λ _ _. env.origin) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x33 (λ _ _. f.caller) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x34 (λ _ _. f.value) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (called env f,
+    (gives env f 0x36 (λ _ _. length f.input) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x38 (λ _ _. length f.code) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x3a (λ _ _. env.gas_price) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x3d (λ _ _. length f.returned) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x41 (λ _ _. env.coinbase) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x42 (λ _ _. env.timestamp) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x43 (λ _ _. env.number) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x44 (λ _ _. env.prev_randao) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x45 (λ _ _. env.gas_limit) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x46 (λ _ _. env.chain_id) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x48 (λ _ _. env.base_fee) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (gives env f 0x4a (λ _ _. env.blob_base_fee) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (dropped env f,
+    (loaded env f,
+    (stored env f,
+    (gives env f 0x59 (λ _ memory. length memory) (λ _ _ _ _ _ _. refl) (λ _ _. refl) (λ _ _ _. refl),
+    (left_over env f,
+    tt)))))))))))))))))))))))))))))))))))))))))) is
+
+-- ---- PUSH, DUP and SWAP
+
+-- Bytes from PUSH1 to SWAP16 look at nothing in the world.
+sees_nothing : (byte : ℕ) (g : Frame) (w : World) → 0x60 ≤ byte → byte ≤ 0x9f → seen_by byte g w ≡ w
+sees_nothing byte g w low high = grind only (low, high)
+
+pub pushed_zero : (env : Env) (f : Frame) (pc left : ℕ) (memory stack : List ℕ)
+    → pc < length f.code → byte_at f.code pc ≡ 0x5f → 2 ≤ left → length stack < 1024
+    → Next env (at f pc left memory stack) (at f (pc + 1) (left - 2) memory (0 ∷ stack))
+pushed_zero env f pc left memory stack inside is pays room =
+    let does : push_zero (at f (pc + 1) left memory stack) ≡ some (at f (pc + 1) (left - 2) memory (0 ∷ stack)) =
+      grind only (pays, room) in
+    runs_on env (at f pc left memory stack) (at f (pc + 1) (left - 2) memory (0 ∷ stack)) 0x5f push_zero
+      (λ _ _. refl) (λ _ _. refl) inside is does
+
+is_push : (env : Env) (byte : ℕ) (g : Frame) (w : World) → 0x60 ≤ byte → byte ≤ 0x7f
+    → run_op env byte g w ≡ or_halts (both (push_bytes (byte - 0x5f) g) w) goes_on
+is_push env byte g w low high = grind only (low, high)
+
+pub pushed_data : (env : Env) (f : Frame) (pc left size : ℕ) (memory stack : List ℕ)
+    → pc < length f.code → byte_at f.code pc ≡ 0x5f + size → 0 < size → size ≤ 32 → 3 ≤ left → length stack < 1024
+    → Next env (at f pc left memory stack)
+        (at f (pc + 1 + size) (left - 3) memory (push_data f.code (pc + 1) size ∷ stack))
+pushed_data env f pc left size memory stack inside is some_data most pays room =
+    let after = at f (pc + 1 + size) (left - 3) memory (push_data f.code (pc + 1) size ∷ stack) in
+    let same : 0x5f + size - 0x5f ≡ size = omega in
+    let does : push_bytes (0x5f + size - 0x5f) (at f (pc + 1) left memory stack) ≡ some after =
+      ap (λ n. push_bytes n (at f (pc + 1) left memory stack)) same ∙ grind only (pays, room) in
+    next_by env (at f pc left memory stack) after (0x5f + size) inside is
+      (λ w. is_push env (0x5f + size) (at f (pc + 1) left memory stack) w (omega only some_data) (omega only most)
+        ∙ ap (λ it. or_halts (both it w) goes_on) does)
+      (λ w. sees_nothing (0x5f + size) (at f (pc + 1) left memory stack) w (omega only some_data) (omega only most))
+
+is_dup : (env : Env) (byte : ℕ) (g : Frame) (w : World) → 0x80 ≤ byte → byte ≤ 0x8f
+    → run_op env byte g w ≡ or_halts (both (dup (byte - 0x7f) g) w) goes_on
+is_dup env byte g w low high = grind only (low, high)
+
+is_swap : (env : Env) (byte : ℕ) (g : Frame) (w : World) → 0x90 ≤ byte → byte ≤ 0x9f
+    → run_op env byte g w ≡ or_halts (both (swap (byte - 0x8f) g) w) goes_on
+is_swap env byte g w low high = grind only (low, high)
+
+pub duplicated : (env : Env) (f : Frame) (pc left n : ℕ) (memory stack next : List ℕ)
+    → pc < length f.code → byte_at f.code pc ≡ 0x7f + n → 0 < n → n ≤ 16 → 3 ≤ left
+    → words.dup n stack ≡ some next
+    → Next env (at f pc left memory stack) (at f (pc + 1) (left - 3) memory next)
+duplicated env f pc left n memory stack next inside is some_words most pays did =
+    let after = at f (pc + 1) (left - 3) memory next in
+    let same : 0x7f + n - 0x7f ≡ n = omega in
+    let does : dup (0x7f + n - 0x7f) (at f (pc + 1) left memory stack) ≡ some after =
+      ap (λ n. dup n (at f (pc + 1) left memory stack)) same ∙ grind only (pays, did) in
+    next_by env (at f pc left memory stack) after (0x7f + n) inside is
+      (λ w. is_dup env (0x7f + n) (at f (pc + 1) left memory stack) w (omega only some_words) (omega only most)
+        ∙ ap (λ it. or_halts (both it w) goes_on) does)
+      (λ w. sees_nothing (0x7f + n) (at f (pc + 1) left memory stack) w (omega only) (omega only most))
+
+pub swapped : (env : Env) (f : Frame) (pc left n : ℕ) (memory stack next : List ℕ)
+    → pc < length f.code → byte_at f.code pc ≡ 0x8f + n → 0 < n → n ≤ 16 → 3 ≤ left
+    → words.swap n stack ≡ some next
+    → Next env (at f pc left memory stack) (at f (pc + 1) (left - 3) memory next)
+swapped env f pc left n memory stack next inside is some_words most pays did =
+    let after = at f (pc + 1) (left - 3) memory next in
+    let same : 0x8f + n - 0x8f ≡ n = omega in
+    let does : swap (0x8f + n - 0x8f) (at f (pc + 1) left memory stack) ≡ some after =
+      ap (λ n. swap n (at f (pc + 1) left memory stack)) same ∙ grind only (pays, did) in
+    next_by env (at f pc left memory stack) after (0x8f + n) inside is
+      (λ w. is_swap env (0x8f + n) (at f (pc + 1) left memory stack) w (omega only some_words) (omega only most)
+        ∙ ap (λ it. or_halts (both it w) goes_on) does)
+      (λ w. sees_nothing (0x8f + n) (at f (pc + 1) left memory stack) w (omega only) (omega only most))
+
+-- ---- Jumps
+
+pub marked : (env : Env) (f : Frame) (pc left : ℕ) (memory stack : List ℕ)
+    → pc < length f.code → byte_at f.code pc ≡ 0x5b → 1 ≤ left
+    → Next env (at f pc left memory stack) (at f (pc + 1) (left - 1) memory stack)
+marked env f pc left memory stack inside is pays =
+    let does : jumpdest (at f (pc + 1) left memory stack) ≡ some (at f (pc + 1) (left - 1) memory stack) =
+      grind only (pays) in
+    runs_on env (at f pc left memory stack) (at f (pc + 1) (left - 1) memory stack) 0x5b jumpdest
+      (λ _ _. refl) (λ _ _. refl) inside is does
+
+pub jumped : (env : Env) (f : Frame) (pc left to : ℕ) (memory stack : List ℕ)
+    → pc < length f.code → byte_at f.code pc ≡ 0x56 → 8 ≤ left → is_jumpdest f.code to ≡ true
+    → Next env (at f pc left memory (to ∷ stack)) (at f to (left - 8) memory stack)
+jumped env f pc left to memory stack inside is pays lands =
+    let does : jump (at f (pc + 1) left memory (to ∷ stack)) ≡ some (at f to (left - 8) memory stack) =
+      grind only (pays, lands) in
+    runs_on env (at f pc left memory (to ∷ stack)) (at f to (left - 8) memory stack) 0x56 jump
+      (λ _ _. refl) (λ _ _. refl) inside is does
+
+pub jumped_if : (env : Env) (f : Frame) (pc left to condition : ℕ) (memory stack : List ℕ)
+    → pc < length f.code → byte_at f.code pc ≡ 0x57 → 10 ≤ left → is_jumpdest f.code to ≡ true
+    → Next env (at f pc left memory (to ∷ condition ∷ stack))
+        (at f (cond (eqb condition 0) (pc + 1) to) (left - 10) memory stack)
+jumped_if env f pc left to condition memory stack inside is pays lands =
+    let after = at f (cond (eqb condition 0) (pc + 1) to) (left - 10) memory stack in
+    let does : jump_if (at f (pc + 1) left memory (to ∷ condition ∷ stack)) ≡ some after =
+      grind only (pays, lands) in
+    runs_on env (at f pc left memory (to ∷ condition ∷ stack)) after 0x57 jump_if
+      (λ _ _. refl) (λ _ _. refl) inside is does

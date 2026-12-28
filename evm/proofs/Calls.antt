@@ -6,6 +6,7 @@ from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, 
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 use Rattle.evm.crate.needs as needs
+from Rattle.evm.crate.proofs.Stack use popped
 from Rattle.evm.specs.Calls use
     Entered, Entry, address_bytes, begin_creation, builtin_at, call, call_cost, called, calling_with, calls_new, code_at, create,
     creating_with, created_address, delegate_cost, delegate_of, deploy, enters, hand_on, lend, most, pop_salt, rlp, salted_address, send, stays,
@@ -16,7 +17,6 @@ from Rattle.evm.specs.Frames use Frame, pay, pay_state, pop, push, reach, start
 from Rattle.evm.specs.Looks use is_found, looks_behind, looks_for, paid_for, paid_to_look, see_if, seen_behind, seen_by_call, seen_by_creation
 from Rattle.evm.specs.Options use then
 from Rattle.evm.specs.Shared use to_address, when
-from Rattle.evm.specs.Stack use Pops
 from Rattle.keccak.specs use keccak256
 from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
 use Rattle.memory.specs as memory
@@ -29,7 +29,7 @@ from native.List use drop, length, length-append, length-drop, take, take_of_len
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Option use Option, none, some
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
 -- The encoding of a number that is its own encoding
@@ -153,11 +153,6 @@ place_is start size at paid place =
       | inr some_bytes ↦ grind only (place.1 some_bytes, some_bytes)
       ] in
     ap₂ (λ a b. (a, b)) first place.0
-
-popped : (stack : List ℕ) (result : Option ℕ) (left : List ℕ) (word : ℕ)
-    → Pops stack result left → result ≡ some word → stack ≡ word ∷ left
-popped [] _ _ word pops is = absurd (none-ne-some word (sym pops ∙ is))
-popped (top ∷ rest) _ _ word pops is = ap₂ ◌∷◌ (some-injective _ _ (sym pops.0 ∙ is)) (sym pops.1)
 
 -- A place in memory that was paid for, as the spec says it
 reached : (start size : ℕ) (old new : Meter) (result : Option (ℕ × ℕ)) (at : ℕ × ℕ)
@@ -589,7 +584,10 @@ calls-impl-Frame-deploy-returns known =
       ∙ deploys known.args.op known.args.is_full value known.args.salt gas code old w address m1 m2
           refused chooses state gas_is handed in
     let now : Frame = record old { meter = m2 } in
-    let now_is : known.args.self.new ≡ now = known.end-self ∙ ap (λ (it : Frame). record it { meter = m2 }) (sym self.is) in
+    let stack_is : known.borrow-above.new ≡ old.stack =
+      known.above-stack.ensures.same ∙ ap (λ (it : Frame). it.stack) (sym self.is) in
+    let now_is : known.args.self.new ≡ now =
+      known.end-self ∙ ap₂ (λ (it : Frame) stack. record it { meter = m2; stack = stack }) (sym self.is) stack_is in
     let next = bump_nonce old.address (touch address w) in
     let free : is_deployable (account w address) ≡ true =
       ap (λ w. is_deployable (account w address)) (sym seen) ∙ sym known.is_deployable-is_free.ensures.value
@@ -602,13 +600,15 @@ calls-impl-Frame-deploy-returns known =
       ∙ ap₂ (λ fork me. begin_creation fork me address value known.borrow-bump_nonce.new) (sym fork_is) (sym me)
       ∙ ap (begin_creation old.fork old.address address value) next_is in
     let code_is : known.new-2.result ≡ code = known.new-2.ensures.value ∙ known.new.ensures.value in
-    let lent_is : known.lend.result ≡ lend gas now =
-      known.lend.ensures.value ∙ ap (λ (it : Frame). lend gas (record it { meter = m2 })) (sym self.is) in
+    let lent_is : known.lend-gas.result ≡ lend gas now =
+      known.lend-gas.ensures.value ∙ ap (λ (it : Frame). lend gas (record it { meter = m2 })) (sym self.is) in
     let child : known.new-child.result ≡ start old.fork code [] address old.address value false (lend gas now) =
       known.new-child.ensures.value
-      ∙ ap₂ (λ code input. start self.fork code input address self.address value false known.lend.result)
+      ∙ ap (λ stack. record (start self.fork known.new-2.result known.none.result address self.address value false
+          known.lend-gas.result) { stack = stack }) known.above-stack.ensures.value
+      ∙ ap₂ (λ code input. start self.fork code input address self.address value false known.lend-gas.result)
           code_is known.none.ensures.value
-      ∙ ap₂ (λ fork me. start fork code [] address me value false known.lend.result) (sym fork_is) (sym me)
+      ∙ ap₂ (λ fork me. start fork code [] address me value false known.lend-gas.result) (sym fork_is) (sym me)
       ∙ ap (start old.fork code [] address old.address value false) lent_is in
     ap₂ (λ child is_new. some (enters child (0, 0) (some address) is_new none, known.args.self.new, known.args.world.new))
       child new_is

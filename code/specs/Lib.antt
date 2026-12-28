@@ -1,5 +1,8 @@
 -- A contract's code. EELS: `vm/runtime.py` (get_valid_jump_destinations), `vm/instructions/stack.py` (push_n)
 
+pub mod Drafts
+pub mod Plans
+
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌
 from Rattle.core.specs.Numbers.Bits use of_big_endian
 from Rattle.word.specs.Reading use padded

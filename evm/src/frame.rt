@@ -38,11 +38,12 @@ impl Model for Frame {
 }
 
 impl Frame {
+    /// A frame at its first opcode. Its stack comes from outside, since a frame that calls has one to spare.
     pub fn new(
         fork: Fork, code: Arc<Code>, input: Input, address: U256, caller: U256, value: U256, is_static: bool,
-        gas: Gas,
+        gas: Gas, stack: Stack,
     ) -> Frame
-        ensures { result ≡ specs.start fork code input address caller value is_static gas }
+        ensures { result ≡ record (specs.start fork code input address caller value is_static gas) { stack = stack } }
     {
         Frame {
             fork,
@@ -55,7 +56,7 @@ impl Frame {
             returned: Vec::new(),
             pc: 0,
             meter: Meter::new(gas),
-            stack: Stack::new(),
+            stack,
         }
     }
 }

@@ -21,6 +21,8 @@ pub use Rattle.evm.specs.Looks as looks
 pub mod Running
 pub use Rattle.evm.specs.Running as running
 pub mod Machines
+pub mod Blocks
+pub use Rattle.evm.specs.Blocks as blocks
 pub mod Grafts
 pub use Rattle.evm.specs.Machines as machines
 pub use Rattle.word.specs as word

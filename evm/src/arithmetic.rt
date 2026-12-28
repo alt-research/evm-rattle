@@ -4,7 +4,7 @@ use crate::frame::Frame;
 use word::U256;
 
 impl Frame {
-    #[inline]
+    #[inline(always)]
     pub fn add(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.add self.old }
     {
@@ -24,7 +24,7 @@ impl Frame {
         self.stack.push(a.mul(b))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn sub(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.sub self.old }
     {
@@ -116,7 +116,7 @@ impl Frame {
         self.stack.push(b.sign_extend(a))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn lt(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.lt self.old }
     {
@@ -126,7 +126,7 @@ impl Frame {
         self.stack.push(U256::from_bool(a.is_below(b)))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn gt(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.gt self.old }
     {
@@ -156,7 +156,7 @@ impl Frame {
         self.stack.push(U256::from_bool(b.is_below_signed(a)))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn eq(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.eq self.old }
     {
@@ -166,7 +166,7 @@ impl Frame {
         self.stack.push(U256::from_bool(a.is(&b)))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn is_zero(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.unary 3 specs.word.is_zero self.old }
     {
@@ -175,7 +175,7 @@ impl Frame {
         self.stack.push(U256::from_bool(a.is_zero()))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn and(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.binary 3 bit_and self.old }
     {
@@ -185,7 +185,7 @@ impl Frame {
         self.stack.push(a.and(b))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn or(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.binary 3 bit_or self.old }
     {
@@ -205,7 +205,7 @@ impl Frame {
         self.stack.push(a.xor(b))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn not(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.unary 3 specs.word.not self.old }
     {
@@ -224,7 +224,7 @@ impl Frame {
         self.stack.push(b.byte(a))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn shl(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.shl self.old }
     {
@@ -234,7 +234,7 @@ impl Frame {
         self.stack.push(b.shl(a))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn shr(&mut self) -> Option<()>
         ensures { specs.after result self.new ≡ specs.op.binary 3 specs.word.shr self.old }
     {

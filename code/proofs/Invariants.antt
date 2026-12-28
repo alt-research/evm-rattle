@@ -1,12 +1,38 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.code.crate.given use find_jumps-given
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from Rattle.code.crate.given use find_jumps-given, plan-impl-Code-block-given, plan-impl-Code-compiled-given
 from Rattle.code.specs use jumpdests
+from Rattle.code.specs.Drafts use Drafted, Started
+from native.List use drop, length, replicate, take
+from std.Bool use false
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub find_jumps {𝓁} : find_jumps-given {𝓁, _}
 find_jumps = record {
-  loop-byte = λ now. now.jumps ++ jumpdests now.skip now.byte-iterator ≡ jumpdests 0 now.code.now;
+  loop-place = λ now.
+    (take now.place now.jumps ++ jumpdests 0 (drop now.place now.code.now) ≡ jumpdests 0 now.code.now)
+    × (drop now.place now.jumps ≡ replicate (length now.code.now - now.place) false)
+    × (length now.jumps ≡ length now.code.now);
+  loop-place-measure = λ now. length now.code - now.place;
+}
+
+-- A jump goes back, so the rest of the code counts anew for each one that is left.
+abbrev pub plan-impl-Code-block {𝓁} : plan-impl-Code-block-given {𝓁, _}
+plan-impl-Code-block = record {
+  loop-here = λ now.
+    Drafted now.self.now now.args.words.old now.words.old now.args.ops.old now.ops.old now.start now.here
+    × (now.here.pc ≤ length now.self.now + 32) × (now.here.low ≤ 1100) × (now.here.high ≤ 1100)
+    × (length now.ops.old ≤ 2 ^ 28) × (length now.words.old ≤ 2 ^ 28);
+  loop-here-measure = λ now. now.hops * (length now.self + 64) + (length now.self + 64 - now.here.pc);
+}
+
+abbrev pub plan-impl-Code-compiled {𝓁} : plan-impl-Code-compiled-given {𝓁, _}
+plan-impl-Code-compiled = record {
+  loop-pc = λ now.
+    Started now.self.now now.words now.ops now.blocks now.starts
+    × (length now.blocks ≤ 2 ^ 28) × (now.pc ≤ length now.self.now + 32);
+  loop-pc-measure = λ now. length now.self + 32 - now.pc;
 }

@@ -20,6 +20,7 @@ that come with Rattle.
 | An opcode that needs the world | `evm/specs/Shared.antt` | `evm/src/{storage,accounts}.rt` | `evm/proofs` |
 | Which byte is which opcode | `evm/specs/Running.antt` | `evm/src/running.rt` | None needed |
 | What a call or creation costs, and the frame that it starts | `evm/specs/Calls.antt` | `evm/src/calls.rt` | `evm/proofs/Calls.antt` |
+| Blocks of opcodes, which contracts are compiled to | `code/specs/Plans.antt`, `evm/specs/Blocks.antt` | `code/src/plan.rt`, `evm/src/fast.rt` | `code/proofs`, `evm/proofs/Fast.antt` |
 | Frames that wait, how one ends, the loop | `evm/specs/Machines.antt` | `evm/src/machine.rt` | `evm/proofs/Machine.antt` |
 | Precompiled contracts: prices, and what they answer | `precompiles/specs`, and the specs of `sha256`, `ripemd160`, `blake2` and `modexp` | `precompiles/src` | `precompiles/proofs` |
 | Which transactions are valid, what they cost, and what comes before and after their message | `transactions/specs/Lib.antt` | `transactions/src` | `transactions/proofs` |

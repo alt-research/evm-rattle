@@ -1,11 +1,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌
 from Rattle.code.contracts use Code-read-Hidden
 from Rattle.evm.crate.given use
-    env-copy_of-given, machine-impl-Machine-run-given, stack-impl-Stack-pop_many-given
+    env-copy_of-given, fast-impl-Frame-run_from_here-given, machine-impl-Machine-run-given, stack-impl-Stack-pop_many-given
+from Rattle.evm.specs.Blocks use above
 from Rattle.evm.specs.Lemmas.Fuel use fuel
+from Rattle.evm.specs.Lemmas.Walking use Landed, Midway
 use Rattle.evm.specs.Machines as machines
 from Rattle.memory.contracts use meter-Meter-read-Hidden
 from Rattle.tables.contracts use Table-read-Hidden
@@ -13,7 +15,7 @@ from Rattle.tables.specs use has
 from Rattle.world.contracts use world-World-read-Hidden
 from native.List use length
 from std.Bool use true
-from std.List use List, reverse, ◌++◌
+from std.List use List, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Option use none
 from std.Path use ◌≡◌
@@ -22,8 +24,7 @@ from std.Path use ◌≡◌
 abbrev pub stack-impl-Stack-pop_many {𝓁} : stack-impl-Stack-pop_many-given {𝓁, _}
 stack-impl-Stack-pop_many = record {
   loop-self = λ now.
-    (length now.words ≡ now.for-counter)
-    × (now.words ++ reverse now.fields_of-self.items ≡ reverse now.fields_of-self-initial.items);
+    (length now.words ≡ now.for-counter) × (now.words ++ now.self.old ≡ now.args.self.old);
 }
 
 -- The machine and the world are those after some number of turns, after each of which it went on.
@@ -44,4 +45,21 @@ env-copy_of = record {
   loop-number = λ now. (number : ℕ)
     → (has number now.number-iterator ≡ true) × (now.copy number ≡ none)
       ⊎ (now.copy number ≡ now.args.hashes.now number);
+}
+
+-- Before each block, the EVM's own steps have led the frame to where it is. In the middle of a block, the block still
+-- has what it takes to get to its end. `gas` stays what it was before the block until the block is done.
+abbrev pub fast-impl-Frame-run_from_here {𝓁} : fast-impl-Frame-run_from_here-given {𝓁, _}
+fast-impl-Frame-run_from_here = record {
+  blocks = λ now.
+    let f = now.args.self.old in let meter = now.fields_of-self.meter in
+    (now.place < length now.starts.now) × (now.gas ≤ f.meter.gas.left) × (meter.gas ≡ f.meter.gas)
+    × (now.len ≤ length now.words.old)
+    × Landed now.env.now f now.place now.gas meter.memory (above now.len now.words.old);
+  blocks-measure = λ now. now.gas;
+  loop-op = λ now.
+    let f = now.args.self.old in let meter = now.fields_of-self.meter in
+    (now.gas ≤ f.meter.gas.left) × (meter.gas ≡ f.meter.gas) × (now.len ≤ length now.words.old)
+    × Midway now.env.now f now.consts.now now.block.now (length now.words.old) now.gas now.op-iterator meter.memory
+        (above now.len now.words.old);
 }

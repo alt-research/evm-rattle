@@ -3,3 +3,5 @@ pub mod Fuel
 pub mod Grafts
 pub mod Stays
 pub mod Turns
+pub mod Blocks
+pub mod Walking

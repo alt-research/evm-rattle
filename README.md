@@ -74,8 +74,10 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
   addition and multiplication on BN254, sums and sums of products on BLS12-381, SHA-256,
   RIPEMD-160, modular exponentiation, BLAKE2 and the identity. The others are tested,
   with proved prices.
-- 📖 **A specification you can read.** 7,000 lines. Comments name the functions in
+- 📖 **A specification you can read.** 8,000 lines. Comments name the functions in
   execution-specs that they follow, and the EIPs.
+- ⚡ **Compiled where it pays.** A contract that runs for long is compiled to blocks of opcodes, which
+  check their gas and their stack once, and it is proved that they do just what the single opcodes do.
 - ⚖️ **Compared with Ethereum's own.** 360,000 random transactions, 120,000 random blocks
   and 100,000 random messages give the same result here and in execution-specs.
 - 🔍 **See every opcode.** A tracer or a debugger can watch the proved loop itself, and
@@ -261,8 +263,8 @@ flowchart LR
   code -- "Rattle's compiler,<br/>proved free of<br/>undefined behaviour" --> exe
 ```
 
-Rattle's tactics close most goals by themselves. The rest took about 35,000 lines of
-lemmas, for 25,000 lines of code with its tests and 7,000 of specification. The crate `curves`,
+Rattle's tactics close most goals by themselves. The rest took about 38,000 lines of
+lemmas, for 29,000 lines of code with its tests and 8,000 of specification. The crate `curves`,
 1,900 lines, isn't counted, since only its safety is proved, and that it ends.
 
 To see that the proofs notice mistakes, we planted some: `GT` in place of `LT`,
@@ -296,8 +298,9 @@ over transactions that ran ahead, such as a storage slot that has changed since 
 created account that had storage, or a refund that is lost on the way, and 20 in hashing four messages at
 once and in its uses, such as two lanes that get each other's bytes, a lane that isn't waited for, or a
 child with the hash of another, and 14 in running each transaction as soon as its signer is known, such as
-a result from another block or of another transaction, or withdrawals that nobody pays. Rattle refused each
-one.
+a result from another block or of another transaction, or withdrawals that nobody pays, and 37 in the blocks of
+opcodes and the search for places to jump to, such as a block that runs without gas for all of it, a jump that goes
+the other way, a word from the wrong place of the stack, or the blocks of another contract. Rattle refused each one.
 
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
@@ -392,6 +395,10 @@ flowchart TB
   settle -- "none waits" --> done["message is done"]
 ```
 
+A contract that has run for a while is compiled to blocks of opcodes. A block checks its gas and its stack once,
+joins a constant with the opcode that takes it, and knows where its jumps go. Where a block can't go on, as at a
+call or when memory has to grow, the loop above takes over. Whoever watches each opcode sees the loop above only.
+
 A transaction goes around that. An invalid one changes nothing:
 
 ```mermaid
@@ -408,12 +415,12 @@ flowchart LR
 | Crate | What it is |
 |---|---|
 | [`word/`](word) | 256-bit words and their arithmetic |
-| [`code/`](code) | A contract's code and where it may jump |
+| [`code/`](code) | A contract's code, where it may jump, and the blocks of opcodes that it is compiled to |
 | [`memory/`](memory) | A frame's memory and gas |
 | [`tables/`](tables) | Hash tables that a proof sees as functions, and that threads can start from without a copy. The list of changes that undoes them and says which places a block may have changed |
 | [`keccak/`](keccak) | Keccak-256, of one message, or of many at once, four at a time |
 | [`world/`](world) | Accounts, storage, logs and refunds, with checkpoints to return to |
-| [`evm/`](evm) | The stack, the opcodes, calls and creations, and the loop |
+| [`evm/`](evm) | The stack, the opcodes, the blocks of opcodes, calls and creations, and the loop |
 | [`sha256/`](sha256), [`ripemd160/`](ripemd160), [`blake2/`](blake2), [`modexp/`](modexp) | What four of the precompiled contracts compute |
 | [`field/`](field), [`weierstrass/`](weierstrass) | Arithmetic modulo a prime, and the points of a curve over it. The rules for points over an extension of degree 2 |
 | [`secp256k1/`](secp256k1), [`p256/`](p256), [`bn254/`](bn254), [`bls12381/`](bls12381) | What `ECRECOVER`, `P256VERIFY`, `ECADD`, `ECMUL` and the sums on BLS12-381 compute |

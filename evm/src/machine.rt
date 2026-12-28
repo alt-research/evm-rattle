@@ -6,6 +6,7 @@ use crate::fork::Fork;
 use crate::frame::Frame;
 use crate::input::{Input, lend, take_back};
 use crate::running::Outcome;
+use crate::stack::Stack;
 use crate::watch::Watch;
 use code::Code;
 use memory::{Gas, Meter};
@@ -167,7 +168,7 @@ impl Machine {
         let target = target(fork, world, to);
         let builtin = builtin(to, target.delegate);
         let is_poor = world.balance(caller).is_below(value);
-        let frame = Frame::new(fork, target.code, Input::Own(input), to, caller, value, false, gas);
+        let frame = Frame::new(fork, target.code, Input::Own(input), to, caller, value, false, gas, Stack::new());
         let machine = Machine { frame, creates: None, below: Vec::new() };
         if is_poor {
             return (machine, Turn::Done(failed()));
@@ -193,7 +194,8 @@ impl Machine {
     {
         let target = target(fork, world, to);
         let builtin = builtin(to, target.delegate);
-        let frame = Frame::new(fork, target.code, Input::Own(input), to, caller, U256::from_u64(0), false, gas);
+        let none = U256::from_u64(0);
+        let frame = Frame::new(fork, target.code, Input::Own(input), to, caller, none, false, gas, Stack::new());
         let machine = Machine { frame, creates: None, below: Vec::new() };
         if let Some(delegate) = target.delegate {
             world.touch(delegate);
@@ -217,7 +219,8 @@ impl Machine {
     {
         let is_poor = world.balance(creator).is_below(value);
         let is_free = world.is_deployable(address);
-        let frame = Frame::new(fork, Arc::new(Code::new(code)), Input::none(), address, creator, value, false, gas);
+        let code = Arc::new(Code::new(code));
+        let frame = Frame::new(fork, code, Input::none(), address, creator, value, false, gas, Stack::new());
         let machine = Machine { frame, creates: Some(address), below: Vec::new() };
         if is_poor || !is_free {
             return (machine, Turn::Done(failed()));
@@ -302,7 +305,9 @@ impl Machine {
                 // Otherwise the frame that ends would still share the memory of the one that goes on.
                 self.frame.input = Input::none();
                 frame.meter = take_back(lent, frame.meter);
-                self.frame = resume(self.creates, is_new, place, ending, frame);
+                let frame = resume(self.creates, is_new, place, ending, frame);
+                let ended = std::mem::replace(&mut self.frame, frame);
+                self.frame.stack.below(ended.stack);
                 self.creates = creates;
                 Turn::GoesOn
             }
@@ -359,7 +364,8 @@ impl Machine {
     }
 
     /// Runs until the first frame ends, or a precompiled contract is called. One of them always comes, since each turn
-    /// uses gas up. `watch` sees each opcode first.
+    /// uses gas up. `watch` sees each opcode first, if it wants to. Otherwise the blocks of a contract that is run a lot
+    /// go in one go.
     pub fn run<W: Watch>(&mut self, env: &Env, world: &mut World, watch: &mut W) -> Turn
         ensures {
             (n : ℕ)
@@ -368,6 +374,9 @@ impl Machine {
         ensures finished { result ≢ specs.machines.going }
     {
         loop {
+            if !watch.sees_steps() {
+                self.frame.run_blocks(env);
+            }
             watch.step(self);
             match self.turn(env, world) {
                 Turn::GoesOn => {}

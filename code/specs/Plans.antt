@@ -1,0 +1,219 @@
+-- What a plan says of the code that it was made from. A plan has blocks of ops, and a block checks its gas and its stack
+-- once for all of them. Here an op is tied to the bytes that it stands for. What those bytes do is the EVM's matter.
+
+from Prim.Native.Nat use max, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.code.specs use byte_at, is_jumpdest, push_data
+from Rattle.code.types use plan-Block as Block, plan-Op as Op, plan-Plan as Plan
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Where a block stands: in the code, and in what it has used so far. `low` words of the stack that it began with had to
+-- be there, `over` words lie above the lowest place that it reached, and `high` is the most that the stack has grown.
+pub record Place : Type 0 where
+  pub pc : ℕ
+  pub used : ℕ
+  pub low : ℕ
+  pub over : ℕ
+  pub high : ℕ
+
+abbrev pub first : (pc : ℕ) → Place
+first pc = record { pc = pc; used = 0; low = 0; over = 0; high = 0 }
+
+-- What an instruction costs, how many words it takes and how many it gives
+pub record Shape : Type 0 where
+  pub cost : ℕ
+  pub pops : ℕ
+  pub pushes : ℕ
+
+abbrev pub moved : Shape → (next : ℕ) → Place → Place
+moved shape next p =
+    let low = p.low + (shape.pops - p.over) in
+    let over = p.over - shape.pops + shape.pushes in
+    record { pc = next; used = p.used + shape.cost; low = low; over = over; high = max p.high (over - low) }
+
+abbrev pub pick : {A : Type 0} → (kind : ℕ) → List (ℕ × A) → Option A
+pick _ [] = none
+pick kind (row ∷ rows) = cond (eqb kind row.0) (some row.1) (pick kind rows)
+
+abbrev two_to_one : (cost : ℕ) → Shape
+two_to_one cost = record { cost = cost; pops = 2; pushes = 1 }
+
+abbrev one_to_one : Shape
+one_to_one = record { cost = 3; pops = 1; pushes = 1 }
+
+abbrev gives_one : Shape
+gives_one = record { cost = 2; pops = 0; pushes = 1 }
+
+-- The instructions that are ops of their own, by their bytes
+abbrev pub shapes : List (ℕ × Shape)
+shapes =
+    (0x01, two_to_one 3) ∷ (0x02, two_to_one 5) ∷ (0x03, two_to_one 3) ∷ (0x04, two_to_one 5) ∷ (0x06, two_to_one 5) ∷
+    (0x10, two_to_one 3) ∷ (0x11, two_to_one 3) ∷ (0x12, two_to_one 3) ∷ (0x13, two_to_one 3) ∷ (0x14, two_to_one 3) ∷
+    (0x15, one_to_one) ∷ (0x16, two_to_one 3) ∷ (0x17, two_to_one 3) ∷ (0x18, two_to_one 3) ∷ (0x19, one_to_one) ∷
+    (0x1a, two_to_one 3) ∷ (0x1b, two_to_one 3) ∷ (0x1c, two_to_one 3) ∷ (0x1d, two_to_one 3) ∷
+    (0x30, gives_one) ∷ (0x32, gives_one) ∷ (0x33, gives_one) ∷ (0x34, gives_one) ∷ (0x35, one_to_one) ∷
+    (0x36, gives_one) ∷ (0x38, gives_one) ∷ (0x3a, gives_one) ∷ (0x3d, gives_one) ∷ (0x41, gives_one) ∷
+    (0x42, gives_one) ∷ (0x43, gives_one) ∷ (0x44, gives_one) ∷ (0x45, gives_one) ∷ (0x46, gives_one) ∷
+    (0x48, gives_one) ∷ (0x4a, gives_one) ∷
+    (0x50, record { cost = 2; pops = 1; pushes = 0 }) ∷ (0x51, one_to_one) ∷
+    (0x52, record { cost = 3; pops = 2; pushes = 0 }) ∷ (0x59, gives_one) ∷ (0x5a, gives_one) ∷ []
+
+abbrev pub shape : (byte : ℕ) → Option Shape
+shape byte = pick byte shapes
+
+-- The byte whose first word is a constant, for the kinds of ops that stand for a PUSH and that byte
+abbrev pub fusions : List (ℕ × ℕ)
+fusions =
+    (0xc1, 0x01) ∷ (0xc2, 0x02) ∷ (0xc3, 0x03) ∷ (0xc4, 0x10) ∷ (0xc5, 0x11) ∷ (0xc6, 0x14) ∷ (0xc7, 0x16) ∷
+    (0xc8, 0x17) ∷ (0xc9, 0x1b) ∷ (0xca, 0x1c) ∷ (0xcb, 0x51) ∷ (0xcc, 0x52) ∷ (0xcd, 0x35) ∷ []
+
+abbrev pub fused : (kind : ℕ) → Option ℕ
+fused kind = pick kind fusions
+
+-- ---- Instructions
+
+-- The instruction with this byte leads from one place to the next.
+abbrev pub Plain : List ℕ → (byte : ℕ) → Place → Place → Type 0
+Plain code byte p q =
+    (p.pc < length code) × (byte_at code p.pc ≡ byte)
+    × (it : Shape) × (shape byte ≡ some it) × (q ≡ moved it (p.pc + 1) p)
+
+-- PUSH0
+abbrev pub PushesZero : List ℕ → (word : ℕ) → Place → Place → Type 0
+PushesZero code word p q = (byte_at code p.pc ≡ 0x5f) × (word ≡ 0) × (q ≡ moved gives_one (p.pc + 1) p)
+
+-- PUSH1 to PUSH32
+abbrev pub PushesData : List ℕ → (word : ℕ) → Place → Place → Type 0
+PushesData code word p q =
+    (size : ℕ) × (0 < size) × (size ≤ 32) × (byte_at code p.pc ≡ 0x5f + size) × (word ≡ push_data code (p.pc + 1) size)
+    × (q ≡ moved (record { cost = 3; pops = 0; pushes = 1 }) (p.pc + 1 + size) p)
+
+abbrev pub Pushes : List ℕ → (word : ℕ) → Place → Place → Type 0
+Pushes code word p q = (p.pc < length code) × (PushesZero code word p q ⊎ PushesData code word p q)
+
+abbrev pub Marks : List ℕ → Place → Place → Type 0
+Marks code p q =
+    (p.pc < length code) × (byte_at code p.pc ≡ 0x5b)
+    × (q ≡ moved (record { cost = 1; pops = 0; pushes = 0 }) (p.pc + 1) p)
+
+abbrev pub Jumps : List ℕ → Place → Place → Type 0
+Jumps code p q =
+    (word : ℕ) × (mid : Place) × Pushes code word p mid × (mid.pc < length code) × (byte_at code mid.pc ≡ 0x56)
+    × (is_jumpdest code word ≡ true) × (q ≡ moved (record { cost = 8; pops = 1; pushes = 0 }) word mid)
+
+abbrev pub Drops : List ℕ → Place → Place → Type 0
+Drops code p q =
+    (word : ℕ) × (mid : Place) × Pushes code word p mid × (mid.pc < length code) × (byte_at code mid.pc ≡ 0x50)
+    × (q ≡ moved (record { cost = 2; pops = 1; pushes = 0 }) (mid.pc + 1) mid)
+
+-- What leaves no op behind: a JUMPDEST, a PUSH with the JUMP that takes it, and a PUSH with a POP
+abbrev pub Quiet : List ℕ → Place → Place → Type 0
+Quiet code p q = Marks code p q ⊎ Jumps code p q ⊎ Drops code p q
+
+-- ---- Ops
+
+-- Where an op says that it stands. If it can't go on, the EVM leaves the block there.
+abbrev pub Stands : Op → Place → Type 0
+Stands op p = (op.pc ≡ p.pc) × (op.before ≡ p.used)
+
+abbrev pub DoesPlain : List ℕ → Op → Place → Place → Type 0
+DoesPlain code op p q = Stands op p × Plain code op.kind p q
+
+abbrev pub DoesPush : (code words : List ℕ) → Op → Place → Place → Type 0
+DoesPush code words op p q =
+    (op.kind ≡ 0x60) × (word : ℕ) × (get_elem? words op.imm ≡ some word) × Pushes code word p q
+
+abbrev pub DoesDup : List ℕ → Op → Place → Place → Type 0
+DoesDup code op p q =
+    (op.kind ≡ 0x80) × (0 < op.n) × (op.n ≤ 16) × (p.pc < length code) × (byte_at code p.pc ≡ 0x7f + op.n)
+    × (q ≡ moved (record { cost = 3; pops = op.n; pushes = op.n + 1 }) (p.pc + 1) p)
+
+abbrev pub DoesSwap : List ℕ → Op → Place → Place → Type 0
+DoesSwap code op p q =
+    (op.kind ≡ 0x90) × (0 < op.n) × (op.n ≤ 16) × (p.pc < length code) × (byte_at code p.pc ≡ 0x8f + op.n)
+    × (q ≡ moved (record { cost = 3; pops = op.n + 1; pushes = op.n + 1 }) (p.pc + 1) p)
+
+abbrev pub DoesFused : (code words : List ℕ) → Op → Place → Place → Type 0
+DoesFused code words op p q =
+    (byte : ℕ) × (fused op.kind ≡ some byte) × (word : ℕ) × (get_elem? words op.imm ≡ some word)
+    × (mid : Place) × Pushes code word p mid × Stands op mid × Plain code byte mid q
+
+-- An op leads from one place to the next.
+abbrev pub Does : (code words : List ℕ) → Op → Place → Place → Type 0
+Does code words op p q =
+    DoesPlain code op p q
+    ⊎ DoesPush code words op p q ⊎ DoesDup code op p q ⊎ DoesSwap code op p q ⊎ DoesFused code words op p q
+
+-- Quiet steps, one after the other
+pub data Quiets (code : List ℕ) : Place → Place → Type 0 where
+  here : {p : Place} → Quiets code p p
+  then_quiet : {p q r : Place} → Quiets code p q → Quiet code q r → Quiets code p r
+
+-- The ops of a block lead from one place to another.
+abbrev pub Runs : (code words : List ℕ) → List Op → Place → Place → Type 0
+Runs code _ [] p q = Quiets code p q
+Runs code words (op ∷ ops) p r =
+    (a b : Place) × Quiets code p a × Does code words op a b × Runs code words ops b r
+
+-- ---- The end of a block
+
+-- What a jump depends on: the top word, or a comparison of the top word, or of a constant, with the word below it
+abbrev pub compares : (end : ℕ) → Option ℕ
+compares end = pick end ((2, 0x10) ∷ (3, 0x11) ∷ (4, 0x14) ∷ [])
+
+abbrev pub compares_constant : (end : ℕ) → Option ℕ
+compares_constant end = pick end ((5, 0x10) ∷ (6, 0x11) ∷ (7, 0x14) ∷ [])
+
+abbrev pub TestsPlain : List ℕ → Block → Place → Place → Type 0
+TestsPlain code block p q = (byte : ℕ) × (compares block.end ≡ some byte) × Plain code byte p q
+
+abbrev pub TestsConstant : (code words : List ℕ) → Block → Place → Place → Type 0
+TestsConstant code words block p q =
+    (byte : ℕ) × (compares_constant block.end ≡ some byte) × (word : ℕ) × (get_elem? words block.imm ≡ some word)
+    × (mid : Place) × Pushes code word p mid × Plain code byte mid q
+
+abbrev pub Tests : (code words : List ℕ) → Block → Place → Place → Type 0
+Tests code words block p q =
+    (block.end ≡ 1) × (p ≡ q) ⊎ TestsPlain code block p q ⊎ TestsConstant code words block p q
+
+-- A PUSH and the JUMPI that takes it. If an ISZERO comes before them, the two ways to go on change places.
+abbrev pub Branches : List ℕ → (target next : ℕ) → Place → Place → Type 0
+Branches code target next p r =
+    (is_other : Bool) × (a b : Place) × (to : ℕ)
+    × cond is_other (Plain code 0x15 p a) (p ≡ a)
+    × Pushes code to a b × (b.pc < length code) × (byte_at code b.pc ≡ 0x57) × (is_jumpdest code to ≡ true)
+    × (r ≡ moved (record { cost = 10; pops = 2; pushes = 0 }) (b.pc + 1) b)
+    × (target ≡ cond is_other (b.pc + 1) to) × (next ≡ cond is_other to (b.pc + 1))
+
+abbrev pub Ends : (code words : List ℕ) → Block → Place → Place → Type 0
+Ends code words block p r =
+    (block.end ≡ 0) × (p ≡ r) × (block.target ≡ p.pc)
+    ⊎ ((q : Place) × Tests code words block p q × Branches code block.target block.next q r)
+
+-- ---- Plans
+
+abbrev pub ops_of : Block → List Op → List Op
+ops_of block ops = take (block.to - block.from) (drop block.from ops)
+
+-- A block that starts at `pc`
+abbrev pub IsBlock : (code words : List ℕ) → List Op → (pc : ℕ) → Block → Type 0
+IsBlock code words ops pc block =
+    (block.from ≤ block.to) × (block.to ≤ length ops)
+    × (block.target < length code + 33) × (block.next < length code + 33)
+    × (p q : Place) × Runs code words (ops_of block ops) (first pc) p × Ends code words block p q
+    × (block.gas ≡ q.used) × (block.needs ≡ q.low) × (block.grows ≡ q.high) × (0 < block.gas)
+
+-- No block starts there.
+abbrev pub nowhere : ℕ
+nowhere = 0xffffffff
+
+abbrev pub IsPlan : (code : List ℕ) → Plan → Type 0
+IsPlan code plan =
+    (length plan.starts ≡ length code + 33)
+    × ((pc at : ℕ) → get_elem? plan.starts pc ≡ some at → ¬ (at ≡ nowhere)
+      → (block : Block) × (get_elem? plan.blocks at ≡ some block) × IsBlock code plan.words plan.ops pc block)

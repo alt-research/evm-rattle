@@ -8,6 +8,7 @@ mod calls;
 mod control;
 mod copying;
 mod env;
+mod fast;
 mod fork;
 mod frame;
 mod input;

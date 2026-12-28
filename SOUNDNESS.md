@@ -34,6 +34,12 @@ precompiled contract. And there is a number of steps after which the specificati
 come to the same outcome, with the same frames and the same world. `Machine::call` and
 `Machine::create` start a message as the specification says.
 
+**Blocks of opcodes.** A contract that runs for long is compiled to blocks of opcodes, and `run` goes
+through these where it can. What `run` promises stays the same, so it is proved that this changes nothing
+but the time: neither gas, stack, memory nor where a frame stops. `code/specs/Plans.antt` says what the
+compiler promises of a block, and `evm/specs/Blocks.antt` what a block does. Both only stand between two
+proofs, and no claim here rests on them. How much code is compiled, and when, is nobody's promise.
+
 **Precompiled contracts.** `precompiles/specs` has the price of all 18, and the sizes of
 input that they accept. For thirteen of them it also says what they answer, and the code gives
 the same for every input and every amount of gas: `ECRECOVER` (SEC 1), SHA-256 (FIPS
@@ -294,7 +300,8 @@ running out of memory or of stack, which ends the program.
 
 **Watching changes nothing.** `complete_watched` and `execute_watched` tell a program of each
 opcode before it runs, for a trace or a debugger. What they come to is proved for every such
-program, and `complete` and `execute` are the same functions with one that does nothing.
+program, and `complete` and `execute` are the same functions with one that does nothing. Only
+with one that says that it needs no steps, as that one does, does `run` go through blocks of opcodes.
 `complete_knowing`, `execute_knowing` and `execute_block_knowing` take answers of precompiled
 contracts that are known already, and come to the same, too. So does `execute_block_knowing` with
 transactions that ran ahead.
@@ -324,7 +331,7 @@ Nothing here sets `proved = False`, lists modules as `unproved`, adds an axiom, 
 | Does whoever runs a block read its transactions with `signed`? | `whole::apply` does. For whoever calls `execute` or `execute_block` it is theirs to do, and [the next section](#what-the-caller-has-to-see-to) lists what else is |
 | Do the test programs print the right thing? | Their own code has no contracts |
 | Can it run out of memory or of stack? | Gas limits what a contract can use, but nothing proves that your machine has it. Calls and creations of contracts don't use the program's stack. The functions that call themselves go as deep as a key of a trie has nibbles, which is 64, or halve a list. A program that runs out of either dies |
-| Is it fast? | That is measured, not proved. The 400 blocks of the private network in the [README's table](README.md#testing), with 72 transactions on average, take about 45 ms each on one thread and 9 ms with 15 threads more, on an Intel Xeon at 2.2 GHz. That says nothing about a block that somebody has made to be slow |
+| Is it fast? | That is measured, not proved. The 400 blocks of the private network in the [README's table](README.md#testing), with 72 transactions on average, take about 45 ms each on one thread and 10 ms with 15 threads more, on an Intel Xeon at 2.2 GHz. A full block of the test network Hoodi, with contracts that run for long, takes 80 ms on one thread. That says nothing about a block that somebody has made to be slow |
 
 ## What the caller has to see to
 

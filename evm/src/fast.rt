@@ -1,0 +1,529 @@
+//! Running a contract that has been compiled
+//!
+//! `code` compiles contracts that run often to blocks of ops. A block checks its gas and its stack once, and many an op
+//! stands for two instructions. What a block does is proved to be what the EVM's own steps do, one after the other.
+//! Wherever a block can't go on, since gas or room is short, memory has to grow or the code does something else, the
+//! frame stands before an instruction that `step` then runs.
+
+use crate::env::Env;
+use crate::frame::Frame;
+use code::{Block, NOWHERE, Op};
+use memory::Meter;
+use word::U256;
+
+ghost { from native.List use get_elem?, get_or, length };
+ghost { use Rattle.evm.specs.Blocks as blocks };
+ghost { from Rattle.evm.specs.Blocks use above };
+
+/// The word on top of a stack, which is the first `len` of `words`
+#[inline(always)]
+fn top(words: &[U256], len: usize) -> U256
+    requires { (0 < len) × (len ≤ length words.now) }
+    ensures { above len words.now ≡ result ∷ above (len - 1) words.now }
+{
+    words[len - 1]
+}
+
+/// The nth word from the top, counted from 1
+#[inline(always)]
+fn nth(words: &[U256], len: usize, n: usize) -> U256
+    requires { (0 < n) × (n ≤ len) × (len ≤ length words.now) }
+    ensures { get_elem? (above len words.now) (n - 1) ≡ Some result }
+    ensures height { length (above len words.now) ≡ len }
+{
+    words[len - n]
+}
+
+/// Pushes a word onto the first `len`.
+#[inline(always)]
+fn put(words: &mut [U256], len: usize, word: U256)
+    requires { len < length words.old }
+    ensures { above (len + 1) words.new ≡ word ∷ above len words.old }
+    ensures same { length words.new ≡ length words.old }
+{
+    words[len] = word;
+}
+
+/// Swaps the top with the nth word below it.
+#[inline(always)]
+fn swap(words: &mut [U256], len: usize, n: usize)
+    requires { (0 < n) × (n + 1 ≤ len) × (len ≤ length words.old) }
+    ensures { specs.stack.swap n (above len words.old) ≡ Some (above len words.new) }
+    ensures same { length words.new ≡ length words.old }
+{
+    let top = words[len - 1];
+    let below = words[len - 1 - n];
+    words[len - 1] = below;
+    words[len - 1 - n] = top;
+}
+
+/// Where a word of memory starts, if all of it is there
+#[inline(always)]
+fn place(start: U256, size: usize) -> Option<usize>
+    ensures there { (at : _) → result ≡ Some at → (at ≡ start) × (start + 32 ≤ size) }
+    ensures missing { result ≡ None → size < start + 32 }
+{
+    let at = start.saturating_u64();
+    if size >= 32 && at <= size as u64 - 32 { Some(at as usize) } else { None }
+}
+
+/// Runs an op, and gives the new length of the stack. If memory would have to grow, only the constant of an op that
+/// has one is pushed, and the answer is `false`.
+#[inline(always)]
+fn act(
+    op: &Op, words: &mut [U256], len: usize, total: u64, meter: &mut Meter, consts: &[U256], address: &U256,
+    caller: &U256, value: &U256, input: &[u8], returned: &[u8], code_len: usize, env: &Env,
+) -> (usize, bool)
+    requires {
+        (blocks.needs op.now.kind op.now.n ≤ len) × (len + blocks.grows op.now.kind ≤ length words.old)
+        × (blocks.constants op.now.kind op.now.imm ≤ length consts.now) × (length words.old ≤ 1024)
+    }
+    requires counted { (op.now.kind ≡ 0x80) ⊎ (op.now.kind ≡ 0x90) → 0 < op.now.n }
+    ensures done {
+        result.1 ≡ true
+        → blocks.ran (blocks.known_by address.now caller.now value.now input.now returned.now code_len env.now)
+            (total - op.now.before - 2) op.now.kind op.now.n op.now.imm consts.now meter.old.memory (above len words.old)
+          ≡ Some (meter.new.memory, above result.0 words.new)
+    }
+    ensures stuck {
+        result.1 ≡ false
+        → (blocks.ran (blocks.known_by address.now caller.now value.now input.now returned.now code_len env.now)
+            (total - op.now.before - 2) op.now.kind op.now.n op.now.imm consts.now meter.old.memory (above len words.old) ≡ None)
+          × (above result.0 words.new ≡ blocks.left_by op.now.kind op.now.imm consts.now (above len words.old))
+          × (meter.new.memory ≡ meter.old.memory)
+    }
+    ensures same { (length words.new ≡ length words.old) × (result.0 ≤ length words.new) }
+    ensures gas { meter.new.gas ≡ meter.old.gas }
+{
+    match op.kind {
+        0x01 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, a.add(b));
+            return (len - 1, true);
+        }
+        0x02 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, a.mul(b));
+            return (len - 1, true);
+        }
+        0x03 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, a.sub(b));
+            return (len - 1, true);
+        }
+        0x04 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, a.div(b));
+            return (len - 1, true);
+        }
+        0x06 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, a.rem(b));
+            return (len - 1, true);
+        }
+        0x10 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, U256::from_bool(a.is_below(b)));
+            return (len - 1, true);
+        }
+        0x11 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, U256::from_bool(b.is_below(a)));
+            return (len - 1, true);
+        }
+        0x12 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, U256::from_bool(a.is_below_signed(b)));
+            return (len - 1, true);
+        }
+        0x13 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, U256::from_bool(b.is_below_signed(a)));
+            return (len - 1, true);
+        }
+        0x14 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, U256::from_bool(a.is(&b)));
+            return (len - 1, true);
+        }
+        0x16 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, a.and(b));
+            return (len - 1, true);
+        }
+        0x17 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, a.or(b));
+            return (len - 1, true);
+        }
+        0x18 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, a.xor(b));
+            return (len - 1, true);
+        }
+        0x1a => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, b.byte(a));
+            return (len - 1, true);
+        }
+        0x1b => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, b.shl(a));
+            return (len - 1, true);
+        }
+        0x1c => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, b.shr(a));
+            return (len - 1, true);
+        }
+        0x1d => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            put(words, len - 2, b.sar(a));
+            return (len - 1, true);
+        }
+        0x15 => {
+            let a = top(words, len);
+            put(words, len - 1, U256::from_bool(a.is_zero()));
+            return (len, true);
+        }
+        0x19 => {
+            let a = top(words, len);
+            put(words, len - 1, a.not());
+            return (len, true);
+        }
+        0x30 => {
+            put(words, len, *address);
+            return (len + 1, true);
+        }
+        0x32 => {
+            put(words, len, env.origin);
+            return (len + 1, true);
+        }
+        0x33 => {
+            put(words, len, *caller);
+            return (len + 1, true);
+        }
+        0x34 => {
+            put(words, len, *value);
+            return (len + 1, true);
+        }
+        0x35 => {
+            let start = top(words, len);
+            put(words, len - 1, U256::read_padded(input, start));
+            return (len, true);
+        }
+        0x36 => {
+            put(words, len, U256::from_u64(input.len() as u64));
+            return (len + 1, true);
+        }
+        0x38 => {
+            put(words, len, U256::from_u64(code_len as u64));
+            return (len + 1, true);
+        }
+        0x3a => {
+            put(words, len, env.gas_price);
+            return (len + 1, true);
+        }
+        0x3d => {
+            put(words, len, U256::from_u64(returned.len() as u64));
+            return (len + 1, true);
+        }
+        0x41 => {
+            put(words, len, env.coinbase);
+            return (len + 1, true);
+        }
+        0x42 => {
+            put(words, len, env.timestamp);
+            return (len + 1, true);
+        }
+        0x43 => {
+            put(words, len, env.number);
+            return (len + 1, true);
+        }
+        0x44 => {
+            put(words, len, env.prev_randao);
+            return (len + 1, true);
+        }
+        0x45 => {
+            put(words, len, env.gas_limit);
+            return (len + 1, true);
+        }
+        0x46 => {
+            put(words, len, env.chain_id);
+            return (len + 1, true);
+        }
+        0x48 => {
+            put(words, len, env.base_fee);
+            return (len + 1, true);
+        }
+        0x4a => {
+            put(words, len, env.blob_base_fee);
+            return (len + 1, true);
+        }
+        0x50 => {
+            top(words, len);
+            return (len - 1, true);
+        }
+        0x51 => {
+            let start = top(words, len);
+            let Some(start) = place(start, meter.memory().size()) else {
+                return (len, false);
+            };
+            put(words, len - 1, meter.memory().read_word(start));
+            return (len, true);
+        }
+        0x52 => {
+            let start = top(words, len);
+            let word = top(words, len - 1);
+            let Some(start) = place(start, meter.memory().size()) else {
+                return (len, false);
+            };
+            meter.write_word(start, word);
+            return (len - 2, true);
+        }
+        0x59 => {
+            put(words, len, U256::from_u64(meter.memory().size() as u64));
+            return (len + 1, true);
+        }
+        0x5a => {
+            let left = total.saturating_sub(op.before as u64).saturating_sub(2);
+            put(words, len, U256::from_u64(left));
+            return (len + 1, true);
+        }
+        0x60 => {
+            put(words, len, consts[op.imm as usize]);
+            return (len + 1, true);
+        }
+        0x80 => {
+            let word = nth(words, len, op.n as usize);
+            put(words, len, word);
+            return (len + 1, true);
+        }
+        0x90 => {
+            swap(words, len, op.n as usize);
+            return (len, true);
+        }
+        0xc1 => {
+            let a = consts[op.imm as usize];
+            let b = top(words, len);
+            put(words, len - 1, a.add(b));
+            return (len, true);
+        }
+        0xc2 => {
+            let a = consts[op.imm as usize];
+            let b = top(words, len);
+            put(words, len - 1, a.mul(b));
+            return (len, true);
+        }
+        0xc3 => {
+            let a = consts[op.imm as usize];
+            let b = top(words, len);
+            put(words, len - 1, a.sub(b));
+            return (len, true);
+        }
+        0xc4 => {
+            let a = consts[op.imm as usize];
+            let b = top(words, len);
+            put(words, len - 1, U256::from_bool(a.is_below(b)));
+            return (len, true);
+        }
+        0xc5 => {
+            let a = consts[op.imm as usize];
+            let b = top(words, len);
+            put(words, len - 1, U256::from_bool(b.is_below(a)));
+            return (len, true);
+        }
+        0xc6 => {
+            let a = consts[op.imm as usize];
+            let b = top(words, len);
+            put(words, len - 1, U256::from_bool(a.is(&b)));
+            return (len, true);
+        }
+        0xc7 => {
+            let a = consts[op.imm as usize];
+            let b = top(words, len);
+            put(words, len - 1, a.and(b));
+            return (len, true);
+        }
+        0xc8 => {
+            let a = consts[op.imm as usize];
+            let b = top(words, len);
+            put(words, len - 1, a.or(b));
+            return (len, true);
+        }
+        0xc9 => {
+            let a = consts[op.imm as usize];
+            let b = top(words, len);
+            put(words, len - 1, b.shl(a));
+            return (len, true);
+        }
+        0xca => {
+            let a = consts[op.imm as usize];
+            let b = top(words, len);
+            put(words, len - 1, b.shr(a));
+            return (len, true);
+        }
+        0xcb => {
+            let start = consts[op.imm as usize];
+            let Some(at) = place(start, meter.memory().size()) else {
+                put(words, len, start);
+                return (len + 1, false);
+            };
+            put(words, len, meter.memory().read_word(at));
+            return (len + 1, true);
+        }
+        0xcc => {
+            let start = consts[op.imm as usize];
+            let Some(at) = place(start, meter.memory().size()) else {
+                put(words, len, start);
+                return (len + 1, false);
+            };
+            let word = top(words, len);
+            meter.write_word(at, word);
+            return (len - 1, true);
+        }
+        0xcd => {
+            put(words, len, U256::read_padded(input, consts[op.imm as usize]));
+            return (len + 1, true);
+        }
+        _ => return (len, false),
+    }
+}
+
+/// Whether a block goes on at its target, and the length of the stack that it leaves
+#[inline(always)]
+fn decide(block: &Block, words: &[U256], len: usize, consts: &[U256]) -> (bool, usize)
+    requires {
+        (len ≤ length words.now) × (blocks.end_needs block.now.end ≤ len)
+        × (blocks.end_constants block.now.end block.now.imm ≤ length consts.now) × (block.now.end < 8)
+    }
+    ensures {
+        blocks.ended block.now.end (get_or consts.now block.now.imm 0) (above len words.now)
+        ≡ Some (result.0, above result.1 words.now)
+    }
+    ensures fits { result.1 ≤ len }
+{
+    match block.end {
+        0 => return (true, len),
+        1 => {
+            let a = top(words, len);
+            return (!a.is_zero(), len - 1);
+        }
+        2 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            return (a.is_below(b), len - 2);
+        }
+        3 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            return (b.is_below(a), len - 2);
+        }
+        4 => {
+            let a = top(words, len);
+            let b = top(words, len - 1);
+            return (a.is(&b), len - 2);
+        }
+        5 => {
+            let b = top(words, len);
+            return (consts[block.imm as usize].is_below(b), len - 1);
+        }
+        6 => {
+            let b = top(words, len);
+            return (b.is_below(consts[block.imm as usize]), len - 1);
+        }
+        _ => {
+            let b = top(words, len);
+            return (consts[block.imm as usize].is(&b), len - 1);
+        }
+    }
+}
+
+impl Frame {
+    /// Runs blocks for as long as there are any, and stops before an instruction that `step` has to run. Without a
+    /// block here, or if the contract hasn't been compiled, nothing happens.
+    #[inline(always)]
+    pub fn run_blocks(&mut self, env: &Env)
+        ensures { blocks.Steps env.now self.old self.new }
+    {
+        if self.pc >= self.code.len() {
+            return;
+        }
+        let Some(plan) = self.code.plan() else {
+            return;
+        };
+        if plan.starts[self.pc] != NOWHERE {
+            self.run_from_here(env);
+        }
+    }
+
+    #[inline(never)]
+    fn run_from_here(&mut self, env: &Env)
+        requires { self.old.pc < length self.old.code }
+        ensures { blocks.Steps env.now self.old self.new }
+    {
+        let Some(plan) = self.code.plan() else {
+            return;
+        };
+        let blocks = &plan.blocks[..];
+        let ops = &plan.ops[..];
+        let consts = &plan.words[..];
+        let starts = &plan.starts[..];
+        let input = self.input.bytes();
+        let returned = &self.returned[..];
+        let code_len = self.code.len();
+        let words = &mut self.stack.items[..];
+        let mut len = self.stack.len;
+        let mut gas = self.meter.gas().left;
+        // Only the proof looks at this: the memory is made of whole words.
+        let _whole = self.meter.memory().size();
+        let mut place = self.pc;
+        'blocks: loop {
+            let at = starts[place];
+            if at == NOWHERE {
+                break;
+            }
+            let block = &blocks[at as usize];
+            let room = len + block.grows as usize <= words.len();
+            if gas < block.gas as u64 || len < block.needs as usize || !room {
+                break;
+            }
+            for op in &ops[block.from as usize..block.to as usize] {
+                let (now, done) = act(
+                    op, words, len, gas, &mut self.meter, consts, &self.address, &self.caller, &self.value, input,
+                    returned, code_len, env,
+                );
+                len = now;
+                if !done {
+                    gas -= op.before as u64;
+                    place = op.pc as usize;
+                    break 'blocks;
+                }
+            }
+            let (goes, rest) = decide(block, words, len, consts);
+            len = rest;
+            gas -= block.gas as u64;
+            place = if goes { block.target } else { block.next } as usize;
+        }
+        self.stack.len = len;
+        self.meter.lower(gas);
+        self.pc = place;
+    }
+}

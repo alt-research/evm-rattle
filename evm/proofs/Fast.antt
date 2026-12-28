@@ -1,0 +1,383 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Fast ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.evm.crate.needs as needs
+from Rattle.evm.crate.proofs.Stack use both_set, from_top, height, one_more, one_written
+from Rattle.code.specs.Plans use IsBlock, IsPlan, nowhere, ops_of
+from Rattle.code.types use plan-Block as Block, plan-Op as Op
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.evm.specs.Blocks use Steps, above, at, known_by, known_of, left_by, ran, stays
+from Rattle.evm.specs.Frames use Env, Frame
+from Rattle.evm.specs.Lemmas.Walking use
+    Landed, Midway, midway_end_fits, midway_ends, midway_fits, midway_goes, midway_stuck, starts_block
+from Rattle.evm.specs.Options use then
+from Rattle.evm.specs.Stack use swap
+from native.Bool use leb
+from native.List use drop, drop-take, get_elem?, get_or, length, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The stack in its buffer
+
+pub fast-top-returns {𝓁} : needs.fast-top-returns-goal {𝓁}
+fast-top-returns known =
+    let words = known.args.words.now in
+    let last = known.args.len - 1 in
+    let next : last + 1 ≡ known.args.len = omega only (known.requires) in
+    subst (λ len. above len words ≡ known.element-words.value ∷ above last words) next
+      (one_more words last known.element-words.value known.element-words.is)
+
+pub fast-nth-returns {𝓁} : needs.fast-nth-returns-goal {𝓁}
+fast-nth-returns known =
+    let words = known.args.words.now in
+    let len = known.args.len in
+    let n = known.args.n in
+    from_top words (above len words) len (len - n) (n - 1) known.element-words.value refl
+      (omega only (known.requires)) (omega only (known.requires)) known.element-words.is
+
+pub fast-nth-returns-clause-height {𝓁} : needs.fast-nth-returns-clause-height-goal {𝓁}
+fast-nth-returns-clause-height known = height known.args.words.now known.args.len (omega only (known.requires))
+
+pub fast-put-returns {𝓁} : needs.fast-put-returns-goal {𝓁}
+fast-put-returns known =
+    ap (above (known.args.len + 1)) known.end-words
+    ∙ one_written known.args.words.old known.args.len known.args.word known.requires
+
+pub fast-swap-returns {𝓁} : needs.fast-swap-returns-goal {𝓁}
+fast-swap-returns known =
+    let words = known.args.words.old in
+    let len = known.args.len in
+    let n = known.args.n in
+    let stack = above len words in
+    let a = known.element-words.value in
+    let b = known.element-words-2.value in
+    let fits : len ≤ length words = omega only (known.requires) in
+    let top = from_top words stack len (len - 1) 0 a refl fits (omega only (known.requires)) known.element-words.is in
+    let below = from_top words stack len (len - 1 - n) n b refl fits (omega only (known.requires))
+      known.element-words-2.is in
+    let is : above len known.args.words.new ≡ set (set stack 0 b) n a =
+        ap (above len) known.end-words
+        ∙ both_set words stack len (len - 1) (len - 1 - n) 0 n a b refl fits
+            (omega only (known.requires)) (omega only (known.requires)) in
+    ap₂ (λ x y. then x λ top. then y λ below. some (set (set stack 0 below) n top)) top below ∙ ap some (sym is)
+
+-- ---- The loop over the blocks
+
+-- Nothing has run yet.
+not_moved : (env : Env) (f g : Frame) → g ≡ f → Steps env f g
+not_moved env f g same = subst (Steps env f) (sym same) stays
+
+pub fast-impl-Frame-run_blocks-returns-then-pc-len {𝓁} : needs.fast-impl-Frame-run_blocks-returns-then-pc-len-goal {𝓁}
+fast-impl-Frame-run_blocks-returns-then-pc-len known =
+    not_moved known.args.env.now known.args.self.old known.args.self.new known.end-self
+
+pub fast-impl-Frame-run_blocks-returns-else-plan {𝓁} : needs.fast-impl-Frame-run_blocks-returns-else-plan-goal {𝓁}
+fast-impl-Frame-run_blocks-returns-else-plan known =
+    not_moved known.args.env.now known.args.self.old known.args.self.new known.end-self
+
+pub fast-impl-Frame-run_blocks-returns {𝓁} : needs.fast-impl-Frame-run_blocks-returns-goal {𝓁}
+fast-impl-Frame-run_blocks-returns known =
+    elim known.if-deref-ne4294967295.branch [
+    | inl way ↦ way.run_from_here.ensures.value
+    | inr way ↦ not_moved known.args.env.now known.args.self.old known.args.self.new way.end-self
+    ]
+
+pub fast-impl-Frame-run_from_here-returns-else-plan {𝓁}
+  : needs.fast-impl-Frame-run_from_here-returns-else-plan-goal {𝓁}
+fast-impl-Frame-run_from_here-returns-else-plan known =
+    not_moved known.args.env.now known.args.self.old known.args.self.new known.end-self
+
+-- What the frame's own fields say at the start
+pub fast-impl-Frame-run_from_here-blocks-init {𝓁} : needs.fast-impl-Frame-run_from_here-blocks-init-goal {𝓁}
+fast-impl-Frame-run_from_here-blocks-init known =
+    let f = known.args.self.old in
+    let env = known.args.env.now in
+    let items = known.fields_of-self-stack.items in
+    let starts : known.index-starts.result.now ≡ known.in-Some.field-0.now.starts =
+      grind only (with_elements, known.deref-4.ensures.value, known.index-starts.ensures.value) in
+    let words : known.index-words.result.old ≡ items =
+      grind only (with_elements, known.deref_mut.ensures.before, known.index-words.ensures.value) in
+    let code : known.deref-code.result.now ≡ f.code =
+      grind only (known.deref-code.ensures.value, known.fields_of-self.is) in
+    let plan : IsPlan known.deref-code.result.now known.in-Some.field-0.now =
+      known.plan-plan.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let gas : f.meter.gas.left ≡ known.fields_of-value.left =
+      grind only (known.fields_of-self.is, known.gas-gas.ensures.value, known.fields_of-value.is) in
+    let same : at f known.fields_of-self.pc known.fields_of-value.left known.fields_of-self.meter.memory
+        (above known.fields_of-self-stack.len known.index-words.result.old) ≡ f =
+      grind only (known.fields_of-self.is, known.fields_of-self-stack.is, gas, words) in
+    ( omega only (ap length starts, plan.0, ap length code, known.requires, ap (λ it. it.pc) known.fields_of-self.is)
+    , omega only (gas)
+    , ap (λ it. it.meter.gas) (sym known.fields_of-self.is)
+    , omega only (ap length words, known.invariant_of-self-stack.fits.0, known.invariant_of-self-stack.fits.1)
+    , ( not_moved env f _ same
+      , ap (λ it. length it % 32) (sym known.memory.ensures.value) ∙ known.size-_whole.ensures.whole
+      , omega only (known.invariant_of-self-stack.fits.0, known.invariant_of-self-stack.fits.1,
+          height known.index-words.result.old known.fields_of-self-stack.len
+            (omega only (ap length words, known.invariant_of-self-stack.fits.0, known.invariant_of-self-stack.fits.1)))
+      )
+    )
+
+pub fast-impl-Frame-run_from_here-in_bounds-blocks {𝓁}
+  : needs.fast-impl-Frame-run_from_here-in_bounds-blocks-goal {𝓁}
+fast-impl-Frame-run_from_here-in_bounds-blocks known =
+    let plan = known.in-Some.field-0.now in
+    let starts : known.index-starts.result.now ≡ plan.starts =
+      grind only (with_elements, known.deref-4.ensures.value, known.index-starts.ensures.value) in
+    let blocks : known.index-blocks.result.now ≡ plan.blocks =
+      grind only (with_elements, known.deref.ensures.value, known.index-blocks.ensures.value) in
+    let it = (known.plan-plan.ensures.value known.in-Some.field-0 known.in-Some.is).1 known.blocks.place
+      known.element-starts.value (ap (λ it. get_elem? it known.blocks.place) (sym starts) ∙ known.element-starts.is)
+      known.if-at-eq4294967295.is in
+    grind only (at_bound, it.1, blocks)
+
+pub fast-impl-Frame-run_from_here-loop-op-init {𝓁} : needs.fast-impl-Frame-run_from_here-loop-op-init-goal {𝓁}
+fast-impl-Frame-run_from_here-loop-op-init known =
+    let f = known.args.self.old in
+    let env = known.args.env.now in
+    let plan = known.in-Some.field-0.now in
+    let block = known.element-blocks.value in
+    let words = known.blocks.words in
+    let len = known.blocks.len in
+    let starts : known.index-starts.result.now ≡ plan.starts =
+      grind only (with_elements, known.deref-4.ensures.value, known.index-starts.ensures.value) in
+    let blocks : known.index-blocks.result.now ≡ plan.blocks =
+      grind only (with_elements, known.deref.ensures.value, known.index-blocks.ensures.value) in
+    let ops : known.index-ops.result.now ≡ plan.ops =
+      grind only (with_elements, known.deref-2.ensures.value, known.index-ops.ensures.value) in
+    let consts : known.index-consts.result.now ≡ plan.words =
+      grind only (with_elements, known.deref-3.ensures.value, known.index-consts.ensures.value) in
+    let code : known.deref-code.result.now ≡ f.code =
+      grind only (known.deref-code.ensures.value, known.fields_of-self.is) in
+    let it = (known.plan-plan.ensures.value known.in-Some.field-0 known.in-Some.is).1 known.blocks.place
+      known.element-starts.value (ap (λ it. get_elem? it known.blocks.place) (sym starts) ∙ known.element-starts.is)
+      known.if-at-eq4294967295.is in
+    let this : it.0 ≡ block = grind only (it.1, blocks, known.element-blocks.is) in
+    let is_block : IsBlock f.code known.index-consts.result.now plan.ops known.blocks.place block =
+      subst (λ code. IsBlock code known.index-consts.result.now plan.ops known.blocks.place block) code
+        (subst (λ words. IsBlock known.deref-code.result.now words plan.ops known.blocks.place block) (sym consts)
+          (subst (IsBlock known.deref-code.result.now plan.words plan.ops known.blocks.place) this it.2)) in
+    let (_, gas_left, gas_same, len_fits, landed) = known.blocks.invariant in
+    let tall : length (above len words) ≡ len = height words len len_fits in
+    let first_words : known.index-words.result.old ≡ known.fields_of-self-stack.items =
+      grind only (with_elements, known.deref_mut.ensures.before, known.index-words.ensures.value) in
+    let kept : length words ≤ 1024 =
+      omega only (known.blocks.words-keeps_length, ap length first_words,
+        known.invariant_of-self-stack.fits.0, known.invariant_of-self-stack.fits.1) in
+    let room : len + block.grows ≤ length words =
+      grind only (known.room.is, known.if-not-room.is, known.len.ensures.value) in
+    let left : known.into_iter.result ≡ ops_of block plan.ops =
+      known.into_iter.ensures.value ∙ known.index.ensures.value
+      ∙ ap (λ it. drop block.from (take block.to it)) ops ∙ drop-take block.from block.to plan.ops in
+    ( gas_left, gas_same, len_fits
+    , subst (λ ops. Midway env f known.index-consts.result.now block (length words) known.blocks.gas ops known.blocks.self-meter.memory
+          (above len words)) (sym left)
+        (starts_block env f known.index-consts.result.now plan.ops block (length words) known.blocks.place known.blocks.gas
+          known.blocks.self-meter.memory (above len words) landed is_block known.if-gas-gas.is
+          (omega only (tall, known.if-len-needs.is)) (omega only (tall, room)) kept)
+    )
+
+-- The next op, and where the frame stands before it
+before_next : (env : Env) (f : Frame) (consts : List ℕ) (block : Block) (room total : ℕ) (op : Op) (iterator ops : List Op)
+    (memory stack : List ℕ)
+    → iterator ≡ op ∷ ops → Midway env f consts block room total iterator memory stack
+    → Midway env f consts block room total (op ∷ ops) memory stack
+before_next env f consts block room total op iterator ops memory stack next midway =
+    subst (λ ops. Midway env f consts block room total ops memory stack) next midway
+
+pub fast-impl-Frame-run_from_here-act-now-requires-clause-unnamed-1 {𝓁}
+  : needs.fast-impl-Frame-run_from_here-act-now-requires-clause-unnamed-1-goal {𝓁}
+fast-impl-Frame-run_from_here-act-now-requires-clause-unnamed-1 known =
+    let (gas_left, gas_same, len_fits, midway) = known.loop-op.invariant in
+    let f = known.args.self.old in
+    let env = known.args.env.now in
+    let words = known.loop-op.words in
+    let len = known.loop-op.len in
+    let consts = known.index-consts.result.now in
+    let block = known.element-blocks.value in
+    let total = known.blocks.gas in
+    let memory = known.loop-op.self-meter.memory in
+    let op = known.in-Some-next.field-0.now in
+    let ops = known.borrow-next.new in
+    let next : known.loop-op.op-iterator ≡ op ∷ ops = grind only (known.next.ensures.value, known.in-Some-next.is) in
+    let tall = height words len len_fits in
+    let fits = midway_fits env f consts block (length words) total op ops memory (above len words)
+      (before_next env f consts block (length words) total op known.loop-op.op-iterator ops memory (above len words) next
+        midway)
+      (omega only (tall, len_fits)) in
+    let first_words : known.index-words.result.old ≡ known.fields_of-self-stack.items =
+      grind only (with_elements, known.deref_mut.ensures.before, known.index-words.ensures.value) in
+    ( omega only (fits.0, tall), omega only (fits.1, tall), fits.2
+    , omega only (known.loop-op.words-keeps_length, known.blocks.words-keeps_length, ap length first_words,
+        known.invariant_of-self-stack.fits.0, known.invariant_of-self-stack.fits.1) )
+
+pub fast-impl-Frame-run_from_here-overflow_sub-gas {𝓁} : needs.fast-impl-Frame-run_from_here-overflow_sub-gas-goal {𝓁}
+fast-impl-Frame-run_from_here-overflow_sub-gas known =
+    let (gas_left, gas_same, len_fits, midway) = known.loop-op.invariant in
+    let words = known.loop-op.words in
+    let op = known.in-Some-next.field-0.now in
+    let next : known.loop-op.op-iterator ≡ op ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some-next.is) in
+    let seen : known_by known.fields_of-self.address known.fields_of-self.caller known.fields_of-self.value
+        known.bytes-input.result.now known.index-returned.result.now known.len-code_len.result known.args.env.now
+        ≡ known_of known.args.env.now known.args.self.old =
+      grind only (with_elements, known.fields_of-self.is, known.bytes-input.ensures.value, known.deref-5.ensures.value,
+        known.index-returned.ensures.value, known.len-code_len.ensures.value, known.deref-code-2.ensures.value) in
+    let stuck = midway_stuck known.args.env.now known.args.self.old known.index-consts.result.now known.element-blocks.value
+      (length words) known.blocks.gas op known.borrow-next.new known.loop-op.self-meter.memory
+      (above known.loop-op.len words)
+      (before_next known.args.env.now known.args.self.old known.index-consts.result.now known.element-blocks.value
+        (length words) known.blocks.gas op known.loop-op.op-iterator known.borrow-next.new known.loop-op.self-meter.memory
+        (above known.loop-op.len words) next midway)
+      (ap (λ it. ran it (known.blocks.gas - op.before - 2) op.kind op.n op.imm known.index-consts.result.now
+        known.loop-op.self-meter.memory (above known.loop-op.len words)) (sym seen)
+        ∙ (known.act-now.ensures.stuck known.if-not-done.is).0) in
+    stuck.2
+
+pub fast-impl-Frame-run_from_here-loop-op-preserved {𝓁} : needs.fast-impl-Frame-run_from_here-loop-op-preserved-goal {𝓁}
+fast-impl-Frame-run_from_here-loop-op-preserved known =
+    let (gas_left, gas_same, len_fits, midway) = known.loop-op.invariant in
+    let f = known.args.self.old in
+    let env = known.args.env.now in
+    let words = known.loop-op.words in
+    let consts = known.index-consts.result.now in
+    let block = known.element-blocks.value in
+    let total = known.blocks.gas in
+    let memory = known.loop-op.self-meter.memory in
+    let stack = above known.loop-op.len words in
+    let op = known.in-Some-next.field-0.now in
+    let ops = known.borrow-next.new in
+    let next : known.loop-op.op-iterator ≡ op ∷ ops = grind only (known.next.ensures.value, known.in-Some-next.is) in
+    let seen : known_by known.fields_of-self.address known.fields_of-self.caller known.fields_of-self.value
+        known.bytes-input.result.now known.index-returned.result.now known.len-code_len.result known.args.env.now
+        ≡ known_of known.args.env.now f =
+      grind only (with_elements, known.fields_of-self.is, known.bytes-input.ensures.value, known.deref-5.ensures.value,
+        known.index-returned.ensures.value, known.len-code_len.ensures.value, known.deref-code-2.ensures.value) in
+    let next_words = known.borrow-act-2.new in
+    let next_stack = above known.act-now.result.0 next_words in
+    ( gas_left, known.act-now.ensures.gas ∙ gas_same, known.act-now.ensures.same.1
+    , subst (λ room. Midway env f consts block room total ops known.borrow-act.new.memory next_stack)
+        (sym known.act-now.ensures.same.0)
+        (midway_goes env f consts block (length words) total op ops memory stack known.borrow-act.new.memory next_stack
+          (before_next env f consts block (length words) total op known.loop-op.op-iterator ops memory stack next midway)
+          (ap (λ it. ran it (total - op.before - 2) op.kind op.n op.imm consts memory stack) (sym seen)
+            ∙ known.act-now.ensures.done known.if-not-done.is))
+    )
+
+pub fast-impl-Frame-run_from_here-decide-goes-requires {𝓁}
+  : needs.fast-impl-Frame-run_from_here-decide-goes-requires-goal {𝓁}
+fast-impl-Frame-run_from_here-decide-goes-requires known =
+    let (gas_left, gas_same, len_fits, midway) = known.loop-op.invariant in
+    let words = known.loop-op.words in
+    let len = known.loop-op.len in
+    let none_left : known.loop-op.op-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None-next.is) in
+    let fits = midway_end_fits known.args.env.now known.args.self.old known.index-consts.result.now
+      known.element-blocks.value (length words) known.blocks.gas known.loop-op.self-meter.memory (above len words)
+      (subst (λ ops. Midway known.args.env.now known.args.self.old known.index-consts.result.now known.element-blocks.value
+        (length words) known.blocks.gas ops known.loop-op.self-meter.memory (above len words)) none_left midway) in
+    (len_fits, omega only (fits.0, height words len len_fits), fits.1, fits.2)
+
+pub fast-impl-Frame-run_from_here-blocks-preserved {𝓁} : needs.fast-impl-Frame-run_from_here-blocks-preserved-goal {𝓁}
+fast-impl-Frame-run_from_here-blocks-preserved known =
+    let (gas_left, gas_same, len_fits, midway) = known.loop-op.invariant in
+    let f = known.args.self.old in
+    let env = known.args.env.now in
+    let plan = known.in-Some.field-0.now in
+    let words = known.loop-op.words in
+    let consts = known.index-consts.result.now in
+    let block = known.element-blocks.value in
+    let memory = known.loop-op.self-meter.memory in
+    let rest = known.decide-goes.result.1 in
+    let goes = known.decide-goes.result.0 in
+    let none_left : known.loop-op.op-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None-next.is) in
+    let landed = midway_ends env f consts block (length words) known.blocks.gas memory (above known.loop-op.len words)
+      (above rest words) goes
+      (subst (λ ops. Midway env f consts block (length words) known.blocks.gas ops memory (above known.loop-op.len words))
+        none_left midway)
+      known.decide-goes.ensures.value in
+    let place : cond goes block.target block.next ≡ known.if-goes.value = grind only (known.if-goes.branch) in
+    let starts : known.index-starts.result.now ≡ plan.starts =
+      grind only (with_elements, known.deref-4.ensures.value, known.index-starts.ensures.value) in
+    let blocks : known.index-blocks.result.now ≡ plan.blocks =
+      grind only (with_elements, known.deref.ensures.value, known.index-blocks.ensures.value) in
+    let is_plan = known.plan-plan.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let it = is_plan.1 known.blocks.place
+      known.element-starts.value (ap (λ it. get_elem? it known.blocks.place) (sym starts) ∙ known.element-starts.is)
+      known.if-at-eq4294967295.is in
+    let this : it.0 ≡ block = grind only (it.1, blocks, known.element-blocks.is) in
+    let is_block = subst (IsBlock known.deref-code.result.now plan.words plan.ops known.blocks.place) this it.2 in
+    let inside : known.if-goes.value < length known.index-starts.result.now =
+      elim known.if-goes.branch [
+      | inl way ↦ omega only (way.value-is, is_block.2, is_plan.0, ap length starts)
+      | inr way ↦ omega only (way.value-is, is_block.3, is_plan.0, ap length starts)
+      ] in
+    ( inside
+    , omega only (known.gas.is, gas_left)
+    , gas_same
+    , omega only (known.decide-goes.ensures.fits, len_fits)
+    , subst (λ gas. Landed env f known.if-goes.value gas memory (above rest words)) (sym known.gas.is)
+        (subst (λ place. Landed env f place (known.blocks.gas - block.gas) memory (above rest words)) place landed)
+    )
+
+pub fast-impl-Frame-run_from_here-returns {𝓁} : needs.fast-impl-Frame-run_from_here-returns-goal {𝓁}
+fast-impl-Frame-run_from_here-returns known =
+    let f = known.args.self.old in
+    let g = known.args.self.new in
+    let env = known.args.env.now in
+    let left = known.after-blocks in
+    let items : known.borrow-deref_mut.new ≡ known.index-words.result.new =
+      grind only (with_elements, known.deref_mut.ensures.after, known.index-words.ensures.value) in
+    let there : (words : List ℕ) (gas : left.self-meter.gas ≡ f.meter.gas) → known.index-words.result.new ≡ words
+        → g ≡ at f left.place left.gas left.self-meter.memory (above left.len words) =
+      λ words gas is.
+        grind only (known.end-self, known.fields_of-self.is, known.lower.ensures.value, items, gas, is) in
+    let before = known.blocks.invariant in
+    let untouched : known.index-words.result.new ≡ known.blocks.words → left.self-meter ≡ known.blocks.self-meter
+        → left.len ≡ known.blocks.len → left.gas ≡ known.blocks.gas → left.place ≡ known.blocks.place → Steps env f g =
+      λ words meter len gas place.
+        subst (Steps env f)
+          (grind only (there known.blocks.words (ap (λ it. it.gas) meter ∙ before.2) words, meter, len, gas, place)) before.4.0 in
+    elim known.after-blocks.branch [
+    | inl way ↦ untouched way.end-words way.self-meter-is way.len-is way.gas-is way.place-is
+    | inr (inl way) ↦
+        untouched
+          (elim way.after-if-gas-gas-2.branch [
+          | inl one ↦
+              elim one.after-if-gas-gas-3.branch [
+              | inl two ↦ two.end-words
+              | inr two ↦ two.end-words
+              ]
+          | inr one ↦ one.end-words
+          ])
+          way.self-meter-is way.len-is way.gas-is way.place-is
+    | inr (inr way) ↦
+        let (gas_left, gas_same, len_fits, midway) = way.loop-op.invariant in
+        let words = way.loop-op.words in
+        let op = way.in-Some-next.field-0.now in
+        let consts = known.index-consts.result.now in
+        let block = way.element-blocks.value in
+        let memory = way.loop-op.self-meter.memory in
+        let stack = above way.loop-op.len words in
+        let next : way.loop-op.op-iterator ≡ op ∷ way.borrow-next.new =
+          grind only (way.next.ensures.value, way.in-Some-next.is) in
+        let seen : known_by known.fields_of-self.address known.fields_of-self.caller known.fields_of-self.value
+            known.bytes-input.result.now known.index-returned.result.now known.len-code_len.result known.args.env.now
+        ≡ known_of known.args.env.now f =
+          grind only (with_elements, known.fields_of-self.is, known.bytes-input.ensures.value, known.deref-5.ensures.value,
+            known.index-returned.ensures.value, known.len-code_len.ensures.value, known.deref-code-2.ensures.value) in
+        let did = way.act-now.ensures.stuck way.if-not-done.is in
+        let stuck = midway_stuck env f consts block (length words) known.blocks.gas op way.borrow-next.new memory stack
+          (before_next env f consts block (length words) known.blocks.gas op way.loop-op.op-iterator way.borrow-next.new
+            memory stack next midway)
+          (ap (λ it. ran it (known.blocks.gas - op.before - 2) op.kind op.n op.imm consts memory stack) (sym seen) ∙ did.0) in
+        subst (Steps env f)
+          (grind only (there way.borrow-act-2.new
+              (ap (λ it. it.gas) way.self-meter-is ∙ way.act-now.ensures.gas ∙ gas_same) way.end-words,
+            did.1, did.2, way.self-meter-is, way.len-is, way.gas-is, way.place-is, way.gas.is))
+          stuck.0
+    ]

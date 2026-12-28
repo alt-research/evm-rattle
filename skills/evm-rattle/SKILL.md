@@ -467,6 +467,8 @@ impl Watch for Printer {
 Then call `complete_watched(start, &env, &mut world, &mut Printer)` or, for a transaction,
 `execute_watched(&mut world, &mut env, &used, transaction, &mut Printer)`. They are proved to come to the same as
 `complete` and `execute`. For transactions, `Watch` also has `start` with the message's gas, and `end` with its ending.
+A run that is watched takes longer, since it goes opcode by opcode. If yours needs only `start` and `end`, let its
+`sees_steps` give `false`.
 
 [`tests/statetest`](../../tests/statetest) writes traces in the format of EIP-3155, and compares them with
 execution-specs.

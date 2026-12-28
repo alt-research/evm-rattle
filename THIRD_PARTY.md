@@ -34,7 +34,9 @@ what they follow:
 | `word/src/division.rt` | Niels Möller and Torbjörn Granlund, *Improved division by invariant integers* | a published algorithm |
 
 The `make.py` in `tests/frames`, `tests/asks`, `tests/contracts`, `tests/decoding`, `tests/follows`, `tests/heads`, `tests/parts`, `tests/roots` and `tests/official` run
-execution-specs, and the last three read Ethereum's official tests. You fetch both yourself. Building needs
+execution-specs, and the last three read Ethereum's official tests. You fetch both yourself. `tests/clients` reads
+tests from the repositories of 15 other projects, each with its own licence. `fetch.sh` there names them and gets
+them for you, and none of their files is part of this repository. Building needs
 [Rattle](https://github.com/anthropics/rattle), which is not part of this repository and has
 its own licence.
 

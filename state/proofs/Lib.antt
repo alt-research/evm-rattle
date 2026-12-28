@@ -10,5 +10,6 @@ pub mod Kept
 pub from Kept use *
 pub mod Places
 pub mod Roots
+pub mod Stored
 
 pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc)

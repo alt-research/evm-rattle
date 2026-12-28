@@ -1,0 +1,61 @@
+//! An account and a slot from the bytes that their tries hold, as a trie on a disk gives them
+
+use rlp::{fixed, list, number, string};
+use word::U256;
+
+ghost { from Rattle.rlp.specs use number as number_bytes };
+
+/// The nonce, the balance, the root of the storage and the hash of the code of an account. Nothing if these bytes
+/// aren't what the trie of the state holds for an account.
+pub fn read_account(bytes: &[u8]) -> Option<(U256, U256, [u8; 32], U256)>
+    ensures found {
+        (it : _) → result ≡ Some it → (bytes.now ≡ specs.fields it.0 it.1 it.2 it.3) × specs.Fits it.0 it.1 it.2 it.3
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (nonce balance : ℕ) (storage_root : List ℕ) (code_hash : ℕ) →
+        specs.Fits nonce balance storage_root code_hash → bytes.now ≡ specs.fields nonce balance storage_root code_hash →
+        (it.0 ≡ nonce) × (it.1 ≡ balance) × (it.2 ≡ storage_root) × (it.3 ≡ code_hash)
+    }
+    ensures missing {
+        result ≡ None → (nonce balance : ℕ) (storage_root : List ℕ) (code_hash : ℕ) →
+        specs.Fits nonce balance storage_root code_hash → bytes.now ≢ specs.fields nonce balance storage_root code_hash
+    }
+{
+    let (items, end) = list(bytes)?;
+    if end.len() > 0 {
+        return None;
+    }
+    let (nonce, rest) = number(items, 8)?;
+    let (balance, rest) = number(rest, 32)?;
+    let (root, rest) = string(rest)?;
+    if root.len() != 32 {
+        return None;
+    }
+    let (code_hash, rest) = fixed(rest, 32)?;
+    if rest.len() > 0 {
+        return None;
+    }
+    let mut storage_root = [0; 32];
+    storage_root.copy_from_slice(root);
+    Some((nonce, balance, storage_root, code_hash))
+}
+
+/// What a slot holds. Nothing if these bytes aren't what the trie of an account's storage holds for a slot, which
+/// never holds 0.
+pub fn read_slot(bytes: &[u8]) -> Option<U256>
+    ensures found {
+        (it : _) → result ≡ Some it → (bytes.now ≡ number_bytes it) × (it < 256 ^ 32) × (0 < it)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (value : ℕ) → value < 256 ^ 32 → bytes.now ≡ number_bytes value → it ≡ value
+    }
+    ensures missing {
+        result ≡ None → (value : ℕ) → value < 256 ^ 32 → 0 < value → bytes.now ≢ number_bytes value
+    }
+{
+    let (value, rest) = number(bytes, 32)?;
+    if rest.len() > 0 || value.is_zero() {
+        return None;
+    }
+    Some(value)
+}

@@ -101,7 +101,7 @@ function, for two forks: Osaka, whose rules mainnet runs today, and Amsterdam, t
 | ✅ A transaction is refused or runs as our specification says: its checks, what it pays, the message, the refund, the fees, and the accounts that it deletes | **Proved**. That the code ends is not, since it may wait for another thread |
 | ✅ The bytes of a signed transaction give the one transaction that has these bytes, its sender, and who signed its authorizations. Other bytes are refused | **Proved** |
 | ✅ The root of a trie is what our specification says, from all of its keys and values: leaves, extensions and branches, and the hashes of the nodes of 32 bytes and more. A trie that takes changes one at a time, and hashes only what has changed, gives the same root | **Proved** |
-| ✅ What is found for a key in a trie on a disk is what the trie with this root holds, whatever the disk gives, since every node is checked against its hash. Changes to a trie of which only a part is loaded give the same answers and the same root as if all of it were. No other crate uses this yet | **Proved**, as long as the disk holds no other bytes with the hash of one of the trie's nodes |
+| ✅ What is found for a key in a trie on a disk is what the trie with this root holds, whatever the disk gives, since every node is checked against its hash. Changes to a trie of which only a part is loaded give the same answers and the same root as if all of it were. The bytes of an account or a slot give its fields, or are refused. No other crate uses this yet | **Proved**, as long as the disk holds no other bytes with the hash of one of the trie's nodes |
 | ✅ A block is refused or applied as our specification says: the calls of EIP-4788 and EIP-2935, each transaction after the one before, the withdrawals, the requests of EIP-7002, EIP-7251 and EIP-8282, and the access list of EIP-7928 | **Proved**, with the same exception |
 | ✅ By our specification, a block has one outcome and one world only, unless it asks one of the five contracts without a proof. So `execute_block` refuses no other valid block | **Proved** |
 | ✅ When a frame fails, the world goes back to the last checkpoint, exactly | **Proved** |
@@ -311,6 +311,9 @@ Of 33 more in changing a trie of which only a part is loaded, such as a record t
 hash that is kept after a change, Rattle refused 27. The tests found the other six, which change which record is
 asked for, or whether `fill` says that it took one.
 
+Of 12 more in reading an account or a slot, such as a nonce of 9 bytes, a missing check of the end, or
+fields in the wrong order, Rattle refused each one.
+
 Then we planted one in the code and the specification at once: a call with ether
 lends 2,301 gas instead of 2,300. Every proof passed. The comparison below found
 it at once, in 846 of 4,000 messages. That is why both are needed.
@@ -446,7 +449,7 @@ flowchart LR
 | [`receipts/`](receipts) | A receipt's bytes, and the filter of a block's logs |
 | [`headers/`](headers) | Block headers: from their bytes, to their bytes, and their hash |
 | [`hashed/`](hashed) | A trie under the hashes of its keys, which refuses a second key with the same hash |
-| [`state/`](state) | The root of the state: of all accounts, each with the root of its storage |
+| [`state/`](state) | The root of the state: of all accounts, each with the root of its storage. Also an account's fields and a slot's value from the bytes that their tries hold |
 | [`chain/`](chain) | Whether a header may follow the one before it: the base fee, the gas limit, the excess blob gas and the rest |
 | [`bodies/`](bodies) | A block from its bytes: the header's bytes, each transaction's bytes, and the withdrawals |
 | [`requests/`](requests) | The deposits in a block's logs, and the hash of its requests |

@@ -12,12 +12,12 @@ ghost { from std.List use map };
 
 /// How long what a branch holds can be, but for a value of its own: 16 children, and one byte for no value. Space for
 /// it is taken at once, since growing to it step by step takes longer than writing it.
-pub(crate) const FULL: usize = 16 * 33 + 1;
+pub const FULL: usize = 16 * 33 + 1;
 
 /// A child as it stands in the branch, which is at most 33 bytes. They are in place, which saves an allocation for
 /// each child. ethrex: NodeHash
 #[derive(Clone, Copy)]
-pub(crate) struct Short {
+pub struct Short {
     bytes: [u8; 33],
     len: usize,
     ghost fits: { len ≤ 33 },
@@ -29,7 +29,7 @@ impl Model for Short {
 }
 
 impl Short {
-    pub(crate) fn new(from: &[u8]) -> Short
+    pub fn new(from: &[u8]) -> Short
         requires { length from.now ≤ 33 }
         ensures { result ≡ from.now }
     {
@@ -39,14 +39,14 @@ impl Short {
     }
 
     /// A node as it stands in the one above. EELS: encode_internal_node
-    pub(crate) fn of(node: &[u8]) -> Short
+    pub fn of(node: &[u8]) -> Short
         ensures { result ≡ specs.child node.now }
     {
         if node.len() < 32 { Short::new(node) } else { Short::hashed(&keccak256(node)) }
     }
 
     /// A hash as an RLP string
-    fn hashed(hash: &[u8; 32]) -> Short
+    pub fn hashed(hash: &[u8; 32]) -> Short
         ensures { result ≡ string hash.now }
     {
         let mut bytes = [0; 33];
@@ -55,7 +55,7 @@ impl Short {
         Short { bytes, len: 33 }
     }
 
-    pub(crate) fn all(&self) -> &[u8]
+    pub fn all(&self) -> &[u8]
         ensures { result.now ≡ self.now }
     {
         &self.bytes[..self.len]
@@ -64,7 +64,7 @@ impl Short {
 
 /// The children so far
 #[derive(Drop)]
-pub(crate) struct Row {
+pub struct Row {
     /// Each child, but for those that wait for their hash
     ready: Vec<Option<Short>>,
     /// The nodes of those, in the same order
@@ -78,21 +78,21 @@ impl Model for Row {
 }
 
 impl Row {
-    pub(crate) fn new() -> Row
+    pub fn new() -> Row
         ensures { result ≡ [] }
     {
         Row { ready: Vec::with_capacity(16), long: Vec::new() }
     }
 
     /// Adds a child that is known as it stands there.
-    pub(crate) fn put(&mut self, child: Short)
+    pub fn put(&mut self, child: Short)
         ensures { self.new ≡ self.old ++ [ child ] }
     {
         self.ready.push(Some(child));
     }
 
     /// Adds the node of a child.
-    pub(crate) fn push(&mut self, node: Vec<u8>)
+    pub fn push(&mut self, node: Vec<u8>)
         ensures { self.new ≡ self.old ++ [ specs.child node ] }
     {
         if node.len() < 32 {
@@ -104,7 +104,7 @@ impl Row {
     }
 
     /// All children, once those that waited have their hashes
-    pub(crate) fn done(self) -> Vec<Short>
+    pub fn done(self) -> Vec<Short>
         ensures { result ≡ self }
     {
         let Row { ready, long } = self;
@@ -125,7 +125,7 @@ impl Row {
 }
 
 /// Adds all children to what a branch holds.
-pub(crate) fn put_all(out: &mut Vec<u8>, children: &[Short])
+pub fn put_all(out: &mut Vec<u8>, children: &[Short])
     ensures { out.new ≡ out.old ++ specs.joined children.now }
 {
     for child in children {

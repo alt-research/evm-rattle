@@ -1,0 +1,147 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Filling ⦃this_target : ThisTarget⦄ where
+
+use Rattle.disk.crate.needs
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.disk.crate.invariants use weight
+from Rattle.disk.crate.proofs.Changes use fork_again, fork_below, fork_kept, long_below, shown_as
+from Rattle.disk.crate.proofs.Loaded use keys_of, part_less
+from Rattle.disk.crate.proofs.Walks use right_node
+from Rattle.disk.specs use Below, Follows, Shows, Unforged, node_at
+from Rattle.disk.specs.Lemmas.Below use starts_take
+from Rattle.disk.specs.Lemmas.Near use Along, near_same, near_under
+from Rattle.disk.types use Fork, loaded-Tree as Tree, loaded-Tree-list-back as back
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use string
+from Rattle.trie.specs use All, Distinct, Entry, IsKey, child, node, under
+from Rattle.trie.specs.Lemmas.Order use all_and
+from Rattle.trie.specs.Lemmas.Reaching use distinct_far, distinct_under
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.List use List, [], append-nil, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some, some-injective
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- Keys that go on alike and differ below
+pub distinct_on : (way : List ℕ) (level : ℕ) (entries : List Entry) → All (Follows way level) entries
+  → Distinct level entries → Distinct (level + length way) entries
+distinct_on way level entries follows =
+  distinct_far level (length way) way entries
+    (all_and (Follows way level) (Follows way level) (λ (it : Entry). take (length way) (drop level it.path) ≡ way)
+      (λ it starts _. starts_take way (drop level it.path) starts) entries follows follows)
+
+pub along_of : (path : List ℕ) (level : ℕ) (entries : List Entry) → Below path level entries → All (Along path level) entries
+along_of path level entries below =
+  all_and (λ (it : Entry). IsKey it.path × (take level it.path ≡ take level path))
+    (λ (it : Entry). IsKey it.path × (take level it.path ≡ take level path)) (Along path level)
+    (λ _ here _. here.1) entries below below
+
+-- What a record holds is right for the part too.
+part_unforged : (input path : List ℕ) (level : ℕ) (entries : List Entry) → level < 64 → Below path level entries
+  → ((deep : ℕ) → level ≤ deep → deep ≤ 64 → Unforged input (node_at path deep entries))
+  → (deep : ℕ) → level + 1 ≤ deep → deep ≤ 64
+  → Unforged input (node_at path deep (under level (get_or path level 0) entries))
+part_unforged input path level entries low below unforged deep over fits =
+  subst (λ (es : List Entry). Unforged input (node (64 - deep) es deep))
+    (sym (near_under path level deep entries (omega only (over)) low (keys_of path level entries below)))
+    (unforged deep (omega only (over)) fits)
+
+pub loaded-hash_in-returns-clause-whole {𝓁} : needs.loaded-hash_in-returns-clause-whole-goal {𝓁}
+loaded-hash_in-returns-clause-whole known hash size is =
+  let read = known.string-found.ensures.only known.in_ok-found.field-0 known.in_ok-found.is hash []
+    (is ∙ sym (append-nil (string hash))) in
+  grind
+
+pub loaded-opened-returns {𝓁} : needs.loaded-opened-returns-goal {𝓁}
+loaded-opened-returns known level entries keys distinct hashes unforged it is =
+  let held = known.in_ok-node.field-0.0 in
+  let right = node (64 - level) entries level in
+  let hash = known.args.hash.now in
+  let hashed : known.keccak256.result ≡ keccak256 held =
+    known.keccak256.ensures.value ∙ ap keccak256 known.deref.ensures.value in
+  let same : known.keccak256.result ≡ hash = grind only (with_elements, known.eq.ensures.value, known.if-not-eq.is) in
+  let is_right : held ≡ right =
+    right_node known.args.input.now held known.in_ok-node.field-0.1.now right hash known.keccak256.result
+      (known.read_record-node.ensures.found known.in_ok-node.field-0 known.in_ok-node.is) unforged hashes hashed same in
+  let there = known.open.ensures.value level entries keys distinct (known.deref-2.ensures.value ∙ is_right) in
+  let is_tree : known.in_ok-open.field-0 ≡ there.0 = some-injective _ _ (sym known.in_ok-open.is ∙ there.1) in
+  let read : Shows known.in_ok-open.field-0 level entries = subst (λ (t : Tree). Shows t level entries) (sym is_tree) there.2 in
+  subst (λ (t : Tree). Shows t level entries) (some-injective _ _ is)
+    (known.remember.ensures.value level entries read
+      (known.of.ensures.value ∙ ap child (known.deref-3.ensures.value ∙ is_right)))
+
+pub loaded-fill-fill-part-smaller {𝓁} : needs.loaded-fill-fill-part-smaller-goal {𝓁}
+loaded-fill-fill-part-smaller known _ =
+  let parts : known.in-Fork.field-0 ≡ known.deref_mut.result.old = cc in
+  let part : known.element-value.value ≡ known.replace-part.result = cc in
+  let found : get_elem? known.in-Fork.field-0 known.nibble.result ≡ some known.replace-part.result =
+    ap (λ (l : List Tree). get_elem? l known.nibble.result) parts ∙ known.element-value.is ∙ ap some part in
+  let lower = part_less known.in-Fork.field-0 known.nibble.result found in
+  let size = ap weight known.in-Fork.is in
+  omega only (lower, size)
+
+pub loaded-fill-returns-then-level-le64 {𝓁} : needs.loaded-fill-returns-then-level-le64-goal {𝓁}
+loaded-fill-returns-then-level-le64 known entries below distinct shows unforged =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let way = known.in-Long.field-0 in
+  let size = known.len-then-level-le64.result in
+  let shown = shown_as _ _ level entries known.in-Long.is shows in
+  let two = long_below way known.deref.result.now path known.in-Long.field-1 known.deref_move-below.result
+    known.goes.result level size entries below shown cc known.goes.ensures.value known.if-goes.is
+    known.len-then-level-le64.ensures.value cc in
+  let deeper : level + size ≡ level + length way = ap (λ (n : ℕ). level + n) known.len-then-level-le64.ensures.value in
+  let now = known.fill-below.ensures.value entries two.0
+    (subst (λ (n : ℕ). Distinct n entries) (sym deeper) (distinct_on way level entries shown.3 distinct)) two.1
+    (λ deep over fits. unforged deep (omega only (over)) fits) in
+  ( shown.0 , shown.1 , shown.2 , shown.3
+  , shown_as _ _ (level + length way) entries (sym known.new.ensures.value)
+      (subst (λ (n : ℕ). Shows known.fill-below.result.0 n entries) deeper now) )
+
+pub loaded-fill-returns {𝓁} : needs.loaded-fill-returns-goal {𝓁}
+loaded-fill-returns known entries below distinct shows unforged =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let key = known.requires.0 in
+  let goal_for = λ (t : Tree). Shows t level entries in
+  elim known.match-tree.branch [
+    | inl way ↦ subst goal_for (way.in-Empty.is ∙ sym (ap (λ it. it.0) way.value-is)) shows
+    | inr (inl way) ↦ subst goal_for (way.in-Leaf.is ∙ sym (ap (λ it. it.0) way.value-is)) shows
+    | inr (inr (inl way)) ↦ subst goal_for (way.in-Long.is ∙ sym (ap (λ it. it.0) way.value-is)) shows
+    | inr (inr (inr (inl way))) ↦
+        let parts = way.in-Fork.field-0 in
+        let shown = shown_as _ _ level entries way.in-Fork.is shows in
+        let same_parts : way.deref_mut.result.old ≡ parts = cc in
+        let hole : way.borrow-deref_mut.new ≡ set way.deref_mut.result.old way.nibble.result way.borrow-replace.new = cc in
+        let again : way.deref_mut-in-Fork.result.old ≡ way.borrow-deref_mut.new = cc in
+        let last : way.borrow-deref_mut-in-Fork.new
+            ≡ set way.deref_mut-in-Fork.result.old way.nibble.result way.fill-part.result.0 = cc in
+        let new_parts = fork_again parts way.deref_mut.result.old way.borrow-deref_mut.new way.deref_mut-in-Fork.result.old
+          way.borrow-deref_mut-in-Fork.new way.nibble.result path level way.element-path.value way.borrow-replace.new
+          way.fill-part.result.0 way.element-path.is way.nibble.is same_parts hole again last in
+        let part : way.element-value.value ≡ way.replace-part.result = cc in
+        let found : get_elem? parts way.nibble.result ≡ some way.replace-part.result =
+          ap (λ (l : List Tree). get_elem? l way.nibble.result) (sym same_parts) ∙ way.element-value.is ∙ ap some part in
+        let two = fork_below parts way.in-Fork.field-1 path level way.nibble.result entries way.replace-part.result key below
+          shown (way.element-path.is ∙ ap some (sym way.nibble.is)) found in
+        let next : level + 1 ≡ suc level = omega in
+        let now = subst (λ (n : ℕ). Shows way.fill-part.result.0 n (under level (get_or path level 0) entries)) next
+          (way.fill-part.ensures.value (under level (get_or path level 0) entries) two.0
+            (subst (λ (n : ℕ). Distinct n (under level (get_or path level 0) entries)) (sym next)
+              (distinct_under level (get_or path level 0) entries distinct))
+            two.1 (part_unforged known.args.input.now path level entries shown.0 below unforged)) in
+        subst goal_for (sym (ap (λ it. it.0) way.value-is))
+          (subst (λ (l : List Tree). Shows (Fork (back l) way.in-Fork.field-1) level entries) (sym new_parts)
+            (fork_kept parts way.in-Fork.field-1 path level way.fill-part.result.0 entries key shown now))
+    | inr (inr (inr (inr way))) ↦
+        let hash = way.in-Away.field-0 in
+        let shown = shown_as _ _ level entries way.in-Away.is shows in
+        let same_near : node_at path level entries ≡ node (64 - level) entries level =
+          ap (λ (es : List Entry). node (64 - level) es level)
+            (near_same path level entries (along_of path level entries below)) in
+        subst goal_for (sym (ap (λ it. it.0) way.value-is))
+          (way.opened-tree.ensures.value level entries (keys_of path level entries below) distinct shown.0
+            (subst (Unforged known.args.input.now) same_near (unforged level omega known.requires.1))
+            way.in-Some.field-0 way.in-Some.is)
+  ]

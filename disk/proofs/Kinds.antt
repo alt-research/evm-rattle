@@ -1,0 +1,189 @@
+-- What the bytes of a node say about all keys below it
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.disk.crate.proofs.Turns use ItemOnly, ListOnly, item_some
+from Rattle.disk.specs use AllItems, Follows, Parts
+from Rattle.disk.specs.Lemmas.Views use
+    child_item, far_shape, fork_items, fork_shape, nibbles_drop, nibbles_take, node_item, not_ended, part_of
+from Rattle.rlp.specs use IsItem, header, sequence, string
+from Rattle.trie.specs use All, AllNibbles, Distinct, Entry, IsKey, child, compact, joined, listed, node, prefix, shared
+from Rattle.trie.specs.Lemmas.Children use length-listed
+from Rattle.trie.specs.Lemmas.Nodes use prefix_fits
+from Rattle.trie.specs.Lemmas.Order use all_and, at_least, least_all, least_most
+from Rattle.trie.specs.Lemmas.Reaching use alike_all, distinct_far, drop_far
+from native.List use drop, drop-drop, length, length-append, lengths, take
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Keys : List Entry → Type 0
+Keys = All (λ (it : Entry). IsKey it.path)
+
+abbrev pub OneKey : (items second others : List ℕ) (level : ℕ) → List Entry → Type 0
+OneKey items second others level entries =
+  (others ≡ [])
+  × (it : Entry) × (entries ≡ [ it ]) × (items ≡ string (compact (drop level it.path) true) ++ second)
+  × (second ≡ string it.value) × AllNibbles (drop level it.path)
+
+abbrev pub Onward : (items second others : List ℕ) (level : ℕ) → List Entry → Type 0
+Onward items second others level entries =
+  (others ≡ [])
+  × (way : List ℕ) × (items ≡ string (compact way false) ++ second) × AllNibbles way × (1 ≤ length way)
+  × (level + length way ≤ 64) × (1 ≤ length entries) × All (Follows way level) entries
+  × (second ≡ child (node (64 - (level + length way)) entries (level + length way)))
+  × Distinct (level + length way) entries × Parts (level + length way) entries
+
+abbrev pub Forked : (items second others : List ℕ) (level : ℕ) → List Entry → Type 0
+Forked items second others level entries =
+  (1 ≤ length others) × (level < 64) × (1 ≤ length entries)
+  × (items ≡ joined (listed (part_of level entries) 16) ++ [ 0x80 ])
+
+abbrev pub Kind : (items second others : List ℕ) (level : ℕ) → List Entry → Type 0
+Kind items second others level entries =
+  OneKey items second others level entries ⊎ (Onward items second others level entries
+  ⊎ Forked items second others level entries)
+
+abbrev pub Whole : (bytes : List ℕ) (level : ℕ) → List Entry → Type 0
+Whole bytes level entries =
+  (first second others : List ℕ) × (bytes ≡ sequence (first ++ (second ++ others))) × IsItem first × IsItem second
+  × Kind (first ++ (second ++ others)) second others level entries
+
+-- ---- Where all keys stop going on alike
+
+shared_after : (a b : List ℕ) (far : ℕ) → far ≤ shared a b → shared a b ≡ far + shared (drop far a) (drop far b)
+shared_after _ _ zero _ = omega
+shared_after [] _ (suc _) low = absurd (omega only (low))
+shared_after (_ ∷ _) [] (suc _) low = absurd (omega only (low))
+shared_after (x ∷ a) (y ∷ b) (suc far) low =
+  let later : far ≤ shared a b → shared a b ≡ far + shared (drop far a) (drop far b) = shared_after a b far in
+  grind (low, later)
+
+prefix_again : (level : ℕ) (first : Entry) (rest : List Entry)
+  → prefix (first ∷ rest) (level + prefix (first ∷ rest) level) ≡ 0
+prefix_again level first rest =
+  let entries = first ∷ rest in
+  let far = prefix entries level in
+  let deep = level + far in
+  let more = prefix entries deep in
+  let one = least_all first.path level entries (length first.path - level) in
+  let two = least_all first.path deep entries (length first.path - deep) in
+  let both : All (at_least first.path level (far + more)) entries =
+    all_and (at_least first.path level far) (at_least first.path deep more) (at_least first.path level (far + more))
+      (λ it a b.
+        let sum = shared_after (drop level first.path) (drop level it.path) far a in
+        let same : shared (drop far (drop level first.path)) (drop far (drop level it.path))
+            ≡ shared (drop deep first.path) (drop deep it.path) =
+          ap₂ shared (drop-drop far level first.path) (drop-drop far level it.path) in
+        omega only (sum, same, b)) entries one.1 two.1 in
+  let most : far + more ≤ far =
+    least_most first.path level (far + more) entries (length first.path - level) (omega only (one.0, two.0)) both in
+  omega only (most)
+
+-- ---- The four kinds
+
+whole_of : (level : ℕ) (entries : List Entry) → Keys entries → Distinct level entries
+  → ((entries ≡ []) × (length (node (64 - level) entries level) ≡ 1)) ⊎ Whole (node (64 - level) entries level) level entries
+whole_of _ [] _ _ = inl (refl , refl)
+whole_of level (only ∷ []) keys _ =
+  let first = string (compact (drop level only.path) true) in
+  let second = string only.value in
+  let plain : first ++ (second ++ []) ≡ first ++ second = ap (λ (it : List ℕ). first ++ it) (append-nil second) in
+  inr
+    ( first , second , []
+    , ap sequence (sym plain)
+    , inl (compact (drop level only.path) true , refl) , inl (only.value , refl)
+    , inl (refl , only , refl , plain , refl , nibbles_drop level only.path keys.0.1))
+whole_of level (a ∷ b ∷ rest) keys distinct =
+  let entries = a ∷ b ∷ rest in
+  let far = prefix entries level in
+  let low = not_ended level a b rest keys distinct in
+  let cases : (1 ≤ far) ⊎ (far ≡ 0) = omega in
+  elim cases [
+    | inl some_far ↦
+        let way = take far (drop level a.path) in
+        let first = string (compact way false) in
+        let next = child (node (64 - (level + far)) entries (level + far)) in
+        let fits : far ≤ length a.path - level = prefix_fits entries level {first = a} refl in
+        let size : length way ≡ far = grind (lengths, fits) in
+        let alike = alike_all level a (b ∷ rest) in
+        let distinct_there = distinct_far level far way entries alike distinct in
+        let plain : first ++ (next ++ []) ≡ first ++ next = ap (λ (it : List ℕ). first ++ it) (append-nil next) in
+        let follows : All (Follows way level) entries =
+          all_and (λ (it : Entry). take far (drop level it.path) ≡ way) (λ (it : Entry). take far (drop level it.path) ≡ way)
+            (Follows way level)
+            (λ it is _.
+              ( drop (level + far) it.path
+              , drop_far it.path level far ∙ ap (λ (x : List ℕ). x ++ drop (level + far) it.path) is ))
+            entries alike alike in
+        inr
+          ( first , next , []
+          , far_shape level a b rest keys distinct some_far ∙ ap sequence (sym plain)
+          , inl (compact way false , refl)
+          , child_item (node (64 - (level + far)) entries (level + far)) (node_item (level + far) entries keys distinct_there)
+          , inr (inl
+              ( refl , way , plain , nibbles_take far (drop level a.path) (nibbles_drop level a.path keys.0.1)
+              , omega only (size, some_far) , omega only (size, fits, keys.0.0, low) , omega , follows
+              , ap (λ (n : ℕ). child (node (64 - (level + n)) entries (level + n))) (sym size)
+              , subst (λ (n : ℕ). Distinct (level + n) entries) (sym size) distinct_there
+              , ( omega
+                , ap (λ (n : ℕ). prefix entries (level + n)) size ∙ prefix_again level a (b ∷ rest) ) )))
+    | inr no_far ↦
+        forked entries low (omega) (listed (part_of level entries) 16) refl (length-listed (part_of level entries) 16)
+          (fork_items level entries keys distinct) (fork_shape level a b rest keys distinct no_far)
+  ]
+  where
+    forked : (entries : List Entry) → level < 64 → 1 ≤ length entries → (children : List (List ℕ))
+      → children ≡ listed (part_of level entries) 16 → length children ≡ 16 → AllItems children
+      → node (64 - level) entries level ≡ sequence (joined children ++ [ 0x80 ])
+      → ((entries ≡ []) × (length (node (64 - level) entries level) ≡ 1))
+        ⊎ Whole (node (64 - level) entries level) level entries
+    forked _ _ _ [] _ size _ _ = absurd (omega only (size))
+    forked _ _ _ (_ ∷ []) _ size _ _ = absurd (omega only (size))
+    forked entries low some_there (x ∷ y ∷ more) is _ items shape =
+      let parts : x ++ (y ++ (joined more ++ [ 0x80 ])) ≡ (x ++ (y ++ joined more)) ++ [ 0x80 ] = grind (append_assoc) in
+      inr
+        ( x , y , joined more ++ [ 0x80 ]
+        , shape ∙ ap sequence (sym parts)
+        , items.0 , items.1.0
+        , inr (inr
+            ( grind (lengths) , low , some_there
+            , parts ∙ ap (λ (l : List (List ℕ)). joined l ++ [ 0x80 ]) is )))
+
+header_some : (base size : ℕ) → 1 ≤ length (header base size)
+header_some = grind (lengths)
+
+pub nothing_or_whole : (bytes : List ℕ) (level : ℕ) (entries : List Entry) → Keys entries → Distinct level entries
+  → bytes ≡ node (64 - level) entries level
+  → ((length bytes ≡ 1) × (entries ≡ [])) ⊎ ((length bytes ≢ 1) × Whole bytes level entries)
+nothing_or_whole bytes level entries keys distinct is =
+  elim (whole_of level entries keys distinct) [
+    | inl bare ↦ inl (ap length is ∙ bare.1 , bare.0)
+    | inr (first , second , others , shape , item , item_second , kind) ↦
+        let whole = first ++ (second ++ others) in
+        let some_first : 1 ≤ length first = item_some first item in
+        let long : length (sequence whole) ≡ length (header 0xc0 (length whole)) + length whole =
+          length-append (header 0xc0 (length whole)) whole in
+        let size : length whole ≡ length first + length (second ++ others) = length-append first (second ++ others) in
+        inr
+          ( (λ one. omega only (one, ap length (is ∙ shape), long, size, some_first, header_some 0xc0 (length whole)))
+          , (first , second , others , is ∙ shape , item , item_second , kind))
+  ]
+
+-- After reading the first items
+pub kind_seen : (bytes : List ℕ) (level : ℕ) (entries : List Entry) (items end one rest second others : List ℕ)
+  → Keys entries → Distinct level entries → bytes ≡ node (64 - level) entries level → length bytes ≢ 1
+  → ListOnly bytes items end → ItemOnly items one rest → ItemOnly rest second others
+  → Kind items second others level entries
+kind_seen bytes level entries items end one rest second others keys distinct is long read_list read_first read_second =
+  elim (nothing_or_whole bytes level entries keys distinct is) [
+    | inl short ↦ absurd (long short.0)
+    | inr (_ , (first , next , last , shape , item_first , item_next , kind)) ↦
+        let whole = first ++ (next ++ last) in
+        let its : items ≡ whole = (read_list whole [] (shape ∙ sym (append-nil (sequence whole)))).0 in
+        let left : rest ≡ next ++ last = (read_first first (next ++ last) item_first its).1 in
+        let two = read_second next last item_next left in
+        subst (λ (it : List ℕ). Kind it second others level entries) (sym its)
+          (subst (λ (it : List ℕ). Kind whole it others level entries) (sym two.0)
+            (subst (λ (it : List ℕ). Kind whole next it level entries) (sym two.1) kind))
+  ]

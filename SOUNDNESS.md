@@ -113,7 +113,18 @@ on the key's way, it is the same node. Nobody knows how to make a second input w
 one, but no proof can rule it out. `step` does this for one record at a time and reads nothing itself, so
 that a caller can fetch many records at once. It is proved to accept the record of the right node. That
 the places in a record lead to the right records is only tested: a wrong place ends in an error, not in a
-wrong answer. Nothing here writes a whole trie or a file yet, and no other crate uses it.
+wrong answer.
+
+`Partial` is a trie of which only a part is loaded. What isn't loaded stands there as its hash and a place
+on the disk. Its contracts speak of the entries that it stands for (`Stands`), which it may not have read.
+Proved: `get` gives what these entries have for a key, `put` and `remove` change them as `with_entry` and
+`without` say, and `root` gives their root. A call that needs a record which isn't loaded says which one
+instead, and the trie still stands for the same entries. `fill` takes such a record in, under the same
+condition as above. Only tested: that it takes the right record, that each round of records brings a
+call further, and that `root` needs one round at most. Taking a key out can leave a branch with a single
+child, whose node has to be known for the root. So `root` asks for it, and `remove` doesn't.
+
+Nothing here writes a changed trie or a file yet, and no other crate uses it.
 
 **Receipts.** `receipts/specs` says what the bytes of a receipt are, as `make_receipt` does in
 execution-specs: the type in front unless it is 0, then whether the transaction succeeded, the

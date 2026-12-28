@@ -1,0 +1,229 @@
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Partial ⦃this_target : ThisTarget⦄ where
+
+use Rattle.disk.crate.needs
+from Prim.Native.Nat use ℕ
+from Rattle.disk.crate.proofs.Filling use along_of
+from Rattle.disk.crate.proofs.Loaded use true_not_false
+from Rattle.disk.crate.proofs.Walks use child_cases, long_string
+from Rattle.disk.specs use Below, Held, Keyed, Shows, Unforged, node_at
+from Rattle.disk.specs.Lemmas.Below use all_with
+from Rattle.disk.specs.Lemmas.Near use near_same
+from Rattle.disk.specs.Lemmas.Shapes use Encodes
+from Rattle.disk.types use loaded-Form as Form, partial-Top as Top
+from Rattle.keccak.specs use keccak256
+from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
+from Rattle.rlp.specs use string
+from Rattle.rlp.specs.Lemmas.Unique use string_unique
+from Rattle.trie.specs use Entry, IsKey, child, find, nibbles, node, root, with_entry, without
+from Rattle.trie.specs.Lemmas.Finding use apart_without, gone
+from Rattle.trie.specs.Lemmas.Kept use all_without, root_keys
+from Rattle.trie.specs.Lemmas.Order use all_and
+from Rattle.trie.specs.Lemmas.Reaching use from_apart
+from native.List use length, take
+from std.Bool use false, true
+from std.List use List, [], append-nil, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+ok-injective : {A E : Type 0} {a b : A} → ◌≡◌ {A = Result A E} (Ok a) (Ok b) → a ≡ b
+ok-injective {A} {E} {a} is = ap (λ (it : Result A E). elim it [ Ok x ↦ x | Err _ ↦ a ]) is
+
+err_not_ok : {A E : Type 0} {a : A} {e : E} → ◌≡◌ {A = Result A E} (Err e) (Ok a) → ⊥
+err_not_ok {A} {E} is =
+  true_not_false (sym (ap (λ (it : Result A E). elim it [ Ok _ ↦ true | Err _ ↦ false ]) is))
+
+-- ---- The hash of the first node
+
+string_same : (a b : List ℕ) → length a ≡ 32 → length b ≡ 32 → string a ≡ string b → a ≡ b
+string_same a b size_a size_b same =
+  (string_unique a b [] [] (omega only (size_a)) (omega only (size_b))
+    (append-nil (string a) ∙ same ∙ sym (append-nil (string b)))).0
+
+-- What stands for a node leads to its hash.
+hash_seen : (hash one bytes : List ℕ) → one ≡ child bytes → one ≡ string hash → length hash ≡ 32 → hash ≡ keccak256 bytes
+hash_seen hash one bytes is read size =
+  elim (child_cases bytes) [
+    | inl long ↦ string_same hash (keccak256 bytes) size (length-keccak256 bytes) (sym read ∙ is ∙ long.1)
+    | inr short ↦ absurd (short.0 (ap (λ (l : List ℕ). length l) (sym is ∙ read) ∙ long_string hash size))
+  ]
+
+node_seen : (found : Option (List ℕ)) (one bytes : List ℕ) → one ≡ child bytes → found ≡ none
+  → ((hash : List ℕ) → length hash ≡ 32 → one ≡ string hash → found ≡ some hash) → keccak256 one ≡ keccak256 bytes
+node_seen found one bytes is nothing whole =
+  elim (child_cases bytes) [
+    | inl long ↦
+        absurd (none-ne-some (keccak256 bytes) (sym nothing ∙ whole (keccak256 bytes) (length-keccak256 bytes) (is ∙ long.1)))
+    | inr short ↦ ap keccak256 (is ∙ short.1)
+  ]
+
+pub partial-hash_of-returns {𝓁} : needs.partial-hash_of-returns-goal {𝓁}
+partial-hash_of-returns known entries encodes =
+  let right = node 64 entries 0 in
+  elim known.match-form.branch [
+    | inl way ↦
+        let is : way.in-Bytes.field-0 ≡ right = subst (λ (f : Form). Encodes f 0 entries) way.in-Bytes.is encodes in
+        way.value-is ∙ way.keccak256.ensures.value ∙ ap keccak256 (way.deref.ensures.value ∙ is)
+    | inr way ↦
+        let is : way.in-Inside.field-0 ≡ child right = subst (λ (f : Form). Encodes f 0 entries) way.in-Inside.is encodes in
+        let stands : way.all.result.now ≡ child right = way.all.ensures.value ∙ is in
+        way.value-is
+        ∙ elim way.match-hash_in.branch [
+            | inl one ↦
+                one.value-is
+                ∙ hash_seen one.in-Some.field-0 way.all.result.now right stands
+                    (way.hash_in.ensures.found one.in-Some.field-0 one.in-Some.is) one.ranges-hash.hash-length
+            | inr one ↦
+                one.value-is ∙ one.keccak256-in-None.ensures.value
+                ∙ ap keccak256 (one.all-in-None.ensures.value ∙ sym way.all.ensures.value)
+                ∙ node_seen way.hash_in.result way.all.result.now right stands one.in-None.is way.hash_in.ensures.whole
+          ]
+  ]
+
+-- ---- The entries as a whole
+
+from_top : (path : List ℕ) (entries : List Entry) → Keyed entries → Below path 0 entries
+from_top path entries keyed =
+  all_and (λ (it : Entry). IsKey it.path) (λ (it : Entry). IsKey it.path)
+    (λ (it : Entry). IsKey it.path × (take 0 it.path ≡ take 0 path)) (λ _ key _. (key , refl)) entries keyed.0 keyed.0
+
+keyed_with : (path value : List ℕ) (entries : List Entry) → IsKey path → Keyed entries → Keyed (with_entry path value entries)
+keyed_with path value entries key keyed =
+  ( all_with (λ (it : Entry). IsKey it.path) path value entries key keyed.0
+  , (gone path entries , apart_without path entries keyed.1) )
+
+keyed_without : (path : List ℕ) (entries : List Entry) → Keyed entries → Keyed (without path entries)
+keyed_without path entries keyed =
+  (all_without (λ (it : Entry). IsKey it.path) path entries keyed.0 , apart_without path entries keyed.1)
+
+held_as : (entries : List Entry) {top top' : Top} → top ≡ top' → Held top entries → Held top' entries
+held_as entries is = subst (λ (t : Top). Held t entries) is
+
+pub partial-impl-Partial-get-returns {𝓁} : needs.partial-impl-Partial-get-returns-goal {𝓁}
+partial-impl-Partial-get-returns known entries stands answer is =
+  let path = nibbles known.args.key.now in
+  elim known.match-top.branch [
+    | inl way ↦ absurd (err_not_ok (sym way.value-is ∙ is))
+    | inr way ↦
+        let same : way.deref.result.now ≡ path = way.deref.ensures.value ∙ way.key_of.ensures.value in
+        let shows = held_as entries way.in-Opened.is stands.1 in
+        elim way.match-get.branch [
+          | inl one ↦
+              let given : one.in-Ok.field-0 ≡ answer = ok-injective (sym (way.value-is ∙ one.value-2-is) ∙ is) in
+              sym given
+              ∙ way.get.ensures.value entries (from_top way.deref.result.now entries stands.0) shows one.in-Ok.field-0 one.in-Ok.is
+              ∙ ap (λ (p : List ℕ). find p entries) same
+          | inr one ↦ absurd (err_not_ok (sym (way.value-is ∙ one.value-2-is) ∙ is))
+        ]
+  ]
+
+-- ---- Changes
+
+pub partial-impl-Partial-put-returns-in_err-need-clause-done {𝓁} :
+  needs.partial-impl-Partial-put-returns-in_err-need-clause-done-goal {𝓁}
+partial-impl-Partial-put-returns-in_err-need-clause-done known entries stands _ =
+  let path = nibbles known.args.key.now in
+  let value = known.args.value in
+  let same : known.deref.result.now ≡ path = known.deref.ensures.value ∙ known.key_of.ensures.value in
+  let key : IsKey path = subst IsKey known.key_of.ensures.value known.key_of.ensures.is_key in
+  let shows = held_as entries (sym known.replace.ensures.value ∙ known.in-Opened.is) stands.1 in
+  let now =
+    known.put-tree.ensures.done entries (from_top known.deref.result.now entries stands.0) shows known.in_err-need.is in
+  ( keyed_with path value entries key stands.0
+  , held_as (with_entry path value entries) (sym (ap (λ it. it.top) known.end-self))
+      (subst (λ (p : List ℕ). Shows known.put-tree.result.0 0 (with_entry p value entries)) same now) )
+
+pub partial-impl-Partial-put-returns-clause-missing {𝓁} : needs.partial-impl-Partial-put-returns-clause-missing-goal {𝓁}
+partial-impl-Partial-put-returns-clause-missing known entries stands _ _ =
+  ( stands.0
+  , held_as entries (sym (ap (λ it. it.top) known.end-self))
+      (elim known.match-replace.branch [
+        | inl way ↦
+            held_as entries (sym way.self-top-is)
+              (held_as entries (sym known.replace.ensures.value ∙ way.in-Closed.is) stands.1)
+        | inr way ↦
+            held_as entries (sym way.self-top-is)
+              (way.put-tree.ensures.missing entries (from_top way.deref.result.now entries stands.0)
+                (held_as entries (sym known.replace.ensures.value ∙ way.in-Opened.is) stands.1) way.in_ok-need.field-0
+                way.in_ok-need.is)
+      ]) )
+
+pub partial-impl-Partial-remove-returns-in_err-need-clause-done {𝓁} :
+  needs.partial-impl-Partial-remove-returns-in_err-need-clause-done-goal {𝓁}
+partial-impl-Partial-remove-returns-in_err-need-clause-done known entries stands _ =
+  let path = nibbles known.args.key.now in
+  let same : known.deref.result.now ≡ path = known.deref.ensures.value ∙ known.key_of.ensures.value in
+  let shows = held_as entries (sym known.replace.ensures.value ∙ known.in-Opened.is) stands.1 in
+  let now =
+    known.remove-tree.ensures.done entries (from_top known.deref.result.now entries stands.0) shows known.in_err-need.is in
+  ( keyed_without path entries stands.0
+  , held_as (without path entries) (sym (ap (λ it. it.top) known.end-self))
+      (subst (λ (p : List ℕ). Shows known.remove-tree.result.0 0 (without p entries)) same now) )
+
+pub partial-impl-Partial-remove-returns-clause-missing {𝓁} :
+  needs.partial-impl-Partial-remove-returns-clause-missing-goal {𝓁}
+partial-impl-Partial-remove-returns-clause-missing known entries stands _ _ =
+  ( stands.0
+  , held_as entries (sym (ap (λ it. it.top) known.end-self))
+      (elim known.match-replace.branch [
+        | inl way ↦
+            held_as entries (sym way.self-top-is)
+              (held_as entries (sym known.replace.ensures.value ∙ way.in-Closed.is) stands.1)
+        | inr way ↦
+            held_as entries (sym way.self-top-is)
+              (way.remove-tree.ensures.missing entries (from_top way.deref.result.now entries stands.0)
+                (held_as entries (sym known.replace.ensures.value ∙ way.in-Opened.is) stands.1) way.in_ok-need.field-0
+                way.in_ok-need.is)
+      ]) )
+
+pub partial-impl-Partial-fill-returns {𝓁} : needs.partial-impl-Partial-fill-returns-goal {𝓁}
+partial-impl-Partial-fill-returns known entries stands unforged =
+  let path = nibbles known.args.need.now.key in
+  let distinct = from_apart entries stands.0.1 in
+  ( stands.0
+  , held_as entries (sym (ap (λ it. it.top) known.end-self))
+      (elim known.match-replace.branch [
+        | inl way ↦
+            let hash = held_as entries (sym known.replace.ensures.value ∙ way.in-Closed.is) stands.1 in
+            let all_near : node_at path 0 entries ≡ node 64 entries 0 =
+              ap (λ (es : List Entry). node 64 es 0)
+                (near_same path 0 entries (along_of path 0 entries (from_top path entries stands.0))) in
+            held_as entries (sym way.self-top-is)
+              (elim way.match-opened.branch [
+                | inl one ↦
+                    held_as entries (sym one.self-top-is)
+                      (way.opened.ensures.value 0 entries stands.0.0 distinct (hash ∙ root_keys entries stands.0.0)
+                        (subst (Unforged known.args.input.now) all_near (unforged 0 omega)) one.in-Some.field-0 one.in-Some.is)
+                | inr one ↦ held_as entries (sym one.self-top-is) hash
+              ])
+        | inr way ↦
+            let same : way.deref.result.now ≡ path = way.deref.ensures.value ∙ way.key_of.ensures.value in
+            held_as entries (sym way.self-top-is)
+              (way.fill-tree.ensures.value entries (from_top way.deref.result.now entries stands.0) distinct
+                (held_as entries (sym known.replace.ensures.value ∙ way.in-Opened.is) stands.1)
+                (λ deep _ low.
+                  subst (λ (p : List ℕ). Unforged known.args.input.now (node_at p deep entries)) (sym same) (unforged deep low)))
+      ]) )
+
+pub partial-impl-Partial-root-returns {𝓁} : needs.partial-impl-Partial-root-returns-goal {𝓁}
+partial-impl-Partial-root-returns known entries stands =
+  elim known.match-replace.branch [
+    | inl way ↦
+        let hash = held_as entries (sym known.replace.ensures.value ∙ way.in-Closed.is) stands.1 in
+        ( (stands.0 , held_as entries (sym (ap (λ it. it.top) known.end-self ∙ way.self-top-is)) hash)
+        , λ root is. sym (ok-injective (sym way.value-is ∙ is)) ∙ hash )
+    | inr way ↦
+        let good =
+          way.encode-tree.ensures.value entries (from_top [] entries stands.0) (from_apart entries stands.0.1)
+            (held_as entries (sym known.replace.ensures.value ∙ way.in-Opened.is) stands.1) in
+        ( (stands.0 , held_as entries (sym (ap (λ it. it.top) known.end-self ∙ way.self-top-is)) good.0)
+        , λ root is.
+            elim way.match-form.branch [
+              | inl one ↦
+                  sym (ok-injective (sym (way.value-is ∙ one.value-is) ∙ is))
+                  ∙ one.hash_of.ensures.value entries (good.1 one.in-Some.field-0 one.in-Some.is)
+                  ∙ sym (root_keys entries stands.0.0)
+              | inr one ↦ absurd (err_not_ok (sym (way.value-is ∙ one.value-is) ∙ is))
+            ] )
+  ]

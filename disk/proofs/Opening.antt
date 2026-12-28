@@ -1,0 +1,639 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Opening ⦃this_target : ThisTarget⦄ where
+
+use Rattle.disk.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.disk.crate.proofs.Kinds use Forked, Kind, OneKey, Onward, kind_seen, nothing_or_whole
+from Rattle.disk.crate.proofs.Loaded use all_parts, true_not_false
+from Rattle.disk.crate.proofs.Nodes use children_next
+from Rattle.disk.crate.proofs.Walks use child_cases
+from Rattle.disk.specs use Shows
+from Rattle.disk.specs.Lemmas.Views use fork_items, part_of
+from Rattle.disk.types use Away, Empty, Leaf, Long, loaded-Tree as Tree
+from Rattle.keccak.specs use keccak256
+from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use Entry, child, compact, joined, listed, node, under
+from Rattle.trie.specs.Lemmas.Children use at_listed, length-listed
+from Rattle.trie.specs.Lemmas.Reaching use distinct_under, keys_under
+from native.List use drop, get_elem?, length, length-append, lengths
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What stands in the node above
+
+pub loaded-hash_in-returns-in_err-found-clause-whole {𝓁} : needs.loaded-hash_in-returns-in_err-found-clause-whole-goal {𝓁}
+loaded-hash_in-returns-in_err-found-clause-whole known hash _ is =
+  absurd (known.string-found.ensures.missing known.in_err-found.is hash [] (is ∙ sym (append-nil (string hash))))
+
+-- A node that stands there as its hash
+as_hash : (one next : List ℕ) → one ≡ child next → length one ≡ 33 → (one ≡ string (keccak256 next)) × (32 ≤ length next)
+as_hash one next is size =
+  elim (child_cases next) [
+    | inl long ↦
+        ( is ∙ long.1
+        , elim small [
+            | inl less ↦ absurd (omega only (less, ap length is, ap length (short less), size))
+            | inr more ↦ more
+          ])
+    | inr whole ↦ absurd (whole.0 (sym (ap length is) ∙ size))
+  ]
+  where
+    small : (length next < 32) ⊎ (32 ≤ length next)
+    small = omega
+    short : length next < 32 → child next ≡ next
+    short less = grind (less)
+
+-- A node that stands there itself
+as_node : (one next : List ℕ) → one ≡ child next → length one ≢ 33 → one ≡ next
+as_node one next is size =
+  elim (child_cases next) [
+    | inl long ↦ absurd (size (ap length is ∙ long.0))
+    | inr whole ↦ is ∙ whole.1
+  ]
+
+listed_longer : (bytes items after : List ℕ) → bytes ≡ sequence items ++ after → length items < length bytes
+listed_longer bytes items after is = grind (lengths, is)
+
+joined_less : (children : List (List ℕ)) (i : ℕ) → length (joined (drop i children)) ≤ length (joined children)
+joined_less _ zero = grind
+joined_less [] (suc _) = grind
+joined_less (one ∷ children) (suc i) =
+  let later = joined_less children i in
+  let sum : length (joined (one ∷ children)) ≡ length one + length (joined children) = length-append one (joined children) in
+  omega only (later, sum)
+
+short_kind : (items second others : List ℕ) (level : ℕ) (entries : List Entry) → Kind items second others level entries
+  → length others ≡ 0 → OneKey items second others level entries ⊎ Onward items second others level entries
+short_kind _ _ _ _ _ (inl one) _ = inl one
+short_kind _ _ _ _ _ (inr (inl on)) _ = inr on
+short_kind _ _ _ _ _ (inr (inr fork)) none_left = absurd (omega only (fork.0, none_left))
+
+long_kind : (items second others : List ℕ) (level : ℕ) (entries : List Entry) → Kind items second others level entries
+  → length others ≢ 0 → Forked items second others level entries
+long_kind _ _ _ _ _ (inl one) some_left = absurd (some_left (ap length one.0))
+long_kind _ _ _ _ _ (inr (inl on)) some_left = absurd (some_left (ap length on.0))
+long_kind _ _ _ _ _ (inr (inr fork)) _ = fork
+
+pub loaded-open-returns-then-len-eq1 {𝓁} : needs.loaded-open-returns-then-len-eq1-goal {𝓁}
+loaded-open-returns-then-len-eq1 known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  elim (nothing_or_whole bytes level entries keys distinct is) [
+    | inl bare ↦ (Empty , refl , bare.1)
+    | inr whole ↦ absurd (whole.0 (sym known.len.ensures.value ∙ known.if-len-eq1.is))
+  ]
+
+pub loaded-open-returns-in_err-items {𝓁} : needs.loaded-open-returns-in_err-items-goal {𝓁}
+loaded-open-returns-in_err-items known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  elim (nothing_or_whole bytes level entries keys distinct is) [
+    | inl bare ↦ absurd (known.if-len-eq1.is (known.len.ensures.value ∙ bare.0))
+    | inr full ↦
+        let left = full.1.1 ++ full.1.2 in
+        let whole = full.1.0 ++ left in
+        absurd (known.list-items.ensures.missing known.in_err-items.is whole []
+          (full.1.3 ∙ sym (append-nil (sequence whole))))
+  ]
+
+pub loaded-open-returns-in_err-first {𝓁} : needs.loaded-open-returns-in_err-first-goal {𝓁}
+loaded-open-returns-in_err-first known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  elim (nothing_or_whole bytes level entries keys distinct is) [
+    | inl bare ↦ absurd (known.if-len-eq1.is (known.len.ensures.value ∙ bare.0))
+    | inr full ↦
+        let left = full.1.1 ++ full.1.2 in
+        let whole = full.1.0 ++ left in
+        let its = (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is whole []
+          (full.1.3 ∙ sym (append-nil (sequence whole)))).0 in
+        absurd (known.item-first.ensures.missing known.in_err-first.is full.1.0 left full.1.4 its)
+  ]
+
+pub loaded-open-returns-in_err-second {𝓁} : needs.loaded-open-returns-in_err-second-goal {𝓁}
+loaded-open-returns-in_err-second known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  elim (nothing_or_whole bytes level entries keys distinct is) [
+    | inl bare ↦ absurd (known.if-len-eq1.is (known.len.ensures.value ∙ bare.0))
+    | inr full ↦
+        let left = full.1.1 ++ full.1.2 in
+        let whole = full.1.0 ++ left in
+        let its = (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is whole []
+          (full.1.3 ∙ sym (append-nil (sequence whole)))).0 in
+        let rest = (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is full.1.0 left full.1.4 its).1 in
+        absurd (known.item-second.ensures.missing known.in_err-second.is full.1.1 full.1.2 full.1.5 rest)
+  ]
+
+pub loaded-open-returns-in_err-string {𝓁} : needs.loaded-open-returns-in_err-string-goal {𝓁}
+loaded-open-returns-in_err-string known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = sym known.len-2.ensures.value ∙ known.if-len-eq0.is in
+  elim (short_kind items second others level entries kind none_left) [
+    | inl one ↦
+        let packed = compact (drop level one.1.path) true in
+        let first_is : first ≡ string packed =
+          (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is (string packed) second
+            (inl (packed , refl)) one.3).0 in
+        absurd (known.string.ensures.missing known.in_err-string.is packed [] (first_is ∙ sym (append-nil (string packed))))
+    | inr on ↦
+        let packed = compact on.1 false in
+        let first_is : first ≡ string packed =
+          (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is (string packed) second
+            (inl (packed , refl)) on.2).0 in
+        absurd (known.string.ensures.missing known.in_err-string.is packed [] (first_is ∙ sym (append-nil (string packed))))
+  ]
+
+pub loaded-open-returns-in_err-string-2 {𝓁} : needs.loaded-open-returns-in_err-string-2-goal {𝓁}
+loaded-open-returns-in_err-string-2 known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = sym known.len-2.ensures.value ∙ known.if-len-eq0.is in
+  elim (short_kind items second others level entries kind none_left) [
+    | inl one ↦
+        absurd (known.string-then-is_leaf.ensures.missing known.in_err-string-2.is one.1.value []
+          (one.4 ∙ sym (append-nil (string one.1.value))))
+    | inr on ↦
+        let packed = compact on.1 false in
+        let first_is : first ≡ string packed =
+          (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is (string packed) second
+            (inl (packed , refl)) on.2).0 in
+        let read : known.in_ok-string.field-0.0.now ≡ packed =
+          (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is packed []
+            (first_is ∙ sym (append-nil (string packed)))).0 in
+        let both : known.unpack-is_leaf.result ≡ (false , on.1) =
+          known.unpack-is_leaf.ensures.value on.1 false on.3 read in
+        absurd (true_not_false (sym known.if-is_leaf.is ∙ ap (λ p. p.0) both))
+  ]
+
+pub loaded-open-returns-then-is_leaf {𝓁} : needs.loaded-open-returns-then-is_leaf-goal {𝓁}
+loaded-open-returns-then-is_leaf known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = sym known.len-2.ensures.value ∙ known.if-len-eq0.is in
+  elim (short_kind items second others level entries kind none_left) [
+    | inl one ↦
+        let packed = compact (drop level one.1.path) true in
+        let first_is : first ≡ string packed =
+          (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is (string packed) second
+            (inl (packed , refl)) one.3).0 in
+        let read : known.in_ok-string.field-0.0.now ≡ packed =
+          (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is packed []
+            (first_is ∙ sym (append-nil (string packed)))).0 in
+        let both : known.unpack-is_leaf.result ≡ (true , (drop level one.1.path)) =
+          known.unpack-is_leaf.ensures.value (drop level one.1.path) true one.5 read in
+        let value : known.in_ok-string-2.field-0.0.now ≡ one.1.value =
+          (known.string-then-is_leaf.ensures.only known.in_ok-string-2.field-0 known.in_ok-string-2.is one.1.value []
+            (one.4 ∙ sym (append-nil (string one.1.value)))).0 in
+        let copy : known.to_vec.result ≡ known.in_ok-string-2.field-0.0.now =
+          equal_clones known.in_ok-string-2.field-0.0.now known.to_vec.result known.to_vec.ensures.value in
+        ( Leaf known.unpack-is_leaf.result.1 known.to_vec.result
+        , refl
+        , (one.1 , one.2 , sym (ap (λ p. p.1) both) , sym (copy ∙ value)))
+    | inr on ↦
+        let packed = compact on.1 false in
+        let first_is : first ≡ string packed =
+          (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is (string packed) second
+            (inl (packed , refl)) on.2).0 in
+        let read : known.in_ok-string.field-0.0.now ≡ packed =
+          (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is packed []
+            (first_is ∙ sym (append-nil (string packed)))).0 in
+        let both : known.unpack-is_leaf.result ≡ (false , on.1) =
+          known.unpack-is_leaf.ensures.value on.1 false on.3 read in
+        absurd (true_not_false (sym known.if-is_leaf.is ∙ ap (λ p. p.0) both))
+  ]
+
+pub loaded-open-returns-in_err-below {𝓁} : needs.loaded-open-returns-in_err-below-goal {𝓁}
+loaded-open-returns-in_err-below known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = sym known.len-2.ensures.value ∙ known.if-len-eq0.is in
+  elim (short_kind items second others level entries kind none_left) [
+    | inl one ↦
+        let packed = compact (drop level one.1.path) true in
+        let first_is : first ≡ string packed =
+          (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is (string packed) second
+            (inl (packed , refl)) one.3).0 in
+        let read : known.in_ok-string.field-0.0.now ≡ packed =
+          (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is packed []
+            (first_is ∙ sym (append-nil (string packed)))).0 in
+        let both : known.unpack-is_leaf.result ≡ (true , (drop level one.1.path)) =
+          known.unpack-is_leaf.ensures.value (drop level one.1.path) true one.5 read in
+        absurd (true_not_false (sym (ap (λ p. p.0) both) ∙ known.if-is_leaf.is))
+    | inr on ↦
+        let deep = level + length on.1 in
+        let next = node (64 - deep) entries deep in
+        let far = as_hash second next on.8 (sym known.len-then-len-eq0.ensures.value ∙ known.if-len-eq33.is) in
+        absurd (none-ne-some _
+          (sym known.in_err-below.is ∙ known.away-below.ensures.value (keccak256 next) (length-keccak256 next) far.0))
+  ]
+
+pub loaded-open-returns-in_err-below-2 {𝓁} : needs.loaded-open-returns-in_err-below-2-goal {𝓁}
+loaded-open-returns-in_err-below-2 known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = sym known.len-2.ensures.value ∙ known.if-len-eq0.is in
+  elim (short_kind items second others level entries kind none_left) [
+    | inl one ↦
+        let packed = compact (drop level one.1.path) true in
+        let first_is : first ≡ string packed =
+          (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is (string packed) second
+            (inl (packed , refl)) one.3).0 in
+        let read : known.in_ok-string.field-0.0.now ≡ packed =
+          (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is packed []
+            (first_is ∙ sym (append-nil (string packed)))).0 in
+        let both : known.unpack-is_leaf.result ≡ (true , (drop level one.1.path)) =
+          known.unpack-is_leaf.ensures.value (drop level one.1.path) true one.5 read in
+        absurd (true_not_false (sym (ap (λ p. p.0) both) ∙ known.if-is_leaf.is))
+    | inr on ↦
+        let deep = level + length on.1 in
+        let next = node (64 - deep) entries deep in
+        let near = as_node second next on.8 (λ size. known.if-len-eq33.is (known.len-then-len-eq0.ensures.value ∙ size)) in
+        let there = known.open-below.ensures.value deep entries keys on.9 near in
+        absurd (none-ne-some there.0 (sym known.in_err-below-2.is ∙ there.1))
+  ]
+
+pub loaded-open-returns-else-len-len {𝓁} : needs.loaded-open-returns-else-len-len-goal {𝓁}
+loaded-open-returns-else-len-len known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = sym known.len-2.ensures.value ∙ known.if-len-eq0.is in
+  elim (short_kind items second others level entries kind none_left) [
+    | inl one ↦
+        let packed = compact (drop level one.1.path) true in
+        let first_is : first ≡ string packed =
+          (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is (string packed) second
+            (inl (packed , refl)) one.3).0 in
+        let read : known.in_ok-string.field-0.0.now ≡ packed =
+          (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is packed []
+            (first_is ∙ sym (append-nil (string packed)))).0 in
+        let both : known.unpack-is_leaf.result ≡ (true , (drop level one.1.path)) =
+          known.unpack-is_leaf.ensures.value (drop level one.1.path) true one.5 read in
+        absurd (true_not_false (sym (ap (λ p. p.0) both) ∙ known.if-is_leaf.is))
+    | inr on ↦
+        let longer : length items < length bytes =
+          listed_longer bytes items known.in_ok-items.field-0.1.now
+            (known.list-items.ensures.found known.in_ok-items.field-0 known.in_ok-items.is) in
+        let sum : length items ≡ length (string (compact on.1 false)) + length second =
+          ap length on.2 ∙ length-append (string (compact on.1 false)) second in
+        absurd (omega only
+          (longer, sum, known.if-len-len.is, known.len-else-len-eq33.ensures.value, known.len-else-len-eq33-2.ensures.value))
+  ]
+
+pub loaded-open-returns-then-len-eq0 {𝓁} : needs.loaded-open-returns-then-len-eq0-goal {𝓁}
+loaded-open-returns-then-len-eq0 known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = sym known.len-2.ensures.value ∙ known.if-len-eq0.is in
+  elim (short_kind items second others level entries kind none_left) [
+    | inl one ↦
+        let packed = compact (drop level one.1.path) true in
+        let first_is : first ≡ string packed =
+          (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is (string packed) second
+            (inl (packed , refl)) one.3).0 in
+        let read : known.in_ok-string.field-0.0.now ≡ packed =
+          (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is packed []
+            (first_is ∙ sym (append-nil (string packed)))).0 in
+        let both : known.unpack-is_leaf.result ≡ (true , (drop level one.1.path)) =
+          known.unpack-is_leaf.ensures.value (drop level one.1.path) true one.5 read in
+        absurd (true_not_false (sym (ap (λ p. p.0) both) ∙ known.if-is_leaf.is))
+    | inr on ↦
+        let packed = compact on.1 false in
+        let first_is : first ≡ string packed =
+          (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is (string packed) second
+            (inl (packed , refl)) on.2).0 in
+        let read : known.in_ok-string.field-0.0.now ≡ packed =
+          (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is packed []
+            (first_is ∙ sym (append-nil (string packed)))).0 in
+        let both : known.unpack-is_leaf.result ≡ (false , on.1) =
+          known.unpack-is_leaf.ensures.value on.1 false on.3 read in
+        let deep = level + length on.1 in
+        let next = node (64 - deep) entries deep in
+        let below_shows : Shows known.if-len-eq33.below deep entries =
+          elim known.if-len-eq33.branch [
+            | inl way ↦
+                let far = as_hash second next on.8 (sym known.len-then-len-eq0.ensures.value ∙ way.if-len-eq33.is) in
+                let there = way.away-below.ensures.value (keccak256 next) (length-keccak256 next) far.0 in
+                let same : known.if-len-eq33.below ≡ Away (keccak256 next) way.place_at.result true =
+                  way.below-is ∙ some-injective _ _ (sym way.in_ok-below.is ∙ there) in
+                subst (λ (t : Tree). Shows t deep entries) (sym same) (refl , far.1 , (λ _. on.10))
+            | inr way ↦
+                let near = as_node second next on.8 (λ size. way.if-len-eq33.is (known.len-then-len-eq0.ensures.value ∙ size)) in
+                let there = way.open-below.ensures.value deep entries keys on.9 near in
+                let same : known.if-len-eq33.below ≡ there.0 =
+                  way.below-is ∙ some-injective _ _ (sym way.in_ok-below-2.is ∙ there.1) in
+                subst (λ (t : Tree). Shows t deep entries) (sym same) there.2
+          ] in
+        let way_is : known.unpack-is_leaf.result.1 ≡ on.1 = ap (λ p. p.1) both in
+        let shown : Shows (Long on.1 known.if-len-eq33.below) level entries =
+          (on.4 , on.5 , on.6 , on.7 , below_shows) in
+        ( Long known.unpack-is_leaf.result.1 known.new.result
+        , refl
+        , subst (λ (t : Tree). Shows t level entries)
+            (sym (ap (λ (w : List ℕ). Long w known.new.result) way_is ∙ ap (Long on.1) known.new.ensures.value)) shown)
+  ]
+
+pub loaded-open-returns-in_err-one {𝓁} : needs.loaded-open-returns-in_err-one-goal {𝓁}
+loaded-open-returns-in_err-one known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let fork = long_kind items second others level entries kind
+    (λ none_left. known.if-len-eq0.is (known.len-2.ensures.value ∙ none_left)) in
+  let children = listed (part_of level entries) 16 in
+  let i = length known.loop-parts.parts in
+  let inside : i < 16 = omega only (known.len-3.ensures.value, known.loop-parts-test.is) in
+  let before = known.loop-parts.invariant.2 level entries keys distinct fork.3 in
+  let coming = children_next children i (fork_items level entries keys distinct)
+    (omega only (inside, length-listed (part_of level entries) 16)) in
+  let after = joined (drop (i + 1) children) ++ [ 0x80 ] in
+  let left : known.loop-parts.left.now ≡ coming.0 ++ after =
+    before.0 ∙ ap (λ (it : List ℕ). it ++ [ 0x80 ]) coming.3
+    ∙ append_assoc coming.0 (joined (drop (i + 1) children)) [ 0x80 ] in
+  absurd (known.item-one.ensures.missing known.in_err-one.is coming.0 after coming.2 left)
+
+pub loaded-open-returns-in_err-part {𝓁} : needs.loaded-open-returns-in_err-part-goal {𝓁}
+loaded-open-returns-in_err-part known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let fork = long_kind items second others level entries kind
+    (λ none_left. known.if-len-eq0.is (known.len-2.ensures.value ∙ none_left)) in
+  let children = listed (part_of level entries) 16 in
+  let i = length known.loop-parts.parts in
+  let inside : i < 16 = omega only (known.len-3.ensures.value, known.loop-parts-test.is) in
+  let before = known.loop-parts.invariant.2 level entries keys distinct fork.3 in
+  let coming = children_next children i (fork_items level entries keys distinct)
+    (omega only (inside, length-listed (part_of level entries) 16)) in
+  let after = joined (drop (i + 1) children) ++ [ 0x80 ] in
+  let left : known.loop-parts.left.now ≡ coming.0 ++ after =
+    before.0 ∙ ap (λ (it : List ℕ). it ++ [ 0x80 ]) coming.3
+    ∙ append_assoc coming.0 (joined (drop (i + 1) children)) [ 0x80 ] in
+  let read = known.item-one.ensures.only known.in_ok-one.field-0 known.in_ok-one.is coming.0 after coming.2 left in
+  let deep = suc level in
+  let entries_there = under level i entries in
+  let next = node (64 - deep) entries_there deep in
+  let one = known.in_ok-one.field-0.0.now in
+  let one_is : one ≡ child next =
+    read.0 ∙ some-injective _ _ (sym coming.1 ∙ at_listed (part_of level entries) 16 i inside) in
+  let far = as_hash one next one_is (sym known.len-4.ensures.value ∙ known.if-len-eq33-2.is) in
+  absurd (none-ne-some _
+    (sym known.in_err-part.is ∙ known.away-part.ensures.value (keccak256 next) (length-keccak256 next) far.0))
+
+pub loaded-open-returns-in_err-part-2 {𝓁} : needs.loaded-open-returns-in_err-part-2-goal {𝓁}
+loaded-open-returns-in_err-part-2 known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let fork = long_kind items second others level entries kind
+    (λ none_left. known.if-len-eq0.is (known.len-2.ensures.value ∙ none_left)) in
+  let children = listed (part_of level entries) 16 in
+  let i = length known.loop-parts.parts in
+  let inside : i < 16 = omega only (known.len-3.ensures.value, known.loop-parts-test.is) in
+  let before = known.loop-parts.invariant.2 level entries keys distinct fork.3 in
+  let coming = children_next children i (fork_items level entries keys distinct)
+    (omega only (inside, length-listed (part_of level entries) 16)) in
+  let after = joined (drop (i + 1) children) ++ [ 0x80 ] in
+  let left : known.loop-parts.left.now ≡ coming.0 ++ after =
+    before.0 ∙ ap (λ (it : List ℕ). it ++ [ 0x80 ]) coming.3
+    ∙ append_assoc coming.0 (joined (drop (i + 1) children)) [ 0x80 ] in
+  let read = known.item-one.ensures.only known.in_ok-one.field-0 known.in_ok-one.is coming.0 after coming.2 left in
+  let deep = suc level in
+  let entries_there = under level i entries in
+  let next = node (64 - deep) entries_there deep in
+  let one = known.in_ok-one.field-0.0.now in
+  let one_is : one ≡ child next =
+    read.0 ∙ some-injective _ _ (sym coming.1 ∙ at_listed (part_of level entries) 16 i inside) in
+  let near = as_node one next one_is (λ size. known.if-len-eq33-2.is (known.len-4.ensures.value ∙ size)) in
+  let there = known.open-part.ensures.value deep entries_there (keys_under level i entries keys)
+    (distinct_under level i entries distinct) near in
+  absurd (none-ne-some there.0 (sym known.in_err-part-2.is ∙ there.1))
+
+pub loaded-open-returns-else-len-len-2 {𝓁} : needs.loaded-open-returns-else-len-len-2-goal {𝓁}
+loaded-open-returns-else-len-len-2 known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let fork = long_kind items second others level entries kind
+    (λ none_left. known.if-len-eq0.is (known.len-2.ensures.value ∙ none_left)) in
+  let children = listed (part_of level entries) 16 in
+  let i = length known.loop-parts.parts in
+  let inside : i < 16 = omega only (known.len-3.ensures.value, known.loop-parts-test.is) in
+  let before = known.loop-parts.invariant.2 level entries keys distinct fork.3 in
+  let coming = children_next children i (fork_items level entries keys distinct)
+    (omega only (inside, length-listed (part_of level entries) 16)) in
+  let after = joined (drop (i + 1) children) ++ [ 0x80 ] in
+  let left : known.loop-parts.left.now ≡ coming.0 ++ after =
+    before.0 ∙ ap (λ (it : List ℕ). it ++ [ 0x80 ]) coming.3
+    ∙ append_assoc coming.0 (joined (drop (i + 1) children)) [ 0x80 ] in
+  let read = known.item-one.ensures.only known.in_ok-one.field-0 known.in_ok-one.is coming.0 after coming.2 left in
+  let deep = suc level in
+  let entries_there = under level i entries in
+  let next = node (64 - deep) entries_there deep in
+  let one = known.in_ok-one.field-0.0.now in
+  let one_is : one ≡ child next =
+    read.0 ∙ some-injective _ _ (sym coming.1 ∙ at_listed (part_of level entries) 16 i inside) in
+  let longer : length items < length bytes =
+    listed_longer bytes items known.in_ok-items.field-0.1.now
+      (known.list-items.ensures.found known.in_ok-items.field-0 known.in_ok-items.is) in
+  let less = joined_less children i in
+  let whole : length items ≡ length (joined children) + 1 = ap length fork.3 ∙ length-append (joined children) [ 0x80 ] in
+  let there : length (joined (drop i children)) ≡ length coming.0 + length (joined (drop (i + 1) children)) =
+    ap length coming.3 ∙ length-append coming.0 (joined (drop (i + 1) children)) in
+  let same : length one ≡ length coming.0 = ap length read.0 in
+  absurd (omega only
+    ( longer, less, whole, there, same, known.if-len-len-else-len-eq33.is
+    , known.len-else-len-eq33-3.ensures.value, known.len-else-len-eq33-4.ensures.value))
+
+pub loaded-open-returns {𝓁} : needs.loaded-open-returns-goal {𝓁}
+loaded-open-returns known level entries keys distinct is =
+  let bytes = known.args.bytes.now in
+  let items = known.in_ok-items.field-0.0.now in
+  let first = known.in_ok-first.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let kind : Kind items second others level entries =
+    kind_seen bytes level entries items known.in_ok-items.field-0.1.now first known.in_ok-first.field-0.1.now second others
+      keys distinct is (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-first.ensures.only known.in_ok-first.field-0 known.in_ok-first.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let fork = long_kind items second others level entries kind
+    (λ none_left. known.if-len-eq0.is (known.len-2.ensures.value ∙ none_left)) in
+  let count : length known.loop-parts.parts ≡ 16 =
+    omega only (known.loop-parts.invariant.0, known.loop-parts-test.is, known.len-3.ensures.value) in
+  let read = known.loop-parts.invariant.2 level entries keys distinct fork.3 in
+  let sum : 0 + length known.loop-parts.parts ≡ 16 = omega only (count) in
+  ( _
+  , refl
+  , ( fork.1 , fork.2 , tt
+    , all_parts known.loop-parts.parts level 0 entries sum
+        (λ at part there.
+          let same : at ≡ 0 + at = omega in
+          subst (λ (n : ℕ). Shows part (suc level) (under level n entries)) same (read.1 at part there))))
+
+at_end : (parts : List Tree) (last : Tree) (at : ℕ) (part : Tree) → get_elem? (parts ++ [ last ]) at ≡ some part
+  → (get_elem? parts at ≡ some part) ⊎ ((at ≡ length parts) × (part ≡ last))
+at_end [] last zero part is = inr (refl , sym (some-injective _ _ is))
+at_end [] _ (suc _) part is = absurd (none-ne-some part is)
+at_end (first ∷ parts) _ zero _ is = inl is
+at_end (first ∷ parts) last (suc at) part is =
+  elim (at_end parts last at part is) [ inl there ↦ inl there | inr here ↦ inr (ap suc here.0 , here.1) ]
+
+pub loaded-open-loop-parts-preserved {𝓁} : needs.loaded-open-loop-parts-preserved-goal {𝓁}
+loaded-open-loop-parts-preserved known =
+  let grown = known.push.ensures.value in
+  let size : length known.borrow-push.new ≡ length known.loop-parts.parts + 1 =
+    ap length grown ∙ length-append known.loop-parts.parts [ known.if-len-eq33-2.part ] in
+  ( omega only (size, known.len-3.ensures.value, known.loop-parts-test.is)
+  , few size
+  , (λ level entries keys distinct items_is.
+      let children = listed (part_of level entries) 16 in
+      let i = length known.loop-parts.parts in
+      let inside : i < 16 = omega only (known.len-3.ensures.value, known.loop-parts-test.is) in
+      let before = known.loop-parts.invariant.2 level entries keys distinct items_is in
+      let coming = children_next children i (fork_items level entries keys distinct)
+        (omega only (inside, length-listed (part_of level entries) 16)) in
+      let after = joined (drop (i + 1) children) ++ [ 0x80 ] in
+      let left : known.loop-parts.left.now ≡ coming.0 ++ after =
+        before.0 ∙ ap (λ (it : List ℕ). it ++ [ 0x80 ]) coming.3
+        ∙ append_assoc coming.0 (joined (drop (i + 1) children)) [ 0x80 ] in
+      let read = known.item-one.ensures.only known.in_ok-one.field-0 known.in_ok-one.is coming.0 after coming.2 left in
+      let deep = suc level in
+      let entries_there = under level i entries in
+      let next = node (64 - deep) entries_there deep in
+      let one = known.in_ok-one.field-0.0.now in
+      let one_is : one ≡ child next =
+        read.0 ∙ some-injective _ _ (sym coming.1 ∙ at_listed (part_of level entries) 16 i inside) in
+      let keys_there = keys_under level i entries keys in
+      let distinct_there = distinct_under level i entries distinct in
+      let part_shows : Shows known.if-len-eq33-2.part deep entries_there =
+        elim known.if-len-eq33-2.branch [
+          | inl way ↦
+              let far = as_hash one next one_is (sym known.len-4.ensures.value ∙ way.if-len-eq33-2.is) in
+              let there = way.away-part.ensures.value (keccak256 next) (length-keccak256 next) far.0 in
+              let same : known.if-len-eq33-2.part ≡ Away (keccak256 next) way.place_at-then-len-eq33.result false =
+                way.part-is ∙ some-injective _ _ (sym way.in_ok-part.is ∙ there) in
+              subst (λ (t : Tree). Shows t deep entries_there) (sym same)
+                (refl , far.1 , (λ not. absurd (true_not_false (sym not))))
+          | inr way ↦
+              let near = as_node one next one_is (λ size_is. way.if-len-eq33-2.is (known.len-4.ensures.value ∙ size_is)) in
+              let there = way.open-part.ensures.value deep entries_there keys_there distinct_there near in
+              let same : known.if-len-eq33-2.part ≡ there.0 =
+                way.part-is ∙ some-injective _ _ (sym way.in_ok-part-2.is ∙ there.1) in
+              subst (λ (t : Tree). Shows t deep entries_there) (sym same) there.2
+        ] in
+      ( read.1 ∙ ap (λ (n : ℕ). joined (drop n children) ++ [ 0x80 ]) (sym size)
+      , (λ at part there.
+          elim (at_end known.loop-parts.parts known.if-len-eq33-2.part at part
+              (ap (λ (l : List Tree). get_elem? l at) (sym grown) ∙ there)) [
+            | inl old ↦ before.1 at part old
+            | inr new ↦
+                subst (λ (n : ℕ). Shows part (suc level) (under level n entries)) (sym new.0)
+                  (subst (λ (t : Tree). Shows t (suc level) entries_there) (sym new.1) part_shows)
+          ]) )) )
+  where
+    few : length known.borrow-push.new ≡ length known.loop-parts.parts + 1
+      → known.if-len-eq33-2.hashes ≤ length known.borrow-push.new
+    few size =
+      elim known.if-len-eq33-2.branch [
+        | inl way ↦ omega only (size, known.loop-parts.invariant.1, way.hashes-is, way.hashes.is)
+        | inr way ↦ omega only (size, known.loop-parts.invariant.1, way.hashes-is)
+      ]

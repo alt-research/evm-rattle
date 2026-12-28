@@ -3,20 +3,19 @@ mod Nodes ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.disk.crate.needs
-from Rattle.disk.crate.proofs.Turns use IsBranch, IsExtension, IsLeaf, Says, seen, short_or_full
+from Rattle.disk.crate.proofs.Turns use Says, seen, short_or_full
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front, take_next
-from Rattle.disk.specs use AllItems, Keyed, Starts, node_at
+from Rattle.disk.specs use AllItems, Starts, node_at
 from Rattle.disk.specs.Lemmas.Packed use begun, marked, unpacked, unpacks
 from Rattle.rlp.specs use IsItem, sequence, string
-from Rattle.trie.specs use
-    AllNibbles, Entry, IsKey, child, compact, find, joined, nibbles
+from Rattle.trie.specs use child, compact, joined, nibbles
 from native.Bool use leb
 from native.List use
     drop, get_elem?, get_elem?-eq-none, get_or, length, length-append, lengths, take, take-append-drop, take_of_length-le
 from std.Bool use Bool, false, false≢true, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use none, none-ne-some, some, some-injective
+from std.Option use none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- unpack
@@ -88,7 +87,7 @@ nodes-goes-returns known =
 
 -- ---- child
 
-children_next : (children : List (List ℕ)) (i : ℕ) → AllItems children → i < length children
+pub children_next : (children : List (List ℕ)) (i : ℕ) → AllItems children → i < length children
   → (one : List ℕ) × (get_elem? children i ≡ some one) × IsItem one
     × (joined (drop i children) ≡ one ++ joined (drop (i + 1) children))
 children_next [] _ _ inside = absurd (omega only (inside))

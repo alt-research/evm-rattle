@@ -1,17 +1,16 @@
 -- The entries on the way of a key
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.disk.specs use Keyed, near
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.disk.specs use near
 from Rattle.trie.specs use All, Distinct, Entry, IsKey, find, same, under
-from Rattle.trie.specs.Lemmas.Finding use find_here, find_later, find_none, which
+from Rattle.trie.specs.Lemmas.Finding use find_here, find_later, which
 from Rattle.trie.specs.Lemmas.Kept use same_is, same_not, same_self
 from Rattle.trie.specs.Lemmas.Order use Apart, all_and, all_kept, take_next
 from native.Bool use eqb, ltb
-from native.List use drop, get_or, length, lengths, take, take-append-drop
+from native.List use drop, get_or, length, take, take-append-drop
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
-from std.Option use none
+from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 keeps : (path : List ℕ) (level : ℕ) → Entry → Bool
@@ -167,3 +166,41 @@ near_next path level (entry ∷ rest) low key keys =
             absurd (grind only (not, ap (same (take level path)) (sym before), same_self (take level path)))) in
       ap₂ (λ (it : Bool) (more : List Entry). cond it [ entry ] [] ++ more) neither
         later
+
+get_take : (path : List ℕ) (level deep : ℕ) → level < deep → get_or (take deep path) level 0 ≡ get_or path level 0
+get_take _ _ zero low = absurd (omega only (low))
+get_take [] _ (suc _) _ = grind
+get_take (_ ∷ _) zero (suc _) _ = grind
+get_take (_ ∷ path) (suc level) (suc deep) low = get_take path level deep (omega only (low))
+
+-- Those that go on with a key are all in the branch's part for it.
+pub near_under : (path : List ℕ) (level deep : ℕ) (entries : List Entry) → level < deep → level < 64
+  → All (λ (it : Entry). IsKey it.path) entries
+  → near path deep (under level (get_or path level 0) entries) ≡ near path deep entries
+near_under _ _ _ [] _ _ _ = refl
+near_under path level deep (entry ∷ rest) low small keys =
+  here (ltb level (length entry.path) && eqb (get_or entry.path level 0) (get_or path level 0)) refl
+    (near_under path level deep rest low small keys.1)
+  where
+    here : (keep : Bool) → (ltb level (length entry.path) && eqb (get_or entry.path level 0) (get_or path level 0)) ≡ keep
+      → near path deep (under level (get_or path level 0) rest) ≡ near path deep rest
+      → near path deep (cond keep [ entry ] [] ++ under level (get_or path level 0) rest) ≡ near path deep (entry ∷ rest)
+    here true _ later =
+      ap (λ (more : List Entry). cond (same (take deep path) (take deep entry.path)) [ entry ] [] ++ more) later
+    here false not later =
+      let long : ltb level (length entry.path) ≡ true = grind only (small, keys.0.0) in
+      let neither : same (take deep path) (take deep entry.path) ≡ false =
+        same_not (take deep path) (take deep entry.path)
+          (λ is.
+            let alike : get_or path level 0 ≡ get_or entry.path level 0 =
+              sym (get_take path level deep low) ∙ ap (λ (p : List ℕ). get_or p level 0) is
+              ∙ get_take entry.path level deep low in
+            absurd (grind only (not, long, alike))) in
+      later ∙ sym (ap (λ (it : Bool). cond it [ entry ] [] ++ near path deep rest) neither)
+
+-- All of them, if they go on with the key so far
+pub near_same : (path : List ℕ) (level : ℕ) (entries : List Entry) → All (Along path level) entries
+  → near path level entries ≡ entries
+near_same path level entries along =
+  near_more path 0 level entries omega (subst (All (Along path level)) (sym (near_zero path entries)) along)
+  ∙ near_zero path entries

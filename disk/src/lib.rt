@@ -1,14 +1,18 @@
-//! Tries on a disk: how a node is written down, and what a key has, with every node checked against its hash
+//! Tries on a disk: how a node is written down, what a key has, and changes to a trie of which only a part is loaded
 //!
-//! Nothing here trusts the disk. If it gives other bytes than were written, the walk ends with a fault, and never with
-//! a wrong answer.
+//! Nothing here trusts the disk. Every node is checked against its hash. If the disk gives other bytes than were
+//! written, `find` ends with a fault and `Partial` refuses the record, but neither gives a wrong answer.
 #![targets("x86_64-linux")]
 #![total]
 
+mod loaded;
 mod nodes;
+mod partial;
 mod records;
 mod tests;
 mod walks;
 
+pub use loaded::Need;
+pub use partial::Partial;
 pub use records::{put_record, read_record};
 pub use walks::{find, step, Damaged, Step};

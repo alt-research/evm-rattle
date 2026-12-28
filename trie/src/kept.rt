@@ -97,7 +97,7 @@ fn are_few(parts: &[Tree]) -> bool {
 }
 
 /// The node above another one, for keys that go on with the same nibbles up to there
-fn extension(way: &[u8], child: &Short) -> Vec<u8>
+pub fn extension(way: &[u8], child: &Short) -> Vec<u8>
     ensures { result ≡ sequence (string (specs.compact way.now false) ++ child.now) }
 {
     let mut inside = Vec::with_capacity(FULL);

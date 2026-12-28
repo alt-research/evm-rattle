@@ -269,3 +269,243 @@ fn of_plain_accounts()
     };
     assert!(back == node);
 }
+
+// ---- Tries of which a part is loaded
+
+/// Hands over a record that was missing, which has to fit.
+fn load(part: &mut Partial, disk: &[u8], need: &Need)
+    panics_only_if { ⊤ }
+{
+    let Some(record) = disk.get(need.place as usize..) else {
+        panic!("a place outside of the disk");
+    };
+    assert!(part.fill(need, record));
+}
+
+/// What the trie has for a key, with all records that takes, and how many those were
+#[partial]
+fn ask(part: &mut Partial, disk: &[u8], key: &[u8; 32]) -> (Option<Vec<u8>>, u64)
+    panics_only_if { ⊤ }
+{
+    let mut count = 0u64;
+    loop {
+        match part.get(key) {
+            Ok(answer) => return (answer, count),
+            Err(need) => load(part, disk, &need),
+        }
+        count = count.saturating_add(1);
+        assert!(count <= 64);
+    }
+}
+
+#[partial]
+fn set(part: &mut Partial, disk: &[u8], key: &[u8; 32], value: &[u8])
+    panics_only_if { ⊤ }
+{
+    let mut count = 0u64;
+    while let Some(need) = part.put(key, value.to_vec()) {
+        load(part, disk, &need);
+        count = count.saturating_add(1);
+        assert!(count <= 64);
+    }
+}
+
+#[partial]
+fn take_out(part: &mut Partial, disk: &[u8], key: &[u8; 32])
+    panics_only_if { ⊤ }
+{
+    let mut count = 0u64;
+    while let Some(need) = part.remove(key) {
+        load(part, disk, &need);
+        count = count.saturating_add(1);
+        assert!(count <= 64);
+    }
+}
+
+/// The root, and how many records it took. All of them are asked for at once.
+#[partial]
+fn root_with(part: &mut Partial, disk: &[u8]) -> ([u8; 32], u64)
+    panics_only_if { ⊤ }
+{
+    match part.root() {
+        Ok(root) => (root, 0),
+        Err(needs) => {
+            assert!(needs.len() > 0);
+            for need in &needs {
+                load(part, disk, need);
+            }
+            let Ok(root) = part.root() else {
+                panic!("a second round of records");
+            };
+            (root, needs.len() as u64)
+        }
+    }
+}
+
+fn without_row(rows: &[([u8; 32], Vec<u8>)], key: &[u8; 32]) -> Vec<([u8; 32], Vec<u8>)> {
+    let mut left = Vec::new();
+    for row in rows {
+        if row.0 != *key {
+            left.push((row.0, row.1.clone()));
+        }
+    }
+    left
+}
+
+/// Puts and removals in tries of which only what they need is loaded, against roots that are found anew
+#[test]
+#[partial]
+fn of_changes()
+    panics_only_if { ⊤ }
+{
+    let mut state = 987654321u64;
+    let mut beside = 0u64;
+    let mut fewer = 0u64;
+    for round in 0..40u64 {
+        let mut rows = some_rows(&mut state, round);
+        let others = some_rows(&mut state, round);
+        let (disk, place, top) = laid(&entries_of(&rows));
+        let mut part = Partial::new(top, place);
+        assert!(root_with(&mut part, &disk) == (top, 0));
+        for step in 0..60u64 {
+            let pick = next(&mut state);
+            let from = if pick % 4 == 0 { &others } else { &rows };
+            let Some((key, value)) = from.get(((pick >> 8) % 64) as usize) else {
+                continue;
+            };
+            let (key, value) = (*key, value.clone());
+            if pick % 4 < 2 {
+                set(&mut part, &disk, &key, &value);
+                rows = without_row(&rows, &key);
+                rows.push((key, value));
+            } else {
+                take_out(&mut part, &disk, &key);
+                rows = without_row(&rows, &key);
+            }
+            if step % (round % 7 + 1) == 0 {
+                let (now, count) = root_with(&mut part, &disk);
+                assert!(now == root(&entries_of(&rows)));
+                beside = beside.saturating_add(count);
+                assert!(root_with(&mut part, &disk) == (now, 0));
+            }
+        }
+        let mut loads = 0u64;
+        for row in &rows {
+            let (answer, count) = ask(&mut part, &disk, &row.0);
+            assert!(answer == Some(row.1.clone()));
+            loads = loads.saturating_add(count);
+        }
+        for row in &others {
+            let mut expected = None;
+            for other in &rows {
+                if other.0 == row.0 {
+                    expected = Some(other.1.clone());
+                }
+            }
+            assert!(ask(&mut part, &disk, &row.0).0 == expected);
+        }
+        if loads > 0 {
+            fewer = fewer.saturating_add(1);
+        }
+        while let Some((key, _)) = rows.pop() {
+            take_out(&mut part, &disk, &key);
+            if rows.len() % 5 == 0 {
+                assert!(root_with(&mut part, &disk).0 == root(&entries_of(&rows)));
+            }
+        }
+        assert!(root_with(&mut part, &disk).0 == Kept::new().root());
+    }
+    // Some roots needed what stands beside a key that is gone, and some tries were never loaded as a whole.
+    assert!(beside > 0 && fewer > 0);
+}
+
+/// Of two keys, one goes. What is left is a leaf, or an extension if two more keys are below it.
+#[test]
+#[partial]
+fn of_what_stands_beside()
+    panics_only_if { ⊤ }
+{
+    for count in 1..4u8 {
+        let mut rows = vec![([0x10; 32], vec![7; 40])];
+        for at in 0..count {
+            let mut key = [0x25; 32];
+            key[31] = at;
+            rows.push((key, vec![at + 1; 40]));
+        }
+        let (disk, place, top) = laid(&entries_of(&rows));
+        let mut part = Partial::new(top, place);
+        take_out(&mut part, &disk, &[0x10; 32]);
+        let Err(needs) = part.root() else {
+            panic!("a root without what stands beside");
+        };
+        assert!(needs.len() == 1);
+        let left = without_row(&rows, &[0x10; 32]);
+        assert!(root_with(&mut part, &disk) == (root(&entries_of(&left)), 1));
+        // If the key comes back first, nothing beside it is needed.
+        let mut part = Partial::new(top, place);
+        take_out(&mut part, &disk, &[0x10; 32]);
+        set(&mut part, &disk, &[0x10; 32], &[7; 40]);
+        assert!(root_with(&mut part, &disk) == (top, 0));
+    }
+}
+
+/// A record that isn't the right one changes nothing.
+#[test]
+#[partial]
+fn of_wrong_records()
+    panics_only_if { ⊤ }
+{
+    let mut state = 5555u64;
+    let rows = some_rows(&mut state, 1);
+    let entries = entries_of(&rows);
+    let (disk, place, top) = laid(&entries);
+    let mut part = Partial::new(top, place);
+    for row in &rows {
+        'reading: loop {
+            let need = match part.get(&row.0) {
+                Ok(answer) => {
+                    assert!(answer == Some(row.1.clone()));
+                    break 'reading;
+                }
+                Err(need) => need,
+            };
+            let Some(record) = disk.get(need.place as usize..) else {
+                panic!("a place outside of the disk");
+            };
+            let mut other = record.to_vec();
+            let Some(byte) = other.get_mut(1 + (next(&mut state) % 30) as usize) else {
+                panic!("a short record");
+            };
+            *byte ^= (1 + next(&mut state) % 255) as u8;
+            assert!(!part.fill(&need, &other));
+            assert!(!part.fill(&need, &[]));
+            assert!(root_with(&mut part, &disk) == (top, 0));
+            assert!(part.fill(&need, record));
+        }
+        // Nothing is missing on this way any more.
+        assert!(!part.fill(&Need { key: row.0, place }, &disk));
+    }
+    assert!(root_with(&mut part, &disk) == (root(&entries), 0));
+}
+
+/// From nothing, without a disk
+#[test]
+#[partial]
+fn of_new_tries()
+    panics_only_if { ⊤ }
+{
+    let mut state = 31337u64;
+    for round in 0..12u64 {
+        let rows = some_rows(&mut state, round);
+        let mut part = Partial::empty();
+        assert!(root_with(&mut part, &[]) == (Kept::new().root(), 0));
+        for row in &rows {
+            set(&mut part, &[], &row.0, &row.1);
+        }
+        assert!(root_with(&mut part, &[]) == (root(&entries_of(&rows)), 0));
+        for row in &rows {
+            take_out(&mut part, &[], &row.0);
+        }
+        assert!(root_with(&mut part, &[]) == (Kept::new().root(), 0));
+    }
+}

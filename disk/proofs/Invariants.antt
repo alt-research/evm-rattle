@@ -1,15 +1,26 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleOwnership.References use MutValue, RefValue
+from Rattle.disk.crate.given use
+    loaded-bare-given, loaded-key_with-given, loaded-lone-given, loaded-no_parts-given, loaded-open-given,
+    loaded-remember_all-given, loaded-whole-given
 from Rattle.disk.crate.given use
     nodes-child-given, nodes-goes-given, nodes-unpack-given, walks-find-given, walks-step-given
-from Rattle.disk.specs use AllItems, Keyed, Unforged, node_at
+from Rattle.disk.types use
+    Empty, Fork, Long, loaded-Need as Need, loaded-Tree as Tree, loaded-Tree-list as Tree-list, loaded-Tree-list-back as back,
+    loaded-Tree-list-cons as Tree-list-cons, loaded-Tree-list-nil as Tree-list-nil
+from Rattle.disk.specs use AllItems, Keyed, ShowParts, Shows, Unforged, node_at
 from Rattle.disk.specs.Lemmas.Packed use begun
+from Rattle.disk.specs.Lemmas.Shapes use Under
+from Rattle.disk.specs.Lemmas.Views use part_of
 from Rattle.keccak.specs use keccak256
-from Rattle.trie.specs use Entry, joined, nibbles, root
-from native.List use drop, length, take
-from std.List use List, ◌++◌
+from Rattle.trie.specs use All, Distinct, Entry, IsKey, joined, listed, nibbles, root, under
+from native.List use drop, get_elem?, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Bool use true
 from std.Path use ◌≡◌
 
 abbrev pub nodes-unpack {𝓁} : nodes-unpack-given {𝓁, _}
@@ -54,3 +65,110 @@ walks-find = record {
       → now.hash ≡ keccak256 (node_at now.path.now now.level entries));
   down-measure = λ now. 64 - now.level;
 }
+
+-- ---- A trie of which only a part is loaded
+
+abbrev mutual
+  pub weight : Tree → ℕ
+  weight (Long _ below) = suc (weight below)
+  weight (Fork parts _) = suc (weigh parts)
+  weight _ = 1
+
+  pub weigh : Tree-list → ℕ
+  weigh Tree-list-nil = 0
+  weigh (Tree-list-cons part rest) = weight part + weigh rest
+
+abbrev pub loaded-Tree-impl-Drop-drop-size : Tree → ℕ
+loaded-Tree-impl-Drop-drop-size = weight
+
+abbrev pub loaded-get-size : RefValue Tree → RefValue (List ℕ) → ℕ → ℕ
+loaded-get-size tree _ _ = weight tree.now
+
+abbrev pub loaded-no_parts {𝓁} : loaded-no_parts-given {𝓁, _}
+loaded-no_parts = record {
+  loop-parts = λ now. (length now.parts ≤ 16) × ((at : ℕ) → at < length now.parts → get_elem? now.parts at ≡ some Empty);
+  loop-parts-measure = λ now. 16 - length now.parts;
+}
+
+abbrev pub loaded-bare {𝓁} : loaded-bare-given {𝓁, _}
+loaded-bare = record {
+  loop-i = λ now. (at : ℕ) → at < now.i → get_elem? now.parts.now at ≡ some Empty;
+  loop-i-measure = λ now. length now.parts - now.i;
+}
+
+abbrev pub loaded-put-size : Tree → RefValue (List ℕ) → ℕ → List ℕ → ℕ
+loaded-put-size tree _ _ _ = weight tree
+
+abbrev pub loaded-remove-size : Tree → RefValue (List ℕ) → ℕ → ℕ
+loaded-remove-size tree _ _ = weight tree
+
+abbrev pub loaded-open-size : RefValue (List ℕ) → RefValue (List ℕ) → ℕ
+loaded-open-size bytes _ = length bytes.now
+
+abbrev Keys : List Entry → Type 0
+Keys = All (λ (it : Entry). IsKey it.path)
+
+-- What a branch has for the nibbles that are read, and that the rest is still to come
+abbrev pub loaded-open {𝓁} : loaded-open-given {𝓁, _}
+loaded-open = record {
+  loop-parts = λ now.
+    (length now.parts ≤ 16) × (now.hashes ≤ length now.parts)
+    × ((level : ℕ) (entries : List Entry) → Keys entries → Distinct level entries
+      → now.items.now ≡ joined (listed (part_of level entries) 16) ++ [ 0x80 ]
+      → (now.left.now ≡ joined (drop (length now.parts) (listed (part_of level entries) 16)) ++ [ 0x80 ])
+        × ((at : ℕ) (part : Tree) → get_elem? now.parts at ≡ some part
+          → Shows part (suc level) (under level at entries)));
+  loop-parts-measure = λ now. 16 - length now.parts;
+}
+
+abbrev pub loaded-fill-size : Tree → RefValue (List ℕ) → ℕ → RefValue (List ℕ) → ℕ
+loaded-fill-size tree _ _ _ = weight tree
+
+-- ---- The node of a loaded tree
+
+-- All parts before these are empty.
+abbrev pub loaded-lone {𝓁} : loaded-lone-given {𝓁, _}
+loaded-lone = record {
+  loop-first = λ now.
+    (now.first ≤ length now.parts.now)
+    × ((other : ℕ) (part : Tree) → other < now.first → get_elem? now.parts.now other ≡ some part → part ≡ Empty);
+  loop-first-measure = λ now. length now.parts - now.first;
+  loop-next = λ now.
+    (now.first ≤ now.next)
+    × ((other : ℕ) (part : Tree) → now.first < other → other < now.next → get_elem? now.parts.now other ≡ some part
+      → part ≡ Empty);
+  loop-next-measure = λ now. length now.parts - now.next;
+}
+
+abbrev pub loaded-key_with {𝓁} : loaded-key_with-given {𝓁, _}
+loaded-key_with = record {
+  loop-i = λ now. now.i ≤ 32;
+  loop-i-measure = λ now. 32 - now.i;
+}
+
+abbrev pub loaded-remember_all {𝓁} : loaded-remember_all-given {𝓁, _}
+loaded-remember_all = record {
+  loop-i = λ now.
+    (level : ℕ) (entries : List Entry) → now.children.now ≡ listed (part_of level entries) 16
+    → ShowParts (back now.args.parts) level 0 entries → ShowParts (back now.parts) level 0 entries;
+  loop-i-measure = λ now. length now.children - now.i;
+}
+
+-- Parts from `nibble` on are as they were, and the row has all children before it if each one's node was found.
+abbrev pub loaded-whole {𝓁} : loaded-whole-given {𝓁, _}
+loaded-whole = record {
+  loop-nibble = λ now.
+    (now.nibble ≤ 16)
+    × ((at : ℕ) → now.nibble ≤ at → get_elem? now.parts at ≡ get_elem? now.args.parts at)
+    × ((entries : List Entry) → Under now.path.now entries → Distinct (length now.path.now) entries
+      → ShowParts (back now.args.parts) (length now.path.now) 0 entries
+      → ShowParts (back now.parts) (length now.path.now) 0 entries
+        × (now.all ≡ true → now.row ≡ listed (part_of (length now.path.now) entries) now.nibble));
+  loop-nibble-measure = λ now. 16 - now.nibble;
+}
+
+abbrev pub loaded-encode-size : Tree → RefValue (List ℕ) → ℕ → MutValue (List Need) → ℕ
+loaded-encode-size tree _ _ _ = 2 * weight tree
+
+abbrev pub loaded-whole-size : List Tree → RefValue (List ℕ) → MutValue (List Need) → ℕ
+loaded-whole-size parts _ _ = suc (2 * weigh (back parts))

@@ -38,7 +38,7 @@ to_apart (entry ∷ rest) distinct =
       (λ it differ _ is. differ (ap (drop 0) is)) rest distinct.0 distinct.0
   , to_apart rest distinct.1)
 
-from_apart : (entries : List Entry) → Apart entries → Distinct 0 entries
+pub from_apart : (entries : List Entry) → Apart entries → Distinct 0 entries
 from_apart [] _ = tt
 from_apart (entry ∷ rest) apart =
   let P = λ (it : Entry). entry.path ≢ it.path in

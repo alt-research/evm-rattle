@@ -1,0 +1,465 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Encoding ⦃this_target : ThisTarget⦄ where
+
+use Rattle.disk.crate.needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.disk.crate.invariants use weight
+from Rattle.disk.crate.proofs.Changes use filled, parts_set, set_other, set_twice, shown_as, zero_plus
+from Rattle.disk.crate.proofs.Filling use distinct_on
+from Rattle.disk.crate.proofs.Loaded use part_at, part_count, part_less, true_not_false
+from Rattle.disk.specs use Known, Parts, ShowParts, Shows
+from Rattle.disk.specs.Lemmas.Shapes use
+    Encodes, Under, branch_shape, follow, leaf_shape, only_part, two_parts_part, under_keys, under_part, under_way, way_shape
+from Rattle.disk.specs.Lemmas.Views use part_of
+from Rattle.disk.types use Bytes, Empty, Inside, loaded-Form as Form, loaded-Tree as Tree, loaded-Tree-list-back as back
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use All, Distinct, Entry, IsKey, child, compact, joined, listed, node, under
+from Rattle.trie.specs.Lemmas.Children use at_listed, length-listed
+from Rattle.trie.specs.Lemmas.Reaching use distinct_under
+from native.Bool use ltb
+from native.List use drop, get_elem?, length, length-append, lengths, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the code promises of a tree that comes back and of its node
+abbrev Good : (path : List ℕ) (start : ℕ) (entries : List Entry) → Tree → Option Form → Type 0
+Good path start entries tree form =
+  Shows tree (length path) entries × ((it : Form) → form ≡ some it → Encodes it start entries)
+
+good_as : (path : List ℕ) (start : ℕ) (entries : List Entry) {tree tree' : Tree} {form form' : Option Form}
+  → tree' ≡ tree → form' ≡ form → Good path start entries tree form → Good path start entries tree' form'
+good_as path start entries {tree} {tree'} {form} {form'} one two good =
+  subst (λ (t : Tree). Good path start entries t form') (sym one)
+    (subst (λ (f : Option Form). Good path start entries tree f) (sym two) good)
+
+abbrev Right : (path : List ℕ) (start : ℕ) → Tree → Tree → Option Form → Type 0
+Right path start tree now form =
+  (entries : List Entry) → Under path entries → Distinct start entries → Shows tree (length path) entries
+  → Good path start entries now form
+
+-- ---- Which parts have keys
+
+has : (l : List Tree) (at : ℕ) → at < length l → (it : Tree) × (get_elem? l at ≡ some it)
+has [] _ low = absurd (omega only (low))
+has (first ∷ _) zero _ = (first , refl)
+has (_ ∷ rest) (suc at) low = has rest at (omega only (low))
+
+part_here : (parts : List Tree) (level at : ℕ) (entries : List Entry) {part : Tree} → ShowParts (back parts) level 0 entries
+  → get_elem? parts at ≡ some part → Shows part (suc level) (under level at entries)
+part_here parts level at entries {part} shows is =
+  subst (λ (n : ℕ). Shows part (suc level) (under level n entries)) (zero_plus at)
+    (part_at parts level 0 at entries {part = part} shows is)
+
+alone : (parts : List Tree) (level at : ℕ) (entries : List Entry) → level < 64
+  → All (λ (it : Entry). IsKey it.path) entries → ShowParts (back parts) level 0 entries
+  → ((other : ℕ) (part : Tree) → other ≢ at → get_elem? parts other ≡ some part → part ≡ Empty)
+  → under level at entries ≡ entries
+alone parts level at entries low keys shows others =
+  let size : length parts ≡ 16 = sym (zero_plus _) ∙ part_count parts level 0 entries shows in
+  only_part level at entries low keys
+    (λ nibble differ small.
+      let there = has parts nibble (omega only (small, size)) in
+      shown_as _ _ (suc level) (under level nibble entries) (others nibble there.0 differ there.1)
+        (part_here parts level nibble entries {part = there.0} shows there.1))
+
+abbrev Two : List Tree → Type 0
+Two parts =
+  (a b : ℕ) × (a ≢ b) × (one two : Tree) × (get_elem? parts a ≡ some one) × (one ≢ Empty)
+  × (get_elem? parts b ≡ some two) × (two ≢ Empty)
+
+keys_there : (parts : List Tree) (level at : ℕ) (entries : List Entry) {part : Tree} → ShowParts (back parts) level 0 entries
+  → get_elem? parts at ≡ some part → part ≢ Empty → under level at entries ≢ []
+keys_there parts level at entries {part} shows is not nothing =
+  let some_there = filled part (suc level) (under level at entries) not (part_here parts level at entries {part = part} shows is) in
+  let size = ap (λ (l : List Entry). length l) nothing in
+  omega only (some_there, size)
+
+parted : (parts : List Tree) (level : ℕ) (entries : List Entry) → ShowParts (back parts) level 0 entries → Two parts
+  → Parts level entries
+parted parts level entries shows two =
+  two_parts_part level two.0 two.1 entries two.2
+    (keys_there parts level two.0 entries {part = two.3} shows two.5 two.6)
+    (keys_there parts level two.1 entries {part = two.4} shows two.7 two.8)
+
+put_back : (parts first taken second new : List Tree) (at : ℕ) (hole now : Tree) → first ≡ parts → taken ≡ set first at hole
+  → second ≡ taken → new ≡ set second at now → new ≡ set parts at now
+put_back parts first taken second new at hole now one two three four =
+  four ∙ ap (λ (l : List Tree). set l at now) (three ∙ two ∙ ap (λ (l : List Tree). set l at hole) one)
+  ∙ set_twice parts at hole now
+
+-- ---- What stands below some nibbles
+
+way_size : (path : List ℕ) (start : ℕ) → start ≤ length path → start + length (drop start path) ≡ length path
+way_size path start above = grind (lengths, above)
+
+deep_distinct : (path : List ℕ) (start : ℕ) (entries : List Entry) → start ≤ length path → Under path entries
+  → Distinct start entries → Distinct (length path) entries
+deep_distinct path start entries above below distinct =
+  subst (λ (n : ℕ). Distinct n entries) (way_size path start above)
+    (distinct_on (drop start path) start entries (follow path start entries above below) distinct)
+
+led_right : (path : List ℕ) (start : ℕ) (short : List ℕ) (form : Form) (entries : List Entry) → start ≤ length path
+  → length path ≤ 64 → Under path entries → Distinct start entries
+  → (1 ≤ length (drop start path) → Parts (length path) entries)
+  → (length (drop start path) ≡ 0 → form ≡ Inside short)
+  → (1 ≤ length (drop start path) → form ≡ Bytes (sequence (string (compact (drop start path) false) ++ short)))
+  → short ≡ child (node (64 - length path) entries (length path)) → Encodes form start entries
+led_right path start short form entries above fits below distinct parts no_way some_way is =
+  let way = drop start path in
+  let size = way_size path start above in
+  let cases : (length way ≡ 0) ⊎ (1 ≤ length way) = omega in
+  elim cases [
+    | inl nothing ↦
+        let same : length path ≡ start = omega only (size, nothing) in
+        subst (λ (f : Form). Encodes f start entries) (sym (no_way nothing))
+          (is ∙ ap (λ (n : ℕ). child (node (64 - n) entries n)) same)
+    | inr more ↦
+        let shape =
+          way_shape way start entries (under_keys path entries below) distinct more (omega only (size, fits))
+            (follow path start entries above below)
+            (subst (λ (n : ℕ). Parts n entries) (sym size) (parts more)) in
+        let same_child : short ≡ child (node (64 - (start + length way)) entries (start + length way)) =
+          is ∙ ap (λ (n : ℕ). child (node (64 - n) entries n)) (sym size) in
+        subst (λ (f : Form). Encodes f start entries) (sym (some_way more))
+          (ap (λ (s : List ℕ). sequence (string (compact way false) ++ s)) same_child ∙ sym shape)
+  ]
+
+-- A hash stands for the node if it is long enough.
+long_child : (hash bytes : List ℕ) → hash ≡ keccak256 bytes → 32 ≤ length bytes → string hash ≡ child bytes
+long_child hash bytes is long =
+  let far : ltb (length bytes) 32 ≡ false = grind only (long) in
+  ap string is ∙ sym (ap (λ (it : Bool). cond it bytes (string (keccak256 bytes))) far)
+
+known_in : (found : Option (List ℕ)) (one : List ℕ) (level : ℕ) (entries : List Entry)
+  → ((hash : List ℕ) → found ≡ some hash → one ≡ string hash) → one ≡ child (node (64 - level) entries level)
+  → Known found level entries
+known_in none _ _ _ _ _ = tt
+known_in (some hash) _ _ _ read is = sym (read hash refl) ∙ is
+
+-- One nibble further
+part_right : (path path' : List ℕ) (nibble start : ℕ) (part now : Tree) (form : Option Form) → path' ≡ path ++ [ nibble ]
+  → Right path' start part now form → (entries : List Entry) → Under path entries → Distinct start (under (length path) nibble entries)
+  → Shows part (suc (length path)) (under (length path) nibble entries)
+  → Shows now (suc (length path)) (under (length path) nibble entries)
+    × ((it : Form) → form ≡ some it → Encodes it start (under (length path) nibble entries))
+part_right path path' nibble start part now form is right entries below distinct shows =
+  let size : length path' ≡ suc (length path) = ap length is ∙ length-append path [ nibble ] ∙ omega in
+  let below' = subst (λ (p : List ℕ). Under p (under (length path) nibble entries)) (sym is) (under_part path nibble entries below) in
+  let good =
+    right (under (length path) nibble entries) below' distinct
+      (subst (λ (n : ℕ). Shows part n (under (length path) nibble entries)) (sym size) shows) in
+  (subst (λ (n : ℕ). Shows now n (under (length path) nibble entries)) size good.0 , good.1)
+
+-- ---- A branch
+
+at_child : (f : ℕ → List ℕ) (children : List (List ℕ)) (at : ℕ) {one : List ℕ} → children ≡ listed f 16 → at < 16
+  → get_elem? children at ≡ some one → one ≡ f at
+at_child f children at {one} is low found =
+  some-injective one (f at) (sym found ∙ ap (λ (l : List (List ℕ)). get_elem? l at) is ∙ at_listed f 16 at low)
+
+pub loaded-remember_all-loop-i-preserved {𝓁} : needs.loaded-remember_all-loop-i-preserved-goal {𝓁}
+loaded-remember_all-loop-i-preserved known level entries children before =
+  let i = known.loop-i.i in
+  let old = known.loop-i.parts in
+  let shows = known.loop-i.invariant level entries children before in
+  let first : known.deref_mut.result.old ≡ old = cc in
+  let part : known.element-value.value ≡ known.replace-part.result = cc in
+  let found : get_elem? old i ≡ some known.replace-part.result =
+    ap (λ (l : List Tree). get_elem? l i) (sym first) ∙ known.element-value.is ∙ ap some part in
+  let low : i < length known.args.children.now = omega only (known.if-i-len-then-i-len.is, known.len-then-i-len.ensures.value) in
+  let small : i < 16 = omega only (low, ap (λ (l : List (List ℕ)). length l) children, length-listed (part_of level entries) 16) in
+  let new : known.borrow-deref_mut-then-i-len.new ≡ set old i known.remember-deref_mut.result =
+    put_back old known.deref_mut.result.old known.borrow-deref_mut.new known.deref_mut-then-i-len.result.old
+      known.borrow-deref_mut-then-i-len.new i known.borrow-replace.new known.remember-deref_mut.result first cc cc cc in
+  let kept =
+    known.remember-deref_mut.ensures.value (suc level) (under level i entries)
+      (part_here old level i entries {part = known.replace-part.result} shows found)
+      (at_child (part_of level entries) known.args.children.now i children small known.element-children.is) in
+  subst (λ (l : List Tree). ShowParts (back l) level 0 entries) (sym new)
+    (parts_set old i level known.remember-deref_mut.result entries entries shows small (λ _ _. refl) kept)
+
+pub loaded-whole-encode-part-smaller {𝓁} : needs.loaded-whole-encode-part-smaller-goal {𝓁}
+loaded-whole-encode-part-smaller known _ =
+  let nibble = known.loop-nibble.nibble in
+  let first : known.deref_mut.result.old ≡ known.loop-nibble.parts = cc in
+  let part : known.element-value.value ≡ known.replace-part.result = cc in
+  let found : get_elem? known.args.parts nibble ≡ some known.replace-part.result =
+    sym (known.loop-nibble.invariant.1 nibble omega) ∙ ap (λ (l : List Tree). get_elem? l nibble) (sym first)
+    ∙ known.element-value.is ∙ ap some part in
+  let lower = part_less known.args.parts nibble {part = known.replace-part.result} found in
+  omega only (lower)
+
+pub loaded-whole-loop-nibble-preserved {𝓁} : needs.loaded-whole-loop-nibble-preserved-goal {𝓁}
+loaded-whole-loop-nibble-preserved known =
+  let nibble = known.loop-nibble.nibble in
+  let old = known.loop-nibble.parts in
+  let path = known.args.path.now in
+  let level = length path in
+  let inv = known.loop-nibble.invariant in
+  let now = known.encode-part.result.0 in
+  let next : known.nibble.result ≡ suc nibble = omega only (known.nibble.is) in
+  let first : known.deref_mut.result.old ≡ old = cc in
+  let part : known.element-value.value ≡ known.replace-part.result = cc in
+  let found : get_elem? old nibble ≡ some known.replace-part.result =
+    ap (λ (l : List Tree). get_elem? l nibble) (sym first) ∙ known.element-value.is ∙ ap some part in
+  let new : known.borrow-deref_mut-2.new ≡ set old nibble now =
+    put_back old known.deref_mut.result.old known.borrow-deref_mut.new known.deref_mut-2.result.old
+      known.borrow-deref_mut-2.new nibble known.borrow-replace.new now first cc cc cc in
+  let deeper : known.deref.result.now ≡ path ++ [ nibble ] = known.deref.ensures.value ∙ known.joined.ensures.value in
+  let start : known.len-2.result + 1 ≡ suc level = omega only (known.len-2.ensures.value) in
+  ( omega only (next, known.loop-nibble-test.is)
+  , λ at above.
+      ap (λ (l : List Tree). get_elem? l at) new
+      ∙ set_other old nibble at now (λ is. omega only (is, above, next)) ∙ inv.1 at (omega only (above, next))
+  , λ entries below distinct before.
+      let shows = inv.2 entries below distinct before in
+      let below_part = under level nibble entries in
+      let good =
+        part_right path known.deref.result.now nibble (known.len-2.result + 1) known.replace-part.result now
+          known.encode-part.result.1 deeper known.encode-part.ensures.value entries below
+          (subst (λ (n : ℕ). Distinct n below_part) (sym start) (distinct_under level nibble entries distinct))
+          (part_here old level nibble entries {part = known.replace-part.result} shows.0 found) in
+      let encodes : (it : Form) → known.encode-part.result.1 ≡ some it → Encodes it (suc level) below_part =
+        λ it is. subst (λ (n : ℕ). Encodes it n below_part) start (good.1 it is) in
+      let longer : (row : List (List ℕ)) (one : List ℕ) → known.loop-nibble.all ≡ true → row ≡ known.loop-nibble.row ++ [ one ]
+          → one ≡ part_of level entries nibble → row ≡ listed (part_of level entries) known.nibble.result =
+        λ row one all is right.
+          is ∙ ap₂ (λ (l : List (List ℕ)) (o : List ℕ). l ++ [ o ]) (shows.1 all) right
+          ∙ ap (listed (part_of level entries)) (sym next) in
+      ( subst (λ (l : List Tree). ShowParts (back l) level 0 entries) (sym new)
+          (parts_set old nibble level now entries entries shows.0 known.loop-nibble-test.is (λ _ _. refl) good.0)
+      , λ all.
+          elim known.match-form.branch [
+            | inl way ↦
+                let before_all : known.loop-nibble.all ≡ true = sym way.all-is ∙ all in
+                elim way.match-form-in-Some.branch [
+                  | inl one ↦
+                      way.row-is ∙ one.row-is
+                      ∙ longer one.borrow-push.new (child one.in-Bytes.field-0) before_all one.push.ensures.value
+                          (ap child (encodes (Bytes one.in-Bytes.field-0) (way.in-Some.is ∙ ap some one.in-Bytes.is)))
+                  | inr one ↦
+                      way.row-is ∙ one.row-is
+                      ∙ longer one.borrow-put.new one.in-Inside.field-0 before_all one.put.ensures.value
+                          (encodes (Inside one.in-Inside.field-0) (way.in-Some.is ∙ ap some one.in-Inside.is))
+                ]
+            | inr way ↦ absurd (true_not_false (sym all ∙ way.all-is))
+          ]
+      )
+  )
+
+pub loaded-whole-returns {𝓁} : needs.loaded-whole-returns-goal {𝓁}
+loaded-whole-returns known entries below distinct before =
+  let path = known.args.path.now in
+  let level = length path in
+  let inv = known.loop-nibble.invariant in
+  let shows = inv.2 entries below distinct before in
+  let all_done : known.loop-nibble.nibble ≡ 16 = omega only (inv.0, known.loop-nibble-test.is) in
+  let children : known.done-children.result ≡ listed (part_of level entries) 16 =
+    known.done-children.ensures.value ∙ shows.1 known.if-not-all.is ∙ ap (listed (part_of level entries)) all_done in
+  ( known.remember_all.ensures.value level entries (known.deref-3.ensures.value ∙ children) shows.0
+  , λ bytes is parts.
+      sym (some-injective _ _ is) ∙ known.branch-bytes.ensures.value
+      ∙ ap (λ (l : List (List ℕ)). sequence (joined l ++ [ 0x80 ])) (known.deref-2.ensures.value ∙ children)
+      ∙ sym (branch_shape level entries (under_keys path entries below) distinct parts) )
+-- ---- A tree
+
+pub loaded-encode-encode-part-smaller {𝓁} : needs.loaded-encode-encode-part-smaller-goal {𝓁}
+loaded-encode-encode-part-smaller known _ =
+  let parts : known.in-Fork.field-0 ≡ known.deref_mut.result.old = cc in
+  let part : known.element-value.value ≡ known.replace-part.result = cc in
+  let at = known.in-Some-lone.field-0 in
+  let found : get_elem? known.in-Fork.field-0 at ≡ some known.replace-part.result =
+    ap (λ (l : List Tree). get_elem? l at) parts ∙ known.element-value.is ∙ ap some part in
+  let lower = part_less known.in-Fork.field-0 at {part = known.replace-part.result} found in
+  let size = ap weight known.in-Fork.is in
+  omega only (lower, size)
+
+pub loaded-encode-returns-in-Some-2 {𝓁} : needs.loaded-encode-returns-in-Some-2-goal {𝓁}
+loaded-encode-returns-in-Some-2 known entries below distinct before =
+  let path = known.args.path.now in
+  let level = length path in
+  let parts = known.in-Fork.field-0 in
+  let at = known.in-Some-lone.field-0 in
+  let now = known.encode-part.result.0 in
+  let shows = shown_as _ _ level entries known.in-Fork.is before in
+  let keys = under_keys path entries below in
+  let first : known.deref_mut.result.old ≡ parts = cc in
+  let part : known.element-value.value ≡ known.replace-part.result = cc in
+  let found : get_elem? parts at ≡ some known.replace-part.result =
+    ap (λ (l : List Tree). get_elem? l at) (sym first) ∙ known.element-value.is ∙ ap some part in
+  let new : known.borrow-deref_mut-in-Some.new ≡ set parts at now =
+    put_back parts known.deref_mut.result.old known.borrow-deref_mut.new known.deref_mut-in-Some.result.old
+      known.borrow-deref_mut-in-Some.new at known.borrow-replace.new now first cc cc cc in
+  let deeper : known.deref-in-Some.result.now ≡ path ++ [ at ] =
+    known.deref-in-Some.ensures.value ∙ known.joined-in-Some.ensures.value in
+  let seen : known.deref-in-Fork.result.now ≡ parts = known.deref-in-Fork.ensures.value in
+  let whole : under level at entries ≡ entries =
+    alone parts level at entries shows.0 keys shows.3
+      (λ other one differ there.
+        known.lone.ensures.one at known.in-Some-lone.is other one differ
+          (ap (λ (l : List Tree). get_elem? l other) seen ∙ there)) in
+  let good =
+    part_right path known.deref-in-Some.result.now at known.args.start known.replace-part.result now
+      known.encode-part.result.1 deeper known.encode-part.ensures.value entries below
+      (subst (Distinct known.args.start) (sym whole) distinct)
+      (part_here parts level at entries {part = known.replace-part.result} shows.3 found) in
+  ( ( shows.0 , shows.1 , shows.2
+    , subst (λ (l : List Tree). ShowParts (back l) level 0 entries) (sym new)
+        (parts_set parts at level now entries entries shows.3 known.if-at-ge16.is (λ _ _. refl) good.0) )
+  , λ it is. subst (Encodes it known.args.start) whole (good.1 it is) )
+
+pub loaded-encode-returns-in-Some-3 {𝓁} : needs.loaded-encode-returns-in-Some-3-goal {𝓁}
+loaded-encode-returns-in-Some-3 known entries below distinct before =
+  let path = known.args.path.now in
+  let level = length path in
+  let shows = shown_as _ _ level entries known.in-Fork.is before in
+  let two = subst Two known.deref-in-Fork.ensures.value (known.lone.ensures.more known.in-None-lone.is) in
+  let hash = known.in-Some-known.field-0 in
+  let way : known.index-way.result.now ≡ drop known.args.start path = known.index-way.ensures.value in
+  let size = ap (λ (w : List ℕ). length w) way in
+  let right : string hash ≡ child (node (64 - level) entries level) =
+    subst (λ (o : Option (List ℕ)). Known o level entries) known.in-Some-known.is shows.2 in
+  ( shows
+  , λ it is.
+      subst (λ (f : Form). Encodes f known.args.start entries) (some-injective _ _ is)
+        (led_right path known.args.start known.hashed-short.result known.led_to.result entries known.requires.0 known.requires.1
+          below distinct (λ _. parted known.in-Fork.field-0 level entries shows.3 two)
+          (λ none_left. known.led_to.ensures.none (size ∙ none_left))
+          (λ more.
+            known.led_to.ensures.some (omega only (size, more))
+            ∙ ap (λ (w : List ℕ). Bytes (sequence (string (compact w false) ++ known.hashed-short.result))) way)
+          (known.hashed-short.ensures.value ∙ right)) )
+
+pub loaded-encode-returns-else-bytes {𝓁} : needs.loaded-encode-returns-else-bytes-goal {𝓁}
+loaded-encode-returns-else-bytes known entries below distinct before =
+  let path = known.args.path.now in
+  let level = length path in
+  let shows = shown_as _ _ level entries known.in-Fork.is before in
+  let apart = deep_distinct path known.args.start entries known.requires.0 below distinct in
+  let good = known.whole-parts.ensures.value entries below apart shows.3 in
+  ((shows.0 , shows.1 , tt , good.0) , λ it is. absurd (none-ne-some it is))
+
+pub loaded-encode-returns-then-len-eq0 {𝓁} : needs.loaded-encode-returns-then-len-eq0-goal {𝓁}
+loaded-encode-returns-then-len-eq0 known entries below distinct before =
+  let path = known.args.path.now in
+  let level = length path in
+  let shows = shown_as _ _ level entries known.in-Fork.is before in
+  let two = subst Two known.deref-in-Fork.ensures.value (known.lone.ensures.more known.in-None-lone.is) in
+  let apart = deep_distinct path known.args.start entries known.requires.0 below distinct in
+  let good = known.whole-parts.ensures.value entries below apart shows.3 in
+  let size = ap (λ (w : List ℕ). length w) known.index-way.ensures.value in
+  let far = way_size path known.args.start known.requires.0 in
+  let same : level ≡ known.args.start = omega only (size, far, known.if-len-eq0.is, known.len-in-Fork-2.ensures.value) in
+  let right = good.1 known.in-Some-bytes.field-0 known.in-Some-bytes.is (parted known.in-Fork.field-0 level entries shows.3 two) in
+  ( (shows.0 , shows.1 , tt , good.0)
+  , λ it is.
+      subst (λ (f : Form). Encodes f known.args.start entries) (some-injective _ _ is)
+        (right ∙ ap (λ (n : ℕ). node (64 - n) entries n) same) )
+
+pub loaded-encode-returns-then-is_branch {𝓁} : needs.loaded-encode-returns-then-is_branch-goal {𝓁}
+loaded-encode-returns-then-is_branch known entries below distinct before =
+  let path = known.args.path.now in
+  let level = length path in
+  let start = known.args.start in
+  let shows = shown_as _ _ level entries known.in-Away.is before in
+  let hash = known.in-Away.field-0 in
+  let short = known.hashed-then-is_branch.result in
+  let way : known.index-way.result.now ≡ drop start path = known.index-way.ensures.value in
+  let size = ap (λ (w : List ℕ). length w) way in
+  let right : string hash ≡ child (node (64 - level) entries level) =
+    long_child hash (node (64 - level) entries level) shows.0 shows.1 in
+  ( shows
+  , λ it is.
+      subst (λ (f : Form). Encodes f start entries) (some-injective _ _ is)
+        (led_right path start short known.led_to-form.result entries known.requires.0 known.requires.1 below distinct
+          (λ more.
+            elim known.after-if-len-eq0-in-Away.branch [
+              | inl way ↦ absurd (omega only (more, size, way.if-len-eq0-in-Away.is, known.len-in-Away.ensures.value))
+              | inr way ↦ shows.2 way.if-is_branch.is
+            ])
+          (λ none_left. known.led_to-form.ensures.none (size ∙ none_left))
+          (λ more.
+            known.led_to-form.ensures.some (omega only (size, more))
+            ∙ ap (λ (w : List ℕ). Bytes (sequence (string (compact w false) ++ short))) way)
+          (known.hashed-then-is_branch.ensures.value ∙ right)) )
+
+pub loaded-encode-returns {𝓁} : needs.loaded-encode-returns-goal {𝓁}
+loaded-encode-returns known entries below distinct before =
+  let path = known.args.path.now in
+  let level = length path in
+  let start = known.args.start in
+  let above = known.requires.0 in
+  let keys = under_keys path entries below in
+  let way_is : known.index-way.result.now ≡ drop start path = known.index-way.ensures.value in
+  let size = ap (λ (w : List ℕ). length w) way_is in
+  elim known.match-tree.branch [
+    | inl way ↦
+        let nothing : entries ≡ [] = shown_as _ _ level entries way.in-Empty.is before in
+        good_as path start entries (ap (λ it. it.0) way.value-is) (ap (λ it. it.1) way.value-is)
+          ( nothing
+          , λ it is.
+              subst (λ (f : Form). Encodes f start entries) (some-injective _ _ is)
+                (way.vec!from_array.ensures.value ∙ ap (λ (es : List Entry). node (64 - start) es start) (sym nothing)) )
+    | inr (inl way) ↦
+        let shows = shown_as _ _ level entries way.in-Leaf.is before in
+        let rest = way.in-Leaf.field-0 in
+        let value = way.in-Leaf.field-1 in
+        let whole_way : way.deref-in-Leaf.result.now ≡ drop start path ++ rest =
+          way.deref-in-Leaf.ensures.value ∙ way.joined.ensures.value ∙ ap₂ (λ (a b : List ℕ). a ++ b) way_is way.deref.ensures.value in
+        good_as path start entries (ap (λ it. it.0) way.value-is) (ap (λ it. it.1) way.value-is)
+          ( shows
+          , λ it is.
+              subst (λ (f : Form). Encodes f start entries) (some-injective _ _ is)
+                (way.leaf-bytes.ensures.value
+                ∙ ap₂ (λ (w v : List ℕ). sequence (string (compact w true) ++ string v)) whole_way way.deref-in-Leaf-2.ensures.value
+                ∙ sym (leaf_shape path rest value start entries shows.0 above below shows.1 shows.2 shows.3)) )
+    | inr (inr (inl way)) ↦
+        let shows = shown_as _ _ level entries way.in-Long.is before in
+        let more = way.in-Long.field-0 in
+        let whole_way : way.deref-in-Long-2.result.now ≡ path ++ more =
+          way.deref-in-Long-2.ensures.value ∙ way.joined-in-Long.ensures.value
+          ∙ ap (λ (b : List ℕ). path ++ b) way.deref-in-Long.ensures.value in
+        let far : length way.deref-in-Long-2.result.now ≡ level + length more =
+          ap (λ (w : List ℕ). length w) whole_way ∙ length-append path more in
+        let inner : way.in-Long.field-1 ≡ way.deref_move-below.result = cc in
+        let good =
+          way.encode-below.ensures.value entries
+            (subst (λ (p : List ℕ). Under p entries) (sym whole_way) (under_way path more entries below shows.3)) distinct
+            (subst (λ (t : Tree). Shows t (length way.deref-in-Long-2.result.now) entries) inner
+              (subst (λ (n : ℕ). Shows way.in-Long.field-1 n entries) (sym far) shows.4)) in
+        good_as path start entries (ap (λ it. it.0) way.value-is) (ap (λ it. it.1) way.value-is)
+          ( ( shows.0 , shows.1 , shows.2 , shows.3
+            , subst (λ (t : Tree). Shows t (level + length more) entries) (sym way.new.ensures.value)
+                (subst (λ (n : ℕ). Shows way.encode-below.result.0 n entries) far good.0) )
+          , good.1 )
+    | inr (inr (inr (inl way))) ↦
+        let shows = shown_as _ _ level entries way.in-Fork.is before in
+        let two = subst Two way.deref-in-Fork.ensures.value (way.lone.ensures.more way.in-None-lone.is) in
+        let apart = deep_distinct path start entries above below distinct in
+        let good = way.whole-parts.ensures.value entries below apart shows.3 in
+        let parts_way = parted way.in-Fork.field-0 level entries shows.3 two in
+        let bytes : way.deref-in-Fork-2.result.now ≡ node (64 - level) entries level =
+          way.deref-in-Fork-2.ensures.value ∙ good.1 way.in-Some-bytes.field-0 way.in-Some-bytes.is parts_way in
+        let short : way.of-short.result ≡ child (node (64 - level) entries level) = way.of-short.ensures.value ∙ ap child bytes in
+        good_as path start entries (ap (λ it. it.0) way.value-is) (ap (λ it. it.1) way.value-is)
+          ( ( shows.0 , shows.1
+            , known_in way.hash_in.result way.all.result.now level entries way.hash_in.ensures.found (way.all.ensures.value ∙ short)
+            , good.0 )
+          , λ it is.
+              subst (λ (f : Form). Encodes f start entries) (some-injective _ _ is)
+                (led_right path start way.of-short.result way.led_to-in-Fork.result entries above known.requires.1 below distinct
+                  (λ _. parts_way)
+                  (λ none_left. way.led_to-in-Fork.ensures.none (size ∙ none_left))
+                  (λ some_left.
+                    way.led_to-in-Fork.ensures.some (omega only (size, some_left))
+                    ∙ ap (λ (w : List ℕ). Bytes (sequence (string (compact w false) ++ way.of-short.result))) way_is)
+                  short) )
+    | inr (inr (inr (inr way))) ↦
+        let shows = shown_as _ _ level entries way.in-Away.is before in
+        good_as path start entries (ap (λ it. it.0) way.value-is) (ap (λ it. it.1) way.value-is)
+          (shows , λ it is. absurd (none-ne-some it is))
+  ]

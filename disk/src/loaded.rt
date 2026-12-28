@@ -1,0 +1,625 @@
+//! A trie of which only a part is loaded: what it has for a key, changes to it, and its root
+//!
+//! What isn't loaded stands there as its hash and the place of its record. Whoever needs more of it is told which
+//! record to read. A branch may keep a single part after others are gone, so taking a key out never asks for what
+//! stands beside it. Only the root needs that, and by then another key may have come. reth and ethrex shorten at once.
+
+use keccak::keccak256;
+use rlp::{item, list, put_list, put_string, string};
+use std::mem;
+use trie::{compact, extension, put_all, shared, Row, Short, FULL};
+
+use crate::nodes::{goes, unpack};
+use crate::records::read_record;
+use crate::walks::place_at;
+
+ghost { from Rattle.disk.specs.Lemmas.Shapes use Encodes, Under };
+ghost { from Rattle.disk.specs.Lemmas.Views use part_of };
+ghost { from Rattle.disk.types use Empty, loaded-Tree-list-back as as_list };
+ghost { from Rattle.keccak.specs use keccak256 };
+ghost { from Rattle.rlp.specs use sequence, string };
+ghost {
+    from Rattle.trie.specs use All, Distinct, Entry, IsKey, child, compact, find, joined, listed, node, shared,
+        with_entry,
+        without
+};
+ghost { from native.List use drop, get_elem?, length, set };
+
+/// The keys that go on from some level on
+#[derive(Drop)]
+pub(crate) enum Tree {
+    /// There are none.
+    Empty,
+    /// One key, with the rest of it and its value
+    Leaf(Vec<u8>, Vec<u8>),
+    /// All keys go on with these nibbles.
+    Long(Vec<u8>, Box<Tree>),
+    /// A part for each nibble that may come next, and the hash of the node if that is known
+    Fork(Vec<Tree>, Option<[u8; 32]>),
+    /// They aren't loaded. This is the hash of their node, the place of its record, and whether it is known to be a
+    /// branch.
+    Away([u8; 32], u64, bool),
+}
+
+/// What the tree has for a key, or the level and the place of the record that is missing
+pub(crate) fn get(tree: &Tree, path: &[u8], level: usize) -> Result<Option<Vec<u8>>, (usize, u64)>
+    requires { IsKey path.now × (level ≤ 64) }
+    ensures {
+        (entries : List Entry) → specs.Below path.now level entries → specs.Shows tree.now level entries →
+        (answer : _) → result ≡ Ok answer → answer ≡ find path.now entries
+    }
+{
+    match tree {
+        Tree::Empty => Ok(None),
+        Tree::Leaf(way, value) => {
+            if goes(path, level, way) {
+                return Ok(Some(value.to_vec()));
+            }
+            Ok(None)
+        }
+        Tree::Long(way, below) => {
+            if goes(path, level, way) {
+                return get(below, path, level + way.len());
+            }
+            Ok(None)
+        }
+        Tree::Fork(parts, _) => {
+            if level >= 64 {
+                return Ok(None);
+            }
+            let nibble = path[level] as usize;
+            if nibble >= parts.len() {
+                return Ok(None);
+            }
+            get(&parts[nibble], path, level + 1)
+        }
+        Tree::Away(_, place, _) => Err((level, *place)),
+    }
+}
+
+/// 16 parts without keys
+fn no_parts() -> Vec<Tree>
+    ensures { (length result ≡ 16) × ((at : ℕ) → at < 16 → get_elem? result at ≡ Some Empty) }
+{
+    let mut parts = Vec::with_capacity(16);
+    while parts.len() < 16 {
+        parts.push(Tree::Empty);
+    }
+    parts
+}
+
+/// The parts with another one for this nibble
+fn with_part(parts: Vec<Tree>, nibble: u8, part: Tree) -> Vec<Tree>
+    ensures { nibble < length parts → result ≡ set parts nibble part }
+{
+    let mut parts = parts;
+    if (nibble as usize) < parts.len() {
+        parts[nibble as usize] = part;
+    }
+    parts
+}
+
+/// The tree with nibbles in front, if there are any
+fn long(way: Vec<u8>, below: Tree) -> Tree
+    ensures none { length way ≡ 0 → result ≡ below }
+    ensures some { 1 ≤ length way → result ≡ types.Long way below }
+{
+    if way.len() == 0 { below } else { Tree::Long(way, Box::new(below)) }
+}
+
+/// Adds a key to keys that all go on with `way`, of which it shares the first `far` nibbles. `old` has what comes
+/// after one nibble more.
+fn split(way: &[u8], far: usize, old: Tree, path: &[u8], level: usize, value: Vec<u8>) -> Tree
+    requires { IsKey path.now × (level + length way.now ≤ 64) × (far < length way.now) }
+    requires { far ≡ shared way.now (drop level path.now) }
+    ensures {
+        (entries : List Entry) → specs.Below path.now level entries → 1 ≤ length entries →
+        All (specs.Follows way.now level) entries → specs.Shows old (level + far + 1) entries →
+        specs.Shows result level (with_entry path.now value entries)
+    }
+{
+    let new = Tree::Leaf(path[level + far + 1..].to_vec(), value);
+    let parts = with_part(no_parts(), way[far], old);
+    let parts = with_part(parts, path[level + far], new);
+    long(way[..far].to_vec(), Tree::Fork(parts, None))
+}
+
+/// The tree with a value for a key. If something is missing for that, then the tree is as before, and this is the level
+/// and the place of the record.
+pub(crate) fn put(tree: Tree, path: &[u8], level: usize, value: Vec<u8>) -> (Tree, Option<(usize, u64)>)
+    requires { IsKey path.now × (level ≤ 64) }
+    ensures done {
+        (entries : List Entry) → specs.Below path.now level entries → specs.Shows tree level entries →
+        result.1 ≡ None → specs.Shows result.0 level (with_entry path.now value entries)
+    }
+    ensures missing {
+        (entries : List Entry) → specs.Below path.now level entries → specs.Shows tree level entries →
+        (need : _) → result.1 ≡ Some need → specs.Shows result.0 level entries
+    }
+{
+    match tree {
+        Tree::Empty => (Tree::Leaf(path[level..].to_vec(), value), None),
+        Tree::Leaf(way, old) => {
+            if goes(path, level, &way) {
+                return (Tree::Leaf(way, value), None);
+            }
+            let far = shared(&way, &path[level..], 0);
+            if far >= way.len() || level + way.len() > 64 {
+                return (Tree::Leaf(way, old), None);
+            }
+            let rest = Tree::Leaf(way[far + 1..].to_vec(), old);
+            (split(&way, far, rest, path, level, value), None)
+        }
+        Tree::Long(way, below) => {
+            if level + way.len() > 64 {
+                return (Tree::Long(way, below), None);
+            }
+            if goes(path, level, &way) {
+                let (below, need) = put(*below, path, level + way.len(), value);
+                return (Tree::Long(way, Box::new(below)), need);
+            }
+            let far = shared(&way, &path[level..], 0);
+            if far >= way.len() {
+                return (Tree::Long(way, below), None);
+            }
+            let rest = long(way[far + 1..].to_vec(), *below);
+            (split(&way, far, rest, path, level, value), None)
+        }
+        Tree::Fork(mut parts, known) => {
+            if level >= 64 {
+                return (Tree::Fork(parts, known), None);
+            }
+            let nibble = path[level] as usize;
+            if nibble >= parts.len() {
+                return (Tree::Fork(parts, known), None);
+            }
+            let part = mem::replace(&mut parts[nibble], Tree::Empty);
+            let (part, need) = put(part, path, level + 1, value);
+            parts[nibble] = part;
+            let known = if need.is_none() { None } else { known };
+            (Tree::Fork(parts, known), need)
+        }
+        Tree::Away(hash, place, is_branch) => (Tree::Away(hash, place, is_branch), Some((level, place))),
+    }
+}
+
+fn empty(tree: &Tree) -> bool
+    ensures all { result ≡ true → tree.now ≡ Empty }
+    ensures one { result ≡ false → tree.now ≢ Empty }
+{
+    match tree {
+        Tree::Empty => true,
+        _ => false,
+    }
+}
+
+/// Whether there is no key below any of these
+fn bare(parts: &[Tree]) -> bool
+    ensures all { result ≡ true → (at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part → part ≡ Empty }
+    ensures one { result ≡ false → (at : ℕ) × (part : types.loaded-Tree) × (get_elem? parts.now at ≡ Some part) × (part ≢ Empty) }
+{
+    let mut i = 0;
+    while i < parts.len() {
+        if !empty(&parts[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The tree without a key. If something is missing for that, then the tree is as before, and this is the level and the
+/// place of the record.
+pub(crate) fn remove(tree: Tree, path: &[u8], level: usize) -> (Tree, Option<(usize, u64)>)
+    requires { IsKey path.now × (level ≤ 64) }
+    ensures done {
+        (entries : List Entry) → specs.Below path.now level entries → specs.Shows tree level entries →
+        result.1 ≡ None → specs.Shows result.0 level (without path.now entries)
+    }
+    ensures missing {
+        (entries : List Entry) → specs.Below path.now level entries → specs.Shows tree level entries →
+        (need : _) → result.1 ≡ Some need → specs.Shows result.0 level entries
+    }
+{
+    match tree {
+        Tree::Empty => (Tree::Empty, None),
+        Tree::Leaf(way, value) => {
+            if goes(path, level, &way) {
+                return (Tree::Empty, None);
+            }
+            (Tree::Leaf(way, value), None)
+        }
+        Tree::Long(way, below) => {
+            if goes(path, level, &way) && level + way.len() <= 64 {
+                let (below, need) = remove(*below, path, level + way.len());
+                if empty(&below) {
+                    return (Tree::Empty, need);
+                }
+                return (Tree::Long(way, Box::new(below)), need);
+            }
+            (Tree::Long(way, below), None)
+        }
+        Tree::Fork(mut parts, known) => {
+            if level >= 64 {
+                return (Tree::Fork(parts, known), None);
+            }
+            let nibble = path[level] as usize;
+            if nibble >= parts.len() {
+                return (Tree::Fork(parts, known), None);
+            }
+            let part = mem::replace(&mut parts[nibble], Tree::Empty);
+            let (part, need) = remove(part, path, level + 1);
+            parts[nibble] = part;
+            if need.is_some() {
+                return (Tree::Fork(parts, known), need);
+            }
+            if bare(&parts) {
+                return (Tree::Empty, None);
+            }
+            (Tree::Fork(parts, None), None)
+        }
+        Tree::Away(hash, place, is_branch) => (Tree::Away(hash, place, is_branch), Some((level, place))),
+    }
+}
+
+/// The hash that stands here for a node, if one does
+pub(crate) fn hash_in(one: &[u8]) -> Option<[u8; 32]>
+    ensures found { (hash : _) → result ≡ Some hash → one.now ≡ string hash }
+    ensures whole { (hash : List ℕ) → length hash ≡ 32 → one.now ≡ string hash → result ≡ Some hash }
+{
+    let (found, rest) = string(one)?;
+    if found.len() != 32 || rest.len() != 0 {
+        return None;
+    }
+    let mut hash = [0; 32];
+    hash.copy_from_slice(found);
+    Some(hash)
+}
+
+/// What isn't loaded, from the place where its hash stands in the node above
+fn away(one: &[u8], place: u64, is_branch: bool) -> Option<Tree>
+    ensures {
+        (hash : List ℕ) → length hash ≡ 32 → one.now ≡ string hash → result ≡ Some (types.Away hash place is_branch)
+    }
+{
+    Some(Tree::Away(hash_in(one)?, place, is_branch))
+}
+
+/// The tree of a node. What stands in the node as a hash isn't loaded, and `places` says where it is.
+fn open(bytes: &[u8], places: &[u8]) -> Option<Tree>
+    ensures {
+        (level : ℕ) (entries : List Entry) → All (λ (it : Entry). IsKey it.path) entries → Distinct level entries →
+        bytes.now ≡ node (64 - level) entries level → (it : _) × (result ≡ Some it) × specs.Shows it level entries
+    }
+{
+    if bytes.len() == 1 {
+        return Some(Tree::Empty);
+    }
+    let (items, _) = list(bytes)?;
+    let (first, rest) = item(items)?;
+    let (second, others) = item(rest)?;
+    if others.len() == 0 {
+        let (is_leaf, way) = unpack(string(first)?.0);
+        if is_leaf {
+            return Some(Tree::Leaf(way, string(second)?.0.to_vec()));
+        }
+        let below = if second.len() == 33 {
+            away(second, place_at(places, 0), true)?
+        } else if second.len() < bytes.len() {
+            open(second, places)?
+        } else {
+            return None;
+        };
+        return Some(Tree::Long(way, Box::new(below)));
+    }
+    let mut parts = Vec::with_capacity(16);
+    let mut left = items;
+    let mut hashes = 0;
+    while parts.len() < 16 {
+        let (one, after) = item(left)?;
+        let part = if one.len() == 33 {
+            hashes += 1;
+            away(one, place_at(places, hashes - 1), false)?
+        } else if one.len() < bytes.len() {
+            open(one, places)?
+        } else {
+            return None;
+        };
+        parts.push(part);
+        left = after;
+    }
+    Some(Tree::Fork(parts, None))
+}
+
+/// The tree that keeps in mind how its node stands in the one above, as far as that is of use
+fn remember(tree: Tree, short: &Short) -> Tree
+    ensures {
+        (level : ℕ) (entries : List Entry) → specs.Shows tree level entries →
+        short.now ≡ child (node (64 - level) entries level) → specs.Shows result level entries
+    }
+{
+    match tree {
+        Tree::Empty => Tree::Empty,
+        Tree::Leaf(way, value) => Tree::Leaf(way, value),
+        Tree::Long(way, below) => Tree::Long(way, below),
+        Tree::Fork(parts, _) => Tree::Fork(parts, hash_in(short.all())),
+        Tree::Away(hash, place, is_branch) => Tree::Away(hash, place, is_branch),
+    }
+}
+
+/// The tree of the node with this hash, if the record holds that node
+pub(crate) fn opened(input: &[u8], hash: &[u8; 32]) -> Option<Tree>
+    ensures {
+        (level : ℕ) (entries : List Entry) → All (λ (it : Entry). IsKey it.path) entries → Distinct level entries →
+        hash.now ≡ keccak256 (node (64 - level) entries level) →
+        specs.Unforged input.now (node (64 - level) entries level) →
+        (it : _) → result ≡ Some it → specs.Shows it level entries
+    }
+{
+    let (node, places) = read_record(input)?;
+    if keccak256(&node) != *hash {
+        return None;
+    }
+    Some(remember(open(&node, places)?, &Short::of(&node)))
+}
+
+/// The tree with a record that was read, and whether it fits. It belongs where this key leads to something that isn't
+/// loaded. If the record doesn't hold the node with the right hash, then the tree is as before.
+pub(crate) fn fill(tree: Tree, path: &[u8], level: usize, input: &[u8]) -> (Tree, bool)
+    requires { IsKey path.now × (level ≤ 64) }
+    ensures {
+        (entries : List Entry) → specs.Below path.now level entries → Distinct level entries →
+        specs.Shows tree level entries →
+        ((deep : ℕ) → level ≤ deep → deep ≤ 64 → specs.Unforged input.now (specs.node_at path.now deep entries)) →
+        specs.Shows result.0 level entries
+    }
+{
+    match tree {
+        Tree::Empty => (Tree::Empty, false),
+        Tree::Leaf(way, value) => (Tree::Leaf(way, value), false),
+        Tree::Long(way, below) => {
+            if goes(path, level, &way) && level + way.len() <= 64 {
+                let (below, fits) = fill(*below, path, level + way.len(), input);
+                return (Tree::Long(way, Box::new(below)), fits);
+            }
+            (Tree::Long(way, below), false)
+        }
+        Tree::Fork(mut parts, known) => {
+            if level >= 64 {
+                return (Tree::Fork(parts, known), false);
+            }
+            let nibble = path[level] as usize;
+            if nibble >= parts.len() {
+                return (Tree::Fork(parts, known), false);
+            }
+            let part = mem::replace(&mut parts[nibble], Tree::Empty);
+            let (part, fits) = fill(part, path, level + 1, input);
+            parts[nibble] = part;
+            (Tree::Fork(parts, known), fits)
+        }
+        Tree::Away(hash, place, is_branch) => {
+            let Some(tree) = opened(input, &hash) else {
+                return (Tree::Away(hash, place, is_branch), false);
+            };
+            (tree, true)
+        }
+    }
+}
+
+/// The only part that may have keys, or nothing if at least two have
+fn lone(parts: &[Tree]) -> Option<usize>
+    ensures one {
+        (at : ℕ) → result ≡ Some at → (other : ℕ) (part : _) → other ≢ at → get_elem? parts.now other ≡ Some part →
+        part ≡ Empty
+    }
+    ensures more {
+        result ≡ None →
+        (a b : ℕ) × (a ≢ b) × (one two : types.loaded-Tree) × (get_elem? parts.now a ≡ Some one) × (one ≢ Empty) ×
+        (get_elem? parts.now b ≡ Some two) × (two ≢ Empty)
+    }
+{
+    let mut first = 0;
+    while first < parts.len() && empty(&parts[first]) {
+        first += 1;
+    }
+    let mut next = first;
+    while next < parts.len() {
+        if next > first && !empty(&parts[next]) {
+            return None;
+        }
+        next += 1;
+    }
+    Some(first)
+}
+
+fn joined(front: &[u8], back: &[u8]) -> Vec<u8>
+    ensures { result ≡ front.now ++ back.now }
+{
+    let mut all = Vec::with_capacity(64);
+    all.extend_from_slice(front);
+    all.extend_from_slice(back);
+    all
+}
+
+/// The node of one key, of which this is the rest
+fn leaf(way: &[u8], value: &[u8]) -> Vec<u8>
+    ensures { result ≡ sequence (string (compact way.now true) ++ string value.now) }
+{
+    let mut inside = Vec::with_capacity(40 + value.len());
+    put_string(&mut inside, &compact(way, true));
+    put_string(&mut inside, value);
+    let mut out = Vec::new();
+    put_list(&mut out, &inside);
+    out
+}
+
+/// The node of a branch with these children and no value of its own
+fn branch(children: &[Short]) -> Vec<u8>
+    ensures { result ≡ sequence (joined children.now ++ [ 0x80 ]) }
+{
+    let mut inside = Vec::with_capacity(FULL);
+    put_all(&mut inside, children);
+    inside.push(0x80);
+    let mut out = Vec::new();
+    put_list(&mut out, &inside);
+    out
+}
+
+/// The node of some keys: its bytes, or only how it stands in the node above
+#[derive(Drop)]
+pub(crate) enum Form {
+    Bytes(Vec<u8>),
+    Inside(Short),
+}
+
+/// A record that has to be read: any key that leads to it, and its place
+#[derive(Drop)]
+pub struct Need {
+    pub key: [u8; 32],
+    pub place: u64,
+}
+
+/// A key that starts with these nibbles
+fn key_with(way: &[u8]) -> [u8; 32] {
+    let mut key = [0; 32];
+    let mut i = 0;
+    while i < 32 {
+        let high = if 2 * i < way.len() { way[2 * i] % 16 } else { 0 };
+        let low = if 2 * i + 1 < way.len() { way[2 * i + 1] % 16 } else { 0 };
+        key[i] = high * 16 + low;
+        i += 1;
+    }
+    key
+}
+
+/// Notes how each part stands in the branch.
+fn remember_all(parts: Vec<Tree>, children: &[Short]) -> Vec<Tree>
+    ensures {
+        (level : ℕ) (entries : List Entry) → children.now ≡ listed (part_of level entries) 16 →
+        specs.ShowParts (as_list parts) level 0 entries → specs.ShowParts (as_list result) level 0 entries
+    }
+{
+    let mut parts = parts;
+    let mut i = 0;
+    while i < parts.len() && i < children.len() {
+        let part = mem::replace(&mut parts[i], Tree::Empty);
+        parts[i] = remember(part, &children[i]);
+        i += 1;
+    }
+    parts
+}
+
+/// The node as it stands below these nibbles, if there are any
+fn led_to(way: &[u8], short: Short) -> Form
+    ensures none { length way.now ≡ 0 → result ≡ types.Inside short }
+    ensures some {
+        1 ≤ length way.now → result ≡ types.Bytes (sequence (string (compact way.now false) ++ short))
+    }
+{
+    if way.len() == 0 { Form::Inside(short) } else { Form::Bytes(extension(way, &short)) }
+}
+
+/// The node of a branch, from the parts of its tree. They come back with the hashes that were found.
+fn whole(parts: Vec<Tree>, path: &[u8], needs: &mut Vec<Need>) -> (Vec<Tree>, Option<Vec<u8>>)
+    requires { length path.now < 64 }
+    ensures {
+        (entries : List Entry) → Under path.now entries → Distinct (length path.now) entries →
+        specs.ShowParts (as_list parts) (length path.now) 0 entries →
+        specs.ShowParts (as_list result.0) (length path.now) 0 entries ×
+        ((bytes : _) → result.1 ≡ Some bytes → specs.Parts (length path.now) entries →
+        bytes ≡ node (64 - length path.now) entries (length path.now))
+    }
+{
+    let mut parts = parts;
+    let mut row = Row::new();
+    let mut all = true;
+    let mut nibble: usize = 0;
+    while nibble < 16 {
+        if nibble >= parts.len() {
+            return (parts, None);
+        }
+        let part = mem::replace(&mut parts[nibble], Tree::Empty);
+        let (part, form) = encode(part, &joined(path, &[nibble as u8]), path.len() + 1, needs);
+        parts[nibble] = part;
+        match form {
+            Some(Form::Bytes(bytes)) => row.push(bytes),
+            Some(Form::Inside(short)) => row.put(short),
+            None => all = false,
+        }
+        nibble += 1;
+    }
+    if !all {
+        return (parts, None);
+    }
+    let children = row.done();
+    let bytes = branch(&children);
+    (remember_all(parts, &children), Some(bytes))
+}
+
+/// The node of the keys below, seen from the level `start`. All of them start with `path`. The tree comes back with
+/// the hashes that were found. If something is missing, it is added to `needs`: a node that isn't loaded may have to
+/// become one with the nibbles above it, now that nothing stands beside it.
+pub(crate) fn encode(tree: Tree, path: &[u8], start: usize, needs: &mut Vec<Need>) -> (Tree, Option<Form>)
+    requires { (start ≤ length path.now) × (length path.now ≤ 64) }
+    ensures {
+        (entries : List Entry) → Under path.now entries → Distinct start entries →
+        specs.Shows tree (length path.now) entries →
+        specs.Shows result.0 (length path.now) entries ×
+        ((form : _) → result.1 ≡ Some form → Encodes form start entries)
+    }
+{
+    let level = path.len();
+    let way = &path[start..];
+    match tree {
+        Tree::Empty => (Tree::Empty, Some(Form::Bytes(vec![0x80]))),
+        Tree::Leaf(rest, value) => {
+            let bytes = leaf(&joined(way, &rest), &value);
+            (Tree::Leaf(rest, value), Some(Form::Bytes(bytes)))
+        }
+        Tree::Long(more, below) => {
+            if more.len() > 64 - level {
+                return (Tree::Long(more, below), None);
+            }
+            let (below, form) = encode(*below, &joined(path, &more), start, needs);
+            (Tree::Long(more, Box::new(below)), form)
+        }
+        Tree::Fork(mut parts, known) => {
+            if level >= 64 {
+                return (Tree::Fork(parts, known), None);
+            }
+            if let (true, Some(hash)) = (way.len() == 0, known) {
+                return (Tree::Fork(parts, known), Some(Form::Inside(Short::hashed(&hash))));
+            }
+            if let Some(at) = lone(&parts) {
+                if at >= 16 || at >= parts.len() {
+                    return (Tree::Fork(parts, known), None);
+                }
+                let part = mem::replace(&mut parts[at], Tree::Empty);
+                let (part, form) = encode(part, &joined(path, &[at as u8]), start, needs);
+                parts[at] = part;
+                return (Tree::Fork(parts, known), form);
+            }
+            if let Some(hash) = known {
+                let short = Short::hashed(&hash);
+                return (Tree::Fork(parts, known), Some(led_to(way, short)));
+            }
+            let (parts, bytes) = whole(parts, path, needs);
+            let Some(bytes) = bytes else {
+                return (Tree::Fork(parts, None), None);
+            };
+            if way.len() == 0 {
+                return (Tree::Fork(parts, None), Some(Form::Bytes(bytes)));
+            }
+            let short = Short::of(&bytes);
+            (Tree::Fork(parts, hash_in(short.all())), Some(led_to(way, short)))
+        }
+        Tree::Away(hash, place, is_branch) => {
+            if way.len() == 0 || is_branch {
+                let form = led_to(way, Short::hashed(&hash));
+                return (Tree::Away(hash, place, is_branch), Some(form));
+            }
+            needs.push(Need { key: key_with(path), place });
+            (Tree::Away(hash, place, is_branch), None)
+        }
+    }
+}

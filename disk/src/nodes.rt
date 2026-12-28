@@ -18,7 +18,7 @@ pub enum Turn<'a> {
 }
 
 /// The nibbles that a node has two to a byte, and whether it is a leaf. EELS: the inverse of nibble_list_to_compact
-fn unpack(packed: &[u8]) -> (bool, Vec<u8>)
+pub(crate) fn unpack(packed: &[u8]) -> (bool, Vec<u8>)
     ensures {
         (way : List ℕ) (is_leaf : Bool) → AllNibbles way → packed.now ≡ compact way is_leaf → result ≡ (is_leaf , way)
     }
@@ -39,7 +39,7 @@ fn unpack(packed: &[u8]) -> (bool, Vec<u8>)
 }
 
 /// Whether `path` goes on with `way` from `level` on
-fn goes(path: &[u8], level: usize, way: &[u8]) -> bool
+pub(crate) fn goes(path: &[u8], level: usize, way: &[u8]) -> bool
     requires { level ≤ length path.now }
     ensures { (result ≡ true) ↔ specs.Starts way.now (drop level path.now) }
 {

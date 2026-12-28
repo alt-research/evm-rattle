@@ -8,6 +8,7 @@ mod paths;
 mod rows;
 mod tests;
 
-pub use kept::{key_of, Kept};
+pub use kept::{extension, key_of, Kept};
 pub use nodes::{ordered_root, root, Entry};
-pub use paths::nibbles;
+pub use paths::{compact, nibbles, shared};
+pub use rows::{put_all, Row, Short, FULL};

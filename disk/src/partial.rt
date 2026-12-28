@@ -1,0 +1,177 @@
+//! A trie on a disk that is loaded only where it is needed
+//!
+//! A call that needs a record which isn't loaded says which one, and changes nothing. Whoever keeps the disk reads it,
+//! hands it to `fill`, and calls again. So reading stays outside of the code that is proved, and many records can be
+//! read at once.
+
+use keccak::keccak256;
+use std::mem;
+use trie::key_of;
+
+use crate::loaded::{encode, fill, get, hash_in, opened, put, remove, Form, Need, Tree};
+
+ghost { from Rattle.disk.specs.Lemmas.Shapes use Encodes };
+ghost { from Rattle.keccak.specs use keccak256 };
+ghost {
+    from Rattle.trie.specs use Entry, find, nibbles, node, root as root_of, with_entry, without
+};
+
+/// The first node of the trie, or its hash and the place of its record
+#[derive(Drop)]
+pub(crate) enum Top {
+    Closed([u8; 32], u64),
+    Opened(Tree),
+}
+
+/// A trie of which only a part is loaded
+#[derive(Drop)]
+pub struct Partial {
+    top: Top,
+}
+
+/// The hash of the first node
+fn hash_of(form: &Form) -> [u8; 32]
+    ensures { (entries : List Entry) → Encodes form.now 0 entries → result ≡ keccak256 (node 64 entries 0) }
+{
+    match form {
+        Form::Bytes(bytes) => keccak256(bytes),
+        Form::Inside(short) => match hash_in(short.all()) {
+            Some(hash) => hash,
+            None => keccak256(short.all()),
+        },
+    }
+}
+
+impl Partial {
+    /// The trie with this root, whose record is at this place
+    pub fn new(root: [u8; 32], place: u64) -> Partial
+        ensures { (entries : List Entry) → specs.Keyed entries → root ≡ root_of entries → specs.Stands result entries }
+    {
+        Partial { top: Top::Closed(root, place) }
+    }
+
+    /// The trie without keys
+    pub fn empty() -> Partial
+        ensures { specs.Stands result [] }
+    {
+        Partial { top: Top::Opened(Tree::Empty) }
+    }
+
+    /// What the trie has for a key, or the record that is missing
+    pub fn get(&self, key: &[u8; 32]) -> Result<Option<Vec<u8>>, Need>
+        ensures {
+            (entries : List Entry) → specs.Stands self.now entries →
+            (answer : _) → result ≡ Ok answer → answer ≡ find (nibbles key.now) entries
+        }
+    {
+        match &self.top {
+            Top::Closed(_, place) => Err(Need { key: *key, place: *place }),
+            Top::Opened(tree) => match get(tree, &key_of(key), 0) {
+                Ok(answer) => Ok(answer),
+                Err((_, place)) => Err(Need { key: *key, place }),
+            },
+        }
+    }
+
+    /// Sets the value of a key. If a record is missing for that, then this is the one, and nothing has changed.
+    pub fn put(&mut self, key: &[u8; 32], value: Vec<u8>) -> Option<Need>
+        ensures done {
+            (entries : List Entry) → specs.Stands self.old entries → result ≡ None →
+            specs.Stands self.new (with_entry (nibbles key.now) value entries)
+        }
+        ensures missing {
+            (entries : List Entry) → specs.Stands self.old entries → (need : _) → result ≡ Some need →
+            specs.Stands self.new entries
+        }
+    {
+        match mem::replace(&mut self.top, Top::Opened(Tree::Empty)) {
+            Top::Closed(root, place) => {
+                self.top = Top::Closed(root, place);
+                Some(Need { key: *key, place })
+            }
+            Top::Opened(tree) => {
+                let (tree, need) = put(tree, &key_of(key), 0, value);
+                self.top = Top::Opened(tree);
+                let (_, place) = need?;
+                Some(Need { key: *key, place })
+            }
+        }
+    }
+
+    /// Takes a key out, if it is there. If a record is missing for that, then this is the one, and nothing has changed.
+    pub fn remove(&mut self, key: &[u8; 32]) -> Option<Need>
+        ensures done {
+            (entries : List Entry) → specs.Stands self.old entries → result ≡ None →
+            specs.Stands self.new (without (nibbles key.now) entries)
+        }
+        ensures missing {
+            (entries : List Entry) → specs.Stands self.old entries → (need : _) → result ≡ Some need →
+            specs.Stands self.new entries
+        }
+    {
+        match mem::replace(&mut self.top, Top::Opened(Tree::Empty)) {
+            Top::Closed(root, place) => {
+                self.top = Top::Closed(root, place);
+                Some(Need { key: *key, place })
+            }
+            Top::Opened(tree) => {
+                let (tree, need) = remove(tree, &key_of(key), 0);
+                self.top = Top::Opened(tree);
+                let (_, place) = need?;
+                Some(Need { key: *key, place })
+            }
+        }
+    }
+
+    /// Takes in the record that was missing, and says whether it is the right one. If it isn't, nothing has changed.
+    pub fn fill(&mut self, need: &Need, input: &[u8]) -> bool
+        ensures {
+            (entries : List Entry) → specs.Stands self.old entries →
+            ((level : ℕ) → level ≤ 64 →
+            specs.Unforged input.now (specs.node_at (nibbles need.now.key) level entries)) →
+            specs.Stands self.new entries
+        }
+    {
+        match mem::replace(&mut self.top, Top::Opened(Tree::Empty)) {
+            Top::Closed(root, place) => match opened(input, &root) {
+                Some(tree) => {
+                    self.top = Top::Opened(tree);
+                    true
+                }
+                None => {
+                    self.top = Top::Closed(root, place);
+                    false
+                }
+            },
+            Top::Opened(tree) => {
+                let (tree, fits) = fill(tree, &key_of(&need.key), 0, input);
+                self.top = Top::Opened(tree);
+                fits
+            }
+        }
+    }
+
+    /// The root, or all records that are missing for it. It hashes only what has changed since the last time.
+    pub fn root(&mut self) -> Result<[u8; 32], Vec<Need>>
+        ensures {
+            (entries : List Entry) → specs.Stands self.old entries →
+            specs.Stands self.new entries × ((root : _) → result ≡ Ok root → root ≡ root_of entries)
+        }
+    {
+        match mem::replace(&mut self.top, Top::Opened(Tree::Empty)) {
+            Top::Closed(root, place) => {
+                self.top = Top::Closed(root, place);
+                Ok(root)
+            }
+            Top::Opened(tree) => {
+                let mut needs = Vec::new();
+                let (tree, form) = encode(tree, &[], 0, &mut needs);
+                self.top = Top::Opened(tree);
+                match form {
+                    Some(form) => Ok(hash_of(&form)),
+                    None => Err(needs),
+                }
+            }
+        }
+    }
+}

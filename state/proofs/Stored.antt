@@ -1,0 +1,141 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Stored ⦃this_target : ThisTarget⦄ where
+
+-- Each field is where it has to be, if the ones before it are.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.state.crate.needs as needs
+from Rattle.state.specs use Fits, fields
+from Rattle.rlp.specs use fixed, number, sequence, string
+from native.List use length
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Option use some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+empty : (items : List ℕ) → length items ≤ 0 → items ≡ []
+empty [] _ = refl
+empty (_ ∷ _) none = absurd (omega only (none))
+
+-- What comes after the nonce
+abbrev after_nonce : (balance : ℕ) (storage_root : List ℕ) (code_hash : ℕ) → List ℕ
+after_nonce balance storage_root code_hash = number balance ++ (string storage_root ++ fixed 32 code_hash)
+
+pub stored-read_account-returns-in_err-items-clause-missing {𝓁} :
+    needs.stored-read_account-returns-in_err-items-clause-missing-goal {𝓁}
+stored-read_account-returns-in_err-items-clause-missing known _ n b r c _ same =
+    known.list-items.ensures.missing known.in_err-items.is (number n ++ after_nonce b r c) []
+      (same ∙ sym (append-nil (fields n b r c)))
+
+pub stored-read_account-returns-then-len-gt0-clause-missing {𝓁} :
+    needs.stored-read_account-returns-then-len-gt0-clause-missing-goal {𝓁}
+stored-read_account-returns-then-len-gt0-clause-missing known _ n b r c _ same =
+    let inside = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is
+      (number n ++ after_nonce b r c) [] (same ∙ sym (append-nil (fields n b r c))) in
+    absurd (omega only (known.if-len-gt0.is, known.len.ensures.value, ap length inside.1))
+
+pub stored-read_account-returns-in_err-root-clause-missing {𝓁} :
+    needs.stored-read_account-returns-in_err-root-clause-missing-goal {𝓁}
+stored-read_account-returns-in_err-root-clause-missing known _ n b r c fits same =
+    let inside = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is
+      (number n ++ after_nonce b r c) [] (same ∙ sym (append-nil (fields n b r c))) in
+    let at_nonce = known.number-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is
+      n (after_nonce b r c) fits.0 inside.0 in
+    let at_balance = known.number-balance.ensures.only known.in_ok-balance.field-0 known.in_ok-balance.is
+      b (string r ++ fixed 32 c) fits.1 at_nonce.1 in
+    known.string-root.ensures.missing known.in_err-root.is r (fixed 32 c) at_balance.1
+
+pub stored-read_account-returns-then-len-ne32-clause-missing {𝓁} :
+    needs.stored-read_account-returns-then-len-ne32-clause-missing-goal {𝓁}
+stored-read_account-returns-then-len-ne32-clause-missing known _ n b r c fits same =
+    let inside = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is
+      (number n ++ after_nonce b r c) [] (same ∙ sym (append-nil (fields n b r c))) in
+    let at_nonce = known.number-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is
+      n (after_nonce b r c) fits.0 inside.0 in
+    let at_balance = known.number-balance.ensures.only known.in_ok-balance.field-0 known.in_ok-balance.is
+      b (string r ++ fixed 32 c) fits.1 at_nonce.1 in
+    let at_root = known.string-root.ensures.only known.in_ok-root.field-0 known.in_ok-root.is r (fixed 32 c)
+      at_balance.1 in
+    known.if-len-ne32.is (omega only (known.len-2.ensures.value, ap length at_root.0, fits.2))
+
+pub stored-read_account-returns-in_err-code_hash-clause-missing {𝓁} :
+    needs.stored-read_account-returns-in_err-code_hash-clause-missing-goal {𝓁}
+stored-read_account-returns-in_err-code_hash-clause-missing known _ n b r c fits same =
+    let inside = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is
+      (number n ++ after_nonce b r c) [] (same ∙ sym (append-nil (fields n b r c))) in
+    let at_nonce = known.number-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is
+      n (after_nonce b r c) fits.0 inside.0 in
+    let at_balance = known.number-balance.ensures.only known.in_ok-balance.field-0 known.in_ok-balance.is
+      b (string r ++ fixed 32 c) fits.1 at_nonce.1 in
+    let at_root = known.string-root.ensures.only known.in_ok-root.field-0 known.in_ok-root.is r (fixed 32 c)
+      at_balance.1 in
+    known.fixed-code_hash.ensures.missing known.in_err-code_hash.is c [] (at_root.1 ∙ sym (append-nil (fixed 32 c)))
+
+pub stored-read_account-returns-then-len-gt0-2-clause-missing {𝓁} :
+    needs.stored-read_account-returns-then-len-gt0-2-clause-missing-goal {𝓁}
+stored-read_account-returns-then-len-gt0-2-clause-missing known _ n b r c fits same =
+    let inside = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is
+      (number n ++ after_nonce b r c) [] (same ∙ sym (append-nil (fields n b r c))) in
+    let at_nonce = known.number-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is
+      n (after_nonce b r c) fits.0 inside.0 in
+    let at_balance = known.number-balance.ensures.only known.in_ok-balance.field-0 known.in_ok-balance.is
+      b (string r ++ fixed 32 c) fits.1 at_nonce.1 in
+    let at_root = known.string-root.ensures.only known.in_ok-root.field-0 known.in_ok-root.is r (fixed 32 c)
+      at_balance.1 in
+    let at_code = known.fixed-code_hash.ensures.only known.in_ok-code_hash.field-0 known.in_ok-code_hash.is c []
+      fits.3 (at_root.1 ∙ sym (append-nil (fixed 32 c))) in
+    absurd (omega only (known.if-len-gt0-2.is, known.len-3.ensures.value, ap length at_code.1))
+
+pub stored-read_account-returns-clause-only {𝓁} : needs.stored-read_account-returns-clause-only-goal {𝓁}
+stored-read_account-returns-clause-only known it is n b r c fits same =
+    let inside = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is
+      (number n ++ after_nonce b r c) [] (same ∙ sym (append-nil (fields n b r c))) in
+    let at_nonce = known.number-nonce.ensures.only known.in_ok-nonce.field-0 known.in_ok-nonce.is
+      n (after_nonce b r c) fits.0 inside.0 in
+    let at_balance = known.number-balance.ensures.only known.in_ok-balance.field-0 known.in_ok-balance.is
+      b (string r ++ fixed 32 c) fits.1 at_nonce.1 in
+    let at_root = known.string-root.ensures.only known.in_ok-root.field-0 known.in_ok-root.is r (fixed 32 c)
+      at_balance.1 in
+    let at_code = known.fixed-code_hash.ensures.only known.in_ok-code_hash.field-0 known.in_ok-code_hash.is c []
+      fits.3 (at_root.1 ∙ sym (append-nil (fixed 32 c))) in
+    let back = some-injective _ it is in
+    ( sym (ap (λ t. t.0) back) ∙ at_nonce.0
+    , sym (ap (λ t. t.1) back) ∙ at_balance.0
+    , sym (ap (λ t. t.2) back) ∙ known.copy_from_slice.ensures.value ∙ at_root.0
+    , sym (ap (λ t. t.3) back) ∙ at_code.0 )
+
+pub stored-read_account-returns-clause-found {𝓁} : needs.stored-read_account-returns-clause-found-goal {𝓁}
+stored-read_account-returns-clause-found known it is =
+    let outer = known.list-items.ensures.found known.in_ok-items.field-0 known.in_ok-items.is in
+    let read_nonce = known.number-nonce.ensures.found known.in_ok-nonce.field-0 known.in_ok-nonce.is in
+    let read_balance = known.number-balance.ensures.found known.in_ok-balance.field-0 known.in_ok-balance.is in
+    let read_root = known.string-root.ensures.found known.in_ok-root.field-0 known.in_ok-root.is in
+    let read_code = known.fixed-code_hash.ensures.found known.in_ok-code_hash.field-0 known.in_ok-code_hash.is in
+    let n = known.in_ok-nonce.field-0.0 in
+    let b = known.in_ok-balance.field-0.0 in
+    let r = known.in_ok-root.field-0.0.now in
+    let c = known.in_ok-code_hash.field-0.0 in
+    let end_is = empty known.in_ok-items.field-0.1.now (omega only (known.if-len-gt0.is, known.len.ensures.value)) in
+    let last_is = empty known.in_ok-code_hash.field-0.1.now
+      (omega only (known.if-len-gt0-2.is, known.len-3.ensures.value)) in
+    let items_are : known.in_ok-items.field-0.0.now ≡ number n ++ after_nonce b r c =
+      read_nonce.0
+      ∙ ap (λ x. number n ++ x)
+          (read_balance.0
+          ∙ ap (λ x. number b ++ x)
+              (read_root ∙ ap (λ x. string r ++ x) (read_code.0 ∙ ap (λ x. fixed 32 c ++ x) last_is ∙ append-nil (fixed 32 c)))) in
+    let bytes_are : known.args.bytes.now ≡ fields n b r c =
+      outer ∙ ap (λ e. sequence known.in_ok-items.field-0.0.now ++ e) end_is
+      ∙ append-nil (sequence known.in_ok-items.field-0.0.now) ∙ ap sequence items_are in
+    let copied = known.copy_from_slice.ensures.value in
+    let made_fits : Fits n b known.borrow-copy_from_slice.new c =
+      (read_nonce.1 , read_balance.1 ,
+        omega only (ap length copied, known.len-2.ensures.value, known.if-len-ne32.is) , read_code.1) in
+    let made_bytes : known.args.bytes.now ≡ fields n b known.borrow-copy_from_slice.new c =
+      bytes_are ∙ ap (λ x. fields n b x c) (sym copied) in
+    let back = some-injective _ it is in
+    subst (λ t. (known.args.bytes.now ≡ fields t.0 t.1 t.2 t.3) × Fits t.0 t.1 t.2 t.3) back (made_bytes , made_fits)
+
+pub stored-read_slot-returns-in_err-value-clause-missing {𝓁} :
+    needs.stored-read_slot-returns-in_err-value-clause-missing-goal {𝓁}
+stored-read_slot-returns-in_err-value-clause-missing known _ value bound _ same =
+    known.number-value.ensures.missing known.in_err-value.is value [] bound (same ∙ sym (append-nil (number value)))

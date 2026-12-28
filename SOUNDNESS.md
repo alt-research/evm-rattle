@@ -124,6 +124,13 @@ condition as above. Only tested: that it takes the right record, that each round
 call further, and that `root` needs one round at most. Taking a key out can leave a branch with a single
 child, whose node has to be known for the root. So `root` asks for it, and `remove` doesn't.
 
+What a trie of the state holds for a key is the bytes of an account or of a slot. `read_account` and
+`read_slot` in `state` read them back. Proved, as for a header: what they give has exactly these bytes,
+whatever account or slot has these bytes is the one that they give, and so they give nothing only where
+none has them. An account is read as its nonce, balance, storage root and the hash of its code. Its code
+has to be found by that hash, and nothing reads code from a disk yet. `account_fields` in
+`state/specs/Lemmas.antt` says that these are the bytes that `world` writes for an account.
+
 Nothing here writes a changed trie or a file yet, and no other crate uses it.
 
 **Receipts.** `receipts/specs` says what the bytes of a receipt are, as `make_receipt` does in

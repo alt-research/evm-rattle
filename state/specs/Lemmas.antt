@@ -29,3 +29,9 @@ only_one w xs ys covers_x covers_y =
       (rising-unique (addresses xs) (addresses ys) covers_x.1 covers_y.1
         (λ address. covers_x.0 address ∙ sym (covers_y.0 address)))
       covers_x.2 covers_y.2
+
+-- What `account_bytes` writes is what `fields` reads.
+pub account_fields : (a : Rattle.world.specs.Account) (storage_root : List ℕ)
+    → Rattle.state.specs.account_bytes a storage_root
+      ≡ Rattle.state.specs.fields a.nonce a.balance storage_root (Rattle.state.specs.hash_of a)
+account_fields _ _ = refl

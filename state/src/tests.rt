@@ -158,3 +158,150 @@ fn with_one_hash()
     let listed = places(&world);
     assert!(next_root(&mut world, 0) == state_root(&world, &listed));
 }
+
+// ---- Reading accounts and slots back from their bytes
+
+fn next(state: &mut u64) -> u64 {
+    let mut x = *state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+/// A number of 0 to 32 bytes
+fn some_word(state: &mut u64) -> U256 {
+    let size = next(state) % 5;
+    let mut word = U256::from_u64(0);
+    if size > 0 {
+        word = U256::new(next(state), next(state), next(state), next(state));
+    }
+    if size == 1 {
+        word = U256::from_u64(next(state) % 300);
+    }
+    if size == 2 {
+        word = U256::from_u64(next(state));
+    }
+    word
+}
+
+/// The bytes of an account's fields, by the writers of `rlp`
+fn written(nonce: U256, balance: U256, root: &[u8], code_hash: U256) -> Vec<u8> {
+    let mut fields = Vec::new();
+    rlp::put_number(&mut fields, nonce);
+    rlp::put_number(&mut fields, balance);
+    rlp::put_string(&mut fields, root);
+    rlp::put_fixed(&mut fields, 32, code_hash);
+    let mut out = Vec::new();
+    rlp::put_list(&mut out, &fields);
+    out
+}
+
+/// What `world` writes for an account is read back with all its fields.
+#[test]
+#[partial]
+fn of_accounts()
+    panics_only_if { ⊤ }
+{
+    let mut state = 99u64;
+    for round in 0..400u64 {
+        let nonce = match round % 4 {
+            0 => 0,
+            1 => u64::MAX,
+            _ => next(&mut state) >> (next(&mut state) % 64),
+        };
+        let balance = some_word(&mut state);
+        let code: Vec<u8> = if round % 3 == 0 { Vec::new() } else { vec![(round % 256) as u8; (round % 70) as usize] };
+        let account = Account::new(nonce, balance, code.clone());
+        let mut root = [0u8; 32];
+        for byte in root.iter_mut() {
+            *byte = (next(&mut state) % 256) as u8;
+        }
+        let bytes = world::account_bytes(&account, &root);
+        let Some((n, b, r, c)) = read_account(&bytes) else {
+            panic!("an account that isn't read");
+        };
+        assert!(n.is(&U256::from_u64(nonce)) && b.is(&balance) && r == root);
+        assert!(c.is(&U256::read(&keccak::keccak256(&code), 0)));
+        // Each byte changed in turn: what is read, if anything, has exactly these bytes.
+        for at in 0..bytes.len() {
+            let mut other = bytes.clone();
+            let Some(byte) = other.get_mut(at) else {
+                panic!("a shorter record");
+            };
+            *byte ^= (1 + next(&mut state) % 255) as u8;
+            if let Some((n, b, r, c)) = read_account(&other) {
+                assert!(written(n, b, &r, c) == other);
+            }
+        }
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert!(read_account(&longer).is_none());
+        assert!(read_account(&bytes[..bytes.len() - 1]).is_none());
+    }
+}
+
+/// Fields that no account has
+#[test]
+#[partial]
+fn of_what_isnt_an_account()
+    panics_only_if { ⊤ }
+{
+    let one = U256::from_u64(1);
+    let root = [7u8; 32];
+    assert!(read_account(&written(one, one, &root, one)).is_some());
+    // A nonce of 9 bytes
+    assert!(read_account(&written(U256::new(0, 1, 0, 0), one, &root, one)).is_none());
+    assert!(read_account(&written(U256::new(u64::MAX, 0, 0, 0), one, &root, one)).is_some());
+    // Roots of 31 and 33 bytes
+    assert!(read_account(&written(one, one, &root[..31], one)).is_none());
+    let mut long = root.to_vec();
+    long.push(1);
+    assert!(read_account(&written(one, one, &long, one)).is_none());
+    // A nonce with a leading zero, a fifth field, and a string in place of the list
+    let mut fields = vec![0x82, 0x00, 0x01, 0x01];
+    rlp::put_string(&mut fields, &root);
+    rlp::put_fixed(&mut fields, 32, one);
+    let mut out = Vec::new();
+    rlp::put_list(&mut out, &fields);
+    assert!(read_account(&out).is_none());
+    let mut fields = Vec::new();
+    rlp::put_number(&mut fields, one);
+    rlp::put_number(&mut fields, one);
+    rlp::put_string(&mut fields, &root);
+    rlp::put_fixed(&mut fields, 32, one);
+    rlp::put_number(&mut fields, one);
+    let mut out = Vec::new();
+    rlp::put_list(&mut out, &fields);
+    assert!(read_account(&out).is_none());
+    let mut out = Vec::new();
+    rlp::put_string(&mut out, &fields);
+    assert!(read_account(&out).is_none());
+    assert!(read_account(&[]).is_none());
+}
+
+#[test]
+#[partial]
+fn of_slots()
+    panics_only_if { ⊤ }
+{
+    let mut state = 4242u64;
+    for _ in 0..400u64 {
+        let value = some_word(&mut state);
+        let mut bytes = Vec::new();
+        rlp::put_number(&mut bytes, value);
+        match read_slot(&bytes) {
+            Some(read) => assert!(read.is(&value) && !value.is_zero()),
+            None => assert!(value.is_zero()),
+        }
+        let mut longer = bytes.clone();
+        longer.push(1);
+        assert!(read_slot(&longer).is_none());
+    }
+    assert!(read_slot(&[0x80]).is_none());
+    assert!(read_slot(&[0x00]).is_none());
+    assert!(read_slot(&[0x81, 0x05]).is_none());
+    assert!(read_slot(&[0x05]).is_some());
+    assert!(read_slot(&[0xc0]).is_none());
+}

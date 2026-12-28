@@ -1,17 +1,17 @@
 -- The root of the state: of all accounts, each with the root of its storage. Yellow Paper, section 4.1.
 -- EELS: `state.py` (state_root, storage_root), `trie.py` (encode_node), `fork_types.py` (encode_account)
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.keccak.specs use keccak256
-from Rattle.rlp.specs use number
+from Rattle.rlp.specs use fixed, number, sequence, string
 from Rattle.tables.specs use Rising, has, is_held
 from Rattle.trie.specs use Entry, nibbles, root
 pub from Rattle.world.specs use Account, World, account, hash_of, is_empty, storage
 pub from Rattle.world.specs.Tries use account_bytes
 from RattleGenerated.Prelude use ⊤
 from native.Bool use eqb
-from native.List use drop
+from native.List use drop, length
 from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
@@ -83,3 +83,15 @@ Covers w places =
 -- each with all its keys.
 abbrev pub RootIs : World → List ℕ → Type 0
 RootIs w bytes = (places : List Place) × Covers w places × (bytes ≡ state_root w places)
+
+-- ---- What the tries hold, read back
+
+-- What the trie of the state holds for an account with these fields, its code as its hash. EELS: encode_account
+abbrev pub fields : (nonce balance : ℕ) (storage_root : List ℕ) (code_hash : ℕ) → List ℕ
+fields nonce balance storage_root code_hash =
+    sequence (number nonce ++ (number balance ++ (string storage_root ++ fixed 32 code_hash)))
+
+-- Fields that an account can have: a nonce of 8 bytes, a root of 32, and numbers of 32 bytes
+abbrev pub Fits : (nonce balance : ℕ) (storage_root : List ℕ) (code_hash : ℕ) → Type 0
+Fits nonce balance storage_root code_hash =
+    (nonce < 256 ^ 8) × (balance < 256 ^ 32) × (length storage_root ≡ 32) × (code_hash < 256 ^ 32)

@@ -397,7 +397,9 @@ on paper, and not a proof.
 - **A message without enough ether**, or a creation at an address that is taken, fails at
   once. execution-specs refuses the first as a transaction, before it gets here.
 - **An account that isn't there** is the same as an empty one. EIP-7523 says that no
-  state has empty accounts, so whoever loads one must not either.
+  state has empty accounts, so whoever loads one must not either. In execution-specs, such an account loses its
+  storage once a block touches it, and an authorization for it costs less than for one that isn't there. Tests of
+  Nethermind and evmone start from such states, and 13 of them come to another result here.
 - **One kind of transaction.** execution-specs has five types. Here there is one, whose parts may
   be missing. A legacy transaction has its gas price as highest fee and as highest tip.
 - **Blobs or authorizations in a transaction that creates a contract** are refused as invalid by

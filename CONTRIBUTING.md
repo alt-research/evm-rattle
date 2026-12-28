@@ -193,6 +193,33 @@ Both kinds of random blocks should end with `0 failed`. COUNT is the number of b
 transactions, most of them at some limit, and compares the world after each. The second kind is whole blocks, with
 withdrawals and with the system contracts, some of them missing or broken. `make.py` prints how many reach each outcome.
 
+### The tests of other clients
+
+Other clients keep inputs of their own: vectors for the precompiled contracts, state tests, traced transactions, and
+contracts within the sources of their unit tests. These scripts fetch some 250 MB of them from 15 repositories, at
+fixed commits, and only read them. Execution-specs gives the answer to each. Where a client says what it expects under
+the same rules, `make.py` compares that too, and prints each difference.
+
+```sh
+tests/clients/fetch.sh ../clients    # CLIENTS
+
+export PYTHONPATH=../execution-specs/src
+python3 tests/clients/make.py clients-osaka ../clients    # OUT CLIENTS
+python3 tests/clients/make.py --amsterdam clients-amsterdam ../clients words tests transitions opcodes sources
+
+python3 tests/clients/run.py clients-osaka clients-amsterdam    # OUT..
+python3 tests/clients/run.py --spoil 20 clients-osaka clients-amsterdam
+```
+
+`run.py` prints for each client and kind how many cases there are, how many were left out, and how many passed. The
+only failures should be 6 cases in Osaka and 7 in Amsterdam, whose state has an account with nonce 0, no ether and no
+code. EIP-7523 rules that out, and so does `SOUNDNESS.md`. With `--spoil 20`, it first changes 20 answers in each file,
+and has to find exactly those: `All is as it should be`.
+
+The vectors for the precompiled contracts are the same in both forks. They take execution-specs some 45 minutes, nearly
+all of it for one input of BLAKE2F with 8,000,000 rounds. All the rest took 9 minutes on 18 processors. The files stay
+good for later versions: `run.py --bin FOLDER` runs the programs of another build on them.
+
 ### Blocks of a live chain
 
 `node.py` takes blocks from a node of your own, with the status, gas and logs of each transaction, the root of the

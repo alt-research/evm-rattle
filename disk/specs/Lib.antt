@@ -1,0 +1,47 @@
+-- What a walk through a trie on a disk finds. The trie itself is that of `trie/specs/Lib.antt`.
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.disk.types use Nothing, On, Value, nodes-Turn as Turn
+from Rattle.rlp.specs use IsItem
+from Rattle.trie.specs use All, Entry, IsKey, child, find, node, same
+from Rattle.trie.specs.Lemmas.Order use Apart
+from RattleGenerated.Prelude use ⊤
+from native.List use take
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The keys are hashes, as nibbles, and no two are the same.
+abbrev pub Keyed : List Entry → Type 0
+Keyed entries = All (λ (it : Entry). IsKey it.path) entries × Apart entries
+
+-- The entries whose keys start with the same `level` nibbles as `path`
+abbrev pub near : (path : List ℕ) (level : ℕ) → List Entry → List Entry
+near _ _ [] = []
+near path level (entry ∷ rest) =
+  cond (same (take level path) (take level entry.path)) [ entry ] [] ++ near path level rest
+
+-- The node of those entries. On the way of a key through the trie, every node is one of these.
+abbrev pub node_at : (path : List ℕ) (level : ℕ) → List Entry → List ℕ
+node_at path level entries = node (64 - level) (near path level entries) level
+
+-- ---- One node
+
+abbrev pub Starts : (way path : List ℕ) → Type 0
+Starts way path = (rest : List ℕ) × (path ≡ way ++ rest)
+
+abbrev pub AllItems : List (List ℕ) → Type 0
+AllItems [] = ⊤
+AllItems (one ∷ rest) = IsItem one × AllItems rest
+
+-- What the node at `level` has to say about a key: its value, or that it has none, or the next node on its way
+abbrev pub Leads : (path : List ℕ) (level : ℕ) → List Entry → Option Turn → Type 0
+Leads _ _ _ none = ⊥
+Leads path _ entries (some (Value value)) = find path entries ≡ some value.now
+Leads path _ entries (some Nothing) = find path entries ≡ none
+Leads path level entries (some (On next below _)) =
+  (level < next) × (next ≤ 64) × (below.now ≡ child (node_at path next entries))

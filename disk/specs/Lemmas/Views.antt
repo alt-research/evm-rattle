@@ -1,0 +1,300 @@
+-- What the node on the way of a key looks like, and where it leads
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.disk.specs use AllItems, Keyed, Starts, near, node_at
+from Rattle.disk.specs.Lemmas.Near use
+    Along, all_along, all_near, find_near, near_distinct, near_more, near_next
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use IsItem, sequence, string
+from Rattle.trie.specs use
+    All, AllNibbles, Distinct, Entry, IsKey, child, compact, each, ended, find, joined, listed, node, prefix, under
+from Rattle.trie.specs.Lemmas.Children use at_listed, joined-listed, length-listed
+from Rattle.trie.specs.Lemmas.Finding use find_here, find_later, find_none
+from Rattle.trie.specs.Lemmas.Kept use ended_none, nibble_small
+from Rattle.trie.specs.Lemmas.Nodes use node_more, prefix_fits
+from Rattle.trie.specs.Lemmas.Order use all_and, take_far
+from Rattle.trie.specs.Lemmas.Reaching use alike_all, distinct_far, distinct_under, drop_far, keys_under, more_fuel
+from RattleGenerated.Prelude use ⊤
+from native.Bool use ltb
+from native.List use drop, drop_of_length-le, get_elem?, get_or, length, lengths, take, take-append-drop
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Keys : List Entry → Type 0
+Keys = All (λ (it : Entry). IsKey it.path)
+
+-- ---- The four kinds
+
+abbrev pub Bare : (bytes path : List ℕ) → List Entry → Type 0
+Bare bytes path entries = (bytes ≡ [ 0x80 ]) × (find path entries ≡ none)
+
+abbrev pub Leaf : (bytes path : List ℕ) (level : ℕ) → List Entry → Type 0
+Leaf bytes path level entries =
+  (way value : List ℕ) × (bytes ≡ sequence (string (compact way true) ++ string value)) × AllNibbles way
+  × (Starts way (drop level path) → find path entries ≡ some value)
+  × ((Starts way (drop level path) → ⊥) → find path entries ≡ none)
+
+abbrev pub Extension : (bytes path : List ℕ) (level : ℕ) → List Entry → Type 0
+Extension bytes path level entries =
+  (way next : List ℕ) × (bytes ≡ sequence (string (compact way false) ++ next)) × AllNibbles way
+  × (1 ≤ length way) × IsItem next
+  × (Starts way (drop level path) → next ≡ child (node_at path (level + length way) entries))
+  × ((Starts way (drop level path) → ⊥) → find path entries ≡ none)
+
+abbrev pub Branch : (bytes path : List ℕ) (level : ℕ) → List Entry → Type 0
+Branch bytes path level entries =
+  (children : List (List ℕ)) × (bytes ≡ sequence (joined children ++ [ 0x80 ])) × AllItems children
+  × (length children ≡ 16) × (level < 64)
+  × (get_elem? children (get_or path level 0) ≡ some (child (node_at path (suc level) entries)))
+
+abbrev pub View : (bytes path : List ℕ) (level : ℕ) → List Entry → Type 0
+View bytes path level entries =
+  Bare bytes path entries ⊎ (Leaf bytes path level entries ⊎ (Extension bytes path level entries
+  ⊎ Branch bytes path level entries))
+
+-- ---- Nibbles
+
+pub nibbles_drop : (level : ℕ) (path : List ℕ) → AllNibbles path → AllNibbles (drop level path)
+nibbles_drop zero path all = subst AllNibbles (grind) all
+nibbles_drop (suc _) [] _ = tt
+nibbles_drop (suc level) (_ ∷ path) all = nibbles_drop level path all.1
+
+pub nibbles_take : (far : ℕ) (path : List ℕ) → AllNibbles path → AllNibbles (take far path)
+nibbles_take zero _ _ = tt
+nibbles_take (suc _) [] _ = tt
+nibbles_take (suc far) (_ ∷ path) all = (all.0 , nibbles_take far path all.1)
+
+-- ---- Nodes among other items
+
+pub child_item : (one : List ℕ) → IsItem one → IsItem (child one)
+child_item one item = here (ltb (length one) 32)
+  where
+    here : (short : Bool) → IsItem (cond short one (string (keccak256 one)))
+    here true = item
+    here false = inl (keccak256 one , refl)
+
+-- Two keys that differ from `level` on aren't at their end.
+pub not_ended : (level : ℕ) (a b : Entry) (rest : List Entry) → Keys (a ∷ b ∷ rest) → Distinct level (a ∷ b ∷ rest)
+  → level < 64
+not_ended level a b rest keys distinct =
+  let cases : (level < 64) ⊎ (64 ≤ level) = omega in
+  elim cases [
+    inl low ↦ low
+  | inr high ↦
+      let none_a : drop level a.path ≡ [] = drop_of_length-le a.path (omega only (keys.0.0, high)) in
+      let none_b : drop level b.path ≡ [] = drop_of_length-le b.path (omega only (keys.1.0.0, high)) in
+      absurd (distinct.0.0 (none_a ∙ sym none_b))
+  ]
+
+pub node_item : (level : ℕ) (entries : List Entry) → Keys entries → Distinct level entries
+  → IsItem (node (64 - level) entries level)
+node_item _ [] _ _ = inl ([] , refl)
+node_item level (only ∷ []) _ _ =
+  inr (string (compact (drop level only.path) true) ++ string only.value , refl)
+node_item level (a ∷ b ∷ rest) keys distinct =
+  let low : level < 64 = not_ended level a b rest keys distinct in
+  let fuel : 64 - level ≡ suc (64 - suc level) = omega only (low) in
+  let entries = a ∷ b ∷ rest in
+  subst IsItem (sym (ap (λ n. node n entries level) fuel))
+    (either (ltb 0 (prefix entries level))
+      (string (compact (take (prefix entries level) (drop level a.path)) false)
+        ++ child (node (64 - suc level) entries (level + prefix entries level)))
+      (each (λ (nibble : ℕ). child (node (64 - suc level) (under level nibble entries) (suc level))) 16
+        ++ string (ended level entries [])))
+  where
+    either : (goes_on : Bool) (x y : List ℕ) → IsItem (cond goes_on (sequence x) (sequence y))
+    either true x _ = inr (x , refl)
+    either false _ y = inr (y , refl)
+
+items_append : (a : List (List ℕ)) (one : List ℕ) → AllItems a → IsItem one → AllItems (a ++ [ one ])
+items_append [] _ _ item = (item , tt)
+items_append (_ ∷ a) one all item = (all.0 , items_append a one all.1 item)
+
+items_listed : (f : ℕ → List ℕ) → ((n : ℕ) → IsItem (f n)) → (count : ℕ) → AllItems (listed f count)
+items_listed _ _ zero = tt
+items_listed f each_is (suc count) = items_append (listed f count) (f count) (items_listed f each_is count) (each_is count)
+
+-- ---- One entry
+
+same_rest : (a b rest : List ℕ) → length a ≡ length b → a ≡ b ++ rest → a ≡ b
+same_rest [] [] _ _ _ = refl
+same_rest [] (_ ∷ _) _ size _ = absurd (grind (lengths, size))
+same_rest (_ ∷ _) [] _ size _ = absurd (grind (lengths, size))
+same_rest (x ∷ a) (y ∷ b) rest size is =
+  let later : length a ≡ length b → a ≡ b ++ rest → a ≡ b = same_rest a b rest in
+  grind (lengths, size, is, later)
+
+same_path : (level : ℕ) (a b : List ℕ) → take level a ≡ take level b → drop level a ≡ drop level b → a ≡ b
+same_path level a b front back =
+  sym (take-append-drop level a) ∙ ap₂ (λ (x y : List ℕ). x ++ y) front back ∙ take-append-drop level b
+
+leaf : (path : List ℕ) (level : ℕ) (entries : List Entry) (only : Entry) → IsKey path → IsKey only.path
+  → take level only.path ≡ take level path → near path level entries ≡ only ∷ []
+  → Leaf (node_at path level entries) path level entries
+leaf path level entries only key its_key along is =
+  ( drop level only.path
+  , only.value
+  , ap (λ (es : List Entry). node (64 - level) es level) is
+  , nibbles_drop level only.path its_key.1
+  , (λ starts.
+      let size : length (drop level path) ≡ length (drop level only.path) = grind (lengths, key.0, its_key.0) in
+      let there : path ≡ only.path =
+        same_path level path only.path (sym along)
+          (same_rest (drop level path) (drop level only.path) starts.0 size starts.1) in
+      to_all ∙ find_here path only [] there)
+  , (λ differs.
+      to_all
+      ∙ find_later path only []
+          (λ there. differs ([] , ap (drop level) there ∙ sym (append-nil (drop level only.path)))))
+  )
+  where
+    to_all : find path entries ≡ find path (only ∷ [])
+    to_all = sym (find_near path level entries) ∙ ap (find path) is
+
+-- ---- More entries
+
+take_front : (a b : List ℕ) (far : ℕ) → length a ≡ far → take far (a ++ b) ≡ a
+take_front [] _ zero _ = grind
+take_front [] _ (suc _) size = absurd (grind (lengths, size))
+take_front (_ ∷ _) _ zero size = absurd (grind (lengths, size))
+take_front (x ∷ a) b (suc far) size =
+  let later : length a ≡ far → take far (a ++ b) ≡ a = take_front a b far in
+  grind (lengths, size, later)
+
+extension : (path : List ℕ) (level : ℕ) (entries : List Entry) (a b : Entry) (rest : List Entry)
+  → near path level entries ≡ a ∷ b ∷ rest → Keys (a ∷ b ∷ rest) → Distinct level (a ∷ b ∷ rest)
+  → All (Along path level) (a ∷ b ∷ rest) → 1 ≤ prefix (a ∷ b ∷ rest) level
+  → Extension (node_at path level entries) path level entries
+extension path level entries a b rest is keys distinct along some_far =
+  ( way
+  , next
+  , ap (λ (es : List Entry). node (64 - level) es level) is ∙ shape
+  , nibbles_take far (drop level a.path) (nibbles_drop level a.path keys.0.1)
+  , omega only (size, some_far)
+  , child_item (node (64 - (level + far)) part (level + far)) (node_item (level + far) part keys distinct_there)
+  , (λ starts.
+      let whole : take far (drop level path) ≡ way =
+        ap (take far) starts.1 ∙ take_front way starts.0 far size in
+      let further : All (Along path (level + far)) part =
+        all_and (Along path level) (λ (it : Entry). take far (drop level it.path) ≡ way) (Along path (level + far))
+          (λ it one two.
+            take_far it.path level far ∙ ap₂ (λ (x y : List ℕ). x ++ y) one (two ∙ sym whole)
+            ∙ sym (take_far path level far))
+          part along alike in
+      let same_part : near path (level + far) entries ≡ part =
+        near_more path level (level + far) entries omega
+          (subst (All (Along path (level + far))) (sym is) further) ∙ is in
+      ap₂ (λ (n : ℕ) (es : List Entry). child (node (64 - (level + n)) es (level + n))) (sym size) (sym same_part)
+      ∙ ap (λ (n : ℕ). child (node (64 - (level + length way)) (near path n entries) (level + length way)))
+          (ap (λ n. level + n) (sym size)))
+  , (λ differs.
+      sym (find_near path level entries) ∙ ap (find path) is
+      ∙ find_none path part
+          (all_and (Along path level) (λ (it : Entry). take far (drop level it.path) ≡ way)
+            (λ (it : Entry). path ≢ it.path)
+            (λ it _ two there.
+              differs
+                ( drop (level + far) it.path
+                , ap (drop level) there ∙ drop_far it.path level far
+                  ∙ ap (λ (x : List ℕ). x ++ drop (level + far) it.path) two))
+            part along alike))
+  )
+  where
+    part : List Entry
+    part = a ∷ b ∷ rest
+    far : ℕ
+    far = prefix part level
+    way : List ℕ
+    way = take far (drop level a.path)
+    next : List ℕ
+    next = child (node (64 - (level + far)) part (level + far))
+    low : level < 64
+    low = not_ended level a b rest keys distinct
+    fits : far ≤ length a.path - level
+    fits = prefix_fits part level {first = a} refl
+    size : length way ≡ far
+    size = grind (lengths, fits)
+    alike : All (λ (it : Entry). take far (drop level it.path) ≡ way) part
+    alike = alike_all level a (b ∷ rest)
+    distinct_there : Distinct (level + far) part
+    distinct_there = distinct_far level far way part alike distinct
+    shape : node (64 - level) part level ≡ sequence (string (compact way false) ++ next)
+    shape =
+      let fuel : 64 - level ≡ suc (64 - suc level) = omega only (low) in
+      let goes_on : ltb 0 far ≡ true = grind only (some_far) in
+      let short : level + far ≤ 64 = omega only (fits, keys.0.0, low) in
+      let enough : 64 - suc level ≡ (far - 1) + (64 - (level + far)) = omega only (low, short, some_far) in
+      let below : child (node (64 - suc level) part (level + far)) ≡ next =
+        ap (λ n. child (node n part (level + far))) enough
+        ∙ ap child
+            (more_fuel (far - 1) (64 - (level + far)) (level + far) part keys distinct_there (omega only (short))) in
+      let parts = each (λ (nibble : ℕ). child (node (64 - suc level) (under level nibble part) (suc level))) 16 in
+      ap (λ n. node n part level) fuel
+      ∙ node_more (64 - suc level) part level {first = a} (grind (lengths)) refl
+      ∙ ap (λ (it : Bool). cond it
+          (sequence (string (compact way false) ++ child (node (64 - suc level) part (level + far))))
+          (sequence (parts ++ string (ended level part [])))) goes_on
+      ∙ ap (λ (it : List ℕ). sequence (string (compact way false) ++ it)) below
+
+branch : (path : List ℕ) (level : ℕ) (entries : List Entry) (a b : Entry) (rest : List Entry)
+  → IsKey path → Keys entries → near path level entries ≡ a ∷ b ∷ rest → Keys (a ∷ b ∷ rest)
+  → Distinct level (a ∷ b ∷ rest) → prefix (a ∷ b ∷ rest) level ≡ 0
+  → Branch (node_at path level entries) path level entries
+branch path level entries a b rest key all_keys is keys distinct no_far =
+  ( listed below 16
+  , ap (λ (es : List Entry). node (64 - level) es level) is ∙ shape
+  , items_listed below
+      (λ nibble.
+        child_item (node (64 - suc level) (under level nibble part) (suc level))
+          (node_item (suc level) (under level nibble part) (keys_under level nibble part keys)
+            (distinct_under level nibble part distinct))) 16
+  , length-listed below 16
+  , low
+  , at_listed below 16 (get_or path level 0) (nibble_small path level key.1)
+    ∙ ap (λ (es : List Entry). some (child (node (64 - suc level) es (suc level))))
+        (ap (under level (get_or path level 0)) (sym is) ∙ sym (near_next path level entries low key all_keys))
+  )
+  where
+    part : List Entry
+    part = a ∷ b ∷ rest
+    low : level < 64
+    low = not_ended level a b rest keys distinct
+    below : ℕ → List ℕ
+    below nibble = child (node (64 - suc level) (under level nibble part) (suc level))
+    shape : node (64 - level) part level ≡ sequence (joined (listed below 16) ++ [ 0x80 ])
+    shape =
+      let fuel : 64 - level ≡ suc (64 - suc level) = omega only (low) in
+      let stops : ltb 0 (prefix part level) ≡ false = grind only (no_far) in
+      let further =
+        sequence
+          (string (compact (take (prefix part level) (drop level a.path)) false)
+          ++ child (node (64 - suc level) part (level + prefix part level))) in
+      ap (λ n. node n part level) fuel
+      ∙ node_more (64 - suc level) part level {first = a} (grind (lengths)) refl
+      ∙ ap (λ (it : Bool). cond it further (sequence (each below 16 ++ string (ended level part [])))) stops
+      ∙ ap₂ (λ (x y : List ℕ). sequence (x ++ string y)) (sym (joined-listed below 16)) (ended_none level low part [] keys)
+
+-- ---- All of them
+
+pub view : (path : List ℕ) (level : ℕ) (entries : List Entry) → IsKey path → Keyed entries
+  → View (node_at path level entries) path level entries
+view path level entries key keyed =
+  here (near path level entries) refl (all_near (λ (it : Entry). IsKey it.path) path level entries keyed.0)
+    (near_distinct path level entries keyed.1) (all_along path level entries)
+  where
+    here : (part : List Entry) → near path level entries ≡ part → Keys part → Distinct level part
+      → All (Along path level) part → View (node_at path level entries) path level entries
+    here [] is _ _ _ =
+      inl
+        ( ap (λ (es : List Entry). node (64 - level) es level) is
+        , sym (find_near path level entries) ∙ ap (find path) is)
+    here (only ∷ []) is keys _ along = inr (inl (leaf path level entries only key keys.0 along.0 is))
+    here (a ∷ b ∷ rest) is keys distinct along =
+      let cases : (1 ≤ prefix (a ∷ b ∷ rest) level) ⊎ (prefix (a ∷ b ∷ rest) level ≡ 0) = omega in
+      elim cases [
+        inl some_far ↦ inr (inr (inl (extension path level entries a b rest is keys distinct along some_far)))
+      | inr no_far ↦ inr (inr (inr (branch path level entries a b rest key keyed.0 is keys distinct no_far)))
+      ]

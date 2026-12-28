@@ -90,7 +90,7 @@ distinct_some at level nibble (entry ∷ rest) distinct =
     (all_under (Differs at entry) (Differs at entry) level nibble (λ _ _ _ it. it) rest distinct.0)
     (distinct_some at level nibble rest distinct.1)
 
-drop_far : (path : List ℕ) (level far : ℕ)
+pub drop_far : (path : List ℕ) (level far : ℕ)
   → drop level path ≡ take far (drop level path) ++ drop (level + far) path
 drop_far path zero far = grind (split path far)
   where
@@ -108,7 +108,7 @@ drop_far (x ∷ path) (suc level) far =
 abbrev Alike : (level far : ℕ) (stem : List ℕ) → Entry → Type 0
 Alike level far stem it = take far (drop level it.path) ≡ stem
 
-distinct_far : (level far : ℕ) (stem : List ℕ) (entries : List Entry) → All (Alike level far stem) entries
+pub distinct_far : (level far : ℕ) (stem : List ℕ) (entries : List Entry) → All (Alike level far stem) entries
   → Distinct level entries → Distinct (level + far) entries
 distinct_far _ _ _ [] _ _ = tt
 distinct_far level far stem (entry ∷ rest) alike distinct =
@@ -120,7 +120,7 @@ distinct_far level far stem (entry ∷ rest) alike distinct =
       rest alike.1 distinct.0
   , distinct_far level far stem rest alike.1 distinct.1)
 
-drop_next : (path : List ℕ) (level : ℕ) → level < length path
+pub drop_next : (path : List ℕ) (level : ℕ) → level < length path
   → drop level path ≡ get_or path level 0 ∷ drop (suc level) path
 drop_next [] _ long = absurd (grind (lengths, long))
 drop_next (x ∷ path) zero _ = grind
@@ -143,7 +143,7 @@ distinct_under level nibble entries distinct =
     nothing [] = tt
     nothing (_ ∷ rest) = (tt , nothing rest)
 
-alike_all : (level : ℕ) (first : Entry) (rest : List Entry)
+pub alike_all : (level : ℕ) (first : Entry) (rest : List Entry)
   → All (Alike level (prefix (first ∷ rest) level) (take (prefix (first ∷ rest) level) (drop level first.path)))
       (first ∷ rest)
 alike_all level first rest =
@@ -159,7 +159,7 @@ each_same : (f g : ℕ → List ℕ) → ((n : ℕ) → f n ≡ g n) → (count 
 each_same _ _ _ zero = refl
 each_same f g same (suc count) = ap₂ (λ (a b : List ℕ). a ++ b) (each_same f g same count) (same count)
 
-keys_under : (level nibble : ℕ) (entries : List Entry) → Keys entries → Keys (under level nibble entries)
+pub keys_under : (level nibble : ℕ) (entries : List Entry) → Keys entries → Keys (under level nibble entries)
 keys_under level nibble =
   all_under (λ (it : Entry). IsKey it.path) (λ (it : Entry). IsKey it.path) level nibble (λ _ _ _ key. key)
 
@@ -202,7 +202,7 @@ one_more (suc fuel) level (a ∷ b ∷ rest) keys distinct enough =
       ap₂ (λ (x y : List ℕ). cond (ltb 0 far) (sequence (stem ++ x)) (sequence (y ++ value))) below parts
   ]
 
-more_fuel : (more fuel level : ℕ) (entries : List Entry) → Keys entries → Distinct level entries → 64 ≤ fuel + level
+pub more_fuel : (more fuel level : ℕ) (entries : List Entry) → Keys entries → Distinct level entries → 64 ≤ fuel + level
   → node (more + fuel) entries level ≡ node fuel entries level
 more_fuel zero fuel level entries _ _ _ = ap (λ n. node n entries level) omega
 more_fuel (suc more) fuel level entries keys distinct enough =

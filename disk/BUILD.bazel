@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "disk",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//keccak",
+        "//rlp",
+        "//trie",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "disk_test",
+    size = "small",
+    crate = ":disk",
+)

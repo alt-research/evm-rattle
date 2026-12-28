@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.disk.crate.given use nodes-child-given, nodes-goes-given, nodes-unpack-given
+from Rattle.disk.specs use AllItems
+from Rattle.disk.specs.Lemmas.Packed use begun
+from Rattle.trie.specs use joined, nibbles
+from native.List use drop, length, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub nodes-unpack {𝓁} : nodes-unpack-given {𝓁, _}
+nodes-unpack = record {
+  loop-byte = λ now.
+    now.way ++ nibbles now.byte-iterator ≡ begun now.first ++ nibbles (drop 1 now.packed.now);
+}
+
+abbrev pub nodes-goes {𝓁} : nodes-goes-given {𝓁, _}
+nodes-goes = record {
+  loop-i = λ now.
+    (now.i ≤ length now.way.now) × (take now.i now.way.now ≡ take now.i (drop now.level now.path.now));
+  loop-i-measure = λ now. length now.way - now.i;
+}
+
+-- What is left starts with the child that comes next.
+abbrev pub nodes-child {𝓁} : nodes-child-given {𝓁, _}
+nodes-child = record {
+  loop-i = λ now.
+    (now.i ≤ now.nibble) × (now.hashes ≤ 16)
+    × ((children : List (List ℕ)) (last : List ℕ) → AllItems children → now.items.now ≡ joined children ++ last
+      → now.nibble < length children → now.rest.now ≡ joined (drop now.i children) ++ last);
+  loop-i-measure = λ now. now.nibble - now.i;
+}

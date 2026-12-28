@@ -1,0 +1,35 @@
+-- The children of a branch, as a list and one after the other
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front
+from Rattle.trie.specs use each, joined, listed
+from RattleGenerated.Prelude use Option, Some
+from native.List use get_elem?, length, lengths
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub joined-append : (a : List (List ℕ)) (it : List ℕ) → joined (a ++ [ it ]) ≡ joined a ++ it
+joined-append [] it = append-nil it
+joined-append (x ∷ a) it = ap (λ (l : List ℕ). x ++ l) (joined-append a it) ∙ sym (append_assoc x (joined a) it)
+
+pub joined-listed : (f : ℕ → List ℕ) (count : ℕ) → joined (listed f count) ≡ each f count
+joined-listed _ zero = refl
+joined-listed f (suc count) =
+    joined-append (listed f count) (f count) ∙ ap (λ (l : List ℕ). l ++ f count) (joined-listed f count)
+
+pub length-listed : (f : ℕ → List ℕ) (count : ℕ) → length (listed f count) ≡ count
+length-listed _ zero = refl
+length-listed f (suc count) = grind (lengths, length-listed f count)
+
+pub at_listed : (f : ℕ → List ℕ) (count i : ℕ) → i < count → get_elem? (listed f count) i ≡ Some (f i)
+at_listed _ zero _ inside = absurd (omega only inside)
+at_listed f (suc count) i inside =
+    let size = length-listed f count in
+    let cases : (i < count) ⊎ (i ≡ count) = omega only inside in
+    elim cases [
+      inl before ↦
+        at_front (listed f count) [ f count ] i (omega only (before, size)) ∙ at_listed f count i before
+    | inr last ↦
+        at_back (listed f count) [ f count ] i 0 (omega only (last, size)) ∙ ap (λ (n : ℕ). Some (f n)) (sym last)
+    ]

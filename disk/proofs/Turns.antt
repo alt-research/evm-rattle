@@ -1,0 +1,128 @@
+-- What the bytes of a node hold, once they are read as a list of items
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.disk.specs use AllItems, Keyed, Starts, node_at
+from Rattle.disk.specs.Lemmas.Views use Bare, View, view
+from Rattle.rlp.specs use IsItem, header, sequence, string
+from Rattle.trie.specs use AllNibbles, Entry, IsKey, child, compact, find, joined
+from native.List use drop, get_elem?, get_or, length, length-append, lengths
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What a node says, in terms of its first two items and what comes after them
+
+abbrev pub IsLeaf : (items second others path : List ℕ) (level : ℕ) → List Entry → Type 0
+IsLeaf items second others path level entries =
+  (others ≡ [])
+  × (way value : List ℕ) × (items ≡ string (compact way true) ++ second) × (second ≡ string value) × AllNibbles way
+  × (Starts way (drop level path) → find path entries ≡ some value)
+  × ((Starts way (drop level path) → ⊥) → find path entries ≡ none)
+
+abbrev pub IsExtension : (items second others path : List ℕ) (level : ℕ) → List Entry → Type 0
+IsExtension items second others path level entries =
+  (others ≡ [])
+  × (way : List ℕ) × (items ≡ string (compact way false) ++ second) × AllNibbles way × (1 ≤ length way)
+  × (Starts way (drop level path) → second ≡ child (node_at path (level + length way) entries))
+  × ((Starts way (drop level path) → ⊥) → find path entries ≡ none)
+
+abbrev pub IsBranch : (items second others path : List ℕ) (level : ℕ) → List Entry → Type 0
+IsBranch items second others path level entries =
+  (1 ≤ length others)
+  × (children : List (List ℕ)) × (items ≡ joined children ++ [ 0x80 ]) × AllItems children × (level < 64)
+  × (get_elem? children (get_or path level 0) ≡ some (child (node_at path (suc level) entries)))
+
+abbrev pub Says : (items second others path : List ℕ) (level : ℕ) → List Entry → Type 0
+Says items second others path level entries =
+  IsLeaf items second others path level entries
+  ⊎ (IsExtension items second others path level entries ⊎ IsBranch items second others path level entries)
+
+abbrev pub Full : (bytes path : List ℕ) (level : ℕ) → List Entry → Type 0
+Full bytes path level entries =
+  (first second others : List ℕ) × (bytes ≡ sequence (first ++ (second ++ others))) × IsItem first × IsItem second
+  × Says (first ++ (second ++ others)) second others path level entries
+
+header_some : (base size : ℕ) → 1 ≤ length (header base size)
+header_some = grind (lengths)
+
+pub item_some : (one : List ℕ) → IsItem one → 1 ≤ length one
+item_some one item = grind (lengths)
+
+from_view : (bytes path : List ℕ) (level : ℕ) (entries : List Entry) → View bytes path level entries
+  → Bare bytes path entries ⊎ Full bytes path level entries
+from_view _ _ _ _ (inl bare) = inl bare
+from_view bytes path level entries (inr (inl (way , value , is , all , found , lost))) =
+  let first = string (compact way true) in
+  let second = string value in
+  let plain : first ++ (second ++ []) ≡ first ++ second = ap (λ (it : List ℕ). first ++ it) (append-nil second) in
+  inr
+    ( first , second , []
+    , is ∙ ap sequence (sym plain)
+    , inl (compact way true , refl) , inl (value , refl)
+    , inl (refl , way , value , plain , refl , all , found , lost))
+from_view bytes path level entries (inr (inr (inl (way , next , is , all , some_way , item , on , lost)))) =
+  let first = string (compact way false) in
+  let plain : first ++ (next ++ []) ≡ first ++ next = ap (λ (it : List ℕ). first ++ it) (append-nil next) in
+  inr
+    ( first , next , []
+    , is ∙ ap sequence (sym plain)
+    , inl (compact way false , refl) , item
+    , inr (inl (refl , way , plain , all , some_way , on , lost)))
+from_view _ _ _ _ (inr (inr (inr ([] , _ , _ , size , _ , _)))) = absurd (omega only (size))
+from_view _ _ _ _ (inr (inr (inr (_ ∷ [] , _ , _ , size , _ , _)))) = absurd (omega only (size))
+from_view bytes path level entries (inr (inr (inr (a ∷ b ∷ more , is , items , size , low , below)))) =
+  let shape : a ++ (b ++ (joined more ++ [ 0x80 ])) ≡ (a ++ (b ++ joined more)) ++ [ 0x80 ] = grind (append_assoc) in
+  inr
+    ( a , b , joined more ++ [ 0x80 ]
+    , is ∙ ap sequence (sym shape)
+    , items.0 , items.1.0
+    , inr (inr (grind (lengths) , a ∷ b ∷ more , shape , items , low , below)))
+
+-- A node of one byte says that nothing is there, and no other has only one.
+pub short_or_full : (bytes path : List ℕ) (level : ℕ) (entries : List Entry) → IsKey path → Keyed entries
+  → bytes ≡ node_at path level entries
+  → ((length bytes ≡ 1) × (find path entries ≡ none)) ⊎ ((length bytes ≢ 1) × Full bytes path level entries)
+short_or_full bytes path level entries key keyed is =
+  here (from_view (node_at path level entries) path level entries (view path level entries key keyed))
+  where
+    here : Bare (node_at path level entries) path entries ⊎ Full (node_at path level entries) path level entries
+      → ((length bytes ≡ 1) × (find path entries ≡ none)) ⊎ ((length bytes ≢ 1) × Full bytes path level entries)
+    here (inl bare) = inl (ap length (is ∙ bare.0) , bare.1)
+    here (inr (first , second , others , shape , item , item_second , says)) =
+      let whole = first ++ (second ++ others) in
+      let some_first : 1 ≤ length first = item_some first item in
+      let long : length (sequence whole) ≡ length (header 0xc0 (length whole)) + length whole =
+        length-append (header 0xc0 (length whole)) whole in
+      let size : length whole ≡ length first + length (second ++ others) = length-append first (second ++ others) in
+      inr
+        ( (λ one. omega only (one, ap length (is ∙ shape), long, size, some_first, header_some 0xc0 (length whole)))
+        , (first , second , others , is ∙ shape , item , item_second , says))
+
+-- ---- After reading them
+
+abbrev pub ListOnly : (input items after : List ℕ) → Type 0
+ListOnly input items after = (its more : List ℕ) → input ≡ sequence its ++ more → (items ≡ its) × (after ≡ more)
+
+abbrev pub ItemOnly : (input one after : List ℕ) → Type 0
+ItemOnly input one after = (it more : List ℕ) → IsItem it → input ≡ it ++ more → (one ≡ it) × (after ≡ more)
+
+pub seen : (bytes path : List ℕ) (level : ℕ) (entries : List Entry) (items end one rest second others : List ℕ)
+  → IsKey path → Keyed entries → bytes ≡ node_at path level entries → length bytes ≢ 1
+  → ListOnly bytes items end → ItemOnly items one rest → ItemOnly rest second others
+  → Says items second others path level entries
+seen bytes path level entries items end one rest second others key keyed is long read_list read_first read_second =
+  here (short_or_full bytes path level entries key keyed is)
+  where
+    here : ((length bytes ≡ 1) × (find path entries ≡ none)) ⊎ ((length bytes ≢ 1) × Full bytes path level entries)
+      → Says items second others path level entries
+    here (inl short) = absurd (long short.0)
+    here (inr (_ , (first , next , last , shape , item_first , item_next , says))) =
+      let whole = first ++ (next ++ last) in
+      let its : items ≡ whole = (read_list whole [] (shape ∙ sym (append-nil (sequence whole)))).0 in
+      let left : rest ≡ next ++ last = (read_first first (next ++ last) item_first its).1 in
+      let two = read_second next last item_next left in
+      subst (λ (it : List ℕ). Says it second others path level entries) (sym its)
+        (subst (λ (it : List ℕ). Says whole it others path level entries) (sym two.0)
+          (subst (λ (it : List ℕ). Says whole next it path level entries) (sym two.1) says))

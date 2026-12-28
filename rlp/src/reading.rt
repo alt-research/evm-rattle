@@ -76,6 +76,21 @@ pub fn list(input: &[u8]) -> Option<(&[u8], &[u8])>
     Some(input[start..].split_at(size))
 }
 
+/// The item that comes first as it stands there, be it a string or a list, and what comes after it
+pub fn item(input: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures only {
+        (it : _) → result ≡ Some it → (one rest : List ℕ) → specs.IsItem one → input.now ≡ one ++ rest →
+        (it.0.now ≡ one) × (it.1.now ≡ rest)
+    }
+    ensures missing { result ≡ None → (one rest : List ℕ) → specs.IsItem one → input.now ≢ one ++ rest }
+{
+    let rest = if input.len() > 0 && input[0] >= LIST { list(input)?.1 } else { string(input)?.1 };
+    if rest.len() > input.len() {
+        return None;
+    }
+    Some(input.split_at(input.len() - rest.len()))
+}
+
 /// The number with these bytes, the highest first
 fn of_digits(digits: &[u8]) -> U256
     requires { length digits.now ≤ 32 }

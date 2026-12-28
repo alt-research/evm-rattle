@@ -1,0 +1,113 @@
+//! Where a node leads the walk for a key
+
+use rlp::{item, list, string};
+
+ghost { from Rattle.trie.specs use AllNibbles, Entry, IsKey, compact, joined };
+ghost { from native.List use drop, get_elem?, length };
+
+/// What a node says about a key
+pub enum Turn<'a> {
+    /// The key has this value.
+    Value(&'a [u8]),
+    /// The key isn't there.
+    Nothing,
+    /// The key goes on below, from this level on. The next node follows as it stands in this one, and then how many
+    /// hashes stand before it.
+    On(usize, &'a [u8], usize),
+}
+
+/// The nibbles that a node has two to a byte, and whether it is a leaf. EELS: the inverse of nibble_list_to_compact
+fn unpack(packed: &[u8]) -> (bool, Vec<u8>)
+    ensures {
+        (way : List ℕ) (is_leaf : Bool) → AllNibbles way → packed.now ≡ compact way is_leaf → result ≡ (is_leaf , way)
+    }
+{
+    let mut way = Vec::with_capacity(64);
+    if packed.len() == 0 {
+        return (false, way);
+    }
+    let first = packed[0];
+    if first / 16 % 2 == 1 {
+        way.push(first % 16);
+    }
+    for &byte in &packed[1..] {
+        way.push(byte / 16);
+        way.push(byte % 16);
+    }
+    (first >= 0x20, way)
+}
+
+/// Whether `path` goes on with `way` from `level` on
+fn goes(path: &[u8], level: usize, way: &[u8]) -> bool
+    requires { level ≤ length path.now }
+    ensures { (result ≡ true) ↔ specs.Starts way.now (drop level path.now) }
+{
+    if way.len() > path.len() - level {
+        return false;
+    }
+    let mut i = 0;
+    while i < way.len() {
+        if path[level + i] != way[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The child of a branch for this nibble, and how many hashes stand before it
+fn child(items: &[u8], nibble: usize) -> Option<(&[u8], usize)>
+    ensures {
+        (children : List (List ℕ)) (last one : List ℕ) → specs.AllItems children →
+        items.now ≡ joined children ++ last → get_elem? children nibble ≡ Some one →
+        (it : _) × (result ≡ Some it) × (it.0.now ≡ one)
+    }
+{
+    let mut rest = items;
+    let mut hashes = 0;
+    let mut i = 0;
+    while i < nibble {
+        let (one, after) = item(rest)?;
+        if one.len() == 33 && hashes < 16 {
+            hashes += 1;
+        }
+        rest = after;
+        i += 1;
+    }
+    Some((item(rest)?.0, hashes))
+}
+
+/// Follows a key by one node. `None` says that these bytes are no node.
+pub(crate) fn turn<'a>(bytes: &'a [u8], path: &[u8], level: usize) -> Option<Turn<'a>>
+    requires { IsKey path.now × (level ≤ 64) }
+    ensures {
+        (entries : List Entry) → specs.Keyed entries → bytes.now ≡ specs.node_at path.now level entries →
+        specs.Leads path.now level entries result
+    }
+{
+    if bytes.len() == 1 {
+        return Some(Turn::Nothing);
+    }
+    let (items, _) = list(bytes)?;
+    let (_, rest) = item(items)?;
+    let (second, others) = item(rest)?;
+    if others.len() > 0 {
+        if level >= 64 {
+            return None;
+        }
+        let (below, hashes) = child(items, path[level] as usize)?;
+        return Some(Turn::On(level + 1, below, hashes));
+    }
+    let (is_leaf, way) = unpack(string(items)?.0);
+    if !goes(path, level, &way) {
+        return Some(Turn::Nothing);
+    }
+    if is_leaf {
+        return Some(Turn::Value(string(second)?.0));
+    }
+    // Otherwise the walk could stay where it is forever.
+    if way.len() == 0 {
+        return None;
+    }
+    Some(Turn::On(level + way.len(), second, 0))
+}

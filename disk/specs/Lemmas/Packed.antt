@@ -1,0 +1,80 @@
+-- A path two nibbles to a byte, read back
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.trie.specs use AllNibbles, compact, nibbles, pairs
+from native.Bool use eqb, leb
+from native.List use drop, get_or, length, lengths
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The nibble that the first byte may have
+abbrev pub begun : (first : ℕ) → List ℕ
+begun first = cond (eqb (first / 16 % 2) 1) [ first % 16 ] []
+
+abbrev pub unpacked : List ℕ → List ℕ
+unpacked [] = []
+unpacked (first ∷ rest) = begun first ++ nibbles rest
+
+abbrev pub marked : List ℕ → Bool
+marked [] = false
+marked (first ∷ _) = leb 32 first
+
+nibbles_pairs : (half : ℕ) (way : List ℕ) → length way ≡ 2 * half → AllNibbles way → nibbles (pairs way) ≡ way
+nibbles_pairs _ [] _ _ = refl
+nibbles_pairs half (_ ∷ []) size _ = absurd (omega only (size))
+nibbles_pairs zero (_ ∷ _ ∷ _) size _ = absurd (omega only (size))
+nibbles_pairs (suc half) (high ∷ low ∷ way) size all =
+  let later : nibbles (pairs way) ≡ way = nibbles_pairs half way (omega only (size)) all.1.1 in
+  let one : (high * 16 + low) % 256 / 16 ≡ high = omega only (all.0, all.1.0) in
+  let two : (high * 16 + low) % 256 % 16 ≡ low = omega only (all.0, all.1.0) in
+  ap₂ (λ (a b : ℕ). a ∷ b ∷ nibbles (pairs way)) one two ∙ ap (λ (it : List ℕ). high ∷ low ∷ it) later
+
+abbrev flag : Bool → ℕ
+flag is_leaf = cond is_leaf 0x20 0
+
+even : (way : List ℕ) (is_leaf : Bool) → length way % 2 ≡ 0 → AllNibbles way
+  → (unpacked (compact way is_leaf) ≡ way) × (marked (compact way is_leaf) ≡ is_leaf)
+even way is_leaf size all =
+  let odd : eqb (length way % 2) 1 ≡ false = grind only (size) in
+  let shape : compact way is_leaf ≡ flag is_leaf ∷ pairs way =
+    ap (λ (it : Bool). cond it
+      (((cond is_leaf 0x20 0 + 0x10 + get_or way 0 0) % 256) ∷ pairs (drop 1 way)) (cond is_leaf 0x20 0 ∷ pairs way))
+      odd in
+  let back : nibbles (pairs way) ≡ way = nibbles_pairs (length way / 2) way (omega only (size)) all in
+  (ap unpacked shape ∙ none is_leaf ∙ back , ap marked shape ∙ mark is_leaf)
+  where
+    none : (is_leaf : Bool) → begun (flag is_leaf) ++ nibbles (pairs way) ≡ nibbles (pairs way)
+    none true = refl
+    none false = refl
+    mark : (is_leaf : Bool) → leb 32 (flag is_leaf) ≡ is_leaf
+    mark true = refl
+    mark false = refl
+
+odd : (way : List ℕ) (is_leaf : Bool) → length way % 2 ≡ 1 → AllNibbles way
+  → (unpacked (compact way is_leaf) ≡ way) × (marked (compact way is_leaf) ≡ is_leaf)
+odd [] _ size _ = absurd (omega only (size))
+odd (nibble ∷ way) is_leaf size all =
+  let is_odd : eqb (length (nibble ∷ way) % 2) 1 ≡ true = grind only (size) in
+  let shape : compact (nibble ∷ way) is_leaf ≡ ((flag is_leaf + 0x10 + nibble) % 256) ∷ pairs way =
+    ap (λ (it : Bool). cond it
+      (((cond is_leaf 0x20 0 + 0x10 + nibble) % 256) ∷ pairs way) (cond is_leaf 0x20 0 ∷ pairs (nibble ∷ way)))
+      is_odd in
+  let half : length way ≡ 2 * (length way / 2) = omega only (size) in
+  let back : nibbles (pairs way) ≡ way = nibbles_pairs (length way / 2) way half all.1 in
+  ( ap unpacked shape ∙ ap₂ (λ (a b : List ℕ). a ++ b) (first is_leaf) back
+  , ap marked shape ∙ mark is_leaf)
+  where
+    first : (is_leaf : Bool) → begun ((flag is_leaf + 0x10 + nibble) % 256) ≡ [ nibble ]
+    first true = grind only (all.0)
+    first false = grind only (all.0)
+    mark : (is_leaf : Bool) → leb 32 ((flag is_leaf + 0x10 + nibble) % 256) ≡ is_leaf
+    mark true = grind only (all.0)
+    mark false = grind only (all.0)
+
+pub unpacks : (way : List ℕ) (is_leaf : Bool) → AllNibbles way
+  → (unpacked (compact way is_leaf) ≡ way) × (marked (compact way is_leaf) ≡ is_leaf)
+unpacks way is_leaf all =
+  let cases : (length way % 2 ≡ 0) ⊎ (length way % 2 ≡ 1) = omega in
+  elim cases [ inl two ↦ even way is_leaf two all | inr one ↦ odd way is_leaf one all ]

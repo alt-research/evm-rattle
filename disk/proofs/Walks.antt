@@ -1,0 +1,255 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Walks ⦃this_target : ThisTarget⦄ where
+
+use Rattle.disk.crate.needs
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.disk.specs use Answers, Holds, Keyed, Leads, Unforged, near, node_at
+from Rattle.disk.specs.Lemmas.Near use near_zero
+from Rattle.disk.types use Fault, Has, Off, On
+from Rattle.keccak.specs use keccak256
+from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
+from Rattle.rlp.specs use string
+from Rattle.trie.specs use Entry, child, find, node, root
+from Rattle.trie.specs.Lemmas.Kept use root_keys
+from native.Bool use ltb
+from native.List use drop, length, length-append, lengths
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A child is the node itself or its hash.
+
+long_string : (hash : List ℕ) → length hash ≡ 32 → length (string hash) ≡ 33
+long_string hash size = grind (lengths, size)
+
+pub child_cases : (one : List ℕ) → ((length (child one) ≡ 33) × (child one ≡ string (keccak256 one)))
+  ⊎ ((length (child one) ≢ 33) × (child one ≡ one))
+child_cases one = here (ltb (length one) 32) refl
+  where
+    here : (short : Bool) → ltb (length one) 32 ≡ short
+      → ((length (child one) ≡ 33) × (child one ≡ string (keccak256 one)))
+        ⊎ ((length (child one) ≢ 33) × (child one ≡ one))
+    here true is =
+      let same : child one ≡ one = ap (λ (it : Bool). cond it one (string (keccak256 one))) is in
+      let small : length one < 32 = grind only (is) in
+      inr ((λ size. omega only (size, ap length same, small)) , same)
+    here false is =
+      let same : child one ≡ string (keccak256 one) = ap (λ (it : Bool). cond it one (string (keccak256 one))) is in
+      inl (ap length same ∙ long_string (keccak256 one) (length-keccak256 one) , same)
+
+-- ---- step
+
+-- The node in a record is the right one, as soon as the record is or the hash is.
+right_node : (input held places node hash found : List ℕ) → Holds input held places → Unforged input node
+  → hash ≡ keccak256 node → found ≡ keccak256 held → found ≡ hash → held ≡ node
+right_node input held places node hash found holds unforged of_node of_held same =
+  unforged held places holds (sym of_held ∙ same ∙ of_node)
+
+pub walks-step-returns-else-read_record-clause-whole {𝓁} : needs.walks-step-returns-else-read_record-clause-whole-goal {𝓁}
+walks-step-returns-else-read_record-clause-whole known entries places _ _ holds _ =
+  let path = known.args.path.now in
+  let right = node_at path known.args.level entries in
+  let found = known.read_record-node.ensures.whole right places holds in
+  none-ne-some found.0 (sym known.in-None.is ∙ found.1)
+
+pub walks-step-returns-then-not-eq-clause-whole {𝓁} : needs.walks-step-returns-then-not-eq-clause-whole-goal {𝓁}
+walks-step-returns-then-not-eq-clause-whole known entries places _ of_right holds _ =
+  let path = known.args.path.now in
+  let right = node_at path known.args.level entries in
+  let held = known.in-Some.field-0.0 in
+  let found = known.read_record-node.ensures.whole right places holds in
+  let is_right : held ≡ right =
+    ap (λ x. x.0) (some-injective known.in-Some.field-0 found.0 (sym known.in-Some.is ∙ found.1)) ∙ found.2 in
+  let same : known.keccak256.result ≡ known.args.hash.now =
+    known.keccak256.ensures.value ∙ ap keccak256 (known.deref.ensures.value ∙ is_right) ∙ sym of_right in
+  grind only (with_elements, known.eq.ensures.value, known.if-not-eq.is, same)
+
+pub walks-step-returns-in-None-clause-whole {𝓁} : needs.walks-step-returns-in-None-clause-whole-goal {𝓁}
+walks-step-returns-in-None-clause-whole known entries places keyed _ holds _ =
+  let path = known.args.path.now in
+  let right = node_at path known.args.level entries in
+  let held = known.in-Some.field-0.0 in
+  let found = known.read_record-node.ensures.whole right places holds in
+  let is_right : held ≡ right =
+    ap (λ x. x.0) (some-injective known.in-Some.field-0 found.0 (sym known.in-Some.is ∙ found.1)) ∙ found.2 in
+  let leads : Leads path known.within.level entries known.turn.result =
+    known.turn.ensures.right entries keyed (known.within.invariant.2 entries keyed is_right) in
+  subst (Leads path known.within.level entries) known.in-None-turn.is leads
+
+pub walks-step-returns-in-Off-clause-right {𝓁} : needs.walks-step-returns-in-Off-clause-right-goal {𝓁}
+walks-step-returns-in-Off-clause-right known entries keyed of_right unforged =
+  let path = known.args.path.now in
+  let right = node_at path known.args.level entries in
+  let held = known.in-Some.field-0.0 in
+  let hashed : known.keccak256.result ≡ keccak256 held =
+    known.keccak256.ensures.value ∙ ap keccak256 known.deref.ensures.value in
+  let same : known.keccak256.result ≡ known.args.hash.now =
+    grind only (with_elements, known.eq.ensures.value, known.if-not-eq.is) in
+  let is_right : held ≡ right =
+    right_node known.args.input.now held known.in-Some.field-0.1.now right known.args.hash.now known.keccak256.result
+      (known.read_record-node.ensures.found known.in-Some.field-0 known.in-Some.is) unforged of_right hashed same in
+  let leads : Leads path known.within.level entries known.turn.result =
+    known.turn.ensures.right entries keyed (known.within.invariant.2 entries keyed is_right) in
+  let says : Leads path known.within.level entries (some Off) =
+    subst (Leads path known.within.level entries) (known.in-Some-turn.is ∙ ap some known.in-Off.is) leads in
+  says
+
+pub walks-step-returns-in-Has-clause-right {𝓁} : needs.walks-step-returns-in-Has-clause-right-goal {𝓁}
+walks-step-returns-in-Has-clause-right known entries keyed of_right unforged =
+  let path = known.args.path.now in
+  let right = node_at path known.args.level entries in
+  let held = known.in-Some.field-0.0 in
+  let hashed : known.keccak256.result ≡ keccak256 held =
+    known.keccak256.ensures.value ∙ ap keccak256 known.deref.ensures.value in
+  let same : known.keccak256.result ≡ known.args.hash.now =
+    grind only (with_elements, known.eq.ensures.value, known.if-not-eq.is) in
+  let is_right : held ≡ right =
+    right_node known.args.input.now held known.in-Some.field-0.1.now right known.args.hash.now known.keccak256.result
+      (known.read_record-node.ensures.found known.in-Some.field-0 known.in-Some.is) unforged of_right hashed same in
+  let leads : Leads path known.within.level entries known.turn.result =
+    known.turn.ensures.right entries keyed (known.within.invariant.2 entries keyed is_right) in
+  let says : Leads path known.within.level entries (some (Has known.in-Has.field-0)) =
+    subst (Leads path known.within.level entries) (known.in-Some-turn.is ∙ ap some known.in-Has.is) leads in
+  says ∙ ap some (sym (equal_clones known.in-Has.field-0.now known.to_vec.result known.to_vec.ensures.value))
+
+hash_child : (one : List ℕ) → length (child one) ≡ 33 → child one ≡ string (keccak256 one)
+hash_child one size =
+  elim (child_cases one) [ inl long ↦ long.1 | inr short ↦ absurd (short.0 size) ]
+
+pub walks-step-returns-else-string-clause-whole {𝓁} : needs.walks-step-returns-else-string-clause-whole-goal {𝓁}
+walks-step-returns-else-string-clause-whole known entries places keyed _ holds _ =
+  let path = known.args.path.now in
+  let right = node_at path known.args.level entries in
+  let held = known.in-Some.field-0.0 in
+  let found = known.read_record-node.ensures.whole right places holds in
+  let is_right : held ≡ right =
+    ap (λ x. x.0) (some-injective known.in-Some.field-0 found.0 (sym known.in-Some.is ∙ found.1)) ∙ found.2 in
+  let leads : Leads path known.within.level entries known.turn.result =
+    known.turn.ensures.right entries keyed (known.within.invariant.2 entries keyed is_right) in
+  let says : Leads path known.within.level entries (some (On known.in-On.field-0 known.in-On.field-1 known.in-On.field-2)) =
+    subst (Leads path known.within.level entries) (known.in-Some-turn.is ∙ ap some known.in-On.is) leads in
+  let below = known.in-On.field-1.now in
+  let next = node_at path known.in-On.field-0 entries in
+  let long : length below ≡ 33 = sym known.len.ensures.value ∙ known.if-len-eq33.is in
+  let string_of : below ≡ string (keccak256 next) ++ [] =
+    says.2 ∙ hash_child next (sym (ap length says.2) ∙ long) ∙ sym (append-nil (string (keccak256 next))) in
+  known.string-found.ensures.missing known.in-None-string.is (keccak256 next) [] string_of
+
+pub walks-step-returns-then-len-ne32-clause-whole {𝓁} : needs.walks-step-returns-then-len-ne32-clause-whole-goal {𝓁}
+walks-step-returns-then-len-ne32-clause-whole known entries places keyed _ holds _ =
+  let path = known.args.path.now in
+  let right = node_at path known.args.level entries in
+  let held = known.in-Some.field-0.0 in
+  let found = known.read_record-node.ensures.whole right places holds in
+  let is_right : held ≡ right =
+    ap (λ x. x.0) (some-injective known.in-Some.field-0 found.0 (sym known.in-Some.is ∙ found.1)) ∙ found.2 in
+  let leads : Leads path known.within.level entries known.turn.result =
+    known.turn.ensures.right entries keyed (known.within.invariant.2 entries keyed is_right) in
+  let says : Leads path known.within.level entries (some (On known.in-On.field-0 known.in-On.field-1 known.in-On.field-2)) =
+    subst (Leads path known.within.level entries) (known.in-Some-turn.is ∙ ap some known.in-On.is) leads in
+  let below = known.in-On.field-1.now in
+  let next = node_at path known.in-On.field-0 entries in
+  let long : length below ≡ 33 = sym known.len.ensures.value ∙ known.if-len-eq33.is in
+  let string_of : below ≡ string (keccak256 next) ++ [] =
+    says.2 ∙ hash_child next (sym (ap length says.2) ∙ long) ∙ sym (append-nil (string (keccak256 next))) in
+  let read = (known.string-found.ensures.only known.in-Some-string.field-0 known.in-Some-string.is (keccak256 next) []
+    string_of).0 in
+  known.if-len-ne32.is (known.len-then-len-eq33.ensures.value ∙ ap length read ∙ length-keccak256 next)
+
+pub walks-step-returns-then-len-eq33-clause-right {𝓁} : needs.walks-step-returns-then-len-eq33-clause-right-goal {𝓁}
+walks-step-returns-then-len-eq33-clause-right known entries keyed of_right unforged =
+  let path = known.args.path.now in
+  let right = node_at path known.args.level entries in
+  let held = known.in-Some.field-0.0 in
+  let hashed : known.keccak256.result ≡ keccak256 held =
+    known.keccak256.ensures.value ∙ ap keccak256 known.deref.ensures.value in
+  let same : known.keccak256.result ≡ known.args.hash.now =
+    grind only (with_elements, known.eq.ensures.value, known.if-not-eq.is) in
+  let is_right : held ≡ right =
+    right_node known.args.input.now held known.in-Some.field-0.1.now right known.args.hash.now known.keccak256.result
+      (known.read_record-node.ensures.found known.in-Some.field-0 known.in-Some.is) unforged of_right hashed same in
+  let leads : Leads path known.within.level entries known.turn.result =
+    known.turn.ensures.right entries keyed (known.within.invariant.2 entries keyed is_right) in
+  let says : Leads path known.within.level entries (some (On known.in-On.field-0 known.in-On.field-1 known.in-On.field-2)) =
+    subst (Leads path known.within.level entries) (known.in-Some-turn.is ∙ ap some known.in-On.is) leads in
+  let below = known.in-On.field-1.now in
+  let next = node_at path known.in-On.field-0 entries in
+  let long : length below ≡ 33 = sym known.len.ensures.value ∙ known.if-len-eq33.is in
+  let string_of : below ≡ string (keccak256 next) ++ [] =
+    says.2 ∙ hash_child next (sym (ap length says.2) ∙ long) ∙ sym (append-nil (string (keccak256 next))) in
+  known.copy_from_slice.ensures.value
+  ∙ (known.string-found.ensures.only known.in-Some-string.field-0 known.in-Some-string.is (keccak256 next) []
+      string_of).0
+
+pub walks-step-within-preserved {𝓁} : needs.walks-step-within-preserved-goal {𝓁}
+walks-step-within-preserved known =
+  let path = known.args.path.now in
+  let on = known.turn.ensures.onward known.in-On.field-0 known.in-On.field-1 known.in-On.field-2
+    (known.in-Some-turn.is ∙ ap some known.in-On.is) in
+  ( omega only (known.within.invariant.0, on.0)
+  , on.1
+  , (λ entries keyed is_right.
+      let leads : Leads path known.within.level entries known.turn.result =
+        known.turn.ensures.right entries keyed (known.within.invariant.2 entries keyed is_right) in
+      let says : Leads path known.within.level entries (some (On known.in-On.field-0 known.in-On.field-1 known.in-On.field-2)) =
+        subst (Leads path known.within.level entries) (known.in-Some-turn.is ∙ ap some known.in-On.is) leads in
+      let next = node_at path known.in-On.field-0 entries in
+      elim (child_cases next) [
+        inl long ↦ absurd (known.if-len-eq33.is (known.len.ensures.value ∙ ap length says.2 ∙ long.0))
+      | inr short ↦ says.2 ∙ short.1
+      ]))
+
+-- ---- find
+
+at_root : (path : List ℕ) (entries : List Entry) → Keyed entries → root entries ≡ keccak256 (node_at path 0 entries)
+at_root path entries keyed =
+  root_keys entries keyed.0 ∙ ap (λ (it : List Entry). keccak256 (node 64 it 0)) (sym (near_zero path entries))
+
+pub walks-find-down-init {𝓁} : needs.walks-find-down-init-goal {𝓁}
+walks-find-down-init known =
+  (omega , (λ entries keyed is _. is ∙ at_root known.args.path.now entries keyed))
+
+pub walks-find-returns-in-Value {𝓁} : needs.walks-find-returns-in-Value-goal {𝓁}
+walks-find-returns-in-Value known entries keyed is unforged answer same =
+  let path = known.args.path.now in
+  let level = known.down.level in
+  let from : known.index.result.now ≡ drop known.down.place known.args.disk.now = grind (known.index.ensures.value) in
+  let hash = known.down.invariant.1 entries keyed is unforged in
+  let answers : Answers path entries known.step.result =
+    known.step.ensures.right entries keyed hash
+      (subst (λ (it : List ℕ). Unforged it (node_at path level entries)) (sym from) (unforged known.down.place level known.down.invariant.0)) in
+  let value : find path entries ≡ some known.in-Value.field-0 =
+    subst (Answers path entries) known.in-Value.is answers in
+  let is_answer : some known.in-Value.field-0 ≡ answer = grind only (same) in
+  sym is_answer ∙ sym value
+
+pub walks-find-returns-in-Nothing {𝓁} : needs.walks-find-returns-in-Nothing-goal {𝓁}
+walks-find-returns-in-Nothing known entries keyed is unforged answer same =
+  let path = known.args.path.now in
+  let level = known.down.level in
+  let from : known.index.result.now ≡ drop known.down.place known.args.disk.now = grind (known.index.ensures.value) in
+  let hash = known.down.invariant.1 entries keyed is unforged in
+  let answers : Answers path entries known.step.result =
+    known.step.ensures.right entries keyed hash
+      (subst (λ (it : List ℕ). Unforged it (node_at path level entries)) (sym from) (unforged known.down.place level known.down.invariant.0)) in
+  let value : find path entries ≡ none = subst (Answers path entries) known.in-Nothing.is answers in
+  let is_answer : none ≡ answer = grind only (same) in
+  sym is_answer ∙ sym value
+
+pub walks-find-down-preserved {𝓁} : needs.walks-find-down-preserved-goal {𝓁}
+walks-find-down-preserved known =
+  let on = known.step.ensures.onward known.in-Read.field-0 known.in-Read.field-1 known.in-Read.field-2 known.in-Read.is in
+  ( on.1
+  , (λ entries keyed is unforged.
+      let path = known.args.path.now in
+      let level = known.down.level in
+      let from : known.index.result.now ≡ drop known.down.place known.args.disk.now = grind (known.index.ensures.value) in
+      let hash = known.down.invariant.1 entries keyed is unforged in
+      let answers : Answers path entries known.step.result =
+        known.step.ensures.right entries keyed hash
+          (subst (λ (it : List ℕ). Unforged it (node_at path level entries)) (sym from) (unforged known.down.place level known.down.invariant.0)) in
+      subst (Answers path entries) known.in-Read.is answers))

@@ -1,0 +1,53 @@
+//! What stands on the disk for each node
+
+use rlp::{put_string, string};
+
+/// How the leaf of most accounts ends: with the root of no storage and the hash of no code. Such a leaf is kept without
+/// these bytes. A test checks them against the two hashes.
+pub(crate) const PLAIN: [u8; 66] = [
+    0xa0, 0x56, 0xe8, 0x1f, 0x17, 0x1b, 0xcc, 0x55, 0xa6, 0xff, 0x83, 0x45, 0xe6, 0x92, 0xc0, 0xf8, 0x6e, 0x5b, 0x48,
+    0xe0, 0x1b, 0x99, 0x6c, 0xad, 0xc0, 0x01, 0x62, 0x2f, 0xb5, 0xe3, 0x63, 0xb4, 0x21, 0xa0, 0xc5, 0xd2, 0x46, 0x01,
+    0x86, 0xf7, 0x23, 0x3c, 0x92, 0x7e, 0x7d, 0xb2, 0xdc, 0xc7, 0x03, 0xc0, 0xe5, 0x00, 0xb6, 0x53, 0xca, 0x82, 0x27,
+    0x3b, 0x7b, 0xfa, 0xd8, 0x04, 0x5d, 0x85, 0xa4, 0x70,
+];
+
+/// Writes the record of a node: whether its end is left out, what is kept of it, and the places of what is below it.
+pub fn put_record(out: &mut Vec<u8>, node: &[u8], places: &[u8])
+    ensures {
+        (it : List ℕ) × (out.new ≡ out.old ++ it) × ((rest : List ℕ) → specs.Holds (it ++ rest) node.now places.now)
+    }
+{
+    if node.len() >= 66 {
+        let (kept, end) = node.split_at(node.len() - 66);
+        if *end == PLAIN[..] {
+            out.push(1);
+            put_string(out, kept);
+            put_string(out, places);
+            return;
+        }
+    }
+    out.push(0);
+    put_string(out, node);
+    put_string(out, places);
+}
+
+/// The node and the places in the record that starts here
+pub fn read_record(input: &[u8]) -> Option<(Vec<u8>, &[u8])>
+    ensures found { (it : _) → result ≡ Some it → specs.Holds input.now it.0 it.1.now }
+    ensures whole {
+        (node places : List ℕ) → specs.Holds input.now node places →
+        (it : _) × (result ≡ Some it) × (it.0 ≡ node) × (it.1.now ≡ places)
+    }
+{
+    if input.len() == 0 || input[0] > 1 {
+        return None;
+    }
+    let (kept, rest) = string(&input[1..])?;
+    let (places, _) = string(rest)?;
+    let mut node = Vec::with_capacity(kept.len() + 66);
+    node.extend_from_slice(kept);
+    if input[0] == 1 {
+        node.extend_from_slice(&PLAIN);
+    }
+    Some((node, places))
+}

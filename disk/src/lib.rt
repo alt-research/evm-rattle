@@ -1,0 +1,14 @@
+//! Tries on a disk: how a node is written down, and what a key has, with every node checked against its hash
+//!
+//! Nothing here trusts the disk. If it gives other bytes than were written, the walk ends with a fault, and never with
+//! a wrong answer.
+#![targets("x86_64-linux")]
+#![total]
+
+mod nodes;
+mod records;
+mod tests;
+mod walks;
+
+pub use records::{put_record, read_record};
+pub use walks::{find, step, Damaged, Step};

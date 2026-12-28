@@ -6,5 +6,5 @@ mod reading;
 mod tests;
 mod writing;
 
-pub use reading::{fixed, list, number, string};
+pub use reading::{fixed, item, list, number, string};
 pub use writing::{put_fixed, put_list, put_number, put_string};

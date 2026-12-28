@@ -1,0 +1,169 @@
+-- The entries on the way of a key
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.disk.specs use Keyed, near
+from Rattle.trie.specs use All, Distinct, Entry, IsKey, find, same, under
+from Rattle.trie.specs.Lemmas.Finding use find_here, find_later, find_none, which
+from Rattle.trie.specs.Lemmas.Kept use same_is, same_not, same_self
+from Rattle.trie.specs.Lemmas.Order use Apart, all_and, all_kept, take_next
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, lengths, take, take-append-drop
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use none
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+keeps : (path : List ℕ) (level : ℕ) → Entry → Bool
+keeps path level it = same (take level path) (take level it.path)
+
+-- The key goes on like this entry's up to `level`.
+abbrev pub Along : (path : List ℕ) (level : ℕ) → Entry → Type 0
+Along path level it = take level it.path ≡ take level path
+
+pub all_near : (P : Entry → Type 0) (path : List ℕ) (level : ℕ) (entries : List Entry) → All P entries
+  → All P (near path level entries)
+all_near _ _ _ [] _ = tt
+all_near P path level (entry ∷ rest) all =
+  all_kept P (same (take level path) (take level entry.path)) entry (near path level rest) (λ _. all.0)
+    (all_near P path level rest all.1)
+
+pub all_along : (path : List ℕ) (level : ℕ) (entries : List Entry) → All (Along path level) (near path level entries)
+all_along _ _ [] = tt
+all_along path level (entry ∷ rest) =
+  all_kept (Along path level) (same (take level path) (take level entry.path)) entry (near path level rest)
+    (λ keep. sym (same_is (take level path) (take level entry.path) keep)) (all_along path level rest)
+
+one_distinct : (level : ℕ) (keep : Bool) (entry : Entry) (rest : List Entry)
+  → (keep ≡ true → All (λ (it : Entry). drop level entry.path ≢ drop level it.path) rest) → Distinct level rest
+  → Distinct level (cond keep [ entry ] [] ++ rest)
+one_distinct _ true _ _ here later = (here refl , later)
+one_distinct _ false _ _ _ later = later
+
+-- Keys that start alike and differ do so after that.
+pub near_distinct : (path : List ℕ) (level : ℕ) (entries : List Entry) → Apart entries
+  → Distinct level (near path level entries)
+near_distinct _ _ [] _ = tt
+near_distinct path level (entry ∷ rest) apart =
+  one_distinct level (same (take level path) (take level entry.path)) entry (near path level rest)
+    (λ keep.
+      all_and (λ (it : Entry). entry.path ≢ it.path) (Along path level)
+        (λ (it : Entry). drop level entry.path ≢ drop level it.path)
+        (λ it differ along is.
+          differ
+            (sym (take-append-drop level entry.path)
+            ∙ ap₂ (λ (a b : List ℕ). a ++ b)
+                (sym (same_is (take level path) (take level entry.path) keep) ∙ sym along) is
+            ∙ take-append-drop level it.path))
+        (near path level rest)
+        (all_near (λ (it : Entry). entry.path ≢ it.path) path level rest apart.0)
+        (all_along path level rest))
+    (near_distinct path level rest apart.1)
+
+-- Whatever the key has is among them.
+pub find_near : (path : List ℕ) (level : ℕ) (entries : List Entry)
+  → find path (near path level entries) ≡ find path entries
+find_near _ _ [] = refl
+find_near path level (entry ∷ rest) =
+  elim (which path entry.path) [
+    inl is ↦
+      let keep : same (take level path) (take level entry.path) ≡ true =
+        ap (λ (it : List ℕ). same (take level path) (take level it)) (sym is) ∙ same_self (take level path) in
+      ap (λ (it : Bool). find path (cond it [ entry ] [] ++ near path level rest)) keep
+      ∙ find_here path entry (near path level rest) is ∙ sym (find_here path entry rest is)
+  | inr differ ↦
+      let either : (keep : Bool)
+          → find path (cond keep [ entry ] [] ++ near path level rest) ≡ find path (near path level rest) =
+        λ keep. skip keep (find_later path entry (near path level rest) differ) in
+      either (same (take level path) (take level entry.path)) ∙ find_near path level rest
+      ∙ sym (find_later path entry rest differ)
+  ]
+  where
+    skip : (keep : Bool) → find path (entry ∷ near path level rest) ≡ find path (near path level rest)
+      → find path (cond keep [ entry ] [] ++ near path level rest) ≡ find path (near path level rest)
+    skip true is = is
+    skip false _ = refl
+
+pub near_zero : (path : List ℕ) (entries : List Entry) → near path 0 entries ≡ entries
+near_zero _ [] = refl
+near_zero path (entry ∷ rest) =
+  let keep : same (take 0 path) (take 0 entry.path) ≡ true = grind in
+  ap₂ (λ (it : Bool) (more : List Entry). cond it [ entry ] [] ++ more) keep (near_zero path rest)
+
+take_less : (path : List ℕ) (level next : ℕ) → level ≤ next → take level (take next path) ≡ take level path
+take_less _ zero _ _ = grind
+take_less _ (suc _) zero less = absurd (omega only (less))
+take_less [] (suc level) (suc next) _ = grind
+take_less (x ∷ path) (suc level) (suc next) less =
+  let later : level ≤ next → take level (take next path) ≡ take level path = take_less path level next in
+  grind (less, later)
+
+-- Entries that go on with the key even further
+pub near_more : (path : List ℕ) (level next : ℕ) (entries : List Entry) → level ≤ next
+  → All (Along path next) (near path level entries) → near path next entries ≡ near path level entries
+near_more _ _ _ [] _ _ = refl
+near_more path level next (entry ∷ rest) less all =
+  here (same (take level path) (take level entry.path)) refl all (near_more path level next rest less)
+  where
+    here : (keep : Bool) → same (take level path) (take level entry.path) ≡ keep
+      → All (Along path next) (cond keep [ entry ] [] ++ near path level rest)
+      → (All (Along path next) (near path level rest) → near path next rest ≡ near path level rest)
+      → near path next (entry ∷ rest) ≡ cond keep [ entry ] [] ++ near path level rest
+    here true _ all later =
+      let also : same (take next path) (take next entry.path) ≡ true =
+        ap (same (take next path)) all.0 ∙ same_self (take next path) in
+      ap₂ (λ (it : Bool) (more : List Entry). cond it [ entry ] [] ++ more) also
+        (later all.1)
+    here false not all later =
+      let neither : same (take next path) (take next entry.path) ≡ false =
+        same_not (take next path) (take next entry.path)
+          (λ is.
+            let before : take level path ≡ take level entry.path =
+              sym (take_less path level next less) ∙ ap (take level) is ∙ take_less entry.path level next less in
+            absurd (grind only (not, ap (same (take level path)) (sym before), same_self (take level path)))) in
+      ap₂ (λ (it : Bool) (more : List Entry). cond it [ entry ] [] ++ more) neither
+        (later all)
+
+same_end : (a b : List ℕ) (x y : ℕ) → same a b ≡ true → same (a ++ [ x ]) (b ++ [ y ]) ≡ eqb x y
+same_end [] [] _ _ _ = grind
+same_end [] (_ ∷ _) _ _ is = absurd (grind (is))
+same_end (_ ∷ _) [] _ _ is = absurd (grind (is))
+same_end (p ∷ a) (q ∷ b) x y is =
+  let later : same a b ≡ true → same (a ++ [ x ]) (b ++ [ y ]) ≡ eqb x y = same_end a b x y in
+  grind (is, later)
+
+-- Below a branch
+pub near_next : (path : List ℕ) (level : ℕ) (entries : List Entry) → level < 64 → IsKey path
+  → All (λ (it : Entry). IsKey it.path) entries
+  → near path (suc level) entries ≡ under level (get_or path level 0) (near path level entries)
+near_next _ _ [] _ _ _ = refl
+near_next path level (entry ∷ rest) low key keys =
+  here (same (take level path) (take level entry.path)) refl (near_next path level rest low key keys.1)
+  where
+    nibble : ℕ
+    nibble = get_or path level 0
+    further : take (suc level) path ≡ take level path ++ [ nibble ]
+    further = take_next path level (omega only (low, key.0))
+    further_too : take (suc level) entry.path ≡ take level entry.path ++ [ get_or entry.path level 0 ]
+    further_too = take_next entry.path level (omega only (low, keys.0.0))
+    here : (keep : Bool) → same (take level path) (take level entry.path) ≡ keep
+      → near path (suc level) rest ≡ under level nibble (near path level rest)
+      → near path (suc level) (entry ∷ rest) ≡ under level nibble (cond keep [ entry ] [] ++ near path level rest)
+    here true is later =
+      let long : ltb level (length entry.path) ≡ true = grind only (low, keys.0.0) in
+      let also : same (take (suc level) path) (take (suc level) entry.path)
+          ≡ (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) =
+        ap₂ same further further_too
+        ∙ same_end (take level path) (take level entry.path) nibble (get_or entry.path level 0) is ∙ grind (long) in
+      ap₂ (λ (it : Bool) (more : List Entry). cond it [ entry ] [] ++ more) also
+        later
+    here false not later =
+      let neither : same (take (suc level) path) (take (suc level) entry.path) ≡ false =
+        same_not (take (suc level) path) (take (suc level) entry.path)
+          (λ is.
+            let before : take level path ≡ take level entry.path =
+              sym (take_less path level (suc level) omega) ∙ ap (take level) is
+              ∙ take_less entry.path level (suc level) omega in
+            absurd (grind only (not, ap (same (take level path)) (sym before), same_self (take level path)))) in
+      ap₂ (λ (it : Bool) (more : List Entry). cond it [ entry ] [] ++ more) neither
+        later

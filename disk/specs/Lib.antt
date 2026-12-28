@@ -1,0 +1,72 @@
+-- What a walk through a trie on a disk finds. The trie itself is that of `trie/specs/Lib.antt`.
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.disk.types use
+    Fault, Has, Nothing, Off, On, Read, Value, nodes-Turn as Turn, records-PLAIN as PLAIN, walks-Step as Step
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use IsItem, string
+from Rattle.trie.specs use All, Entry, IsKey, child, find, node, same
+from Rattle.trie.specs.Lemmas.Order use Apart
+from RattleGenerated.Prelude use ⊤
+from native.List use take
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The keys are hashes, as nibbles, and no two are the same.
+abbrev pub Keyed : List Entry → Type 0
+Keyed entries = All (λ (it : Entry). IsKey it.path) entries × Apart entries
+
+-- The entries whose keys start with the same `level` nibbles as `path`
+abbrev pub near : (path : List ℕ) (level : ℕ) → List Entry → List Entry
+near _ _ [] = []
+near path level (entry ∷ rest) =
+  cond (same (take level path) (take level entry.path)) [ entry ] [] ++ near path level rest
+
+-- The node of those entries. On the way of a key through the trie, every node is one of these.
+abbrev pub node_at : (path : List ℕ) (level : ℕ) → List Entry → List ℕ
+node_at path level entries = node (64 - level) (near path level entries) level
+
+-- ---- One node
+
+abbrev pub Starts : (way path : List ℕ) → Type 0
+Starts way path = (rest : List ℕ) × (path ≡ way ++ rest)
+
+abbrev pub AllItems : List (List ℕ) → Type 0
+AllItems [] = ⊤
+AllItems (one ∷ rest) = IsItem one × AllItems rest
+
+-- What the node at `level` has to say about a key: its value, or that it has none, or the next node on its way
+abbrev pub Leads : (path : List ℕ) (level : ℕ) → List Entry → Option Turn → Type 0
+Leads _ _ _ none = ⊥
+Leads path _ entries (some (Has value)) = find path entries ≡ some value.now
+Leads path _ entries (some Off) = find path entries ≡ none
+Leads path level entries (some (On next below _)) =
+  (level < next) × (next ≤ 64) × (below.now ≡ child (node_at path next entries))
+
+-- ---- A record on the disk
+
+-- These bytes start with the record of this node. The first byte says whether the end of the node is left out.
+abbrev pub Holds : (input node places : List ℕ) → Type 0
+Holds input node places =
+  (rest : List ℕ)
+  × ((input ≡ 0 ∷ (string node ++ (string places ++ rest)))
+    ⊎ ((kept : List ℕ) × (node ≡ kept ++ PLAIN) × (input ≡ 1 ∷ (string kept ++ (string places ++ rest)))))
+
+-- What these bytes hold is this node, or its hash is another. All that a walk finds rests on this alone: nobody has made
+-- a second input with the hash of a node of the trie.
+abbrev pub Unforged : (input node : List ℕ) → Type 0
+Unforged input node =
+  (held places : List ℕ) → Holds input held places → keccak256 held ≡ keccak256 node → held ≡ node
+
+-- What one record says is right: the value, or that there is none, or the hash of the next node on the key's way.
+abbrev pub Answers : (path : List ℕ) → List Entry → Step → Type 0
+Answers path entries (Read next hash _) = hash ≡ keccak256 (node_at path next entries)
+Answers path entries (Value value _) = find path entries ≡ some value
+Answers path entries Nothing = find path entries ≡ none
+Answers _ _ Fault = ⊤

@@ -4,14 +4,14 @@ mod Reading ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 use Rattle.rlp.crate.needs as needs
-from Rattle.rlp.specs use fixed, header, number, sequence, shortest, string
+from Rattle.rlp.specs use IsItem, fixed, header, number, sequence, shortest, string
 from Rattle.rlp.specs.Lemmas.Headers use LongView, long_header, view
 from Rattle.rlp.specs.Lemmas.Numbers use
     length-big_endian, no_zero_first, shortest_fits, shortest_of_digits, written_back, zeros_front
-from Rattle.rlp.specs.Lemmas.Unique use fixed_only, number_only, sequence_only, string_only
+from Rattle.rlp.specs.Lemmas.Unique use fixed_only, form, number_only, sequence_only, string_only
 from Rattle.word.specs.Lemmas.Bytes use AreBytes, bytes-drop, bytes-front, number_below
 from native.List use
-    drop, drop-drop, get_elem?, get_elem?-eq-none, length, length-append, length-drop, length-take, replicate,
+    drop, drop-drop, drop_left, get_elem?, get_elem?-eq-none, length, length-append, length-drop, length-take, replicate,
     take, take-append-drop, take-replicate, take_left, take_of_length-le
 from native.Nat use pow-le-pow_right
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
@@ -351,3 +351,90 @@ reading-fixed-returns-clause-only known it is n rest small same =
     let found = reading-fixed-returns-clause-found known it is in
     fixed_only known.args.size it.0 n it.1.now rest known.args.input.now
       (omega (known.ranges.input-length, known.wide_words)) found.1 small found.0 same
+
+-- ---- Any item
+
+-- The first byte tells a list from a string.
+abbrev Kind : (one input : List ℕ) → Type 0
+Kind one input =
+    (first : ℕ) × (get_elem? input 0 ≡ some first)
+    × (((first < 0xc0) × (bytes : List ℕ) × (one ≡ string bytes))
+      ⊎ ((0xc0 ≤ first) × (items : List ℕ) × (one ≡ sequence items)))
+
+kind_of : (one rest input : List ℕ) → length input < 2 ^ 64 → IsItem one → input ≡ one ++ rest → Kind one input
+kind_of one rest input limit (inl it) same =
+    let whole : input ≡ string it.0 ++ rest = same ∙ ap (λ x. x ++ rest) it.1 in
+    elim (form it.0) [
+        inl plain ↦
+          ( plain.0
+          , ap (λ x. get_elem? x 0) (whole ∙ ap (λ x. x ++ rest) plain.3)
+          , inl (omega only (plain.1) , it.0 , it.1))
+      | inr long ↦
+          let found = first_byte 0x80 (length it.0) (it.0 ++ rest) input limit (omega only (length-append it.0 rest))
+            (whole ∙ ap (λ x. x ++ rest) long ∙ append_assoc (header 0x80 (length it.0)) it.0 rest) in
+          (found.0 , found.1 , inl (omega only (found.3) , it.0 , it.1))
+    ]
+kind_of one rest input limit (inr it) same =
+    let found = first_byte 0xc0 (length it.0) (it.0 ++ rest) input limit (omega only (length-append it.0 rest))
+      (same ∙ ap (λ x. x ++ rest) it.1 ∙ append_assoc (header 0xc0 (length it.0)) it.0 rest) in
+    (found.0 , found.1 , inr (found.2 , it.0 , it.1))
+
+pub reading-item-returns-in_err-rest-clause-missing {𝓁} : needs.reading-item-returns-in_err-rest-clause-missing-goal {𝓁}
+reading-item-returns-in_err-rest-clause-missing known _ one rest item same =
+    let input = known.args.input.now in
+    let kind = kind_of one rest input (omega (known.ranges.input-length, known.wide_words)) item same in
+    elim kind.2 [
+        inl text ↦
+          absurd (omega only (text.0, known.if-input-ge192.is,
+            same_item known.element-input.value kind.0 known.element-input.is kind.1))
+      | inr many ↦
+          known.list-rest.ensures.missing known.in_err-rest.is many.1 rest (same ∙ ap (λ x. x ++ rest) many.2)
+    ]
+
+-- What is cut off is all that comes after the item.
+cut : (one rest input : List ℕ) (at : ℕ) → input ≡ one ++ rest → at ≡ length input - length rest →
+    (take at input ≡ one) × (drop at input ≡ rest)
+cut one rest input at same is =
+    let size : at ≡ length one = omega only (is, ap length same, length-append one rest) in
+    ( ap₂ take size same ∙ take_left one rest , ap₂ drop size same ∙ drop_left one rest )
+
+pub reading-item-returns-clause-only {𝓁} : needs.reading-item-returns-clause-only-goal {𝓁}
+reading-item-returns-clause-only known it is one rest item same =
+    let input = known.args.input.now in
+    let kind = kind_of one rest input (omega (known.ranges.input-length, known.wide_words)) item same in
+    let after : known.after-if-len-gt0.rest.now ≡ rest =
+      elim known.after-if-len-gt0.branch [
+          inl way ↦
+            elim kind.2 [
+                inl text ↦
+                  absurd (omega only (text.0, way.if-input-ge192.is,
+                    same_item way.element-input.value kind.0 way.element-input.is kind.1))
+              | inr many ↦
+                  ap (λ x. x.now) way.rest-is
+                  ∙ (way.list-rest.ensures.only way.in_ok-rest.field-0 way.in_ok-rest.is many.1 rest
+                      (same ∙ ap (λ x. x ++ rest) many.2)).1
+            ]
+        | inr way ↦
+            elim kind.2 [
+                inl text ↦
+                  ap (λ x. x.now) way.rest-is
+                  ∙ (way.string-rest.ensures.only way.in_ok-rest-2.field-0 way.in_ok-rest-2.is text.1 rest
+                      (same ∙ ap (λ x. x ++ rest) text.2)).1
+              | inr many ↦
+                  elim way.not-then-len-gt0.branch [
+                      inl short ↦
+                        absurd (none-ne-some kind.0
+                          (sym (get_elem?-eq-none input {n = 0}
+                            (omega only (short.if-len-gt0.is, known.len.ensures.value))) ∙ kind.1))
+                    | inr text ↦
+                        absurd (omega only (many.0, text.if-input-ge192.is,
+                          same_item text.element-input.value kind.0 text.element-input.is kind.1))
+                  ]
+            ]
+      ] in
+    let at : known.len-4.result - known.len-5.result ≡ length input - length rest =
+      ap₂ (λ a b. a - b) known.len-4.ensures.value (known.len-5.ensures.value ∙ ap length after) in
+    let parts = cut one rest input (known.len-4.result - known.len-5.result) same at in
+    let split = known.split_at.ensures in
+    subst (λ x. (x.0.now ≡ one) × (x.1.now ≡ rest)) (some-injective known.split_at.result it is)
+      (split.front ∙ parts.0 , split.rest ∙ parts.1)

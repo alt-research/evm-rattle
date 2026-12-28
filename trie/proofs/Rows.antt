@@ -9,6 +9,7 @@ from Rattle.keccak.specs use keccak256
 from Rattle.rlp.specs use string
 use Rattle.trie.crate.needs as needs
 from Rattle.trie.specs use child, each, joined, listed, placed, waiting
+pub from Rattle.trie.specs.Lemmas.Children use at_listed, joined-append, joined-listed, length-listed
 from RattleGenerated.Prelude use None, Option, Some
 from native.Bool use ltb
 from native.List use drop, elements, get_elem?, length, lengths, take, take_of_length-le
@@ -52,33 +53,6 @@ map-append f (x ∷ a) b = ap (λ (l : List (List ℕ)). f x ∷ l) (map-append 
 length-map : (f : List ℕ → List ℕ) (a : List (List ℕ)) → length (map f a) ≡ length a
 length-map _ [] = refl
 length-map f (_ ∷ a) = ap suc (length-map f a)
-
--- ---- Children that a function gives
-
-pub joined-append : (a : List (List ℕ)) (it : List ℕ) → joined (a ++ [ it ]) ≡ joined a ++ it
-joined-append [] it = append-nil it
-joined-append (x ∷ a) it = ap (λ (l : List ℕ). x ++ l) (joined-append a it) ∙ sym (append_assoc x (joined a) it)
-
-pub joined-listed : (f : ℕ → List ℕ) (count : ℕ) → joined (listed f count) ≡ each f count
-joined-listed _ zero = refl
-joined-listed f (suc count) =
-    joined-append (listed f count) (f count) ∙ ap (λ (l : List ℕ). l ++ f count) (joined-listed f count)
-
-length-listed : (f : ℕ → List ℕ) (count : ℕ) → length (listed f count) ≡ count
-length-listed _ zero = refl
-length-listed f (suc count) = grind (lengths, length-listed f count)
-
-pub at_listed : (f : ℕ → List ℕ) (count i : ℕ) → i < count → get_elem? (listed f count) i ≡ Some (f i)
-at_listed _ zero _ inside = absurd (omega only inside)
-at_listed f (suc count) i inside =
-    let size = length-listed f count in
-    let cases : (i < count) ⊎ (i ≡ count) = omega only inside in
-    elim cases [
-      inl before ↦
-        at_front (listed f count) [ f count ] i (omega only (before, size)) ∙ at_listed f count i before
-    | inr last ↦
-        at_back (listed f count) [ f count ] i 0 (omega only (last, size)) ∙ ap (λ (n : ℕ). Some (f n)) (sym last)
-    ]
 
 -- ---- One child
 

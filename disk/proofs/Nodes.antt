@@ -1,0 +1,529 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Nodes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.disk.crate.needs
+from Rattle.disk.crate.proofs.Turns use IsBranch, IsExtension, IsLeaf, Says, seen, short_or_full
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front, take_next
+from Rattle.disk.specs use AllItems, Keyed, Starts, node_at
+from Rattle.disk.specs.Lemmas.Packed use begun, marked, unpacked, unpacks
+from Rattle.rlp.specs use IsItem, sequence, string
+from Rattle.trie.specs use
+    AllNibbles, Entry, IsKey, child, compact, find, joined, nibbles
+from native.Bool use leb
+from native.List use
+    drop, get_elem?, get_elem?-eq-none, get_or, length, length-append, lengths, take, take-append-drop, take_of_length-le
+from std.Bool use Bool, false, false≢true, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- unpack
+
+opened : (packed : List ℕ) (first : ℕ) → get_elem? packed 0 ≡ some first
+  → (unpacked packed ≡ begun first ++ nibbles (drop 1 packed)) × (marked packed ≡ leb 32 first)
+opened [] first is = absurd (none-ne-some first is)
+opened (x ∷ rest) first is =
+  let same : x ≡ first = some-injective x first is in
+  (ap (λ (it : ℕ). begun it ++ nibbles rest) same , ap (leb 32) same)
+
+pub nodes-unpack-returns {𝓁} : needs.nodes-unpack-returns-goal {𝓁}
+nodes-unpack-returns known way is_leaf all is =
+  let packed = known.args.packed.now in
+  let first = known.element-packed.value in
+  let facts = unpacks way is_leaf all in
+  let start = opened packed first known.element-packed.is in
+  let done : known.loop-byte.way ≡ begun first ++ nibbles (drop 1 packed) =
+    grind (append-nil, known.loop-byte.invariant, known.next.ensures.value, known.in-None.is) in
+  ap₂ (λ (a : Bool) (b : List ℕ). (a , b)) (sym start.1 ∙ ap marked is ∙ facts.1)
+    (done ∙ sym start.0 ∙ ap unpacked is ∙ facts.0)
+
+-- ---- goes
+
+at_drop : (n i : ℕ) (list : List ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+at_drop zero _ _ = grind
+at_drop (suc _) _ [] = grind
+at_drop (suc n) i (_ ∷ list) = grind (at_drop n i list)
+
+pub nodes-goes-returns-then-path-way {𝓁} : needs.nodes-goes-returns-then-path-way-goal {𝓁}
+nodes-goes-returns-then-path-way known =
+  let path = known.args.path.now in
+  let way = known.args.way.now in
+  let level = known.args.level in
+  let i = known.loop-i.i in
+  ( (λ no. absurd (grind only (no)))
+  , (λ starts.
+      let inside : i < length way = omega only (known.loop-i-test.is, known.len-3.ensures.value) in
+      absurd (known.if-path-way.is
+        (some-injective known.element-path.value known.element-way.value
+          (sym known.element-path.is ∙ sym (at_drop level i path) ∙ ap (λ (it : List ℕ). get_elem? it i) starts.1
+          ∙ at_front way starts.0 i inside ∙ known.element-way.is)))))
+
+pub nodes-goes-loop-i-preserved {𝓁} : needs.nodes-goes-loop-i-preserved-goal {𝓁}
+nodes-goes-loop-i-preserved known =
+  let path = known.args.path.now in
+  let way = known.args.way.now in
+  let level = known.args.level in
+  let i = known.loop-i.i in
+  let there : get_elem? (drop level path) i ≡ some known.element-way.value =
+    at_drop level i path ∙ known.element-path.is ∙ ap some known.if-path-way.is in
+  let next : take (i + 1) way ≡ take (i + 1) (drop level path) =
+    take_next way i known.element-way.is
+    ∙ ap (λ (it : List ℕ). it ++ [ known.element-way.value ]) known.loop-i.invariant.1
+    ∙ sym (take_next (drop level path) i there) in
+  ( omega only (known.loop-i-test.is, known.len-3.ensures.value, known.i.is)
+  , subst (λ (n : ℕ). take n way ≡ take n (drop level path)) (sym known.i.is) next)
+
+pub nodes-goes-returns {𝓁} : needs.nodes-goes-returns-goal {𝓁}
+nodes-goes-returns known =
+  let path = known.args.path.now in
+  let way = known.args.way.now in
+  let ahead = drop known.args.level path in
+  let i = known.loop-i.i in
+  let all : length way ≤ i = omega only (known.loop-i-test.is, known.len-3.ensures.value) in
+  let front : way ≡ take i ahead = sym (take_of_length-le way all) ∙ known.loop-i.invariant.1 in
+  ( (λ _. (drop i ahead , sym (take-append-drop i ahead) ∙ ap (λ (it : List ℕ). it ++ drop i ahead) (sym front)))
+  , (λ _. refl))
+
+-- ---- child
+
+children_next : (children : List (List ℕ)) (i : ℕ) → AllItems children → i < length children
+  → (one : List ℕ) × (get_elem? children i ≡ some one) × IsItem one
+    × (joined (drop i children) ≡ one ++ joined (drop (i + 1) children))
+children_next [] _ _ inside = absurd (omega only (inside))
+children_next (x ∷ rest) zero all _ = (x , refl , all.0 , refl)
+children_next (x ∷ rest) (suc i) all inside =
+  let later = children_next rest i all.1 (omega only (inside)) in
+  let next : suc (i + 1) ≡ suc i + 1 = omega in
+  ( later.0 , later.1 , later.2
+  , later.3 ∙ ap (λ (n : ℕ). later.0 ++ joined (drop n (x ∷ rest))) next)
+
+inside_of : (children : List (List ℕ)) (i : ℕ) (one : List ℕ) → get_elem? children i ≡ some one → i < length children
+inside_of children i one is =
+  let cases : (i < length children) ⊎ (length children ≤ i) = omega in
+  elim cases [
+    inl low ↦ low
+  | inr high ↦ absurd (none-ne-some one (sym (get_elem?-eq-none children {n = i} high) ∙ is))
+  ]
+
+-- What is left at a child, and that it is an item
+at_child : (items rest : List ℕ) (i nibble : ℕ) → i ≤ nibble
+  → ((children : List (List ℕ)) (last : List ℕ) → AllItems children → items ≡ joined children ++ last
+      → nibble < length children → rest ≡ joined (drop i children) ++ last)
+  → (children : List (List ℕ)) (last : List ℕ) → AllItems children → items ≡ joined children ++ last
+  → nibble < length children
+  → (one : List ℕ) × (get_elem? children i ≡ some one) × IsItem one
+    × (rest ≡ one ++ (joined (drop (i + 1) children) ++ last))
+at_child items rest i nibble early kept children last all is inside =
+  let next = children_next children i all (omega only (early, inside)) in
+  ( next.0 , next.1 , next.2
+  , kept children last all is inside ∙ ap (λ (it : List ℕ). it ++ last) next.3
+    ∙ append_assoc next.0 (joined (drop (i + 1) children)) last)
+
+pub nodes-child-returns-in_err-one {𝓁} : needs.nodes-child-returns-in_err-one-goal {𝓁}
+nodes-child-returns-in_err-one known children last one all is there =
+  let items = known.args.items.now in
+  let nibble = known.args.nibble in
+  let i = known.loop-i.i in
+  let kept = known.loop-i.invariant in
+  let next = at_child items known.loop-i.rest.now i nibble kept.0 kept.2 children last all is
+    (inside_of children nibble one there) in
+  absurd (known.item-one.ensures.missing known.in_err-one.is next.0 (joined (drop (i + 1) children) ++ last) next.2 next.3)
+
+pub nodes-child-loop-i-preserved {𝓁} : needs.nodes-child-loop-i-preserved-goal {𝓁}
+nodes-child-loop-i-preserved known =
+  let items = known.args.items.now in
+  let nibble = known.args.nibble in
+  let i = known.loop-i.i in
+  let kept = known.loop-i.invariant in
+  ( omega only (known.loop-i-test.is, known.i.is)
+  , few
+  , (λ children last all is inside.
+      let next = at_child items known.loop-i.rest.now i nibble kept.0 kept.2 children last all is inside in
+      (known.item-one.ensures.only known.in_ok-one.field-0 known.in_ok-one.is next.0
+        (joined (drop (i + 1) children) ++ last) next.2 next.3).1
+      ∙ ap (λ (n : ℕ). joined (drop n children) ++ last) (sym known.i.is)))
+  where
+    few : known.after-if-len-eq33.hashes ≤ 16
+    few =
+      elim known.after-if-len-eq33.branch [
+        inl way ↦ omega only (way.if-hashes-lt16.is, way.hashes.is, way.hashes-is)
+      | inr way ↦ omega only (way.hashes-is, known.loop-i.invariant.1)
+      ]
+
+pub nodes-child-returns-in_err-item {𝓁} : needs.nodes-child-returns-in_err-item-goal {𝓁}
+nodes-child-returns-in_err-item known children last one all is there =
+  let items = known.args.items.now in
+  let nibble = known.args.nibble in
+  let i = known.loop-i.i in
+  let kept = known.loop-i.invariant in
+  let next = at_child items known.loop-i.rest.now i nibble kept.0 kept.2 children last all is
+    (inside_of children nibble one there) in
+  absurd (known.item.ensures.missing known.in_err-item.is next.0 (joined (drop (i + 1) children) ++ last) next.2 next.3)
+
+pub nodes-child-returns {𝓁} : needs.nodes-child-returns-goal {𝓁}
+nodes-child-returns known children last one all is there =
+  let items = known.args.items.now in
+  let nibble = known.args.nibble in
+  let i = known.loop-i.i in
+  let kept = known.loop-i.invariant in
+  let next = at_child items known.loop-i.rest.now i nibble kept.0 kept.2 children last all is
+    (inside_of children nibble one there) in
+  let here : i ≡ nibble = omega only (kept.0, known.loop-i-test.is) in
+  let same : next.0 ≡ one =
+    some-injective next.0 one (sym next.1 ∙ ap (get_elem? children) here ∙ there) in
+  ( (known.in_ok-item.field-0.0 , known.loop-i.hashes)
+  , refl
+  , (known.item.ensures.only known.in_ok-item.field-0 known.in_ok-item.is next.0
+      (joined (drop (i + 1) children) ++ last) next.2 next.3).0 ∙ same)
+
+-- ---- turn
+
+pub nodes-turn-returns-then-len-eq1-clause-right {𝓁} : needs.nodes-turn-returns-then-len-eq1-clause-right-goal {𝓁}
+nodes-turn-returns-then-len-eq1-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  let one : length bytes ≡ 1 = sym known.len.ensures.value ∙ known.if-len-eq1.is in
+  elim (short_or_full bytes known.args.path.now known.args.level entries known.requires.0 keyed is) [
+    inl short ↦ short.1
+  | inr long ↦ absurd (long.0 one)
+  ]
+
+pub nodes-turn-returns-in_err-items-clause-right {𝓁} : needs.nodes-turn-returns-in_err-items-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-items-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  elim (short_or_full bytes known.args.path.now known.args.level entries known.requires.0 keyed is) [
+    inl short ↦ known.if-len-eq1.is (known.len.ensures.value ∙ short.0)
+  | inr long ↦
+      let whole = long.1.0 ++ (long.1.1 ++ long.1.2) in
+      known.list-items.ensures.missing known.in_err-items.is whole []
+        (long.1.3 ∙ sym (append-nil (sequence whole)))
+  ]
+
+pub nodes-turn-returns-in_err-rest-clause-right {𝓁} : needs.nodes-turn-returns-in_err-rest-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-rest-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  elim (short_or_full bytes known.args.path.now known.args.level entries known.requires.0 keyed is) [
+    inl short ↦ known.if-len-eq1.is (known.len.ensures.value ∙ short.0)
+  | inr long ↦
+      let left = long.1.1 ++ long.1.2 in
+      let whole = long.1.0 ++ left in
+      let its = (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is whole []
+        (long.1.3 ∙ sym (append-nil (sequence whole)))).0 in
+      known.item-rest.ensures.missing known.in_err-rest.is long.1.0 left long.1.4 its
+  ]
+
+pub nodes-turn-returns-in_err-second-clause-right {𝓁} : needs.nodes-turn-returns-in_err-second-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-second-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  elim (short_or_full bytes known.args.path.now known.args.level entries known.requires.0 keyed is) [
+    inl short ↦ known.if-len-eq1.is (known.len.ensures.value ∙ short.0)
+  | inr long ↦
+      let left = long.1.1 ++ long.1.2 in
+      let whole = long.1.0 ++ left in
+      let its = (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is whole []
+        (long.1.3 ∙ sym (append-nil (sequence whole)))).0 in
+      let rest = (known.item-rest.ensures.only known.in_ok-rest.field-0 known.in_ok-rest.is long.1.0 left long.1.4 its).1 in
+      known.item-second.ensures.missing known.in_err-second.is long.1.1 long.1.2 long.1.5 rest
+  ]
+
+at_level : (path : List ℕ) (level nibble : ℕ) → get_elem? path level ≡ some nibble → get_or path level 0 ≡ nibble
+at_level [] _ nibble is = absurd (none-ne-some nibble is)
+at_level (x ∷ _) zero nibble is = some-injective x nibble is
+at_level (_ ∷ path) (suc level) nibble is = at_level path level nibble is
+
+pub nodes-turn-returns-then-level-ge64-clause-right {𝓁} : needs.nodes-turn-returns-then-level-ge64-clause-right-goal {𝓁}
+nodes-turn-returns-then-level-ge64-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let items = known.in_ok-items.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let says : Says items second others path level entries =
+    seen bytes path level entries items known.in_ok-items.field-0.1.now known.in_ok-rest.field-0.0.now
+      known.in_ok-rest.field-0.1.now second others known.requires.0 keyed is
+      (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-rest.ensures.only known.in_ok-rest.field-0 known.in_ok-rest.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let some_left : 1 ≤ length others = omega only (known.if-len-gt0.is, known.len-2.ensures.value) in
+  elim says [
+    inl leaf ↦ absurd (omega only (some_left, ap length leaf.0))
+  | inr (inl far) ↦ absurd (omega only (some_left, ap length far.0))
+  | inr (inr fork) ↦
+      omega only (fork.4, known.if-level-ge64.is)
+  ]
+
+pub nodes-turn-returns-in_err-below-clause-right {𝓁} : needs.nodes-turn-returns-in_err-below-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-below-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let items = known.in_ok-items.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let says : Says items second others path level entries =
+    seen bytes path level entries items known.in_ok-items.field-0.1.now known.in_ok-rest.field-0.0.now
+      known.in_ok-rest.field-0.1.now second others known.requires.0 keyed is
+      (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-rest.ensures.only known.in_ok-rest.field-0 known.in_ok-rest.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let some_left : 1 ≤ length others = omega only (known.if-len-gt0.is, known.len-2.ensures.value) in
+  elim says [
+    inl leaf ↦ absurd (omega only (some_left, ap length leaf.0))
+  | inr (inl far) ↦ absurd (omega only (some_left, ap length far.0))
+  | inr (inr fork) ↦
+      let nibble = known.element-path.value in
+      let there : get_elem? fork.1 nibble ≡ some (child (node_at path (suc level) entries)) =
+        ap (get_elem? fork.1) (sym (at_level path level nibble known.element-path.is)) ∙ fork.5 in
+      let found = known.child-below.ensures.value fork.1 [ 0x80 ] (child (node_at path (suc level) entries)) fork.3 fork.2
+        there in
+      none-ne-some found.0 (sym known.in_err-below.is ∙ found.1)
+  ]
+
+pub nodes-turn-returns-then-len-gt0-clause-right {𝓁} : needs.nodes-turn-returns-then-len-gt0-clause-right-goal {𝓁}
+nodes-turn-returns-then-len-gt0-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let items = known.in_ok-items.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let says : Says items second others path level entries =
+    seen bytes path level entries items known.in_ok-items.field-0.1.now known.in_ok-rest.field-0.0.now
+      known.in_ok-rest.field-0.1.now second others known.requires.0 keyed is
+      (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-rest.ensures.only known.in_ok-rest.field-0 known.in_ok-rest.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let some_left : 1 ≤ length others = omega only (known.if-len-gt0.is, known.len-2.ensures.value) in
+  elim says [
+    inl leaf ↦ absurd (omega only (some_left, ap length leaf.0))
+  | inr (inl far) ↦ absurd (omega only (some_left, ap length far.0))
+  | inr (inr fork) ↦
+      let nibble = known.element-path.value in
+      let there : get_elem? fork.1 nibble ≡ some (child (node_at path (suc level) entries)) =
+        ap (get_elem? fork.1) (sym (at_level path level nibble known.element-path.is)) ∙ fork.5 in
+      let found = known.child-below.ensures.value fork.1 [ 0x80 ] (child (node_at path (suc level) entries)) fork.3 fork.2
+        there in
+      let same : known.in_ok-below.field-0 ≡ found.0 =
+        some-injective known.in_ok-below.field-0 found.0 (sym known.in_ok-below.is ∙ found.1) in
+      let next : suc level ≡ level + 1 = omega in
+      ( omega
+      , omega only (known.if-level-ge64.is)
+      , ap (λ it. it.0.now) same ∙ found.2 ∙ ap (λ (n : ℕ). child (node_at path n entries)) next)
+  ]
+
+pub nodes-turn-returns-in_err-string-clause-right {𝓁} : needs.nodes-turn-returns-in_err-string-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-string-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let items = known.in_ok-items.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let says : Says items second others path level entries =
+    seen bytes path level entries items known.in_ok-items.field-0.1.now known.in_ok-rest.field-0.0.now
+      known.in_ok-rest.field-0.1.now second others known.requires.0 keyed is
+      (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-rest.ensures.only known.in_ok-rest.field-0 known.in_ok-rest.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = omega only (known.if-len-gt0.is, known.len-2.ensures.value) in
+  elim says [
+    inl leaf ↦
+      known.string.ensures.missing known.in_err-string.is (compact leaf.1 true) second leaf.3
+  | inr (inl far) ↦
+      known.string.ensures.missing known.in_err-string.is (compact far.1 false) second far.2
+  | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
+  ]
+
+pub nodes-turn-returns-then-not-goes-clause-right {𝓁} : needs.nodes-turn-returns-then-not-goes-clause-right-goal {𝓁}
+nodes-turn-returns-then-not-goes-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let items = known.in_ok-items.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let says : Says items second others path level entries =
+    seen bytes path level entries items known.in_ok-items.field-0.1.now known.in_ok-rest.field-0.0.now
+      known.in_ok-rest.field-0.1.now second others known.requires.0 keyed is
+      (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-rest.ensures.only known.in_ok-rest.field-0 known.in_ok-rest.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = omega only (known.if-len-gt0.is, known.len-2.ensures.value) in
+  elim says [
+    inl leaf ↦
+      let packed = (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is (compact leaf.1 true) second
+        leaf.3).0 in
+      let back = known.unpack-is_leaf.ensures.value leaf.1 true leaf.5 packed in
+      let way : known.deref.result.now ≡ leaf.1 = known.deref.ensures.value ∙ ap (λ it. it.1) back in
+      (leaf.7 (λ starts.
+        absurd (false≢true (sym known.if-not-goes.is
+          ∙ known.goes.ensures.value.1 (starts.0 , starts.1 ∙ ap (λ (it : List ℕ). it ++ starts.0) (sym way))))))
+  | inr (inl far) ↦
+      let packed = (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is (compact far.1 false) second
+        far.2).0 in
+      let back = known.unpack-is_leaf.ensures.value far.1 false far.3 packed in
+      let way : known.deref.result.now ≡ far.1 = known.deref.ensures.value ∙ ap (λ it. it.1) back in
+      (far.6 (λ starts.
+        absurd (false≢true (sym known.if-not-goes.is
+          ∙ known.goes.ensures.value.1 (starts.0 , starts.1 ∙ ap (λ (it : List ℕ). it ++ starts.0) (sym way))))))
+  | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
+  ]
+
+pub nodes-turn-returns-in_err-string-2-clause-right {𝓁} : needs.nodes-turn-returns-in_err-string-2-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-string-2-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let items = known.in_ok-items.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let says : Says items second others path level entries =
+    seen bytes path level entries items known.in_ok-items.field-0.1.now known.in_ok-rest.field-0.0.now
+      known.in_ok-rest.field-0.1.now second others known.requires.0 keyed is
+      (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-rest.ensures.only known.in_ok-rest.field-0 known.in_ok-rest.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = omega only (known.if-len-gt0.is, known.len-2.ensures.value) in
+  elim says [
+    inl leaf ↦
+      known.string-then-is_leaf.ensures.missing known.in_err-string-2.is leaf.2 []
+        (leaf.4 ∙ sym (append-nil (string leaf.2)))
+  | inr (inl far) ↦
+      let packed = (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is (compact far.1 false) second
+        far.2).0 in
+      let back = known.unpack-is_leaf.ensures.value far.1 false far.3 packed in
+      let way : known.deref.result.now ≡ far.1 = known.deref.ensures.value ∙ ap (λ it. it.1) back in
+      absurd (false≢true (sym (ap (λ it. it.0) back) ∙ known.if-is_leaf.is))
+  | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
+  ]
+
+pub nodes-turn-returns-then-is_leaf-clause-right {𝓁} : needs.nodes-turn-returns-then-is_leaf-clause-right-goal {𝓁}
+nodes-turn-returns-then-is_leaf-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let items = known.in_ok-items.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let says : Says items second others path level entries =
+    seen bytes path level entries items known.in_ok-items.field-0.1.now known.in_ok-rest.field-0.0.now
+      known.in_ok-rest.field-0.1.now second others known.requires.0 keyed is
+      (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-rest.ensures.only known.in_ok-rest.field-0 known.in_ok-rest.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = omega only (known.if-len-gt0.is, known.len-2.ensures.value) in
+  elim says [
+    inl leaf ↦
+      let packed = (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is (compact leaf.1 true) second
+        leaf.3).0 in
+      let back = known.unpack-is_leaf.ensures.value leaf.1 true leaf.5 packed in
+      let way : known.deref.result.now ≡ leaf.1 = known.deref.ensures.value ∙ ap (λ it. it.1) back in
+      let start = known.goes.ensures.value.0 known.if-not-goes.is in
+      let starts : Starts leaf.1 (drop level path) = (start.0 , start.1 ∙ ap (λ (it : List ℕ). it ++ start.0) way) in
+      leaf.6 starts
+      ∙ ap some (sym (known.string-then-is_leaf.ensures.only known.in_ok-string-2.field-0 known.in_ok-string-2.is leaf.2 []
+          (leaf.4 ∙ sym (append-nil (string leaf.2)))).0)
+  | inr (inl far) ↦
+      let packed = (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is (compact far.1 false) second
+        far.2).0 in
+      let back = known.unpack-is_leaf.ensures.value far.1 false far.3 packed in
+      let way : known.deref.result.now ≡ far.1 = known.deref.ensures.value ∙ ap (λ it. it.1) back in
+      absurd (false≢true (sym (ap (λ it. it.0) back) ∙ known.if-is_leaf.is))
+  | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
+  ]
+
+pub nodes-turn-returns-then-len-eq0-clause-right {𝓁} : needs.nodes-turn-returns-then-len-eq0-clause-right-goal {𝓁}
+nodes-turn-returns-then-len-eq0-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let items = known.in_ok-items.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let says : Says items second others path level entries =
+    seen bytes path level entries items known.in_ok-items.field-0.1.now known.in_ok-rest.field-0.0.now
+      known.in_ok-rest.field-0.1.now second others known.requires.0 keyed is
+      (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-rest.ensures.only known.in_ok-rest.field-0 known.in_ok-rest.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = omega only (known.if-len-gt0.is, known.len-2.ensures.value) in
+  elim says [
+    inl leaf ↦
+      let packed = (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is (compact leaf.1 true) second
+        leaf.3).0 in
+      let back = known.unpack-is_leaf.ensures.value leaf.1 true leaf.5 packed in
+      let way : known.deref.result.now ≡ leaf.1 = known.deref.ensures.value ∙ ap (λ it. it.1) back in
+      absurd (false≢true (sym known.if-is_leaf.is ∙ ap (λ it. it.0) back))
+  | inr (inl far) ↦
+      let packed = (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is (compact far.1 false) second
+        far.2).0 in
+      let back = known.unpack-is_leaf.ensures.value far.1 false far.3 packed in
+      let way : known.deref.result.now ≡ far.1 = known.deref.ensures.value ∙ ap (λ it. it.1) back in
+      omega only (far.4, known.if-len-eq0.is, known.len-3.ensures.value, ap (λ it. length it.1) back)
+  | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
+  ]
+
+pub nodes-turn-returns-clause-right {𝓁} : needs.nodes-turn-returns-clause-right-goal {𝓁}
+nodes-turn-returns-clause-right known entries keyed is =
+  let bytes = known.args.bytes.now in
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let items = known.in_ok-items.field-0.0.now in
+  let second = known.in_ok-second.field-0.0.now in
+  let others = known.in_ok-second.field-0.1.now in
+  let says : Says items second others path level entries =
+    seen bytes path level entries items known.in_ok-items.field-0.1.now known.in_ok-rest.field-0.0.now
+      known.in_ok-rest.field-0.1.now second others known.requires.0 keyed is
+      (λ one. known.if-len-eq1.is (known.len.ensures.value ∙ one))
+      (known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is)
+      (known.item-rest.ensures.only known.in_ok-rest.field-0 known.in_ok-rest.is)
+      (known.item-second.ensures.only known.in_ok-second.field-0 known.in_ok-second.is) in
+  let none_left : length others ≡ 0 = omega only (known.if-len-gt0.is, known.len-2.ensures.value) in
+  elim says [
+    inl leaf ↦
+      let packed = (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is (compact leaf.1 true) second
+        leaf.3).0 in
+      let back = known.unpack-is_leaf.ensures.value leaf.1 true leaf.5 packed in
+      let way : known.deref.result.now ≡ leaf.1 = known.deref.ensures.value ∙ ap (λ it. it.1) back in
+      absurd (false≢true (sym known.if-is_leaf.is ∙ ap (λ it. it.0) back))
+  | inr (inl far) ↦
+      let packed = (known.string.ensures.only known.in_ok-string.field-0 known.in_ok-string.is (compact far.1 false) second
+        far.2).0 in
+      let back = known.unpack-is_leaf.ensures.value far.1 false far.3 packed in
+      let way : known.deref.result.now ≡ far.1 = known.deref.ensures.value ∙ ap (λ it. it.1) back in
+      let start = known.goes.ensures.value.0 known.if-not-goes.is in
+      let starts : Starts far.1 (drop level path) = (start.0 , start.1 ∙ ap (λ (it : List ℕ). it ++ start.0) way) in
+      let size : known.len-4.result ≡ length far.1 = known.len-4.ensures.value ∙ ap (λ it. length it.1) back in
+      let fits : length (drop level path) ≡ length far.1 + length starts.0 =
+        ap length starts.1 ∙ length-append far.1 starts.0 in
+      let all : length path ≡ 64 = known.requires.0.0 in
+      let left : length (drop level path) ≡ length path - level = grind (lengths) in
+      ( omega only (size, far.4)
+      , omega only (size, fits, all, left, known.requires.1)
+      , far.5 starts ∙ ap (λ (n : ℕ). child (node_at path (level + n) entries)) (sym size))
+  | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
+  ]
+
+pub nodes-turn-returns-clause-onward {𝓁} : needs.nodes-turn-returns-clause-onward-goal {𝓁}
+nodes-turn-returns-clause-onward known next below hashes is =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let way = known.deref.result.now in
+  let start = known.goes.ensures.value.0 known.if-not-goes.is in
+  let fits : length (drop level path) ≡ length way + length start.0 = ap length start.1 ∙ length-append way start.0 in
+  let all : length path ≡ 64 = known.requires.0.0 in
+  let left : length (drop level path) ≡ length path - level = grind (lengths) in
+  let size : known.len-4.result ≡ length way = known.len-4.ensures.value ∙ ap length (sym known.deref.ensures.value) in
+  let same : level + known.len-4.result ≡ next = grind only (is) in
+  ( omega only (same, known.if-len-eq0.is, known.len-3.ensures.value, known.len-4.ensures.value)
+  , omega only (same, size, fits, all, left, known.requires.1))

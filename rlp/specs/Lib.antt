@@ -11,6 +11,8 @@ from native.Bool use ltb
 from native.List use drop, length
 from std.Bool use Bool, cond, false
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
 
 -- A number's bytes without leading zeros, the highest first. 0 has none. EELS: Uint.to_be_bytes
 abbrev pub shortest : ℕ → List ℕ
@@ -41,3 +43,7 @@ number n = string (shortest n)
 -- A number in all its `size` bytes, such as an address or a hash. EELS: encode, of a FixedBytes
 abbrev pub fixed : (size n : ℕ) → List ℕ
 fixed size n = string (big_endian size n)
+
+-- A string or a list, as it stands among other items
+abbrev pub IsItem : List ℕ → Type 0
+IsItem one = ((bytes : List ℕ) × (one ≡ string bytes)) ⊎ ((items : List ℕ) × (one ≡ sequence items))

@@ -1,0 +1,143 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Records ⦃this_target : ThisTarget⦄ where
+
+use Rattle.disk.crate.needs
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.disk.specs use Holds
+from Rattle.disk.types use records-PLAIN as PLAIN
+from Rattle.rlp.specs use string
+from native.List use drop, get_elem?, take-append-drop
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, ◌-◌
+
+-- ---- put_record
+
+written : (old new : List ℕ) (kind : ℕ) (kept places a b : List ℕ) → a ≡ old ++ [ kind ] → b ≡ a ++ string kept
+  → new ≡ b ++ string places → new ≡ old ++ (kind ∷ (string kept ++ string places))
+written old new kind kept places a b one two three =
+  three ∙ ap (λ (it : List ℕ). it ++ string places) (two ∙ ap (λ (it : List ℕ). it ++ string kept) one)
+  ∙ append_assoc (old ++ [ kind ]) (string kept) (string places)
+  ∙ append_assoc old [ kind ] (string kept ++ string places)
+
+pub records-put_record-returns-then-eq {𝓁} : needs.records-put_record-returns-then-eq-goal {𝓁}
+records-put_record-returns-then-eq known =
+  let node = known.args.node.now in
+  let places = known.args.places.now in
+  let kept = known.split_at-kept.result.0.now in
+  let at = known.len-then-len-ge66.result - 66 in
+  let end : known.split_at-kept.result.1.now ≡ PLAIN =
+    grind (with_elements, known.eq.ensures.value, known.if-eq.is, known.index.ensures.value) in
+  let whole : node ≡ kept ++ PLAIN =
+    sym (take-append-drop at node)
+    ∙ ap₂ (λ (a b : List ℕ). a ++ b) (sym known.split_at-kept.ensures.front) (sym known.split_at-kept.ensures.rest ∙ end) in
+  ( 1 ∷ (string kept ++ string places)
+  , written known.args.out.old known.args.out.new 1 kept places known.borrow-push.new known.borrow-put_string.new
+      known.push.ensures.value known.put_string.ensures.value known.put_string-then-eq.ensures.value
+  , (λ rest. (rest , inr (kept , whole , ap (λ (it : List ℕ). 1 ∷ it) (append_assoc (string kept) (string places) rest)))))
+
+pub records-put_record-returns {𝓁} : needs.records-put_record-returns-goal {𝓁}
+records-put_record-returns known =
+  let node = known.args.node.now in
+  let places = known.args.places.now in
+  ( 0 ∷ (string node ++ string places)
+  , written known.args.out.old known.args.out.new 0 node places known.borrow-push-2.new known.borrow-put_string-2.new
+      known.push-2.ensures.value known.put_string-2.ensures.value known.put_string-3.ensures.value
+  , (λ rest. (rest , inl (ap (λ (it : List ℕ). 0 ∷ it) (append_assoc (string node) (string places) rest)))))
+
+-- ---- read_record
+
+-- What the first byte and the strings after it are
+abbrev pub Parts : (input node places : List ℕ) (first : ℕ) → Type 0
+Parts input node places first =
+  (kept rest : List ℕ) × (drop 1 input ≡ string kept ++ (string places ++ rest))
+  × (((first ≡ 0) × (node ≡ kept)) ⊎ ((first ≡ 1) × (node ≡ kept ++ PLAIN)))
+
+parts : (input node places : List ℕ) (first : ℕ) → get_elem? input 0 ≡ some first → Holds input node places
+  → Parts input node places first
+parts input node places first is (rest , inl whole) =
+  ( node , rest , ap (drop 1) whole
+  , inl (some-injective first 0 (sym is ∙ ap (λ (it : List ℕ). get_elem? it 0) whole) , refl))
+parts input node places first is (rest , inr (kept , all , whole)) =
+  ( kept , rest , ap (drop 1) whole
+  , inr (some-injective first 1 (sym is ∙ ap (λ (it : List ℕ). get_elem? it 0) whole) , all))
+
+pub records-read_record-returns-in_err-kept-clause-whole {𝓁} :
+  needs.records-read_record-returns-in_err-kept-clause-whole-goal {𝓁}
+records-read_record-returns-in_err-kept-clause-whole known node places holds =
+  let input = known.args.input.now in
+  let it = parts input node places known.element-input.value known.element-input.is holds in
+  let tail : known.index.result.now ≡ drop 1 input = grind (known.index.ensures.value) in
+  absurd (known.string-kept.ensures.missing known.in_err-kept.is it.0 (string places ++ it.1) (tail ∙ it.2))
+
+pub records-read_record-returns-in_err-places-clause-whole {𝓁} :
+  needs.records-read_record-returns-in_err-places-clause-whole-goal {𝓁}
+records-read_record-returns-in_err-places-clause-whole known node places holds =
+  let input = known.args.input.now in
+  let it = parts input node places known.element-input.value known.element-input.is holds in
+  let tail : known.index.result.now ≡ drop 1 input = grind (known.index.ensures.value) in
+  let left = (known.string-kept.ensures.only known.in_ok-kept.field-0 known.in_ok-kept.is it.0 (string places ++ it.1)
+    (tail ∙ it.2)).1 in
+  absurd (known.string-places.ensures.missing known.in_err-places.is places it.1 left)
+
+pub records-read_record-returns-clause-found {𝓁} : needs.records-read_record-returns-clause-found-goal {𝓁}
+records-read_record-returns-clause-found known it is =
+  let input = known.args.input.now in
+  let first = known.element-input.value in
+  let kept = known.in_ok-kept.field-0.0.now in
+  let places = known.in_ok-places.field-0.0.now in
+  let rest = known.in_ok-places.field-0.1.now in
+  let tail : known.index.result.now ≡ drop 1 input = grind (known.index.ensures.value) in
+  let copied : known.borrow-extend_from_slice.new ≡ kept =
+    grind (with_elements, known.with_capacity-node.ensures.value, known.extend_from_slice.ensures.value) in
+  let whole : input ≡ first ∷ (string kept ++ (string places ++ rest)) =
+    drop_next input 0 known.element-input.is
+    ∙ ap (λ (x : List ℕ). first ∷ x)
+        (sym tail ∙ known.string-kept.ensures.found known.in_ok-kept.field-0 known.in_ok-kept.is
+        ∙ ap (λ (x : List ℕ). string kept ++ x)
+            (known.string-places.ensures.found known.in_ok-places.field-0 known.in_ok-places.is)) in
+  let holds : Holds input known.if-input-eq1.node places =
+    elim known.if-input-eq1.branch [
+      inl way ↦
+        let more : known.if-input-eq1.node ≡ kept ++ PLAIN =
+          way.node-is ∙ equal_appends way.extend_from_slice-then-input-eq1.ensures.value
+          ∙ ap (λ (x : List ℕ). x ++ PLAIN) copied in
+        (rest , inr (kept , more , whole ∙ ap (λ (n : ℕ). n ∷ (string kept ++ (string places ++ rest))) way.if-input-eq1.is))
+    | inr way ↦
+        let zero : first ≡ 0 = omega only (way.if-input-eq1.is, known.if-input-gt1.is) in
+        let same : kept ≡ known.if-input-eq1.node = sym copied ∙ sym way.node-is in
+        ( rest
+        , inl (whole ∙ ap₂ (λ (n : ℕ) (x : List ℕ). n ∷ (string x ++ (string places ++ rest))) zero same))
+    ] in
+  subst (λ x. Holds input x.0 x.1.now) (some-injective (known.if-input-eq1.node , known.in_ok-places.field-0.0) it is) holds
+
+pub records-read_record-returns-clause-whole {𝓁} : needs.records-read_record-returns-clause-whole-goal {𝓁}
+records-read_record-returns-clause-whole known node places holds =
+  let input = known.args.input.now in
+  let it = parts input node places known.element-input.value known.element-input.is holds in
+  let tail : known.index.result.now ≡ drop 1 input = grind (known.index.ensures.value) in
+  let one = known.string-kept.ensures.only known.in_ok-kept.field-0 known.in_ok-kept.is it.0 (string places ++ it.1)
+    (tail ∙ it.2) in
+  let two = known.string-places.ensures.only known.in_ok-places.field-0 known.in_ok-places.is places it.1 one.1 in
+  let copied : known.borrow-extend_from_slice.new ≡ it.0 =
+    grind (with_elements, known.with_capacity-node.ensures.value, known.extend_from_slice.ensures.value, one.0) in
+  let same : known.if-input-eq1.node ≡ node =
+    elim known.if-input-eq1.branch [
+      inl way ↦
+        elim it.3 [
+          inl zero ↦ absurd (omega only (zero.0, way.if-input-eq1.is))
+        | inr one ↦
+            way.node-is ∙ equal_appends way.extend_from_slice-then-input-eq1.ensures.value
+            ∙ ap (λ (x : List ℕ). x ++ PLAIN) copied ∙ sym one.1
+        ]
+    | inr way ↦
+        elim it.3 [
+          inl zero ↦ way.node-is ∙ copied ∙ sym zero.1
+        | inr one ↦ absurd (way.if-input-eq1.is one.0)
+        ]
+    ] in
+  ((known.if-input-eq1.node , known.in_ok-places.field-0.0) , refl , same , two.0)

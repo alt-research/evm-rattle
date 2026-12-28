@@ -180,8 +180,8 @@ nodes-child-returns known children last one all is there =
 
 -- ---- turn
 
-pub nodes-turn-returns-then-len-eq1 {𝓁} : needs.nodes-turn-returns-then-len-eq1-goal {𝓁}
-nodes-turn-returns-then-len-eq1 known entries keyed is =
+pub nodes-turn-returns-then-len-eq1-clause-right {𝓁} : needs.nodes-turn-returns-then-len-eq1-clause-right-goal {𝓁}
+nodes-turn-returns-then-len-eq1-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   let one : length bytes ≡ 1 = sym known.len.ensures.value ∙ known.if-len-eq1.is in
   elim (short_or_full bytes known.args.path.now known.args.level entries known.requires.0 keyed is) [
@@ -189,8 +189,8 @@ nodes-turn-returns-then-len-eq1 known entries keyed is =
   | inr long ↦ absurd (long.0 one)
   ]
 
-pub nodes-turn-returns-in_err-items {𝓁} : needs.nodes-turn-returns-in_err-items-goal {𝓁}
-nodes-turn-returns-in_err-items known entries keyed is =
+pub nodes-turn-returns-in_err-items-clause-right {𝓁} : needs.nodes-turn-returns-in_err-items-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-items-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   elim (short_or_full bytes known.args.path.now known.args.level entries known.requires.0 keyed is) [
     inl short ↦ known.if-len-eq1.is (known.len.ensures.value ∙ short.0)
@@ -200,8 +200,8 @@ nodes-turn-returns-in_err-items known entries keyed is =
         (long.1.3 ∙ sym (append-nil (sequence whole)))
   ]
 
-pub nodes-turn-returns-in_err-rest {𝓁} : needs.nodes-turn-returns-in_err-rest-goal {𝓁}
-nodes-turn-returns-in_err-rest known entries keyed is =
+pub nodes-turn-returns-in_err-rest-clause-right {𝓁} : needs.nodes-turn-returns-in_err-rest-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-rest-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   elim (short_or_full bytes known.args.path.now known.args.level entries known.requires.0 keyed is) [
     inl short ↦ known.if-len-eq1.is (known.len.ensures.value ∙ short.0)
@@ -213,8 +213,8 @@ nodes-turn-returns-in_err-rest known entries keyed is =
       known.item-rest.ensures.missing known.in_err-rest.is long.1.0 left long.1.4 its
   ]
 
-pub nodes-turn-returns-in_err-second {𝓁} : needs.nodes-turn-returns-in_err-second-goal {𝓁}
-nodes-turn-returns-in_err-second known entries keyed is =
+pub nodes-turn-returns-in_err-second-clause-right {𝓁} : needs.nodes-turn-returns-in_err-second-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-second-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   elim (short_or_full bytes known.args.path.now known.args.level entries known.requires.0 keyed is) [
     inl short ↦ known.if-len-eq1.is (known.len.ensures.value ∙ short.0)
@@ -232,8 +232,8 @@ at_level [] _ nibble is = absurd (none-ne-some nibble is)
 at_level (x ∷ _) zero nibble is = some-injective x nibble is
 at_level (_ ∷ path) (suc level) nibble is = at_level path level nibble is
 
-pub nodes-turn-returns-then-level-ge64 {𝓁} : needs.nodes-turn-returns-then-level-ge64-goal {𝓁}
-nodes-turn-returns-then-level-ge64 known entries keyed is =
+pub nodes-turn-returns-then-level-ge64-clause-right {𝓁} : needs.nodes-turn-returns-then-level-ge64-clause-right-goal {𝓁}
+nodes-turn-returns-then-level-ge64-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   let path = known.args.path.now in
   let level = known.args.level in
@@ -255,8 +255,8 @@ nodes-turn-returns-then-level-ge64 known entries keyed is =
       omega only (fork.4, known.if-level-ge64.is)
   ]
 
-pub nodes-turn-returns-in_err-below {𝓁} : needs.nodes-turn-returns-in_err-below-goal {𝓁}
-nodes-turn-returns-in_err-below known entries keyed is =
+pub nodes-turn-returns-in_err-below-clause-right {𝓁} : needs.nodes-turn-returns-in_err-below-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-below-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   let path = known.args.path.now in
   let level = known.args.level in
@@ -283,8 +283,8 @@ nodes-turn-returns-in_err-below known entries keyed is =
       none-ne-some found.0 (sym known.in_err-below.is ∙ found.1)
   ]
 
-pub nodes-turn-returns-then-len-gt0 {𝓁} : needs.nodes-turn-returns-then-len-gt0-goal {𝓁}
-nodes-turn-returns-then-len-gt0 known entries keyed is =
+pub nodes-turn-returns-then-len-gt0-clause-right {𝓁} : needs.nodes-turn-returns-then-len-gt0-clause-right-goal {𝓁}
+nodes-turn-returns-then-len-gt0-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   let path = known.args.path.now in
   let level = known.args.level in
@@ -316,8 +316,8 @@ nodes-turn-returns-then-len-gt0 known entries keyed is =
       , ap (λ it. it.0.now) same ∙ found.2 ∙ ap (λ (n : ℕ). child (node_at path n entries)) next)
   ]
 
-pub nodes-turn-returns-in_err-string {𝓁} : needs.nodes-turn-returns-in_err-string-goal {𝓁}
-nodes-turn-returns-in_err-string known entries keyed is =
+pub nodes-turn-returns-in_err-string-clause-right {𝓁} : needs.nodes-turn-returns-in_err-string-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-string-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   let path = known.args.path.now in
   let level = known.args.level in
@@ -340,8 +340,8 @@ nodes-turn-returns-in_err-string known entries keyed is =
   | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
   ]
 
-pub nodes-turn-returns-then-not-goes {𝓁} : needs.nodes-turn-returns-then-not-goes-goal {𝓁}
-nodes-turn-returns-then-not-goes known entries keyed is =
+pub nodes-turn-returns-then-not-goes-clause-right {𝓁} : needs.nodes-turn-returns-then-not-goes-clause-right-goal {𝓁}
+nodes-turn-returns-then-not-goes-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   let path = known.args.path.now in
   let level = known.args.level in
@@ -376,8 +376,8 @@ nodes-turn-returns-then-not-goes known entries keyed is =
   | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
   ]
 
-pub nodes-turn-returns-in_err-string-2 {𝓁} : needs.nodes-turn-returns-in_err-string-2-goal {𝓁}
-nodes-turn-returns-in_err-string-2 known entries keyed is =
+pub nodes-turn-returns-in_err-string-2-clause-right {𝓁} : needs.nodes-turn-returns-in_err-string-2-clause-right-goal {𝓁}
+nodes-turn-returns-in_err-string-2-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   let path = known.args.path.now in
   let level = known.args.level in
@@ -405,8 +405,8 @@ nodes-turn-returns-in_err-string-2 known entries keyed is =
   | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
   ]
 
-pub nodes-turn-returns-then-is_leaf {𝓁} : needs.nodes-turn-returns-then-is_leaf-goal {𝓁}
-nodes-turn-returns-then-is_leaf known entries keyed is =
+pub nodes-turn-returns-then-is_leaf-clause-right {𝓁} : needs.nodes-turn-returns-then-is_leaf-clause-right-goal {𝓁}
+nodes-turn-returns-then-is_leaf-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   let path = known.args.path.now in
   let level = known.args.level in
@@ -441,8 +441,8 @@ nodes-turn-returns-then-is_leaf known entries keyed is =
   | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
   ]
 
-pub nodes-turn-returns-then-len-eq0 {𝓁} : needs.nodes-turn-returns-then-len-eq0-goal {𝓁}
-nodes-turn-returns-then-len-eq0 known entries keyed is =
+pub nodes-turn-returns-then-len-eq0-clause-right {𝓁} : needs.nodes-turn-returns-then-len-eq0-clause-right-goal {𝓁}
+nodes-turn-returns-then-len-eq0-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   let path = known.args.path.now in
   let level = known.args.level in
@@ -473,8 +473,8 @@ nodes-turn-returns-then-len-eq0 known entries keyed is =
   | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
   ]
 
-pub nodes-turn-returns {𝓁} : needs.nodes-turn-returns-goal {𝓁}
-nodes-turn-returns known entries keyed is =
+pub nodes-turn-returns-clause-right {𝓁} : needs.nodes-turn-returns-clause-right-goal {𝓁}
+nodes-turn-returns-clause-right known entries keyed is =
   let bytes = known.args.bytes.now in
   let path = known.args.path.now in
   let level = known.args.level in
@@ -513,3 +513,17 @@ nodes-turn-returns known entries keyed is =
       , far.5 starts ∙ ap (λ (n : ℕ). child (node_at path (level + n) entries)) (sym size))
   | inr (inr fork) ↦ absurd (omega only (none_left, fork.0))
   ]
+
+pub nodes-turn-returns-clause-onward {𝓁} : needs.nodes-turn-returns-clause-onward-goal {𝓁}
+nodes-turn-returns-clause-onward known next below hashes is =
+  let path = known.args.path.now in
+  let level = known.args.level in
+  let way = known.deref.result.now in
+  let start = known.goes.ensures.value.0 known.if-not-goes.is in
+  let fits : length (drop level path) ≡ length way + length start.0 = ap length start.1 ∙ length-append way start.0 in
+  let all : length path ≡ 64 = known.requires.0.0 in
+  let left : length (drop level path) ≡ length path - level = grind (lengths) in
+  let size : known.len-4.result ≡ length way = known.len-4.ensures.value ∙ ap length (sym known.deref.ensures.value) in
+  let same : level + known.len-4.result ≡ next = grind only (is) in
+  ( omega only (same, known.if-len-eq0.is, known.len-3.ensures.value, known.len-4.ensures.value)
+  , omega only (same, size, fits, all, left, known.requires.1))

@@ -1,0 +1,271 @@
+//! Tries laid out on a disk by the tests' own code, against the roots of `trie` and against the entries themselves
+
+use keccak::keccak256;
+use rlp::{put_list, put_string};
+use trie::{key_of, root, Entry, Kept};
+
+use super::*;
+use crate::records::PLAIN;
+
+/// The next of many numbers without a pattern
+fn next(state: &mut u64) -> u64 {
+    let mut x = *state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+fn copy(entry: &Entry) -> Entry {
+    Entry { path: entry.path.clone(), value: entry.value.clone() }
+}
+
+/// EELS: nibble_list_to_compact
+fn packed(way: &[u8], is_leaf: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut half = if is_leaf { 2u8 } else { 0 };
+    let mut whole = way.len() % 2 == 0;
+    if whole {
+        out.push(half * 16);
+    } else {
+        half += 1;
+    }
+    for &nibble in way {
+        if whole {
+            half = nibble % 16;
+        } else {
+            out.push(half % 16 * 16 + nibble % 16);
+        }
+        whole = !whole;
+    }
+    out
+}
+
+/// Puts a node among the items of the one above, as itself or as its hash. A node that stands as its hash is written to
+/// the disk, and its place is added to those of the one above.
+fn hang(disk: &mut Vec<u8>, node: Vec<u8>, below: &[u8], items: &mut Vec<u8>, places: &mut Vec<u8>) {
+    if node.len() < 32 {
+        items.extend_from_slice(&node);
+        return;
+    }
+    let place = (disk.len() as u64).to_be_bytes();
+    put_record(disk, &node, below);
+    put_string(items, &keccak256(&node));
+    places.extend_from_slice(&place[2..]);
+}
+
+/// The node of these entries, and the places of the nodes below it
+#[partial]
+fn lay(disk: &mut Vec<u8>, entries: &[Entry], level: usize) -> (Vec<u8>, Vec<u8>) {
+    let mut places = Vec::new();
+    let mut items = Vec::new();
+    let mut node = Vec::new();
+    let Some(first) = entries.first() else {
+        node.push(0x80);
+        return (node, places);
+    };
+    if entries.len() == 1 {
+        put_string(&mut items, &packed(first.path.get(level..).unwrap_or(&[]), true));
+        put_string(&mut items, &first.value);
+        put_list(&mut node, &items);
+        return (node, places);
+    }
+    let mut far = level;
+    'more: while far < 64 {
+        for entry in entries {
+            if entry.path.get(far) != first.path.get(far) {
+                break 'more;
+            }
+        }
+        far += 1;
+    }
+    if far > level {
+        put_string(&mut items, &packed(first.path.get(level..far).unwrap_or(&[]), false));
+        let (below, its) = lay(disk, entries, far);
+        hang(disk, below, &its, &mut items, &mut places);
+    } else {
+        for nibble in 0..16u8 {
+            let mut part = Vec::new();
+            for entry in entries {
+                if entry.path.get(level) == Some(&nibble) {
+                    part.push(copy(entry));
+                }
+            }
+            let (below, its) = lay(disk, &part, level.saturating_add(1));
+            hang(disk, below, &its, &mut items, &mut places);
+        }
+        items.push(0x80);
+    }
+    put_list(&mut node, &items);
+    (node, places)
+}
+
+/// A disk with a trie, the place of its first node, and its root
+#[partial]
+fn laid(entries: &[Entry]) -> (Vec<u8>, u64, [u8; 32]) {
+    // Place 0 is no node's.
+    let mut disk = vec![0xff; 7];
+    let (node, places) = lay(&mut disk, entries, 0);
+    let place = disk.len() as u64;
+    put_record(&mut disk, &node, &places);
+    (disk, place, keccak256(&node))
+}
+
+/// What the disk has for a key, which is a hash
+fn look(disk: &[u8], place: u64, top: &[u8; 32], key: &[u8; 32]) -> Result<Option<Vec<u8>>, Damaged> {
+    find(disk, place, top, &key_of(key))
+}
+
+/// Keys that part early and late, with short and long values, so that nodes stand in others as themselves and as hashes
+fn some_rows(state: &mut u64, round: u64) -> Vec<([u8; 32], Vec<u8>)>
+    panics_only_if { ⊤ }
+{
+    let mut rows: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+    for _ in 0..60u64 {
+        let mut key = [0x11; 32];
+        let pick = next(state);
+        key[0] = (pick % 3) as u8;
+        key[(round % 5 * 6 + 1) as usize] = ((pick >> 8) % 2 * 16) as u8;
+        key[30] = ((pick >> 16) % 4) as u8;
+        key[31] = ((pick >> 20) % 8) as u8;
+        let size = 1 + ((pick >> 32) % if round % 2 == 0 { 3 } else { 40 }) as usize;
+        let mut value = vec![((pick >> 40) % 256) as u8; size];
+        if round % 3 == 0 {
+            value.extend_from_slice(&PLAIN);
+        }
+        let mut is_new = true;
+        for row in &rows {
+            if row.0 == key {
+                is_new = false;
+            }
+        }
+        if is_new {
+            rows.push((key, value));
+        }
+    }
+    rows
+}
+
+fn entries_of(rows: &[([u8; 32], Vec<u8>)]) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for row in rows {
+        entries.push(Entry { path: key_of(&row.0), value: row.1.clone() });
+    }
+    entries
+}
+
+#[test]
+#[partial]
+fn of_what_is_there_and_what_is_not()
+    panics_only_if { ⊤ }
+{
+    let mut state = 88172645463325252u64;
+    for round in 0..30u64 {
+        let rows = some_rows(&mut state, round);
+        let entries = entries_of(&rows);
+        let (disk, place, top) = laid(&entries);
+        assert!(top == root(&entries));
+        for row in &rows {
+            let Ok(Some(value)) = look(&disk, place, &top, &row.0) else {
+                panic!("a key is missing");
+            };
+            assert!(value == row.1);
+            for at in 0..32usize {
+                let mut key = row.0;
+                key[at] = 0x99;
+                let Ok(None) = look(&disk, place, &top, &key) else {
+                    panic!("a key is there that wasn't put");
+                };
+            }
+        }
+    }
+}
+
+/// A damaged disk gives the right answer or none.
+#[test]
+#[partial]
+fn of_damage()
+    panics_only_if { ⊤ }
+{
+    let mut state = 1234567u64;
+    for round in 0..6u64 {
+        let rows = some_rows(&mut state, round);
+        let (disk, place, top) = laid(&entries_of(&rows));
+        let mut found = false;
+        let mut damaged = false;
+        for at in 0..disk.len() {
+            let mut other = disk.clone();
+            let Some(byte) = other.get_mut(at) else {
+                panic!("a disk of another length");
+            };
+            *byte ^= (1 + next(&mut state) % 255) as u8;
+            let Some(row) = rows.get(at % 40) else {
+                panic!("too few keys");
+            };
+            match look(&other, place, &top, &row.0) {
+                Ok(Some(value)) => {
+                    assert!(value == row.1);
+                    found = true;
+                }
+                Ok(None) => panic!("damage hid a key"),
+                Err(_) => damaged = true,
+            }
+        }
+        assert!(found && damaged);
+    }
+}
+
+#[test]
+#[partial]
+fn of_other_roots_and_places()
+    panics_only_if { ⊤ }
+{
+    let mut state = 42u64;
+    let rows = some_rows(&mut state, 1);
+    let (disk, place, top) = laid(&entries_of(&rows));
+    let Some((key, _)) = rows.first() else {
+        panic!("no keys");
+    };
+    let mut other = top;
+    other[31] ^= 1;
+    assert!(look(&disk, place, &other, key).is_err());
+    assert!(look(&disk, 0, &top, key).is_err());
+    assert!(look(&disk, disk.len() as u64, &top, key).is_err());
+    assert!(look(&disk, u64::MAX, &top, key).is_err());
+    assert!(look(&[], 0, &top, key).is_err());
+    let (none, start, empty) = laid(&[]);
+    assert!(empty == Kept::new().root());
+    let Ok(None) = look(&none, start, &empty, key) else {
+        panic!("a key is there that wasn't put");
+    };
+}
+
+/// What most accounts end with, and that their records are shorter by that
+#[test]
+#[partial]
+fn of_plain_accounts()
+    panics_only_if { ⊤ }
+{
+    let mut end = Vec::new();
+    put_string(&mut end, &keccak256(&[0x80]));
+    put_string(&mut end, &keccak256(&[]));
+    assert!(end == PLAIN);
+    let mut node = vec![1, 2, 3];
+    node.extend_from_slice(&PLAIN);
+    let mut disk = Vec::new();
+    put_record(&mut disk, &node, &[7; 12]);
+    assert!(disk.len() == 1 + 4 + 13);
+    let Some((back, places)) = read_record(&disk) else {
+        panic!("not a record");
+    };
+    assert!(back == node && places == [7; 12]);
+    node[68] ^= 1;
+    let mut other = Vec::new();
+    put_record(&mut other, &node, &[7; 12]);
+    assert!(other.len() == 1 + 2 + 69 + 13);
+    let Some((back, _)) = read_record(&other) else {
+        panic!("not a record");
+    };
+    assert!(back == node);
+}

@@ -2,7 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Nodes
+pub mod Records
 pub mod Turns
+pub mod Walks
 
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from native.List use elements, lengths

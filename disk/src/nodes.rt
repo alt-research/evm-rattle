@@ -6,11 +6,12 @@ ghost { from Rattle.trie.specs use AllNibbles, Entry, IsKey, compact, joined };
 ghost { from native.List use drop, get_elem?, length };
 
 /// What a node says about a key
+#[derive(Clone, Copy)]
 pub enum Turn<'a> {
     /// The key has this value.
-    Value(&'a [u8]),
+    Has(&'a [u8]),
     /// The key isn't there.
-    Nothing,
+    Off,
     /// The key goes on below, from this level on. The next node follows as it stands in this one, and then how many
     /// hashes stand before it.
     On(usize, &'a [u8], usize),
@@ -80,13 +81,16 @@ fn child(items: &[u8], nibble: usize) -> Option<(&[u8], usize)>
 /// Follows a key by one node. `None` says that these bytes are no node.
 pub(crate) fn turn<'a>(bytes: &'a [u8], path: &[u8], level: usize) -> Option<Turn<'a>>
     requires { IsKey path.now × (level ≤ 64) }
-    ensures {
+    ensures right {
         (entries : List Entry) → specs.Keyed entries → bytes.now ≡ specs.node_at path.now level entries →
         specs.Leads path.now level entries result
     }
+    ensures onward {
+        (next : ℕ) (below : _) (hashes : ℕ) → result ≡ Some (types.On next below hashes) → (level < next) × (next ≤ 64)
+    }
 {
     if bytes.len() == 1 {
-        return Some(Turn::Nothing);
+        return Some(Turn::Off);
     }
     let (items, _) = list(bytes)?;
     let (_, rest) = item(items)?;
@@ -100,10 +104,10 @@ pub(crate) fn turn<'a>(bytes: &'a [u8], path: &[u8], level: usize) -> Option<Tur
     }
     let (is_leaf, way) = unpack(string(items)?.0);
     if !goes(path, level, &way) {
-        return Some(Turn::Nothing);
+        return Some(Turn::Off);
     }
     if is_leaf {
-        return Some(Turn::Value(string(second)?.0));
+        return Some(Turn::Has(string(second)?.0));
     }
     // Otherwise the walk could stay where it is forever.
     if way.len() == 0 {

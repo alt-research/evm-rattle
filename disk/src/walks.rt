@@ -1,0 +1,116 @@
+//! Reading the value of a key, with every node checked against its hash
+
+use keccak::keccak256;
+use rlp::string;
+
+use crate::nodes::{turn, Turn};
+use crate::records::read_record;
+
+ghost { from Rattle.keccak.specs use keccak256 };
+ghost { from Rattle.trie.specs use Entry, IsKey, find, root as root_of };
+ghost { from native.List use drop };
+
+/// What the record of a node says about a key
+#[derive(Drop)]
+pub enum Step {
+    /// The key goes on in another record. This is the level of its node, the node's hash, and the record's place.
+    Read(usize, [u8; 32], u64),
+    /// The value, and the places that its record holds
+    Value(Vec<u8>, Vec<u8>),
+    /// The key isn't there.
+    Nothing,
+    /// The record isn't that of the node.
+    Fault,
+}
+
+/// The disk doesn't hold what it should.
+#[derive(Drop)]
+pub struct Damaged;
+
+/// The place at this index, of 6 bytes each. Place 0 is never a node's.
+fn place_at(places: &[u8], index: usize) -> u64 {
+    if index >= 17 || places.len() < 6 * index + 6 {
+        return 0;
+    }
+    let mut place = 0;
+    for &byte in &places[6 * index..6 * index + 6] {
+        place = place << 8 | byte as u64;
+    }
+    place
+}
+
+/// Follows a key through one record, from the node with this hash at this level. It reads nothing itself, so a caller may
+/// fetch records as it likes.
+pub fn step(input: &[u8], path: &[u8], level: usize, hash: &[u8; 32]) -> Step
+    requires { IsKey path.now × (level ≤ 64) }
+    ensures right {
+        (entries : List Entry) → specs.Keyed entries → hash.now ≡ keccak256 (specs.node_at path.now level entries) →
+        specs.Unforged input.now (specs.node_at path.now level entries) → specs.Answers path.now entries result
+    }
+    ensures whole {
+        (entries : List Entry) (places : List ℕ) → specs.Keyed entries →
+        hash.now ≡ keccak256 (specs.node_at path.now level entries) →
+        specs.Holds input.now (specs.node_at path.now level entries) places → result ≢ types.Fault
+    }
+    ensures onward { (next : ℕ) (hash : _) (place : ℕ) → result ≡ types.Read next hash place → (level < next) × (next ≤ 64) }
+{
+    let Some((node, places)) = read_record(input) else {
+        return Step::Fault;
+    };
+    if keccak256(&node) != *hash {
+        return Step::Fault;
+    }
+    let mut at = &node[..];
+    let mut level = level;
+    'within: loop {
+        match turn(at, path, level) {
+            None => return Step::Fault,
+            Some(Turn::Off) => return Step::Nothing,
+            Some(Turn::Has(value)) => return Step::Value(value.to_vec(), places.to_vec()),
+            Some(Turn::On(next, below, hashes)) => {
+                if below.len() == 33 {
+                    let Some((found, _)) = string(below) else {
+                        return Step::Fault;
+                    };
+                    if found.len() != 32 {
+                        return Step::Fault;
+                    }
+                    let mut hash = [0; 32];
+                    hash.copy_from_slice(found);
+                    return Step::Read(next, hash, place_at(places, hashes));
+                }
+                at = below;
+                level = next;
+            }
+        }
+    }
+}
+
+/// The value of a key in the trie with this root, whose first node is at `place`
+pub fn find(disk: &[u8], place: u64, root: &[u8; 32], path: &[u8]) -> Result<Option<Vec<u8>>, Damaged>
+    requires { IsKey path.now }
+    ensures {
+        (entries : List Entry) → specs.Keyed entries → root.now ≡ root_of entries →
+        ((place level : ℕ) → level ≤ 64 → specs.Unforged (drop place disk.now) (specs.node_at path.now level entries)) →
+        (answer : _) → result ≡ Ok answer → answer ≡ find path.now entries
+    }
+{
+    let mut place = place;
+    let mut hash = *root;
+    let mut level = 0;
+    'down: loop {
+        if place >= disk.len() as u64 {
+            return Err(Damaged);
+        }
+        match step(&disk[place as usize..], path, level, &hash) {
+            Step::Read(next, below, there) => {
+                level = next;
+                hash = below;
+                place = there;
+            }
+            Step::Value(value, _) => return Ok(Some(value)),
+            Step::Nothing => return Ok(None),
+            Step::Fault => return Err(Damaged),
+        }
+    }
+}

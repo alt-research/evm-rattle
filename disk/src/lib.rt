@@ -6,9 +6,9 @@
 #![total]
 
 mod nodes;
-// mod records;
-// mod tests;
-// mod walks;
+mod records;
+mod tests;
+mod walks;
 
-// pub use records::{put_record, read_record};
-// pub use walks::{find, Fault, Step, Walk};
+pub use records::{put_record, read_record};
+pub use walks::{find, step, Damaged, Step};

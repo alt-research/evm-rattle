@@ -2,10 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.disk.crate.given use nodes-child-given, nodes-goes-given, nodes-unpack-given
-from Rattle.disk.specs use AllItems
+from Rattle.disk.crate.given use
+    nodes-child-given, nodes-goes-given, nodes-unpack-given, walks-find-given, walks-step-given
+from Rattle.disk.specs use AllItems, Keyed, Unforged, node_at
 from Rattle.disk.specs.Lemmas.Packed use begun
-from Rattle.trie.specs use joined, nibbles
+from Rattle.keccak.specs use keccak256
+from Rattle.trie.specs use Entry, joined, nibbles, root
 from native.List use drop, length, take
 from std.List use List, ◌++◌
 from std.Path use ◌≡◌
@@ -31,4 +33,24 @@ nodes-child = record {
     × ((children : List (List ℕ)) (last : List ℕ) → AllItems children → now.items.now ≡ joined children ++ last
       → now.nibble < length children → now.rest.now ≡ joined (drop now.i children) ++ last);
   loop-i-measure = λ now. now.nibble - now.i;
+}
+
+-- If the record's node is the right one, then so is what stands in it.
+abbrev pub walks-step {𝓁} : walks-step-given {𝓁, _}
+walks-step = record {
+  within = λ now.
+    (now.args.level ≤ now.level) × (now.level ≤ 64)
+    × ((entries : List Entry) → Keyed entries → now.node ≡ node_at now.path.now now.args.level entries
+      → now.at.now ≡ node_at now.path.now now.level entries);
+  within-measure = λ now. 64 - now.level;
+}
+
+abbrev pub walks-find {𝓁} : walks-find-given {𝓁, _}
+walks-find = record {
+  down = λ now.
+    (now.level ≤ 64)
+    × ((entries : List Entry) → Keyed entries → now.root.now ≡ root entries
+      → ((place level : ℕ) → level ≤ 64 → Unforged (drop place now.disk.now) (node_at now.path.now level entries))
+      → now.hash ≡ keccak256 (node_at now.path.now now.level entries));
+  down-measure = λ now. 64 - now.level;
 }
